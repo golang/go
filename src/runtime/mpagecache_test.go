@@ -378,8 +378,6 @@ func TestPageAllocAllocToCache(t *testing.T) {
 	// See #46860.
 	// Openbsd/arm64 also has a small address space
 	if PageAlloc64Bit != 0 && GOOS != "ios" && !(GOOS == "openbsd" && GOARCH == "arm64") {
-		const chunkIdxBigJump = 0x100000 // chunk index offset which translates to O(TiB)
-
 		// This test is similar to the one with the same name for
 		// pageAlloc.alloc and serves the same purpose.
 		// See mpagealloc_test.go for details.

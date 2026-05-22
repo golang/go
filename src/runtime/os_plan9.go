@@ -465,9 +465,19 @@ func exit(e int32) {
 //
 //go:nowritebarrier
 func newosproc(mp *m) {
-	if false {
-		print("newosproc mp=", mp, " ostk=", &mp, "\n")
-	}
+	// With RFMEM, rfork gives the child a private copy of the OS
+	// stack, but shares the heap, including goroutine stacks.
+	// tstart_plan9 uses the current stack as the new M's g0 stack.
+	systemstack(func() {
+		newosproc1(mp)
+	})
+}
+
+// Pass mp on the system stack so the child doesn't have to read it
+// from the parent's closure after rfork returns in the parent.
+//
+//go:systemstack
+func newosproc1(mp *m) {
 	pid := rfork(_RFPROC | _RFMEM | _RFNOWAIT)
 	if pid < 0 {
 		throw("newosproc: rfork failed")
@@ -593,13 +603,6 @@ func nanotime1() int64 {
 	}
 	// fall back to unix time
 	return int64(frombe(t[0]))
-}
-
-//go:nosplit
-func walltime() (sec int64, nsec int32) {
-	var t [1]uint64
-	readtime(&t[0], 1, 1)
-	return timesplit(frombe(t[0]))
 }
 
 //go:nowritebarrierrec
