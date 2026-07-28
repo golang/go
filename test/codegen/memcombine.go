@@ -87,7 +87,8 @@ func load_le16_idx(b []byte, idx int) uint16 {
 }
 
 func load_be64(b []byte) uint64 {
-	// amd64/v1,amd64/v2:`BSWAPQ` -`MOV[BWL] [^$]` -`OR`
+	// amd64/v1:`BSWAPQ` -`MOV[BWL] [^$]` -`OR`
+	// amd64/v2:`BSWAPQ` -`MOV[BWL] [^$]` -`OR`
 	// amd64/v3:`MOVBEQ`
 	// s390x:`MOVD \(.*\),`
 	// arm64:`REV` `MOVD \(R[0-9]+\),` -`MOV[BHW]` -`REVW` -`REV16W`
@@ -97,7 +98,8 @@ func load_be64(b []byte) uint64 {
 }
 
 func load_be64_idx(b []byte, idx int) uint64 {
-	// amd64/v1,amd64/v2:`BSWAPQ` -`MOV[BWL] [^$]` -`OR`
+	// amd64/v1:`BSWAPQ` -`MOV[BWL] [^$]` -`OR`
+	// amd64/v2:`BSWAPQ` -`MOV[BWL] [^$]` -`OR`
 	// amd64/v3: `MOVBEQ \([A-Z]+[0-9]*\)\([A-Z]+[0-9]*\*1\), [A-Z]+[0-9]*`
 	// s390x:`MOVD \(.*\)\(.*\*1\),`
 	// arm64:`REV` `MOVD \(R[0-9]+\)\(R[0-9]+\),` -`MOV[WHB]` -`REVW` -`REV16W`
@@ -107,7 +109,8 @@ func load_be64_idx(b []byte, idx int) uint64 {
 }
 
 func load_be32(b []byte) uint32 {
-	// amd64/v1,amd64/v2:`BSWAPL` -`MOV[BW]` -`OR`
+	// amd64/v1:`BSWAPL` -`MOV[BW]` -`OR`
+	// amd64/v2:`BSWAPL` -`MOV[BW]` -`OR`
 	// amd64/v3: `MOVBEL`
 	// s390x:`MOVWZ \(.*\),`
 	// arm64:`REVW` `MOVWU \(R[0-9]+\),` -`MOV[BH]` -`REV16W`
@@ -117,7 +120,8 @@ func load_be32(b []byte) uint32 {
 }
 
 func load_be32_idx(b []byte, idx int) uint32 {
-	// amd64/v1,amd64/v2:`BSWAPL` -`MOV[BW]` -`OR`
+	// amd64/v1:`BSWAPL` -`MOV[BW]` -`OR`
+	// amd64/v2:`BSWAPL` -`MOV[BW]` -`OR`
 	// amd64/v3: `MOVBEL \([A-Z]+[0-9]*\)\([A-Z]+[0-9]*\*1\), [A-Z]+[0-9]*`
 	// s390x:`MOVWZ \(.*\)\(.*\*1\),`
 	// arm64:`REVW` `MOVWU \(R[0-9]+\)\(R[0-9]+\),` -`MOV[HB]` -`REV16W`
@@ -437,7 +441,8 @@ func load_be_byte4_uint32(s []byte) uint32 {
 
 func load_be_byte4_uint32_inv(s []byte) uint32 {
 	// arm64:`MOVWU \(R[0-9]+\)` `REVW` -`ORR` -`REV16W` -`MOV[BH]`
-	// amd64/v1,amd64/v2:`MOVL \([A-Z]+\)` `BSWAPL` -`MOV[BW]` -`OR`
+	// amd64/v1:`MOVL \([A-Z]+\)` `BSWAPL` -`MOV[BW]` -`OR`
+	// amd64/v2:`MOVL \([A-Z]+\)` `BSWAPL` -`MOV[BW]` -`OR`
 	// amd64/v3: `MOVBEL`
 	// ppc64le:`MOVWBR` -`MOV[HB]Z`
 	// ppc64:`MOVWZ` -`MOV[HB]Z`
@@ -453,7 +458,8 @@ func load_be_byte8_uint64(s []byte) uint64 {
 
 func load_be_byte8_uint64_inv(s []byte) uint64 {
 	// arm64:`MOVD \(R[0-9]+\)` `REV` -`ORR` -`REVW` -`REV16W` -`MOV[BHW]`
-	// amd64/v1,amd64/v2:`MOVQ \([A-Z]+\), [A-Z]+` `BSWAPQ` -`MOV[BWL] [^$]` -`OR`
+	// amd64/v1:`MOVQ \([A-Z]+\), [A-Z]+` `BSWAPQ` -`MOV[BWL] [^$]` -`OR`
+	// amd64/v2:`MOVQ \([A-Z]+\), [A-Z]+` `BSWAPQ` -`MOV[BWL] [^$]` -`OR`
 	// amd64/v3: `MOVBEQ`
 	// ppc64le:`MOVDBR \(R[0-9]+\)` -`MOV[BHW]Z`
 	// ppc64:`MOVD` -`MOV[BHW]Z`
@@ -909,7 +915,8 @@ func store_le16_idx_const(b []byte, idx int) {
 }
 
 func store_be64(b []byte, x uint64) {
-	// amd64/v1,amd64/v2:`BSWAPQ` -`SHR.`
+	// amd64/v1:`BSWAPQ` -`SHR.`
+	// amd64/v2:`BSWAPQ` -`SHR.`
 	// amd64/v3: `MOVBEQ`
 	// arm64:`MOVD` `REV` -`MOV[WBH]` -`REVW` -`REV16W`
 	// ppc64le:`MOVDBR`
@@ -919,7 +926,8 @@ func store_be64(b []byte, x uint64) {
 }
 
 func store_be64_idx(b []byte, x uint64, idx int) {
-	// amd64/v1,amd64/v2:`BSWAPQ` -`SHR.`
+	// amd64/v1:`BSWAPQ` -`SHR.`
+	// amd64/v2:`BSWAPQ` -`SHR.`
 	// amd64/v3:`MOVBEQ [A-Z]+[0-9]*, \([A-Z]+[0-9]*\)\([A-Z]+[0-9]*\*1\)`
 	// arm64:`REV` `MOVD R[0-9]+, \(R[0-9]+\)\(R[0-9]+\)` -`MOV[BHW]` -`REV16W` -`REVW`
 	// ppc64le:`MOVDBR`
@@ -929,7 +937,8 @@ func store_be64_idx(b []byte, x uint64, idx int) {
 }
 
 func store_be32(b []byte, x uint32) {
-	// amd64/v1,amd64/v2:`BSWAPL` -`SHR.`
+	// amd64/v1:`BSWAPL` -`SHR.`
+	// amd64/v2:`BSWAPL` -`SHR.`
 	// amd64/v3:`MOVBEL`
 	// arm64:`MOVW` `REVW` -`MOV[BH]` -`REV16W`
 	// ppc64le:`MOVWBR`
@@ -951,7 +960,8 @@ func store_be32_load(b, x *[8]byte) {
 }
 
 func store_be32_idx(b []byte, x uint32, idx int) {
-	// amd64/v1,amd64/v2:`BSWAPL` -`SHR.`
+	// amd64/v1:`BSWAPL` -`SHR.`
+	// amd64/v2:`BSWAPL` -`SHR.`
 	// amd64/v3:`MOVBEL [A-Z]+[0-9]*, \([A-Z]+[0-9]*\)\([A-Z]+[0-9]*\*1\)`
 	// arm64:`REVW` `MOVW R[0-9]+, \(R[0-9]+\)\(R[0-9]+\)` -`MOV[BH]` -`REV16W`
 	// ppc64le:`MOVWBR`
@@ -961,7 +971,8 @@ func store_be32_idx(b []byte, x uint32, idx int) {
 }
 
 func store_be16(b []byte, x uint16) {
-	// amd64/v1,amd64/v2:`ROLW \$8` -`SHR.`
+	// amd64/v1:`ROLW \$8` -`SHR.`
+	// amd64/v2:`ROLW \$8` -`SHR.`
 	// amd64/v3:`MOVBEW` -`ROLW`
 	// arm64:`MOVH` `REV16W` -`MOVB`
 	// ppc64le:`MOVHBR`
@@ -971,7 +982,8 @@ func store_be16(b []byte, x uint16) {
 }
 
 func store_be16_idx(b []byte, x uint16, idx int) {
-	// amd64/v1,amd64/v2:`ROLW \$8` -`SHR.`
+	// amd64/v1:`ROLW \$8` -`SHR.`
+	// amd64/v2:`ROLW \$8` -`SHR.`
 	// amd64/v3:`MOVBEW [A-Z]+[0-9]*, \([A-Z]+[0-9]*\)\([A-Z]+[0-9]*\*1\)`
 	// arm64:`MOVH R[0-9]+, \(R[0-9]+\)\(R[0-9]+\)` `REV16W` -`MOVB`
 	// ppc64le:`MOVHBR`
@@ -1021,7 +1033,8 @@ func store_le_byte_8(b []byte, val uint64) {
 func store_be_byte_2(b []byte, val uint16) {
 	_ = b[2]
 	// arm64:`REV16W` `MOVH R[0-9]+, 1\(R[0-9]+\)` -`MOVB`
-	// amd64/v1,amd64/v2:`MOVW [A-Z]+, 1\([A-Z]+\)` -`MOVB`
+	// amd64/v1:`MOVW [A-Z]+, 1\([A-Z]+\)` -`MOVB`
+	// amd64/v2:`MOVW [A-Z]+, 1\([A-Z]+\)` -`MOVB`
 	// amd64/v3: `MOVBEW`
 	// ppc64le:`MOVHBR`
 	// ppc64:`MOVH `
@@ -1031,7 +1044,8 @@ func store_be_byte_2(b []byte, val uint16) {
 func store_be_byte_4(b []byte, val uint32) {
 	_ = b[4]
 	// arm64:`REVW` `MOVW R[0-9]+, 1\(R[0-9]+\)` -`MOVB` -`MOVH` -`REV16W`
-	// amd64/v1,amd64/v2:`MOVL [A-Z]+, 1\([A-Z]+\)` -`MOVB` -`MOVW`
+	// amd64/v1:`MOVL [A-Z]+, 1\([A-Z]+\)` -`MOVB` -`MOVW`
+	// amd64/v2:`MOVL [A-Z]+, 1\([A-Z]+\)` -`MOVB` -`MOVW`
 	// amd64/v3:`MOVBEL [A-Z]+, 1\([A-Z]+\)`
 	// ppc64le:`MOVWBR`
 	// ppc64:`MOVW `
@@ -1041,7 +1055,8 @@ func store_be_byte_4(b []byte, val uint32) {
 func store_be_byte_8(b []byte, val uint64) {
 	_ = b[8]
 	// arm64:`REV` `MOVD R[0-9]+, 1\(R[0-9]+\)` -`MOVB` -`MOVH` -`MOVW` -`REV16W` -`REVW`
-	// amd64/v1,amd64/v2:`MOVQ [A-Z]+, 1\([A-Z]+\)` -`MOVB` -`MOVW` -`MOVL`
+	// amd64/v1:`MOVQ [A-Z]+, 1\([A-Z]+\)` -`MOVB` -`MOVW` -`MOVL`
+	// amd64/v2:`MOVQ [A-Z]+, 1\([A-Z]+\)` -`MOVB` -`MOVW` -`MOVL`
 	// amd64/v3:`MOVBEQ [A-Z]+, 1\([A-Z]+\)` -`MOVBEL`
 	// ppc64le:`MOVDBR`
 	// ppc64:`MOVD`

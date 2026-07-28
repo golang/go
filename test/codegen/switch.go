@@ -30,7 +30,8 @@ func squareJump(x int) (int, int) {
 	// mips:`SLL` `ADDU` `MOVW` `JMP`
 	// mips64:`SLLV` `ADDVU` `MOVV` `JMP`
 	// riscv64/rva20u64:`SLLI` `ADD` `MOV` `JALR`
-	// riscv64/rva22u64,riscv64/rva23u64:`SH3ADD` `MOV` `JALR`
+	// riscv64/rva22u64:`SH3ADD` `MOV` `JALR`
+	// riscv64/rva23u64:`SH3ADD` `MOV` `JALR`
 	switch x {
 	case 1:
 		return 1, 1
@@ -281,7 +282,8 @@ func length(x string) int {
 	// mips:`SLL` `ADDU` `MOVW` `JMP`
 	// mips64:`SLLV` `ADDVU` `MOVV` `JMP`
 	// riscv64/rva20u64:`SLLI` `ADD` `MOV` `JALR`
-	// riscv64/rva22u64,riscv64/rva23u64:`SH3ADD` `MOV` `JALR`
+	// riscv64/rva22u64:`SH3ADD` `MOV` `JALR`
+	// riscv64/rva23u64:`SH3ADD` `MOV` `JALR`
 	switch x {
 	case "a":
 		return 1
@@ -338,7 +340,8 @@ func typeSwitch(x any) int {
 	// mips:`SLL` `ADDU` `MOVW` `JMP`
 	// mips64:`SLLV` `ADDVU` `MOVV` `JMP`
 	// riscv64/rva20u64:`SLLI` `ADD` `MOV` `JALR`
-	// riscv64/rva22u64,riscv64/rva23u64:`SH3ADD` `MOV` `JALR`
+	// riscv64/rva22u64:`SH3ADD` `MOV` `JALR`
+	// riscv64/rva23u64:`SH3ADD` `MOV` `JALR`
 	switch x.(type) {
 	case int:
 		return 0

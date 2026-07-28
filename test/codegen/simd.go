@@ -500,7 +500,10 @@ func broadcast128MulToShift(x archsimd.Int32x4) archsimd.Int32x4 {
 
 func eqInt16x16(x, y archsimd.Int16x16) bool {
 	// amd64:`VPTEST` `SETEQ` -`CALL`
-	// amd64/v1,amd64/v2:`VXORPS Y` -`VPXOR` amd64/v3,amd64/v4:`VPXOR Y` -`VXORPS`
+	// amd64/v1:`VXORPS Y` -`VPXOR`
+	// amd64/v2:`VXORPS Y` -`VPXOR`
+	// amd64/v3:`VPXOR Y` -`VXORPS`
+	// amd64/v4:`VPXOR Y` -`VXORPS`
 	return x == y
 }
 
@@ -514,7 +517,10 @@ func eqInt16x16AVX2(x, y archsimd.Int16x16) bool {
 
 func eqMask32x8(a, b, c, d archsimd.Float32x8) bool {
 	// amd64:`VPTEST` `SETEQ` -`CALL`
-	// amd64/v1,amd64/v2:`VXORPS Y` -`VPXOR` amd64/v3,amd64/v4:`VPXOR Y` -`VXORPS`
+	// amd64/v1:`VXORPS Y` -`VPXOR`
+	// amd64/v2:`VXORPS Y` -`VPXOR`
+	// amd64/v3:`VPXOR Y` -`VXORPS`
+	// amd64/v4:`VPXOR Y` -`VXORPS`
 	return a.Less(b) == c.Equal(d)
 }
 

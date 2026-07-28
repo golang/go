@@ -16,8 +16,10 @@ import "simd/archsimd"
 func maskAndNot256(a, b, c, d archsimd.Float32x8) archsimd.Mask32x8 {
 	// 256-bit mask logic needs only AVX, but uses the integer instructions
 	// when AVX2 is known to be available.
-	// amd64/v1,amd64/v2:"VANDNPS" -"VPANDN"
-	// amd64/v3,amd64/v4:"VPANDN" -"VANDNPS"
+	// amd64/v1:"VANDNPS" -"VPANDN"
+	// amd64/v2:"VANDNPS" -"VPANDN"
+	// amd64/v3:"VPANDN" -"VANDNPS"
+	// amd64/v4:"VPANDN" -"VANDNPS"
 	return a.Less(b).AndNot(c.Equal(d))
 }
 

@@ -342,7 +342,8 @@ func nanGenerate64() float64 {
 
 	// amd64:"DIVSD"
 	z0 := zero / zero
-	// amd64/v1,amd64/v2:"MULSD"
+	// amd64/v1:"MULSD"
+	// amd64/v2:"MULSD"
 	z1 := zero * inf
 	// amd64:"SQRTSD"
 	z2 := math.Sqrt(negone)
@@ -357,7 +358,8 @@ func nanGenerate32() float32 {
 
 	// amd64:"DIVSS"
 	z0 := zero / zero
-	// amd64/v1,amd64/v2:"MULSS"
+	// amd64/v1:"MULSS"
+	// amd64/v2:"MULSS"
 	z1 := zero * inf
 	// amd64/v3:"VFMADD231SS"
 	return z0 + z1

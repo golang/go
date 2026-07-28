@@ -1515,20 +1515,28 @@ const (
 	// matches), followed by a string literal enclosed in "" or ``. For "",
 	// backslashes must be handled.
 	reMatchCheck = `(-|[1-9]\d*)?(?:\x60[^\x60]*\x60|"(?:[^"\\]|\\.)*")`
+
+	// Regexp to match a single platform: architecture name, optionally followed
+	// by a version and a third triplet component, separated by "/".
+	//
+	// An example: darwin/arm64/v8.0
+	//	"\w+" matches "darwin"
+	//	"(?:/[\w.]+)?" matches "/arm64"
+	//	"(?:/[\w.]*)?" matches "/v8.0"; it's an optional part of the triplet
+	rePlatform = `\w+(?:/[\w.]+)?(?:/[\w.]*)?`
 )
 
 var (
 	// Regexp to split a line in code and comment, trimming spaces
 	rxAsmComment = regexp.MustCompile(`^\s*(.*?)\s*(?://\s*(.+)\s*)?$`)
 
-	// Regexp to extract an architecture check: architecture name (or triplet),
-	// followed by semi-colon, followed by a comma-separated list of opcode checks.
-	// Extraneous spaces are ignored.
+	// Regexp to extract an architecture check: optional comma-separated list of
+	// platforms, followed by a platform, followed by semi-colon, followed by a
+	// comma-separated list of opcode checks. Extraneous spaces are ignored.
 	//
-	// An example: arm64/v8.1 : -`ADD` `SUB`
-	//	"(\w+)" matches "arm64" (architecture name)
-	//	"(/[\w.]+)?" matches "v8.1" (architecture version)
-	//	"(/\w*)?" doesn't match anything here (it's an optional part of the triplet)
+	// An example: arm64/v8.0, arm64/v8.1 : -`ADD` `SUB`
+	//	"((?:" + rePlatform + `\s*,\s*)*)` matches "arm64/v8.0, " (preceding platforms)
+	//	"(" + rePlatform + ")" matches "arm64/v8.1" (platform)
 	//	"\s*:\s*" matches " : " (semi-colon)
 	//	"(" starts a capturing group
 	//      first reMatchCheck matches "-`ADD`"
@@ -1536,7 +1544,13 @@ var (
 	//	"[\s,]+" matches " "
 	//	second reMatchCheck matches "`SUB`"
 	//	")*)" closes started groups; "*" means that there might be other elements in the space-separated list
-	rxAsmPlatform = regexp.MustCompile(`(\w+)(/[\w.]+)?(/\w*)?\s*:\s*(` + reMatchCheck + `(?:[\s,]+` + reMatchCheck + `)*)`)
+	//
+	// Comma-separated platform lists are rejected, but they are matched
+	// here so that the checks aren't silently registered for only the last one.
+	//
+	// TODO: variants that contain a comma (e.g. GOARM=7,softfloat) can't be
+	// named explicitly.
+	rxAsmPlatform = regexp.MustCompile(`((?:` + rePlatform + `\s*,\s*)*)(` + rePlatform + `)\s*:\s*(` + reMatchCheck + `(?:[\s,]+` + reMatchCheck + `)*)`)
 
 	// Regexp to extract a single opcoded check
 	rxAsmCheck = regexp.MustCompile(reMatchCheck)
@@ -1633,14 +1647,17 @@ func (t test) wantedAsmOpcodes(fn string) asmChecks {
 		lnum := fn + ":" + strconv.Itoa(i+1)
 		lastUsed := 0
 		for _, ac := range rxAsmPlatform.FindAllStringSubmatch(comment, -1) {
-			archspec, allchecks := ac[1:4], ac[4]
+			if ac[1] != "" {
+				t.Fatalf("%s:%d: comma-separated platform list %q is not supported; use a separate check per platform", t.goFileName(), i+1, ac[1]+ac[2])
+			}
+			archspec, allchecks := strings.Split(ac[2], "/"), ac[3]
 			lastUsed = strings.LastIndex(comment, allchecks) + len(allchecks)
 			var arch, subarch, os string
-			switch {
-			case archspec[2] != "": // 3 components: "linux/386/sse2"
-				os, arch, subarch = archspec[0], archspec[1][1:], archspec[2][1:]
-			case archspec[1] != "": // 2 components: "386/sse2"
-				os, arch, subarch = "linux", archspec[0], archspec[1][1:]
+			switch len(archspec) {
+			case 3: // 3 components: "linux/386/sse2"
+				os, arch, subarch = archspec[0], archspec[1], archspec[2]
+			case 2: // 2 components: "386/sse2"
+				os, arch, subarch = "linux", archspec[0], archspec[1]
 			default: // 1 component: "386"
 				os, arch, subarch = "linux", archspec[0], ""
 				if arch == "wasm" {
@@ -1876,6 +1893,61 @@ func TestShouldTest(t *testing.T) {
 
 	// Test that //go:build tag match.
 	assert(shouldTest("//go:build go1.4", "linux", "amd64"))
+}
+
+func TestRxAsmPlatform(t *testing.T) {
+	type match struct{ list, platform, checks string }
+	tests := []struct {
+		comment string
+		want    []match
+	}{
+		// Platform components.
+		{`amd64:"ADDQ"`, []match{{"", "amd64", `"ADDQ"`}}},
+		{`amd64/v3:"ADDQ"`, []match{{"", "amd64/v3", `"ADDQ"`}}},
+		{`arm64/v8.0:"ADD"`, []match{{"", "arm64/v8.0", `"ADD"`}}},
+		{`riscv64/rva22u64:"MIN"`, []match{{"", "riscv64/rva22u64", `"MIN"`}}},
+		{`linux/386/sse2:"ADDL"`, []match{{"", "linux/386/sse2", `"ADDL"`}}},
+		{`darwin/arm64/v8.0:"ADD"`, []match{{"", "darwin/arm64/v8.0", `"ADD"`}}},
+		{`plan9/amd64/:"ADDQ"`, []match{{"", "plan9/amd64/", `"ADDQ"`}}},
+		{`wasm:"I64Add"`, []match{{"", "wasm", `"I64Add"`}}},
+
+		// Checks.
+		{`amd64 : "ADDQ"`, []match{{"", "amd64", `"ADDQ"`}}},
+		{"amd64:`ADDQ`", []match{{"", "amd64", "`ADDQ`"}}},
+		{`amd64:-"ADDQ"`, []match{{"", "amd64", `-"ADDQ"`}}},
+		{`amd64:2"ADDQ"`, []match{{"", "amd64", `2"ADDQ"`}}},
+		{`amd64:"ADDQ" -"SUBQ"`, []match{{"", "amd64", `"ADDQ" -"SUBQ"`}}},
+		{`amd64:"ADDQ",-"SUBQ"`, []match{{"", "amd64", `"ADDQ",-"SUBQ"`}}},
+		{`amd64:"MOVQ\t\"x\""`, []match{{"", "amd64", `"MOVQ\t\"x\""`}}},
+
+		// Several platforms in one comment.
+		{`amd64:"ADDQ" arm64:"ADD"`, []match{{"", "amd64", `"ADDQ"`}, {"", "arm64", `"ADD"`}}},
+		{`386/sse2:"ADDL" arm/7:"ADD"`, []match{{"", "386/sse2", `"ADDL"`}, {"", "arm/7", `"ADD"`}}},
+
+		// Comma-separated platform lists are captured so that they can be rejected.
+		{`amd64/v1,amd64/v2:"BSRQ"`, []match{{"amd64/v1,", "amd64/v2", `"BSRQ"`}}},
+		{`amd64/v1, amd64/v2 :"BSRQ"`, []match{{"amd64/v1, ", "amd64/v2", `"BSRQ"`}}},
+		{`linux/386/sse2,arm64/v8.0,ppc64x:"X"`, []match{{"linux/386/sse2,arm64/v8.0,", "ppc64x", `"X"`}}},
+
+		// Text before a platform isn't part of it.
+		{`TODO amd64:"ADDQ"`, []match{{"", "amd64", `"ADDQ"`}}},
+
+		// Not checks.
+		{`amd64`, nil},
+		{`amd64:`, nil},
+		{`amd64:ADDQ`, nil},
+		{`see https://go.dev/issue/1`, nil},
+	}
+
+	for _, tt := range tests {
+		var got []match
+		for _, m := range rxAsmPlatform.FindAllStringSubmatch(tt.comment, -1) {
+			got = append(got, match{m[1], m[2], m[3]})
+		}
+		if !slices.Equal(got, tt.want) {
+			t.Errorf("%s:\n got %q\nwant %q", tt.comment, got, tt.want)
+		}
+	}
 }
 
 // overlayDir makes a minimal-overhead copy of srcRoot in which new files may be added.
