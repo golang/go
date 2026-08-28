@@ -502,4 +502,8 @@ TEXT errors(SB),$0
 	FLIS	$(1e10), F1				// ERROR "invalid floating point immediate"
 	FLID	$(1e10), F1				// ERROR "invalid floating point immediate"
 
+	// Zihintntl Extension for Non-Temporal Locality Hints
+	NTLP1	X5					// ERROR "NTL hints take no operands"
+	CNTLP1	X5					// ERROR "NTL hints take no operands"
+
 	RET
