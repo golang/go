@@ -4563,6 +4563,31 @@ func instructionsForMinMax(p *obj.Prog, ins *instruction) []*instruction {
 	}
 }
 
+// checkMaskedVd reports an error if p, a masked vector instruction, writes
+// its destination to V0, which holds the mask. Section 5.3 exempts
+// destinations that are themselves masks or the scalar result of a reduction.
+func checkMaskedVd(p *obj.Prog) {
+	if p.To.Reg != REG_V0 {
+		return
+	}
+	switch p.As {
+	case AVMSEQVV, AVMSEQVX, AVMSEQVI, AVMSNEVV, AVMSNEVX, AVMSNEVI,
+		AVMSLTUVV, AVMSLTUVX, AVMSLTUVI, AVMSLTVV, AVMSLTVX, AVMSLTVI,
+		AVMSLEUVV, AVMSLEUVX, AVMSLEUVI, AVMSLEVV, AVMSLEVX, AVMSLEVI,
+		AVMSGTUVV, AVMSGTUVX, AVMSGTUVI, AVMSGTVV, AVMSGTVX, AVMSGTVI,
+		AVMSGEUVV, AVMSGEUVI, AVMSGEVV, AVMSGEVI,
+		AVMFEQVV, AVMFEQVF, AVMFNEVV, AVMFNEVF, AVMFLTVV, AVMFLTVF,
+		AVMFLEVV, AVMFLEVF, AVMFGTVV, AVMFGTVF, AVMFGEVV, AVMFGEVF,
+		AVMADCVVM, AVMADCVXM, AVMADCVIM, AVMSBCVVM, AVMSBCVXM,
+		AVREDSUMVS, AVREDMAXUVS, AVREDMAXVS, AVREDMINUVS, AVREDMINVS,
+		AVREDANDVS, AVREDORVS, AVREDXORVS, AVWREDSUMUVS, AVWREDSUMVS,
+		AVFREDOSUMVS, AVFREDUSUMVS, AVFREDMAXVS, AVFREDMINVS,
+		AVFWREDOSUMVS, AVFWREDUSUMVS:
+		return
+	}
+	p.Ctxt.Diag("%v: masked instruction cannot write its destination to V0, which holds the mask", p)
+}
+
 // instructionsForProg returns the machine instructions for an *obj.Prog.
 func instructionsForProg(p *obj.Prog, compress bool) []*instruction {
 	ins := instructionForProg(p)
@@ -5000,6 +5025,8 @@ func instructionsForProg(p *obj.Prog, compress bool) []*instruction {
 			ins.funct7 |= 1 // unmasked
 		case ins.rs1 != REG_V0:
 			p.Ctxt.Diag("%v: invalid vector mask register", p)
+		default:
+			checkMaskedVd(p)
 		}
 		ins.rd, ins.rs1, ins.rs2 = uint32(p.To.Reg), uint32(p.From.Reg), obj.REG_NONE
 
@@ -5023,6 +5050,8 @@ func instructionsForProg(p *obj.Prog, compress bool) []*instruction {
 			ins.funct7 |= 1 // unmasked
 		case ins.rs3 != REG_V0:
 			p.Ctxt.Diag("%v: invalid vector mask register", p)
+		default:
+			checkMaskedVd(p)
 		}
 		ins.rs1, ins.rs2, ins.rs3 = ins.rs2, ins.rs1, obj.REG_NONE
 
@@ -5104,6 +5133,8 @@ func instructionsForProg(p *obj.Prog, compress bool) []*instruction {
 			ins.funct7 |= 1 // unmasked
 		case ins.rs3 != REG_V0:
 			p.Ctxt.Diag("%v: invalid vector mask register", p)
+		default:
+			checkMaskedVd(p)
 		}
 		ins.rd, ins.rs1, ins.rs2, ins.rs3 = uint32(p.To.Reg), uint32(p.From.Reg), uint32(p.Reg), obj.REG_NONE
 
@@ -5124,6 +5155,8 @@ func instructionsForProg(p *obj.Prog, compress bool) []*instruction {
 			ins.funct7 |= 1 // unmasked
 		case ins.rs3 != REG_V0:
 			p.Ctxt.Diag("%v: invalid vector mask register", p)
+		default:
+			checkMaskedVd(p)
 		}
 		ins.rd, ins.rs1, ins.rs2, ins.rs3 = uint32(p.To.Reg), uint32(p.Reg), uint32(p.From.Reg), obj.REG_NONE
 
@@ -5136,6 +5169,8 @@ func instructionsForProg(p *obj.Prog, compress bool) []*instruction {
 			ins.funct7 |= 1 // unmasked
 		case ins.rs3 != REG_V0:
 			p.Ctxt.Diag("%v: invalid vector mask register", p)
+		default:
+			checkMaskedVd(p)
 		}
 		ins.rd, ins.rs1, ins.rs2, ins.rs3 = uint32(p.To.Reg), obj.REG_NONE, uint32(p.Reg), obj.REG_NONE
 
@@ -5159,6 +5194,8 @@ func instructionsForProg(p *obj.Prog, compress bool) []*instruction {
 			ins.funct7 |= 1 // unmasked
 		case ins.rs1 != REG_V0:
 			p.Ctxt.Diag("%v: invalid vector mask register", p)
+		default:
+			checkMaskedVd(p)
 		}
 		ins.rs1 = obj.REG_NONE
 
@@ -5186,16 +5223,14 @@ func instructionsForProg(p *obj.Prog, compress bool) []*instruction {
 		ins.funct7 |= 1 // unmasked
 		ins.rd, ins.rs1, ins.rs2 = uint32(p.To.Reg), uint32(p.From.Reg), REG_V0
 
-	case AVADCVIM, AVADCVVM, AVADCVXM, AVSBCVVM, AVSBCVXM:
-		if ins.rd == REG_V0 {
-			p.Ctxt.Diag("%v: invalid destination register V0", p)
-		}
-		fallthrough
-
-	case AVMADCVVM, AVMADCVXM, AVMSBCVVM, AVMSBCVXM, AVMADCVIM, AVMERGEVVM, AVMERGEVXM, AVMERGEVIM, AVFMERGEVFM:
+	case AVADCVIM, AVADCVVM, AVADCVXM, AVSBCVVM, AVSBCVXM,
+		AVMADCVVM, AVMADCVXM, AVMSBCVVM, AVMSBCVXM, AVMADCVIM,
+		AVMERGEVVM, AVMERGEVXM, AVMERGEVIM, AVFMERGEVFM:
+		// Always masked.
 		if ins.rs3 != REG_V0 {
 			p.Ctxt.Diag("%v: invalid vector mask register", p)
 		}
+		checkMaskedVd(p)
 		ins.rd, ins.rs1, ins.rs2, ins.rs3 = uint32(p.To.Reg), uint32(p.From.Reg), uint32(p.Reg), obj.REG_NONE
 
 	case AVMADCVV, AVMADCVX, AVMSBCVV, AVMSBCVX, AVMADCVI:
@@ -5208,6 +5243,8 @@ func instructionsForProg(p *obj.Prog, compress bool) []*instruction {
 			ins.funct7 |= 1 // unmasked
 		case ins.rs1 != REG_V0:
 			p.Ctxt.Diag("%v: invalid vector mask register", p)
+		default:
+			checkMaskedVd(p)
 		}
 		switch ins.as {
 		case AVNEGV:
@@ -5228,6 +5265,8 @@ func instructionsForProg(p *obj.Prog, compress bool) []*instruction {
 			ins.funct7 |= 1 // unmasked
 		case ins.rs1 != REG_V0:
 			p.Ctxt.Diag("%v: invalid vector mask register", p)
+		default:
+			checkMaskedVd(p)
 		}
 		ins.as = AVXORVI
 		ins.rd, ins.rs1, ins.rs2, ins.imm = uint32(p.To.Reg), obj.REG_NONE, uint32(p.From.Reg), -1
@@ -5239,6 +5278,8 @@ func instructionsForProg(p *obj.Prog, compress bool) []*instruction {
 			ins.funct7 |= 1 // unmasked
 		case ins.rs3 != REG_V0:
 			p.Ctxt.Diag("%v: invalid vector mask register", p)
+		default:
+			checkMaskedVd(p)
 		}
 		switch ins.as {
 		case AVMSGTVV:
@@ -5263,6 +5304,8 @@ func instructionsForProg(p *obj.Prog, compress bool) []*instruction {
 			ins.funct7 |= 1 // unmasked
 		case ins.rs3 != REG_V0:
 			p.Ctxt.Diag("%v: invalid vector mask register", p)
+		default:
+			checkMaskedVd(p)
 		}
 		switch ins.as {
 		case AVMSLTVI:
@@ -5283,6 +5326,8 @@ func instructionsForProg(p *obj.Prog, compress bool) []*instruction {
 			ins.funct7 |= 1 // unmasked
 		case ins.rs1 != REG_V0:
 			p.Ctxt.Diag("%v: invalid vector mask register", p)
+		default:
+			checkMaskedVd(p)
 		}
 		switch ins.as {
 		case AVFABSV:
@@ -5317,6 +5362,8 @@ func instructionsForProg(p *obj.Prog, compress bool) []*instruction {
 			ins.funct7 |= 1 // unmasked
 		case ins.rs1 != REG_V0:
 			p.Ctxt.Diag("%v: invalid vector mask register", p)
+		default:
+			checkMaskedVd(p)
 		}
 		ins.rs1 = obj.REG_NONE
 
@@ -5327,6 +5374,8 @@ func instructionsForProg(p *obj.Prog, compress bool) []*instruction {
 			ins.funct7 |= 1 // unmasked
 		case ins.rd != obj.REG_NONE && ins.rs2 != REG_V0:
 			p.Ctxt.Diag("%v: invalid vector mask register", p)
+		default:
+			checkMaskedVd(p)
 		}
 		if ins.rd == obj.REG_NONE {
 			ins.rd = uint32(p.From.Reg)
