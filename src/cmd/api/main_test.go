@@ -92,6 +92,7 @@ var contexts = []*build.Context{
 // unqualified features into per-context ones.
 var simdContexts = []*build.Context{
 	{GOOS: "js", GOARCH: "wasm"},
+	{GOOS: "wasip1", GOARCH: "wasm32"},
 	{GOOS: "linux", GOARCH: "arm64"},
 }
 

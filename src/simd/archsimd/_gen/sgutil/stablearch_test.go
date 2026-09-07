@@ -33,8 +33,9 @@ func TestParseBuildConstraints(t *testing.T) {
 		{"ops_amd64.go", "//go:build goexperiment.simdstable", PhaseStable, true},
 		{"ops_amd64.go", "", 0, true},
 		{"slicepart_wasm_test.go", "//go:build goexperiment.simdstable", PhaseStable, true},
+		{"ops_wasmx.go", "//go:build goexperiment.simdstable && (wasm || wasm32)", PhaseStable, true},
 		{"ops_sve.go", "//go:build goexperiment.simd && arm64", PhaseExperiment, true},
-		{"maskrange_128.go", "//go:build goexperiment.simdstable && (amd64 || arm64 || wasm)", PhaseStable, true},
+		{"maskrange_128.go", "//go:build goexperiment.simdstable && (amd64 || arm64 || wasm || wasm32)", PhaseStable, true},
 		{"x.go", "//go:build goexperiment.simdstable && (amd64 || mips)", PhaseStable, false},
 		{"x.go", "//go:build goexperiment.simdstable && amd64 && !mips", PhaseStable, true},
 		{"x.go", "//go:build goexperiment.simdstable && (amd64 || arm64) && linux", PhaseStable, true},
@@ -46,7 +47,7 @@ func TestParseBuildConstraints(t *testing.T) {
 		{"x_arm64_test.go", "//go:build goexperiment.simdstable", PhaseStable, true},
 		{"x_linux.go", "//go:build goexperiment.simdstable", PhaseStable, false},
 		{"cpu.go", "//go:build goexperiment.simdstable", PhaseStable, false},
-		{"tofrom_emulated.go", "//go:build goexperiment.simdstable && !(amd64 || wasm || arm64)", PhaseStable, false},
+		{"tofrom_emulated.go", "//go:build goexperiment.simdstable && !(amd64 || wasm || wasm32 || arm64)", PhaseStable, false},
 		// Only stable archsimd GOARCHes in the experimental build, but not in the
 		// stable one, which determines the phase.
 		{"x.go", "//go:build goexperiment.simdstable && (amd64 || !goexperiment.simd)", PhaseStable, false},
@@ -133,6 +134,8 @@ func TestNameGOARCH(t *testing.T) {
 		"x_linux_arm64.go": "arm64",
 		"x_wasm.go":        "wasm",
 		"x_wasm_test.go":   "wasm",
+		"x_wasm32.go":      "wasm32",
+		"x_wasm32_test.go": "wasm32",
 		"x_linux.go":       "",
 		"x_riscv64.go":     "",
 		"amd64.go":         "",

@@ -19,7 +19,7 @@ import (
 // stableArchsimdGOARCHes lists the architectures whose archsimd API can be
 // generally available. The archsimd API for any other architecture is
 // experimental until its architecture is added here.
-var stableArchsimdGOARCHes = []string{"amd64", "arm64", "wasm"}
+var stableArchsimdGOARCHes = []string{"amd64", "arm64", "wasm", "wasm32"}
 
 // maxBuildTags limits the number of distinct build tags in a //go:build line
 // that [ParseBuildConstraints] has to try every assignment of.
@@ -213,7 +213,7 @@ func (c *BuildConstraints) Phase() Phase { return c.phase }
 
 // StableArchOnly reports whether, with the GOEXPERIMENT of its phase, the file
 // only builds for architectures whose archsimd API can be generally
-// available (amd64, arm64 and wasm). Only such a file may declare generally
+// available (amd64, arm64, wasm and wasm32). Only such a file may declare generally
 // available archsimd API.
 func (c *BuildConstraints) StableArchOnly() bool { return c.stableArchOnly }
 

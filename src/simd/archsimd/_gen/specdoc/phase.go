@@ -103,7 +103,7 @@ func (f *filler) allowedPhases(decl Decl, specFn *specgen.Func, specType *specge
 			return experimental, "archsimd API with scalable vectors, which is experimental"
 		}
 		if !f.stableArchOnly {
-			return experimental, "archsimd API in a file that can build for architectures other than amd64, arm64 and wasm"
+			return experimental, "archsimd API in a file that can build for architectures other than amd64, arm64, wasm and wasm32"
 		}
 	}
 	return stable, "generally available in spec"

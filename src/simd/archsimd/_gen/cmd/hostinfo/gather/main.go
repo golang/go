@@ -123,6 +123,10 @@ var hosts = map[string]func(){
 		bin := compile("wasip1", "wasm")
 		run("wasmtime", "run", bin, "-host", "wasip1-wasmtime")
 	},
+	"wasip1-wasm32-wasmtime": func() {
+		bin := compile("wasip1", "wasm32")
+		run("wasmtime", "run", bin, "-host", "wasip1-wasmtime")
+	},
 	"wasip1-wazero": func() {
 		bin := compile("wasip1", "wasm")
 		run("wazero", "run", bin, "-host", "wasip1-wazero")

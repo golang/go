@@ -91,6 +91,9 @@ PATH=$(go env GOROOT)/lib/wasm:$PATH GOEXPERIMENT=simd GOOS=js GOARCH=wasm go te
 
 # wasm under wazero (the default WASI runtime is wasmtime)
 PATH=$(go env GOROOT)/lib/wasm:$PATH GOWASIRUNTIME=wazero GOEXPERIMENT=simd GOOS=wasip1 GOARCH=wasm go test simd simd/archsimd/internal/simd_test
+
+# wasm32 under wasmtime
+PATH=$(go env GOROOT)/lib/wasm:$PATH GOEXPERIMENT=simd GOOS=wasip1 GOARCH=wasm32 go test simd simd/archsimd/internal/simd_test
 ```
 
 To run one build under several CPU models, build the test binary once with
@@ -170,3 +173,7 @@ run` them.
 | wasm    | js-node | wasip1-wazero |
 | ------- | ------- | ------------- |
 | SIMD128 | ✔       | ✔             |
+
+| wasm32  | wasip1-wasmtime |
+| ------- | --------------- |
+| SIMD128 | ✔               |
