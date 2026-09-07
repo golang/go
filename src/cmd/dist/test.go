@@ -1875,8 +1875,10 @@ func raceDetectorSupported(goos, goarch string) bool {
 // internal/platform.FIPS140Supported, which can't be used here
 // because cmd/dist can not import internal packages during bootstrap.
 func fips140Supported(goos, goarch string) bool {
+		// Keep this in sync with internal/platform/supported.go:FIPS140Supported
+		// Keep this in sync with crypto/internal/fips140/fips140.go:supported
 	switch {
-	case goarch == "wasm",
+	case goarch == "wasm", goarch == "wasm32",
 		goos == "windows" && goarch == "386",
 		goos == "openbsd",
 		goos == "aix":

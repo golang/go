@@ -2877,11 +2877,13 @@ func shouldPanic(t *testing.T, name string, f func()) {
 }
 
 func TestUnaligned64(t *testing.T) {
-	// Unaligned 64-bit atomics on 32-bit systems are
-	// a continual source of pain. Test that on 32-bit systems they crash
-	// instead of failing silently.
+	// Unaligned 64-bit atomics on 32-bit systems are a continual source of pain.
+	// Test that on 32-bit systems (except wasm32) they crash instead of failing silently.
 	if !arch32 {
 		t.Skip("test only runs on 32-bit systems")
+	}
+	if runtime.GOARCH == "wasm32" {
+		t.Skip("wasm32 permits unaligned 64-bit atomic access")
 	}
 
 	x := make([]uint32, 4)

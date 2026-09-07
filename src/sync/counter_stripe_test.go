@@ -33,8 +33,8 @@ func TestStripeShardsOnDistinctCacheLines(t *testing.T) {
 }
 
 func TestStripeGrow(t *testing.T) {
-	if runtime.GOARCH == "wasm" {
-		t.Skip("skipping on wasm: GOMAXPROCS cannot exceed 1")
+	if a := runtime.GOARCH; a == "wasm" || a == "wasm32" {
+		t.Skipf("skipping on %s: GOMAXPROCS cannot exceed 1", a)
 	}
 	initCap := runtime.GOMAXPROCS(0)
 	t.Cleanup(func() {

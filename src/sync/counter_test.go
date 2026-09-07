@@ -262,8 +262,8 @@ func floatEqual(a, b float64) bool {
 // while Adds are in progress, and that successive Values from the same
 // goroutine never decrease when all deltas are positive.
 func TestCounterValueConcurrentWithAdd(t *testing.T) {
-	if runtime.GOARCH == "wasm" {
-		t.Skip("skipping on wasm: the spinning reader is never preempted")
+	if a := runtime.GOARCH; a == "wasm" || a == "wasm32" {
+		t.Skipf("skipping on %s: the spinning reader is never preempted", a)
 	}
 	const phase = 1000
 	procs := runtime.GOMAXPROCS(0)
