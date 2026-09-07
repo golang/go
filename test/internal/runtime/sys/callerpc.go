@@ -15,5 +15,6 @@ func callerPC() uintptr {
 	// The continuation slot is 8 bytes on both ports, but wasm32 stores
 	// the logical PC in its low word and the function handle in its high word.
 	// wasm:`I64Load\s` -`I64Load32U`
+	// wasm32:`I64Load32U` -`I64Load\s`
 	return GetCallerPC()
 }

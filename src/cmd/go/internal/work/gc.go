@@ -117,7 +117,7 @@ func (gcToolchain) gc(b *Builder, a *Action, export string, importcfg, embedcfg 
 	if a.buildID != "" {
 		defaultGcFlags = append(defaultGcFlags, "-buildid", a.buildID)
 	}
-	if p.Internal.OmitDebug || cfg.Goos == "plan9" || cfg.Goarch == "wasm" {
+	if p.Internal.OmitDebug || cfg.Goos == "plan9" || cfg.Goarch == "wasm" || cfg.Goarch == "wasm32" {
 		defaultGcFlags = append(defaultGcFlags, "-dwarf=false")
 	}
 	if strings.HasPrefix(ToolchainVersion, "go1") && !strings.Contains(os.Args[0], "go_bootstrap") {
@@ -847,7 +847,7 @@ func bindingNeedsExternalLink(ldBuildmode string) bool {
 	case "c-shared", "plugin", "shared":
 		// c-archive is not listed: the external linker for a c-archive
 		// is the host archiver, not the C compiler.
-		return cfg.Goarch != "wasm"
+		return cfg.Goarch != "wasm" && cfg.Goarch != "wasm32"
 	case "pie":
 		return !platform.InternalLinkPIESupported(cfg.Goos, cfg.Goarch)
 	}

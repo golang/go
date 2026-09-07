@@ -9,6 +9,7 @@ package codegen
 // Branch directly to basic blocks located after the jump.
 func wasmJumpForward(x int) int {
 	// wasm:`Br\s` -`Set\sPC_B`
+	// wasm32:`Br\s` -`Set\sPC_B`
 	if x > 0 {
 		return x + 1
 	}
