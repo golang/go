@@ -108,7 +108,7 @@ func largestMove(alignment int64) (obj.As, int64) {
 
 func ssaGenValue(s *ssagen.State, v *ssa.Value) {
 	switch v.Op {
-	case ssaop.OpCopy, ssaop.OpLOONG64MOVVreg:
+	case ssaop.OpCopy:
 		if v.Type.IsMemory() {
 			return
 		}
@@ -126,8 +126,7 @@ func ssaGenValue(s *ssagen.State, v *ssa.Value) {
 		p.From.Reg = x
 		p.To.Type = obj.TYPE_REG
 		p.To.Reg = y
-	case ssaop.OpLOONG64MOVVnop,
-		ssaop.OpLOONG64ZERO,
+	case ssaop.OpLOONG64ZERO,
 		ssaop.OpLOONG64LoweredRound32F,
 		ssaop.OpLOONG64LoweredRound64F:
 		// nothing to do
@@ -485,7 +484,7 @@ func ssaGenValue(s *ssagen.State, v *ssa.Value) {
 		ssaop.OpLOONG64MOVWreg,
 		ssaop.OpLOONG64MOVWUreg:
 		a := v.Args[0]
-		for a.Op == ssaop.OpCopy || a.Op == ssaop.OpLOONG64MOVVreg {
+		for a.Op == ssaop.OpCopy {
 			a = a.Args[0]
 		}
 		if a.Op == ssaop.OpLoadReg && loong64.REG_R0 <= a.Reg() && a.Reg() <= loong64.REG_R31 {

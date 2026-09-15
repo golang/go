@@ -68,9 +68,9 @@
 // lowering rotates
 // we do rotate detection in generic rules, if the following rules need to be changed, check generic rules first.
 (RotateLeft8  <t> x (MOVDconst [c])) => (Or8 (Lsh8x64 <t> x (MOVDconst [c&7])) (Rsh8Ux64 <t> x (MOVDconst [-c&7])))
-(RotateLeft8  <t> x y) => (OR <t> (SLL <t> x (ANDconst <typ.Int64> [7] y)) (SRL <t> (ZeroExt8to64 x) (ANDconst <typ.Int64> [7] (NEG <typ.Int64> y))))
+(RotateLeft8  <t> x y) => (OR <t> (SLL <t> x (ANDconst <y.Type> [7] y)) (SRL <t> (ZeroExt8to64 x) (ANDconst <y.Type> [7] (NEG <y.Type> y))))
 (RotateLeft16 <t> x (MOVDconst [c])) => (Or16 (Lsh16x64 <t> x (MOVDconst [c&15])) (Rsh16Ux64 <t> x (MOVDconst [-c&15])))
-(RotateLeft16 <t> x y) => (RORW <t> (ORshiftLL <typ.UInt32> (ZeroExt16to32 x) (ZeroExt16to32 x) [16]) (NEG <typ.Int64> y))
+(RotateLeft16 <t> x y) => (RORW <t> (ORshiftLL <typ.UInt32> (ZeroExt16to32 x) (ZeroExt16to32 x) [16]) (NEG <y.Type> y))
 (RotateLeft32 x y) => (RORW x (NEG <y.Type> y))
 (RotateLeft64 x y) => (ROR x (NEG <y.Type> y))
 
@@ -984,14 +984,6 @@
 (MOVWstoreidx4 ptr idx (MOVWreg  x) mem) => (MOVWstoreidx4 ptr idx x mem)
 (MOVWstoreidx4 ptr idx (MOVWUreg x) mem) => (MOVWstoreidx4 ptr idx x mem)
 
-// if a register move has only 1 use, just use the same register without emitting instruction
-// MOVDnop doesn't emit instruction, only for ensuring the type.
-(MOVDreg x) && x.Uses == 1 => (MOVDnop x)
-
-// TODO: we should be able to get rid of MOVDnop all together.
-// But for now, this is enough to get rid of lots of them.
-(MOVDnop (MOVDconst [c])) => (MOVDconst [c])
-
 // fold constant into arithmetic ops
 (ADD  x (MOVDconst <t> [c])) && !t.IsPtr() => (ADDconst [c] x)
 (SUB  x (MOVDconst [c])) => (SUBconst [c] x)
@@ -1084,14 +1076,14 @@
 
 (MNEGW x (MOVDconst [c])) && int32(c)==-1 => (MOVWUreg x)
 (MNEGW _ (MOVDconst [c])) && int32(c)==0 => (MOVDconst [0])
-(MNEGW x (MOVDconst [c])) && int32(c)==1 => (MOVWUreg (NEG <v.Type> x))
-(MNEGW x (MOVDconst [c])) && ssa.IsPowerOfTwo(c) => (MOVWUreg (NEG <v.Type> (SLLconst <v.Type> [ssa.Log64(c)] x)))
-(MNEGW x (MOVDconst [c])) && ssa.IsPowerOfTwo(c-1) && int32(c) >= 3 => (MOVWUreg (NEG <v.Type> (ADDshiftLL <v.Type> x x [ssa.Log64(c-1)])))
-(MNEGW x (MOVDconst [c])) && ssa.IsPowerOfTwo(c+1) && int32(c) >= 7 => (MOVWUreg (NEG <v.Type> (ADDshiftLL <v.Type> (NEG <v.Type> x) x [ssa.Log64(c+1)])))
-(MNEGW x (MOVDconst [c])) && c%3 == 0 && ssa.IsPowerOfTwo(c/3) && ssa.Is32Bit(c) => (MOVWUreg (SLLconst <v.Type> [ssa.Log64(c/3)] (SUBshiftLL <v.Type> x x [2])))
-(MNEGW x (MOVDconst [c])) && c%5 == 0 && ssa.IsPowerOfTwo(c/5) && ssa.Is32Bit(c) => (MOVWUreg (NEG <v.Type> (SLLconst <v.Type> [ssa.Log64(c/5)] (ADDshiftLL <v.Type> x x [2]))))
-(MNEGW x (MOVDconst [c])) && c%7 == 0 && ssa.IsPowerOfTwo(c/7) && ssa.Is32Bit(c) => (MOVWUreg (SLLconst <v.Type> [ssa.Log64(c/7)] (SUBshiftLL <v.Type> x x [3])))
-(MNEGW x (MOVDconst [c])) && c%9 == 0 && ssa.IsPowerOfTwo(c/9) && ssa.Is32Bit(c) => (MOVWUreg (NEG <v.Type> (SLLconst <v.Type> [ssa.Log64(c/9)] (ADDshiftLL <v.Type> x x [3]))))
+(MNEGW x (MOVDconst [c])) && int32(c)==1 => (MOVWUreg (NEG <v.Type.Min(typ.UInt32)> x))
+(MNEGW x (MOVDconst [c])) && ssa.IsPowerOfTwo(c) => (MOVWUreg (NEG <v.Type.Min(typ.UInt32)> (SLLconst <v.Type.Min(typ.UInt32)> [ssa.Log64(c)] x)))
+(MNEGW x (MOVDconst [c])) && ssa.IsPowerOfTwo(c-1) && int32(c) >= 3 => (MOVWUreg (NEG <v.Type.Min(typ.UInt32)> (ADDshiftLL <v.Type.Min(typ.UInt32)> x x [ssa.Log64(c-1)])))
+(MNEGW x (MOVDconst [c])) && ssa.IsPowerOfTwo(c+1) && int32(c) >= 7 => (MOVWUreg (NEG <v.Type.Min(typ.UInt32)> (ADDshiftLL <v.Type.Min(typ.UInt32)> (NEG <v.Type.Min(typ.UInt32)> x) x [ssa.Log64(c+1)])))
+(MNEGW x (MOVDconst [c])) && c%3 == 0 && ssa.IsPowerOfTwo(c/3) && ssa.Is32Bit(c) => (MOVWUreg (SLLconst <v.Type.Min(typ.UInt32)> [ssa.Log64(c/3)] (SUBshiftLL <v.Type.Min(typ.UInt32)> x x [2])))
+(MNEGW x (MOVDconst [c])) && c%5 == 0 && ssa.IsPowerOfTwo(c/5) && ssa.Is32Bit(c) => (MOVWUreg (NEG <v.Type.Min(typ.UInt32)> (SLLconst <v.Type.Min(typ.UInt32)> [ssa.Log64(c/5)] (ADDshiftLL <v.Type.Min(typ.UInt32)> x x [2]))))
+(MNEGW x (MOVDconst [c])) && c%7 == 0 && ssa.IsPowerOfTwo(c/7) && ssa.Is32Bit(c) => (MOVWUreg (SLLconst <v.Type.Min(typ.UInt32)> [ssa.Log64(c/7)] (SUBshiftLL <v.Type.Min(typ.UInt32)> x x [3])))
+(MNEGW x (MOVDconst [c])) && c%9 == 0 && ssa.IsPowerOfTwo(c/9) && ssa.Is32Bit(c) => (MOVWUreg (NEG <v.Type.Min(typ.UInt32)> (SLLconst <v.Type.Min(typ.UInt32)> [ssa.Log64(c/9)] (ADDshiftLL <v.Type.Min(typ.UInt32)> x x [3]))))
 
 
 (MADD a x (MOVDconst [-1])) => (SUB a x)
@@ -1116,27 +1108,27 @@
 (MADD a (MOVDconst [c]) x) && c%7 == 0 && ssa.IsPowerOfTwo(c/7) => (SUBshiftLL a (SUBshiftLL <x.Type> x x [3]) [ssa.Log64(c/7)])
 (MADD a (MOVDconst [c]) x) && c%9 == 0 && ssa.IsPowerOfTwo(c/9) => (ADDshiftLL a (ADDshiftLL <x.Type> x x [3]) [ssa.Log64(c/9)])
 
-(MADDW a x (MOVDconst [c])) && int32(c)==-1 => (MOVWUreg (SUB <v.Type> a x))
+(MADDW a x (MOVDconst [c])) && int32(c)==-1 => (MOVWUreg (SUB <v.Type.Min(typ.UInt32)> a x))
 (MADDW a _ (MOVDconst [c])) && int32(c)==0 => (MOVWUreg a)
-(MADDW a x (MOVDconst [c])) && int32(c)==1 => (MOVWUreg (ADD <v.Type> a x))
-(MADDW a x (MOVDconst [c])) && ssa.IsPowerOfTwo(c) => (MOVWUreg (ADDshiftLL <v.Type> a x [ssa.Log64(c)]))
-(MADDW a x (MOVDconst [c])) && ssa.IsPowerOfTwo(c-1) && int32(c)>=3 => (MOVWUreg (ADD <v.Type> a (ADDshiftLL <v.Type> x x [ssa.Log64(c-1)])))
-(MADDW a x (MOVDconst [c])) && ssa.IsPowerOfTwo(c+1) && int32(c)>=7 => (MOVWUreg (SUB <v.Type> a (SUBshiftLL <v.Type> x x [ssa.Log64(c+1)])))
-(MADDW a x (MOVDconst [c])) && c%3 == 0 && ssa.IsPowerOfTwo(c/3) && ssa.Is32Bit(c) => (MOVWUreg (SUBshiftLL <v.Type> a (SUBshiftLL <v.Type> x x [2]) [ssa.Log64(c/3)]))
-(MADDW a x (MOVDconst [c])) && c%5 == 0 && ssa.IsPowerOfTwo(c/5) && ssa.Is32Bit(c) => (MOVWUreg (ADDshiftLL <v.Type> a (ADDshiftLL <v.Type> x x [2]) [ssa.Log64(c/5)]))
-(MADDW a x (MOVDconst [c])) && c%7 == 0 && ssa.IsPowerOfTwo(c/7) && ssa.Is32Bit(c) => (MOVWUreg (SUBshiftLL <v.Type> a (SUBshiftLL <v.Type> x x [3]) [ssa.Log64(c/7)]))
-(MADDW a x (MOVDconst [c])) && c%9 == 0 && ssa.IsPowerOfTwo(c/9) && ssa.Is32Bit(c) => (MOVWUreg (ADDshiftLL <v.Type> a (ADDshiftLL <v.Type> x x [3]) [ssa.Log64(c/9)]))
+(MADDW a x (MOVDconst [c])) && int32(c)==1 => (MOVWUreg (ADD <v.Type.Min(typ.UInt32)> a x))
+(MADDW a x (MOVDconst [c])) && ssa.IsPowerOfTwo(c) => (MOVWUreg (ADDshiftLL <v.Type.Min(typ.UInt32)> a x [ssa.Log64(c)]))
+(MADDW a x (MOVDconst [c])) && ssa.IsPowerOfTwo(c-1) && int32(c)>=3 => (MOVWUreg (ADD <v.Type.Min(typ.UInt32)> a (ADDshiftLL <v.Type.Min(typ.UInt32)> x x [ssa.Log64(c-1)])))
+(MADDW a x (MOVDconst [c])) && ssa.IsPowerOfTwo(c+1) && int32(c)>=7 => (MOVWUreg (SUB <v.Type.Min(typ.UInt32)> a (SUBshiftLL <v.Type.Min(typ.UInt32)> x x [ssa.Log64(c+1)])))
+(MADDW a x (MOVDconst [c])) && c%3 == 0 && ssa.IsPowerOfTwo(c/3) && ssa.Is32Bit(c) => (MOVWUreg (SUBshiftLL <v.Type.Min(typ.UInt32)> a (SUBshiftLL <v.Type.Min(typ.UInt32)> x x [2]) [ssa.Log64(c/3)]))
+(MADDW a x (MOVDconst [c])) && c%5 == 0 && ssa.IsPowerOfTwo(c/5) && ssa.Is32Bit(c) => (MOVWUreg (ADDshiftLL <v.Type.Min(typ.UInt32)> a (ADDshiftLL <v.Type.Min(typ.UInt32)> x x [2]) [ssa.Log64(c/5)]))
+(MADDW a x (MOVDconst [c])) && c%7 == 0 && ssa.IsPowerOfTwo(c/7) && ssa.Is32Bit(c) => (MOVWUreg (SUBshiftLL <v.Type.Min(typ.UInt32)> a (SUBshiftLL <v.Type.Min(typ.UInt32)> x x [3]) [ssa.Log64(c/7)]))
+(MADDW a x (MOVDconst [c])) && c%9 == 0 && ssa.IsPowerOfTwo(c/9) && ssa.Is32Bit(c) => (MOVWUreg (ADDshiftLL <v.Type.Min(typ.UInt32)> a (ADDshiftLL <v.Type.Min(typ.UInt32)> x x [3]) [ssa.Log64(c/9)]))
 
-(MADDW a (MOVDconst [c]) x) && int32(c)==-1 => (MOVWUreg (SUB <v.Type> a x))
+(MADDW a (MOVDconst [c]) x) && int32(c)==-1 => (MOVWUreg (SUB <v.Type.Min(typ.UInt32)> a x))
 (MADDW a (MOVDconst [c]) _) && int32(c)==0 => (MOVWUreg a)
-(MADDW a (MOVDconst [c]) x) && int32(c)==1 => (MOVWUreg (ADD <v.Type> a x))
-(MADDW a (MOVDconst [c]) x) && ssa.IsPowerOfTwo(c) => (MOVWUreg (ADDshiftLL <v.Type> a x [ssa.Log64(c)]))
-(MADDW a (MOVDconst [c]) x) && ssa.IsPowerOfTwo(c-1) && int32(c)>=3 => (MOVWUreg (ADD <v.Type> a (ADDshiftLL <v.Type> x x [ssa.Log64(c-1)])))
-(MADDW a (MOVDconst [c]) x) && ssa.IsPowerOfTwo(c+1) && int32(c)>=7 => (MOVWUreg (SUB <v.Type> a (SUBshiftLL <v.Type> x x [ssa.Log64(c+1)])))
-(MADDW a (MOVDconst [c]) x) && c%3 == 0 && ssa.IsPowerOfTwo(c/3) && ssa.Is32Bit(c) => (MOVWUreg (SUBshiftLL <v.Type> a (SUBshiftLL <v.Type> x x [2]) [ssa.Log64(c/3)]))
-(MADDW a (MOVDconst [c]) x) && c%5 == 0 && ssa.IsPowerOfTwo(c/5) && ssa.Is32Bit(c) => (MOVWUreg (ADDshiftLL <v.Type> a (ADDshiftLL <v.Type> x x [2]) [ssa.Log64(c/5)]))
-(MADDW a (MOVDconst [c]) x) && c%7 == 0 && ssa.IsPowerOfTwo(c/7) && ssa.Is32Bit(c) => (MOVWUreg (SUBshiftLL <v.Type> a (SUBshiftLL <v.Type> x x [3]) [ssa.Log64(c/7)]))
-(MADDW a (MOVDconst [c]) x) && c%9 == 0 && ssa.IsPowerOfTwo(c/9) && ssa.Is32Bit(c) => (MOVWUreg (ADDshiftLL <v.Type> a (ADDshiftLL <v.Type> x x [3]) [ssa.Log64(c/9)]))
+(MADDW a (MOVDconst [c]) x) && int32(c)==1 => (MOVWUreg (ADD <v.Type.Min(typ.UInt32)> a x))
+(MADDW a (MOVDconst [c]) x) && ssa.IsPowerOfTwo(c) => (MOVWUreg (ADDshiftLL <v.Type.Min(typ.UInt32)> a x [ssa.Log64(c)]))
+(MADDW a (MOVDconst [c]) x) && ssa.IsPowerOfTwo(c-1) && int32(c)>=3 => (MOVWUreg (ADD <v.Type.Min(typ.UInt32)> a (ADDshiftLL <v.Type.Min(typ.UInt32)> x x [ssa.Log64(c-1)])))
+(MADDW a (MOVDconst [c]) x) && ssa.IsPowerOfTwo(c+1) && int32(c)>=7 => (MOVWUreg (SUB <v.Type.Min(typ.UInt32)> a (SUBshiftLL <v.Type.Min(typ.UInt32)> x x [ssa.Log64(c+1)])))
+(MADDW a (MOVDconst [c]) x) && c%3 == 0 && ssa.IsPowerOfTwo(c/3) && ssa.Is32Bit(c) => (MOVWUreg (SUBshiftLL <v.Type.Min(typ.UInt32)> a (SUBshiftLL <v.Type.Min(typ.UInt32)> x x [2]) [ssa.Log64(c/3)]))
+(MADDW a (MOVDconst [c]) x) && c%5 == 0 && ssa.IsPowerOfTwo(c/5) && ssa.Is32Bit(c) => (MOVWUreg (ADDshiftLL <v.Type.Min(typ.UInt32)> a (ADDshiftLL <v.Type.Min(typ.UInt32)> x x [2]) [ssa.Log64(c/5)]))
+(MADDW a (MOVDconst [c]) x) && c%7 == 0 && ssa.IsPowerOfTwo(c/7) && ssa.Is32Bit(c) => (MOVWUreg (SUBshiftLL <v.Type.Min(typ.UInt32)> a (SUBshiftLL <v.Type.Min(typ.UInt32)> x x [3]) [ssa.Log64(c/7)]))
+(MADDW a (MOVDconst [c]) x) && c%9 == 0 && ssa.IsPowerOfTwo(c/9) && ssa.Is32Bit(c) => (MOVWUreg (ADDshiftLL <v.Type.Min(typ.UInt32)> a (ADDshiftLL <v.Type.Min(typ.UInt32)> x x [3]) [ssa.Log64(c/9)]))
 
 (MSUB a x (MOVDconst [-1])) => (ADD a x)
 (MSUB a _ (MOVDconst [0])) => a
@@ -1160,27 +1152,27 @@
 (MSUB a (MOVDconst [c]) x) && c%7 == 0 && ssa.IsPowerOfTwo(c/7) => (ADDshiftLL a (SUBshiftLL <x.Type> x x [3]) [ssa.Log64(c/7)])
 (MSUB a (MOVDconst [c]) x) && c%9 == 0 && ssa.IsPowerOfTwo(c/9) => (SUBshiftLL a (ADDshiftLL <x.Type> x x [3]) [ssa.Log64(c/9)])
 
-(MSUBW a x (MOVDconst [c])) && int32(c)==-1 => (MOVWUreg (ADD <v.Type> a x))
+(MSUBW a x (MOVDconst [c])) && int32(c)==-1 => (MOVWUreg (ADD <v.Type.Min(typ.UInt32)> a x))
 (MSUBW a _ (MOVDconst [c])) && int32(c)==0 => (MOVWUreg a)
-(MSUBW a x (MOVDconst [c])) && int32(c)==1 => (MOVWUreg (SUB <v.Type> a x))
-(MSUBW a x (MOVDconst [c])) && ssa.IsPowerOfTwo(c) => (MOVWUreg (SUBshiftLL <v.Type> a x [ssa.Log64(c)]))
-(MSUBW a x (MOVDconst [c])) && ssa.IsPowerOfTwo(c-1) && int32(c)>=3 => (MOVWUreg (SUB <v.Type> a (ADDshiftLL <v.Type> x x [ssa.Log64(c-1)])))
-(MSUBW a x (MOVDconst [c])) && ssa.IsPowerOfTwo(c+1) && int32(c)>=7 => (MOVWUreg (ADD <v.Type> a (SUBshiftLL <v.Type> x x [ssa.Log64(c+1)])))
-(MSUBW a x (MOVDconst [c])) && c%3 == 0 && ssa.IsPowerOfTwo(c/3) && ssa.Is32Bit(c) => (MOVWUreg (ADDshiftLL <v.Type> a (SUBshiftLL <v.Type> x x [2]) [ssa.Log64(c/3)]))
-(MSUBW a x (MOVDconst [c])) && c%5 == 0 && ssa.IsPowerOfTwo(c/5) && ssa.Is32Bit(c) => (MOVWUreg (SUBshiftLL <v.Type> a (ADDshiftLL <v.Type> x x [2]) [ssa.Log64(c/5)]))
-(MSUBW a x (MOVDconst [c])) && c%7 == 0 && ssa.IsPowerOfTwo(c/7) && ssa.Is32Bit(c) => (MOVWUreg (ADDshiftLL <v.Type> a (SUBshiftLL <v.Type> x x [3]) [ssa.Log64(c/7)]))
-(MSUBW a x (MOVDconst [c])) && c%9 == 0 && ssa.IsPowerOfTwo(c/9) && ssa.Is32Bit(c) => (MOVWUreg (SUBshiftLL <v.Type> a (ADDshiftLL <v.Type> x x [3]) [ssa.Log64(c/9)]))
+(MSUBW a x (MOVDconst [c])) && int32(c)==1 => (MOVWUreg (SUB <v.Type.Min(typ.UInt32)> a x))
+(MSUBW a x (MOVDconst [c])) && ssa.IsPowerOfTwo(c) => (MOVWUreg (SUBshiftLL <v.Type.Min(typ.UInt32)> a x [ssa.Log64(c)]))
+(MSUBW a x (MOVDconst [c])) && ssa.IsPowerOfTwo(c-1) && int32(c)>=3 => (MOVWUreg (SUB <v.Type.Min(typ.UInt32)> a (ADDshiftLL <v.Type.Min(typ.UInt32)> x x [ssa.Log64(c-1)])))
+(MSUBW a x (MOVDconst [c])) && ssa.IsPowerOfTwo(c+1) && int32(c)>=7 => (MOVWUreg (ADD <v.Type.Min(typ.UInt32)> a (SUBshiftLL <v.Type.Min(typ.UInt32)> x x [ssa.Log64(c+1)])))
+(MSUBW a x (MOVDconst [c])) && c%3 == 0 && ssa.IsPowerOfTwo(c/3) && ssa.Is32Bit(c) => (MOVWUreg (ADDshiftLL <v.Type.Min(typ.UInt32)> a (SUBshiftLL <v.Type.Min(typ.UInt32)> x x [2]) [ssa.Log64(c/3)]))
+(MSUBW a x (MOVDconst [c])) && c%5 == 0 && ssa.IsPowerOfTwo(c/5) && ssa.Is32Bit(c) => (MOVWUreg (SUBshiftLL <v.Type.Min(typ.UInt32)> a (ADDshiftLL <v.Type.Min(typ.UInt32)> x x [2]) [ssa.Log64(c/5)]))
+(MSUBW a x (MOVDconst [c])) && c%7 == 0 && ssa.IsPowerOfTwo(c/7) && ssa.Is32Bit(c) => (MOVWUreg (ADDshiftLL <v.Type.Min(typ.UInt32)> a (SUBshiftLL <v.Type.Min(typ.UInt32)> x x [3]) [ssa.Log64(c/7)]))
+(MSUBW a x (MOVDconst [c])) && c%9 == 0 && ssa.IsPowerOfTwo(c/9) && ssa.Is32Bit(c) => (MOVWUreg (SUBshiftLL <v.Type.Min(typ.UInt32)> a (ADDshiftLL <v.Type.Min(typ.UInt32)> x x [3]) [ssa.Log64(c/9)]))
 
-(MSUBW a (MOVDconst [c]) x) && int32(c)==-1 => (MOVWUreg (ADD <v.Type> a x))
+(MSUBW a (MOVDconst [c]) x) && int32(c)==-1 => (MOVWUreg (ADD <v.Type.Min(typ.UInt32)> a x))
 (MSUBW a (MOVDconst [c]) _) && int32(c)==0 => (MOVWUreg a)
-(MSUBW a (MOVDconst [c]) x) && int32(c)==1 => (MOVWUreg (SUB <v.Type> a x))
-(MSUBW a (MOVDconst [c]) x) && ssa.IsPowerOfTwo(c) => (MOVWUreg (SUBshiftLL <v.Type> a x [ssa.Log64(c)]))
-(MSUBW a (MOVDconst [c]) x) && ssa.IsPowerOfTwo(c-1) && int32(c)>=3 => (MOVWUreg (SUB <v.Type> a (ADDshiftLL <v.Type> x x [ssa.Log64(c-1)])))
-(MSUBW a (MOVDconst [c]) x) && ssa.IsPowerOfTwo(c+1) && int32(c)>=7 => (MOVWUreg (ADD <v.Type> a (SUBshiftLL <v.Type> x x [ssa.Log64(c+1)])))
-(MSUBW a (MOVDconst [c]) x) && c%3 == 0 && ssa.IsPowerOfTwo(c/3) && ssa.Is32Bit(c) => (MOVWUreg (ADDshiftLL <v.Type> a (SUBshiftLL <v.Type> x x [2]) [ssa.Log64(c/3)]))
-(MSUBW a (MOVDconst [c]) x) && c%5 == 0 && ssa.IsPowerOfTwo(c/5) && ssa.Is32Bit(c) => (MOVWUreg (SUBshiftLL <v.Type> a (ADDshiftLL <v.Type> x x [2]) [ssa.Log64(c/5)]))
-(MSUBW a (MOVDconst [c]) x) && c%7 == 0 && ssa.IsPowerOfTwo(c/7) && ssa.Is32Bit(c) => (MOVWUreg (ADDshiftLL <v.Type> a (SUBshiftLL <v.Type> x x [3]) [ssa.Log64(c/7)]))
-(MSUBW a (MOVDconst [c]) x) && c%9 == 0 && ssa.IsPowerOfTwo(c/9) && ssa.Is32Bit(c) => (MOVWUreg (SUBshiftLL <v.Type> a (ADDshiftLL <v.Type> x x [3]) [ssa.Log64(c/9)]))
+(MSUBW a (MOVDconst [c]) x) && int32(c)==1 => (MOVWUreg (SUB <v.Type.Min(typ.UInt32)> a x))
+(MSUBW a (MOVDconst [c]) x) && ssa.IsPowerOfTwo(c) => (MOVWUreg (SUBshiftLL <v.Type.Min(typ.UInt32)> a x [ssa.Log64(c)]))
+(MSUBW a (MOVDconst [c]) x) && ssa.IsPowerOfTwo(c-1) && int32(c)>=3 => (MOVWUreg (SUB <v.Type.Min(typ.UInt32)> a (ADDshiftLL <v.Type.Min(typ.UInt32)> x x [ssa.Log64(c-1)])))
+(MSUBW a (MOVDconst [c]) x) && ssa.IsPowerOfTwo(c+1) && int32(c)>=7 => (MOVWUreg (ADD <v.Type.Min(typ.UInt32)> a (SUBshiftLL <v.Type.Min(typ.UInt32)> x x [ssa.Log64(c+1)])))
+(MSUBW a (MOVDconst [c]) x) && c%3 == 0 && ssa.IsPowerOfTwo(c/3) && ssa.Is32Bit(c) => (MOVWUreg (ADDshiftLL <v.Type.Min(typ.UInt32)> a (SUBshiftLL <v.Type.Min(typ.UInt32)> x x [2]) [ssa.Log64(c/3)]))
+(MSUBW a (MOVDconst [c]) x) && c%5 == 0 && ssa.IsPowerOfTwo(c/5) && ssa.Is32Bit(c) => (MOVWUreg (SUBshiftLL <v.Type.Min(typ.UInt32)> a (ADDshiftLL <v.Type.Min(typ.UInt32)> x x [2]) [ssa.Log64(c/5)]))
+(MSUBW a (MOVDconst [c]) x) && c%7 == 0 && ssa.IsPowerOfTwo(c/7) && ssa.Is32Bit(c) => (MOVWUreg (ADDshiftLL <v.Type.Min(typ.UInt32)> a (SUBshiftLL <v.Type.Min(typ.UInt32)> x x [3]) [ssa.Log64(c/7)]))
+(MSUBW a (MOVDconst [c]) x) && c%9 == 0 && ssa.IsPowerOfTwo(c/9) && ssa.Is32Bit(c) => (MOVWUreg (SUBshiftLL <v.Type.Min(typ.UInt32)> a (ADDshiftLL <v.Type.Min(typ.UInt32)> x x [3]) [ssa.Log64(c/9)]))
 
 // div by constant
 (UDIV  x (MOVDconst [1])) => x
@@ -1251,10 +1243,10 @@
 (MSUB  (MOVDconst [c]) x y) => (ADDconst [c] (MNEG <x.Type> x y))
 (MADD  a (MOVDconst [c]) (MOVDconst [d])) => (ADDconst [c*d] a)
 (MSUB  a (MOVDconst [c]) (MOVDconst [d])) => (SUBconst [c*d] a)
-(MADDW (MOVDconst [c]) x y) => (MOVWUreg (ADDconst <v.Type> [c] (MULW  <v.Type> x y)))
-(MSUBW (MOVDconst [c]) x y) => (MOVWUreg (ADDconst <v.Type> [c] (MNEGW <v.Type> x y)))
-(MADDW a (MOVDconst [c]) (MOVDconst [d])) => (MOVWUreg (ADDconst <v.Type> [c*d] a))
-(MSUBW a (MOVDconst [c]) (MOVDconst [d])) => (MOVWUreg (SUBconst <v.Type> [c*d] a))
+(MADDW (MOVDconst [c]) x y) => (MOVWUreg (ADDconst <v.Type.Min(typ.UInt32)> [c] (MULW  <v.Type.Min(typ.UInt32)> x y)))
+(MSUBW (MOVDconst [c]) x y) => (MOVWUreg (ADDconst <v.Type.Min(typ.UInt32)> [c] (MNEGW <v.Type.Min(typ.UInt32)> x y)))
+(MADDW a (MOVDconst [c]) (MOVDconst [d])) => (MOVWUreg (ADDconst <v.Type.Min(typ.UInt32)> [c*d] a))
+(MSUBW a (MOVDconst [c]) (MOVDconst [d])) => (MOVWUreg (SUBconst <v.Type.Min(typ.UInt32)> [c*d] a))
 (DIV   (MOVDconst [c]) (MOVDconst [d])) && d != 0 => (MOVDconst [c/d])
 (UDIV  (MOVDconst [c]) (MOVDconst [d])) && d != 0 => (MOVDconst [int64(uint64(c)/uint64(d))])
 (DIVW  (MOVDconst [c]) (MOVDconst [d])) && d != 0 => (MOVDconst [int64(uint32(int32(c)/int32(d)))])
@@ -1283,7 +1275,6 @@
 (MOVHUreg (MOVDconst [c])) => (MOVDconst [int64(uint16(c))])
 (MOVWreg  (MOVDconst [c])) => (MOVDconst [int64(int32(c))])
 (MOVWUreg (MOVDconst [c])) => (MOVDconst [int64(uint32(c))])
-(MOVDreg  (MOVDconst [c])) => (MOVDconst [c])
 
 // constant comparisons
 (CMPconst  (MOVDconst [x]) [y]) => (FlagConstant [ssa.SubFlags64(x,y)])
@@ -1421,9 +1412,9 @@
 (MOV(W|WU)reg x) && v.Type.Size() <= 4 => x
 
 // omit sign extension
-(MOVWreg <t> (ANDconst x [c])) && uint64(c) & uint64(0xffffffff80000000) == 0 => (ANDconst <t> x [c])
-(MOVHreg <t> (ANDconst x [c])) && uint64(c) & uint64(0xffffffffffff8000) == 0 => (ANDconst <t> x [c])
-(MOVBreg <t> (ANDconst x [c])) && uint64(c) & uint64(0xffffffffffffff80) == 0 => (ANDconst <t> x [c])
+(MOVWreg <t> x:(ANDconst _ [c])) && uint64(c) & uint64(0xffffffff80000000) == 0 && ssa.WidenType(x, v.Type) => x
+(MOVHreg <t> x:(ANDconst _ [c])) && uint64(c) & uint64(0xffffffffffff8000) == 0 && ssa.WidenType(x, v.Type) => x
+(MOVBreg <t> x:(ANDconst _ [c])) && uint64(c) & uint64(0xffffffffffffff80) == 0 && ssa.WidenType(x, v.Type) => x
 
 // absorb flag constants into conditional instructions
 (CSEL  [cc] x _ flag) && ccARM64Eval(cc, flag) > 0 => x
@@ -1612,7 +1603,7 @@
 
 // ((x & 0xff00ff00)>>8) | ((x & 0x00ff00ff)<<8), "|" can also be "^" or "+".
 ((ADDshiftLL|ORshiftLL|XORshiftLL) [8] (UBFX [ssa.ArmBFAuxInt(8, 24)] (ANDconst [c1] x)) (ANDconst [c2] x))
-	&& uint32(c1) == 0xff00ff00 && uint32(c2) == 0x00ff00ff
+	&& c1 == 0xff00ff00 && c2 == 0x00ff00ff
 	=> (REV16W x)
 
 // ((x & 0xff00ff00ff00ff00)>>8) | ((x & 0x00ff00ff00ff00ff)<<8), "|" can also be "^" or "+".
@@ -1683,9 +1674,10 @@
 (SRAconst [rc] (MOVHreg x)) && rc < 16 => (SBFX [ssa.ArmBFAuxInt(rc, 16-rc)] x)
 (SRAconst [rc] (MOVBreg x)) && rc < 8  => (SBFX [ssa.ArmBFAuxInt(rc,  8-rc)] x)
 // merge sbfx and sign-extension into sbfx
-(MOVWreg (SBFX [bfc] x)) && bfc.Width() <= 32 => (SBFX [bfc] x)
-(MOVHreg (SBFX [bfc] x)) && bfc.Width() <= 16 => (SBFX [bfc] x)
-(MOVBreg (SBFX [bfc] x)) && bfc.Width() <=  8 => (SBFX [bfc] x)
+// TODO: make and use SignExtendUpperXBits instead?
+(MOVWreg x:(SBFX [bfc] _)) && bfc.Width() <= 32 && ssa.WidenType(x, v.Type) => x
+(MOVHreg x:(SBFX [bfc] _)) && bfc.Width() <= 16 && ssa.WidenType(x, v.Type) => x
+(MOVBreg x:(SBFX [bfc] _)) && bfc.Width() <=  8 && ssa.WidenType(x, v.Type) => x
 
 // sbfiz/sbfx combinations: merge shifts into bitfield ops
 (SRAconst [sc] (SBFIZ [bfc] x)) && sc < bfc.Lsb()
@@ -1747,9 +1739,10 @@
 (UBFX [bfc] (ANDconst [c] x)) && isARM64BFMask(0, c, 0) && bfc.Lsb() + bfc.Width() <= arm64BFWidth(c, 0) =>
 	(UBFX [bfc] x)
 // merge ubfx and zero-extension into ubfx
-(MOVWUreg (UBFX [bfc] x)) && bfc.Width() <= 32 => (UBFX [bfc] x)
-(MOVHUreg (UBFX [bfc] x)) && bfc.Width() <= 16 => (UBFX [bfc] x)
-(MOVBUreg (UBFX [bfc] x)) && bfc.Width() <=  8 => (UBFX [bfc] x)
+// TODO: use ZeroUpperXBits instead?
+(MOVWUreg x:(UBFX [bfc] _)) && bfc.Width() <= 32 && ssa.WidenType(x, v.Type) => x
+(MOVHUreg x:(UBFX [bfc] _)) && bfc.Width() <= 16 && ssa.WidenType(x, v.Type) => x
+(MOVBUreg x:(UBFX [bfc] _)) && bfc.Width() <=  8 && ssa.WidenType(x, v.Type) => x
 
 // Extracting bits from across a zero-extension boundary.
 (UBFX [bfc] e:(MOVWUreg x))
@@ -2065,3 +2058,40 @@
 
 (LoadMasked8 <t> ptr mask mem) && t.Size() == 32 => (ZLD1BPredload ptr mask mem)
 (StoreMasked8 {t} ptr mask val mem) && t.Size() == 32 => (ZST1BPredstore ptr val mask mem)
+
+// Get rid of unneeded zero extensions.
+(MOVBUreg x) && ssa.ZeroUpper56Bits(x) && ssa.WidenType(x, v.Type) => x
+(MOVHUreg x) && ssa.ZeroUpper48Bits(x) && ssa.WidenType(x, v.Type) => x
+(MOVWUreg x) && ssa.ZeroUpper32Bits(x) && ssa.WidenType(x, v.Type) => x
+
+// Get rid of unneeded sign extensions (because they would always zero extend).
+(MOVHreg x) && ssa.ZeroUpper56Bits(x) && ssa.WidenType(x, v.Type) => x
+(MOVWreg x) && ssa.ZeroUpper48Bits(x) && ssa.WidenType(x, v.Type) => x
+
+// TODO: make and use SignExtendUpperXBits instead of the two groups below.
+// We can do it in fewer rules as we do in the zero extend cases above.
+
+// Get rid of unneeded extensions.
+(MOVBreg  x:(MOVBreg  _)) && ssa.WidenType(x, v.Type) => x
+(MOVHreg  x:(MOVBreg  _)) && ssa.WidenType(x, v.Type) => x
+(MOVHreg  x:(MOVHreg  _)) && ssa.WidenType(x, v.Type) => x
+(MOVWreg  x:(MOVBreg  _)) && ssa.WidenType(x, v.Type) => x
+(MOVWreg  x:(MOVHreg  _)) && ssa.WidenType(x, v.Type) => x
+(MOVWreg  x:(MOVWreg  _)) && ssa.WidenType(x, v.Type) => x
+
+// don't extend after proper load
+(MOVBreg  x:(MOVBload  _ _)) && ssa.WidenType(x, v.Type) => x
+(MOVHreg  x:(MOVBload  _ _)) && ssa.WidenType(x, v.Type) => x
+(MOVHreg  x:(MOVHload  _ _)) && ssa.WidenType(x, v.Type) => x
+(MOVWreg  x:(MOVBload  _ _)) && ssa.WidenType(x, v.Type) => x
+(MOVWreg  x:(MOVHload  _ _)) && ssa.WidenType(x, v.Type) => x
+(MOVWreg  x:(MOVWload  _ _)) && ssa.WidenType(x, v.Type) => x
+(MOVBreg  x:(MOVBloadidx  _  _ _)) && ssa.WidenType(x, v.Type) => x
+(MOVHreg  x:(MOVBloadidx   _ _ _)) && ssa.WidenType(x, v.Type) => x
+(MOVHreg  x:(MOVHloadidx   _ _ _)) && ssa.WidenType(x, v.Type) => x
+(MOVWreg  x:(MOVBloadidx   _ _ _)) && ssa.WidenType(x, v.Type) => x
+(MOVWreg  x:(MOVHloadidx   _ _ _)) && ssa.WidenType(x, v.Type) => x
+(MOVWreg  x:(MOVWloadidx   _ _ _)) && ssa.WidenType(x, v.Type) => x
+(MOVHreg  x:(MOVHloadidx2  _ _ _)) && ssa.WidenType(x, v.Type) => x
+(MOVWreg  x:(MOVHloadidx2  _ _ _)) && ssa.WidenType(x, v.Type) => x
+(MOVWreg  x:(MOVWloadidx4  _ _ _)) && ssa.WidenType(x, v.Type) => x

@@ -4659,8 +4659,6 @@ const (
 	OpARM64MOVHUreg
 	OpARM64MOVWreg
 	OpARM64MOVWUreg
-	OpARM64MOVDreg
-	OpARM64MOVDnop
 	OpARM64SCVTFWS
 	OpARM64SCVTFWD
 	OpARM64UCVTFWS
@@ -5756,8 +5754,6 @@ const (
 	OpLOONG64MOVHUreg
 	OpLOONG64MOVWreg
 	OpLOONG64MOVWUreg
-	OpLOONG64MOVVreg
-	OpLOONG64MOVVnop
 	OpLOONG64MOVWF
 	OpLOONG64MOVWD
 	OpLOONG64MOVVF
@@ -5899,8 +5895,6 @@ const (
 	OpMIPSMOVBUreg
 	OpMIPSMOVHreg
 	OpMIPSMOVHUreg
-	OpMIPSMOVWreg
-	OpMIPSMOVWnop
 	OpMIPSCMOVZ
 	OpMIPSCMOVZzero
 	OpMIPSMOVWF
@@ -6018,8 +6012,6 @@ const (
 	OpMIPS64MOVHUreg
 	OpMIPS64MOVWreg
 	OpMIPS64MOVWUreg
-	OpMIPS64MOVVreg
-	OpMIPS64MOVVnop
 	OpMIPS64MOVWF
 	OpMIPS64MOVWD
 	OpMIPS64MOVVF
@@ -6363,7 +6355,6 @@ const (
 	OpRISCV64MOVBreg
 	OpRISCV64MOVHreg
 	OpRISCV64MOVWreg
-	OpRISCV64MOVDreg
 	OpRISCV64MOVBUreg
 	OpRISCV64MOVHUreg
 	OpRISCV64MOVWUreg
@@ -84393,34 +84384,6 @@ var OpcodeTable = [...]OpInfo{
 		},
 	},
 	{
-		Name:    "MOVDreg",
-		ArgLen:  1,
-		EarlyOk: true,
-		asm:     arm64.AMOVD,
-		Reg: RegInfo{
-			Inputs: []InputInfo{
-				{0, RegMask{V1: 402653183, V2: 0}}, // R0 R1 R2 R3 R4 R5 R6 R7 R8 R9 R10 R11 R12 R13 R14 R15 R16 R17 R19 R20 R21 R22 R23 R24 R25 R26 g R30
-			},
-			Outputs: []OutputInfo{
-				{0, RegMask{V1: 335544319, V2: 0}}, // R0 R1 R2 R3 R4 R5 R6 R7 R8 R9 R10 R11 R12 R13 R14 R15 R16 R17 R19 R20 R21 R22 R23 R24 R25 R26 R30
-			},
-		},
-	},
-	{
-		Name:         "MOVDnop",
-		ArgLen:       1,
-		ResultInArg0: true,
-		EarlyOk:      true,
-		Reg: RegInfo{
-			Inputs: []InputInfo{
-				{0, RegMask{V1: 335544319, V2: 0}}, // R0 R1 R2 R3 R4 R5 R6 R7 R8 R9 R10 R11 R12 R13 R14 R15 R16 R17 R19 R20 R21 R22 R23 R24 R25 R26 R30
-			},
-			Outputs: []OutputInfo{
-				{0, RegMask{V1: 335544319, V2: 0}}, // R0 R1 R2 R3 R4 R5 R6 R7 R8 R9 R10 R11 R12 R13 R14 R15 R16 R17 R19 R20 R21 R22 R23 R24 R25 R26 R30
-			},
-		},
-	},
-	{
 		Name:    "SCVTFWS",
 		ArgLen:  1,
 		EarlyOk: true,
@@ -100550,34 +100513,6 @@ var OpcodeTable = [...]OpInfo{
 		},
 	},
 	{
-		Name:    "MOVVreg",
-		ArgLen:  1,
-		EarlyOk: true,
-		asm:     loong64.AMOVV,
-		Reg: RegInfo{
-			Inputs: []InputInfo{
-				{0, RegMask{V1: 1073741816, V2: 0}}, // R4 R5 R6 R7 R8 R9 R10 R11 R12 R13 R14 R15 R16 R17 R18 R19 R20 R21 g R23 R24 R25 R26 R27 R28 R29 R31
-			},
-			Outputs: []OutputInfo{
-				{0, RegMask{V1: 1071644664, V2: 0}}, // R4 R5 R6 R7 R8 R9 R10 R11 R12 R13 R14 R15 R16 R17 R18 R19 R20 R21 R23 R24 R25 R26 R27 R28 R29 R31
-			},
-		},
-	},
-	{
-		Name:         "MOVVnop",
-		ArgLen:       1,
-		ResultInArg0: true,
-		EarlyOk:      true,
-		Reg: RegInfo{
-			Inputs: []InputInfo{
-				{0, RegMask{V1: 1071644664, V2: 0}}, // R4 R5 R6 R7 R8 R9 R10 R11 R12 R13 R14 R15 R16 R17 R18 R19 R20 R21 R23 R24 R25 R26 R27 R28 R29 R31
-			},
-			Outputs: []OutputInfo{
-				{0, RegMask{V1: 1071644664, V2: 0}}, // R4 R5 R6 R7 R8 R9 R10 R11 R12 R13 R14 R15 R16 R17 R18 R19 R20 R21 R23 R24 R25 R26 R27 R28 R29 R31
-			},
-		},
-	},
-	{
 		Name:    "MOVWF",
 		ArgLen:  1,
 		EarlyOk: true,
@@ -102565,34 +102500,6 @@ var OpcodeTable = [...]OpInfo{
 		},
 	},
 	{
-		Name:    "MOVWreg",
-		ArgLen:  1,
-		EarlyOk: true,
-		asm:     mips.AMOVW,
-		Reg: RegInfo{
-			Inputs: []InputInfo{
-				{0, RegMask{V1: 469762046, V2: 0}}, // R1 R2 R3 R4 R5 R6 R7 R8 R9 R10 R11 R12 R13 R14 R15 R16 R17 R18 R19 R20 R21 R22 R24 R25 R28 g R31
-			},
-			Outputs: []OutputInfo{
-				{0, RegMask{V1: 335544318, V2: 0}}, // R1 R2 R3 R4 R5 R6 R7 R8 R9 R10 R11 R12 R13 R14 R15 R16 R17 R18 R19 R20 R21 R22 R24 R25 R28 R31
-			},
-		},
-	},
-	{
-		Name:         "MOVWnop",
-		ArgLen:       1,
-		ResultInArg0: true,
-		EarlyOk:      true,
-		Reg: RegInfo{
-			Inputs: []InputInfo{
-				{0, RegMask{V1: 335544318, V2: 0}}, // R1 R2 R3 R4 R5 R6 R7 R8 R9 R10 R11 R12 R13 R14 R15 R16 R17 R18 R19 R20 R21 R22 R24 R25 R28 R31
-			},
-			Outputs: []OutputInfo{
-				{0, RegMask{V1: 335544318, V2: 0}}, // R1 R2 R3 R4 R5 R6 R7 R8 R9 R10 R11 R12 R13 R14 R15 R16 R17 R18 R19 R20 R21 R22 R24 R25 R28 R31
-			},
-		},
-	},
-	{
 		Name:         "CMOVZ",
 		ArgLen:       3,
 		ResultInArg0: true,
@@ -104220,34 +104127,6 @@ var OpcodeTable = [...]OpInfo{
 		Reg: RegInfo{
 			Inputs: []InputInfo{
 				{0, RegMask{V1: 234881022, V2: 0}}, // R1 R2 R3 R4 R5 R6 R7 R8 R9 R10 R11 R12 R13 R14 R15 R16 R17 R18 R19 R20 R21 R22 R24 R25 g R31
-			},
-			Outputs: []OutputInfo{
-				{0, RegMask{V1: 167772158, V2: 0}}, // R1 R2 R3 R4 R5 R6 R7 R8 R9 R10 R11 R12 R13 R14 R15 R16 R17 R18 R19 R20 R21 R22 R24 R25 R31
-			},
-		},
-	},
-	{
-		Name:    "MOVVreg",
-		ArgLen:  1,
-		EarlyOk: true,
-		asm:     mips.AMOVV,
-		Reg: RegInfo{
-			Inputs: []InputInfo{
-				{0, RegMask{V1: 234881022, V2: 0}}, // R1 R2 R3 R4 R5 R6 R7 R8 R9 R10 R11 R12 R13 R14 R15 R16 R17 R18 R19 R20 R21 R22 R24 R25 g R31
-			},
-			Outputs: []OutputInfo{
-				{0, RegMask{V1: 167772158, V2: 0}}, // R1 R2 R3 R4 R5 R6 R7 R8 R9 R10 R11 R12 R13 R14 R15 R16 R17 R18 R19 R20 R21 R22 R24 R25 R31
-			},
-		},
-	},
-	{
-		Name:         "MOVVnop",
-		ArgLen:       1,
-		ResultInArg0: true,
-		EarlyOk:      true,
-		Reg: RegInfo{
-			Inputs: []InputInfo{
-				{0, RegMask{V1: 167772158, V2: 0}}, // R1 R2 R3 R4 R5 R6 R7 R8 R9 R10 R11 R12 R13 R14 R15 R16 R17 R18 R19 R20 R21 R22 R24 R25 R31
 			},
 			Outputs: []OutputInfo{
 				{0, RegMask{V1: 167772158, V2: 0}}, // R1 R2 R3 R4 R5 R6 R7 R8 R9 R10 R11 R12 R13 R14 R15 R16 R17 R18 R19 R20 R21 R22 R24 R25 R31
@@ -109094,20 +108973,6 @@ var OpcodeTable = [...]OpInfo{
 		ArgLen:  1,
 		EarlyOk: true,
 		asm:     riscv.AMOVW,
-		Reg: RegInfo{
-			Inputs: []InputInfo{
-				{0, RegMask{V1: 1006632944, V2: 0}}, // X5 X6 X7 X8 X9 X10 X11 X12 X13 X14 X15 X16 X17 X18 X19 X20 X21 X22 X23 X24 X25 X26 X28 X29 X30
-			},
-			Outputs: []OutputInfo{
-				{0, RegMask{V1: 1006632944, V2: 0}}, // X5 X6 X7 X8 X9 X10 X11 X12 X13 X14 X15 X16 X17 X18 X19 X20 X21 X22 X23 X24 X25 X26 X28 X29 X30
-			},
-		},
-	},
-	{
-		Name:    "MOVDreg",
-		ArgLen:  1,
-		EarlyOk: true,
-		asm:     riscv.AMOV,
 		Reg: RegInfo{
 			Inputs: []InputInfo{
 				{0, RegMask{V1: 1006632944, V2: 0}}, // X5 X6 X7 X8 X9 X10 X11 X12 X13 X14 X15 X16 X17 X18 X19 X20 X21 X22 X23 X24 X25 X26 X28 X29 X30

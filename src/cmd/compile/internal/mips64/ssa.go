@@ -85,7 +85,7 @@ func storeByType(t *types.Type, r int16) obj.As {
 
 func ssaGenValue(s *ssagen.State, v *ssa.Value) {
 	switch v.Op {
-	case ssaop.OpCopy, ssaop.OpMIPS64MOVVreg:
+	case ssaop.OpCopy:
 		if v.Type.IsMemory() {
 			return
 		}
@@ -103,7 +103,7 @@ func ssaGenValue(s *ssagen.State, v *ssa.Value) {
 		p.From.Reg = x
 		p.To.Type = obj.TYPE_REG
 		p.To.Reg = y
-	case ssaop.OpMIPS64MOVVnop, ssaop.OpMIPS64ZERO:
+	case ssaop.OpMIPS64ZERO:
 		// nothing to do
 	case ssaop.OpLoadReg:
 		if v.Type.IsFlags() {
@@ -291,7 +291,7 @@ func ssaGenValue(s *ssagen.State, v *ssa.Value) {
 		ssaop.OpMIPS64MOVWreg,
 		ssaop.OpMIPS64MOVWUreg:
 		a := v.Args[0]
-		for a.Op == ssaop.OpCopy || a.Op == ssaop.OpMIPS64MOVVreg {
+		for a.Op == ssaop.OpCopy {
 			a = a.Args[0]
 		}
 		if a.Op == ssaop.OpLoadReg && mips.REG_R0 <= a.Reg() && a.Reg() <= mips.REG_R31 {

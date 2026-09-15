@@ -573,7 +573,7 @@
 (SNEZ (SNEZ x)) => (SNEZ x)
 
 // Remove redundant SNEZ from bit test.
-(SNEZ x:(ANDI [1] _)) => x
+(SNEZ x:(ANDI [1] _)) && ssa.WidenType(x, v.Type) => x
 
 // Store zero.
 (MOVBstore [off] {sym} ptr (MOVDconst [0]) mem) => (MOVBstorezero [off] {sym} ptr mem)
@@ -582,18 +582,18 @@
 (MOVDstore [off] {sym} ptr (MOVDconst [0]) mem) => (MOVDstorezero [off] {sym} ptr mem)
 
 // Boolean ops are already extended.
-(MOVBUreg x:((FLES|FLTS|FEQS|FNES) _ _)) => x
-(MOVBUreg x:((FLED|FLTD|FEQD|FNED) _ _)) => x
-(MOVBUreg x:((SEQZ|SNEZ) _)) => x
-(MOVBUreg x:((SLT|SLTU) _ _)) => x
+(MOVBUreg x:((FLES|FLTS|FEQS|FNES) _ _)) && ssa.WidenType(x, v.Type) => x
+(MOVBUreg x:((FLED|FLTD|FEQD|FNED) _ _)) && ssa.WidenType(x, v.Type) => x
+(MOVBUreg x:((SEQZ|SNEZ) _)) && ssa.WidenType(x, v.Type) => x
+(MOVBUreg x:((SLT|SLTU) _ _)) && ssa.WidenType(x, v.Type) => x
 
 // Avoid extending when already sufficiently masked.
-(MOVBreg  x:(ANDI [c] y)) && c >= 0 && int64(int8(c)) == c => x
-(MOVHreg  x:(ANDI [c] y)) && c >= 0 && int64(int16(c)) == c => x
-(MOVWreg  x:(ANDI [c] y)) && c >= 0 && int64(int32(c)) == c => x
-(MOVBUreg x:(ANDI [c] y)) && c >= 0 && int64(uint8(c)) == c => x
-(MOVHUreg x:(ANDI [c] y)) && c >= 0 && int64(uint16(c)) == c => x
-(MOVWUreg x:(ANDI [c] y)) && c >= 0 && int64(uint32(c)) == c => x
+(MOVBreg  x:(ANDI [c] y)) && c >= 0 && int64(int8(c)) == c && ssa.WidenType(x, v.Type) => x
+(MOVHreg  x:(ANDI [c] y)) && c >= 0 && int64(int16(c)) == c && ssa.WidenType(x, v.Type) => x
+(MOVWreg  x:(ANDI [c] y)) && c >= 0 && int64(int32(c)) == c && ssa.WidenType(x, v.Type) => x
+(MOVBUreg x:(ANDI [c] y)) && c >= 0 && int64(uint8(c)) == c && ssa.WidenType(x, v.Type) => x
+(MOVHUreg x:(ANDI [c] y)) && c >= 0 && int64(uint16(c)) == c && ssa.WidenType(x, v.Type) => x
+(MOVWUreg x:(ANDI [c] y)) && c >= 0 && int64(uint32(c)) == c && ssa.WidenType(x, v.Type) => x
 
 // Combine masking and zero extension.
 (MOVBUreg (ANDI [c] x)) && c < 0 => (ANDI [int64(uint8(c))] x)
@@ -604,12 +604,12 @@
 (MOVWreg (NEG x)) => (NEGW x)
 
 // Avoid extending when already sufficiently shifted.
-(MOVBUreg x:(SRLI  [c] y)) && c >= 56 => x
-(MOVHUreg x:(SRLI  [c] y)) && c >= 48 => x
-(MOVWUreg x:(SRLI  [c] y)) && c >= 32 => x
-(MOVBUreg x:(SRLIW [c] y)) && c >= 24 => x
-(MOVHUreg x:(SRLIW [c] y)) && c >= 16 => x
-(MOVWUreg x:(SRLIW [c] y)) && c > 0 => x
+(MOVBUreg x:(SRLI  [c] y)) && c >= 56 && ssa.WidenType(x, v.Type) => x
+(MOVHUreg x:(SRLI  [c] y)) && c >= 48 && ssa.WidenType(x, v.Type) => x
+(MOVWUreg x:(SRLI  [c] y)) && c >= 32 && ssa.WidenType(x, v.Type) => x
+(MOVBUreg x:(SRLIW [c] y)) && c >= 24 && ssa.WidenType(x, v.Type) => x
+(MOVHUreg x:(SRLIW [c] y)) && c >= 16 && ssa.WidenType(x, v.Type) => x
+(MOVWUreg x:(SRLIW [c] y)) && c > 0   && ssa.WidenType(x, v.Type) => x
 
 // Avoid sign/zero extension for consts.
 (MOVBreg  (MOVDconst [c])) => (MOVDconst [int64(int8(c))])
@@ -620,57 +620,57 @@
 (MOVWUreg (MOVDconst [c])) => (MOVDconst [int64(uint32(c))])
 
 // Avoid sign/zero extension after properly typed load.
-(MOVBreg  x:(MOVBload  _ _)) => (MOVDreg x)
-(MOVHreg  x:(MOVBload  _ _)) => (MOVDreg x)
-(MOVHreg  x:(MOVBUload _ _)) => (MOVDreg x)
-(MOVHreg  x:(MOVHload  _ _)) => (MOVDreg x)
-(MOVWreg  x:(MOVBload  _ _)) => (MOVDreg x)
-(MOVWreg  x:(MOVBUload _ _)) => (MOVDreg x)
-(MOVWreg  x:(MOVHload  _ _)) => (MOVDreg x)
-(MOVWreg  x:(MOVHUload _ _)) => (MOVDreg x)
-(MOVWreg  x:(MOVWload  _ _)) => (MOVDreg x)
-(MOVBUreg x:(MOVBUload _ _)) => (MOVDreg x)
-(MOVHUreg x:(MOVBUload _ _)) => (MOVDreg x)
-(MOVHUreg x:(MOVHUload _ _)) => (MOVDreg x)
-(MOVWUreg x:(MOVBUload _ _)) => (MOVDreg x)
-(MOVWUreg x:(MOVHUload _ _)) => (MOVDreg x)
-(MOVWUreg x:(MOVWUload _ _)) => (MOVDreg x)
+(MOVBreg  x:(MOVBload  _ _)) && ssa.WidenType(x, v.Type) => x
+(MOVHreg  x:(MOVBload  _ _)) && ssa.WidenType(x, v.Type) => x
+(MOVHreg  x:(MOVBUload _ _)) && ssa.WidenType(x, v.Type) => x
+(MOVHreg  x:(MOVHload  _ _)) && ssa.WidenType(x, v.Type) => x
+(MOVWreg  x:(MOVBload  _ _)) && ssa.WidenType(x, v.Type) => x
+(MOVWreg  x:(MOVBUload _ _)) && ssa.WidenType(x, v.Type) => x
+(MOVWreg  x:(MOVHload  _ _)) && ssa.WidenType(x, v.Type) => x
+(MOVWreg  x:(MOVHUload _ _)) && ssa.WidenType(x, v.Type) => x
+(MOVWreg  x:(MOVWload  _ _)) && ssa.WidenType(x, v.Type) => x
+(MOVBUreg x:(MOVBUload _ _)) && ssa.WidenType(x, v.Type) => x
+(MOVHUreg x:(MOVBUload _ _)) && ssa.WidenType(x, v.Type) => x
+(MOVHUreg x:(MOVHUload _ _)) && ssa.WidenType(x, v.Type) => x
+(MOVWUreg x:(MOVBUload _ _)) && ssa.WidenType(x, v.Type) => x
+(MOVWUreg x:(MOVHUload _ _)) && ssa.WidenType(x, v.Type) => x
+(MOVWUreg x:(MOVWUload _ _)) && ssa.WidenType(x, v.Type) => x
 
 // Avoid zero extension after properly typed atomic operation.
-(MOVBUreg x:(Select0 (LoweredAtomicLoad8 _ _))) => (MOVDreg x)
-(MOVBUreg x:(Select0 (LoweredAtomicCas32 _ _ _ _))) => (MOVDreg x)
-(MOVBUreg x:(Select0 (LoweredAtomicCas64 _ _ _ _))) => (MOVDreg x)
+(MOVBUreg x:(Select0 (LoweredAtomicLoad8 _ _))) && ssa.WidenType(x, v.Type) => x
+(MOVBUreg x:(Select0 (LoweredAtomicCas32 _ _ _ _))) && ssa.WidenType(x, v.Type) => x
+(MOVBUreg x:(Select0 (LoweredAtomicCas64 _ _ _ _))) && ssa.WidenType(x, v.Type) => x
 
 // Avoid sign extension after word arithmetic.
 // Careful to not omit the sign extension in cases where regalloc
 // might restore without it, see issue 80577.
-(MOVWreg x:(ADDIW   _)) && (x.Type.Size() == 8 || (x.Type.Size() == 4 && x.Type.IsSigned())) => (MOVDreg x)
-(MOVWreg x:(SUBW  _ _)) && (x.Type.Size() == 8 || (x.Type.Size() == 4 && x.Type.IsSigned())) => (MOVDreg x)
-(MOVWreg x:(NEGW    _)) && (x.Type.Size() == 8 || (x.Type.Size() == 4 && x.Type.IsSigned())) => (MOVDreg x)
-(MOVWreg x:(MULW  _ _)) && (x.Type.Size() == 8 || (x.Type.Size() == 4 && x.Type.IsSigned())) => (MOVDreg x)
-(MOVWreg x:(DIVW  _ _)) && (x.Type.Size() == 8 || (x.Type.Size() == 4 && x.Type.IsSigned())) => (MOVDreg x)
-(MOVWreg x:(DIVUW _ _)) && (x.Type.Size() == 8 || (x.Type.Size() == 4 && x.Type.IsSigned())) => (MOVDreg x)
-(MOVWreg x:(REMW  _ _)) && (x.Type.Size() == 8 || (x.Type.Size() == 4 && x.Type.IsSigned())) => (MOVDreg x)
-(MOVWreg x:(REMUW _ _)) && (x.Type.Size() == 8 || (x.Type.Size() == 4 && x.Type.IsSigned())) => (MOVDreg x)
-(MOVWreg x:(ROLW  _ _)) && (x.Type.Size() == 8 || (x.Type.Size() == 4 && x.Type.IsSigned())) => (MOVDreg x)
-(MOVWreg x:(RORW  _ _)) && (x.Type.Size() == 8 || (x.Type.Size() == 4 && x.Type.IsSigned())) => (MOVDreg x)
-(MOVWreg x:(RORIW   _)) && (x.Type.Size() == 8 || (x.Type.Size() == 4 && x.Type.IsSigned())) => (MOVDreg x)
+(MOVWreg x:(ADDIW   _)) && (x.Type.Size() == 8 || (x.Type.Size() == 4 && x.Type.IsSigned())) && ssa.WidenType(x, v.Type) => x
+(MOVWreg x:(SUBW  _ _)) && (x.Type.Size() == 8 || (x.Type.Size() == 4 && x.Type.IsSigned())) && ssa.WidenType(x, v.Type) => x
+(MOVWreg x:(NEGW    _)) && (x.Type.Size() == 8 || (x.Type.Size() == 4 && x.Type.IsSigned())) && ssa.WidenType(x, v.Type) => x
+(MOVWreg x:(MULW  _ _)) && (x.Type.Size() == 8 || (x.Type.Size() == 4 && x.Type.IsSigned())) && ssa.WidenType(x, v.Type) => x
+(MOVWreg x:(DIVW  _ _)) && (x.Type.Size() == 8 || (x.Type.Size() == 4 && x.Type.IsSigned())) && ssa.WidenType(x, v.Type) => x
+(MOVWreg x:(DIVUW _ _)) && (x.Type.Size() == 8 || (x.Type.Size() == 4 && x.Type.IsSigned())) && ssa.WidenType(x, v.Type) => x
+(MOVWreg x:(REMW  _ _)) && (x.Type.Size() == 8 || (x.Type.Size() == 4 && x.Type.IsSigned())) && ssa.WidenType(x, v.Type) => x
+(MOVWreg x:(REMUW _ _)) && (x.Type.Size() == 8 || (x.Type.Size() == 4 && x.Type.IsSigned())) && ssa.WidenType(x, v.Type) => x
+(MOVWreg x:(ROLW  _ _)) && (x.Type.Size() == 8 || (x.Type.Size() == 4 && x.Type.IsSigned())) && ssa.WidenType(x, v.Type) => x
+(MOVWreg x:(RORW  _ _)) && (x.Type.Size() == 8 || (x.Type.Size() == 4 && x.Type.IsSigned())) && ssa.WidenType(x, v.Type) => x
+(MOVWreg x:(RORIW   _)) && (x.Type.Size() == 8 || (x.Type.Size() == 4 && x.Type.IsSigned())) && ssa.WidenType(x, v.Type) => x
 
 // Fold double extensions.
-(MOVBreg  x:(MOVBreg  _)) => (MOVDreg x)
-(MOVHreg  x:(MOVBreg  _)) => (MOVDreg x)
-(MOVHreg  x:(MOVBUreg _)) => (MOVDreg x)
-(MOVHreg  x:(MOVHreg  _)) => (MOVDreg x)
-(MOVWreg  x:(MOVBreg  _)) => (MOVDreg x)
-(MOVWreg  x:(MOVBUreg _)) => (MOVDreg x)
-(MOVWreg  x:(MOVHreg  _)) => (MOVDreg x)
-(MOVWreg  x:(MOVWreg  _)) => (MOVDreg x)
-(MOVBUreg x:(MOVBUreg _)) => (MOVDreg x)
-(MOVHUreg x:(MOVBUreg _)) => (MOVDreg x)
-(MOVHUreg x:(MOVHUreg _)) => (MOVDreg x)
-(MOVWUreg x:(MOVBUreg _)) => (MOVDreg x)
-(MOVWUreg x:(MOVHUreg _)) => (MOVDreg x)
-(MOVWUreg x:(MOVWUreg _)) => (MOVDreg x)
+(MOVBreg  x:(MOVBreg  _)) && ssa.WidenType(x, v.Type) => x
+(MOVHreg  x:(MOVBreg  _)) && ssa.WidenType(x, v.Type) => x
+(MOVHreg  x:(MOVBUreg _)) && ssa.WidenType(x, v.Type) => x
+(MOVHreg  x:(MOVHreg  _)) && ssa.WidenType(x, v.Type) => x
+(MOVWreg  x:(MOVBreg  _)) && ssa.WidenType(x, v.Type) => x
+(MOVWreg  x:(MOVBUreg _)) && ssa.WidenType(x, v.Type) => x
+(MOVWreg  x:(MOVHreg  _)) && ssa.WidenType(x, v.Type) => x
+(MOVWreg  x:(MOVWreg  _)) && ssa.WidenType(x, v.Type) => x
+(MOVBUreg x:(MOVBUreg _)) && ssa.WidenType(x, v.Type) => x
+(MOVHUreg x:(MOVBUreg _)) && ssa.WidenType(x, v.Type) => x
+(MOVHUreg x:(MOVHUreg _)) && ssa.WidenType(x, v.Type) => x
+(MOVWUreg x:(MOVBUreg _)) && ssa.WidenType(x, v.Type) => x
+(MOVWUreg x:(MOVHUreg _)) && ssa.WidenType(x, v.Type) => x
+(MOVWUreg x:(MOVWUreg _)) && ssa.WidenType(x, v.Type) => x
 
 // Do not extend before store.
 (MOVBstore [off] {sym} ptr (MOVBreg  x) mem) => (MOVBstore [off] {sym} ptr x mem)
@@ -704,11 +704,6 @@
 (MOVWload  [off] {sym} ptr1 (FMOVWstore [off] {sym} ptr2 x _)) && ssa.IsSamePtr(ptr1, ptr2) => (FMVXS x)
 (MOVWUload [off] {sym} ptr1 (FMOVWstore [off] {sym} ptr2 x _)) && ssa.IsSamePtr(ptr1, ptr2) => (MOVWUreg (FMVXS x))
 (FMOVWload [off] {sym} ptr1 (MOVWstore  [off] {sym} ptr2 x _)) && ssa.IsSamePtr(ptr1, ptr2) => (FMVSX x)
-
-// A register move with a single use just reuses its argument's register, so
-// use the argument directly instead of emitting a move. The value type is not
-// needed after lowering.
-(MOVDreg x) && x.Uses == 1 => x
 
 // Avoid unnecessary zero and sign extension when right shifting.
 (SRAI [x] (MOVWreg  y)) && x >= 0 && x <= 31 => (SRAIW [x] y)

@@ -1240,12 +1240,17 @@ func genResult0(rr *RuleRewrite, arch arch, result string, top, move bool, pos s
 	// TODO: when generating a constant result, use f.constVal to avoid
 	// introducing copies just to clean them up again.
 	if result[0] != '(' {
-		// variable
+		// variable or Go expression (not an s-expression)
 		if top {
+			// Evaluate result expression.
+			rr.add(declf(rr.Loc, "r", "%s", result))
+			// Check that we're not introducing a narrower value
+			// than the input expression, as part of fixing #36897.
+			rr.add(stmtf("if v.Type.IsInteger() && v.Type.Size() > r.Type.Size() { v.Fatalf(\"rewrite result not wide enough. Need %%d bytes but result is only %%d bytes. Rewrite result: %%v\", v.Type.Size(), r.Type.Size(), r.LongString()) }"))
 			// It in not safe in general to move a variable between blocks
 			// (and particularly not a phi node).
 			// Introduce a copy.
-			rr.add(stmtf("v.%s(%s)", simpleTitle("copyOf"), result))
+			rr.add(stmtf("v.%s(r)", simpleTitle("copyOf")))
 		}
 		return result
 	}

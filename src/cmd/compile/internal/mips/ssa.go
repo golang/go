@@ -77,7 +77,7 @@ func storeByType(t *types.Type, r int16) obj.As {
 
 func ssaGenValue(s *ssagen.State, v *ssa.Value) {
 	switch v.Op {
-	case ssaop.OpCopy, ssaop.OpMIPSMOVWreg:
+	case ssaop.OpCopy:
 		t := v.Type
 		if t.IsMemory() {
 			return
@@ -100,8 +100,6 @@ func ssaGenValue(s *ssagen.State, v *ssa.Value) {
 		p.From.Reg = x
 		p.To.Type = obj.TYPE_REG
 		p.To.Reg = y
-	case ssaop.OpMIPSMOVWnop:
-		// nothing to do
 	case ssaop.OpLoadReg:
 		if v.Type.IsFlags() {
 			v.Fatalf("load flags not implemented: %v", v.LongString())
@@ -315,7 +313,7 @@ func ssaGenValue(s *ssagen.State, v *ssa.Value) {
 		ssaop.OpMIPSMOVHreg,
 		ssaop.OpMIPSMOVHUreg:
 		a := v.Args[0]
-		for a.Op == ssaop.OpCopy || a.Op == ssaop.OpMIPSMOVWreg || a.Op == ssaop.OpMIPSMOVWnop {
+		for a.Op == ssaop.OpCopy {
 			a = a.Args[0]
 		}
 		if a.Op == ssaop.OpLoadReg {

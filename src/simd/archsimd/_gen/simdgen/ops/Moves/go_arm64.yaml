@@ -5,9 +5,9 @@
   asm: "VSMOV"
   ssaVariant: "extr"
   peepholeRules:
-  - !string "(MOV%rreg x:(VSMOV%sextr [i] _)) => x"
+  - !string "(MOV%rreg x:(VSMOV%sextr [i] _)) && ssa.WidenType(x, v.Type) => x"
   - !string "(MOV%rreg (VMOV%sextr [i] x)) => (VSMOV%sextr [i] x)"
-  - !string "(MOV%rUreg x:(VMOV%sextr [i] _)) => x"
+  - !string "(MOV%rUreg x:(VMOV%sextr [i] _)) && ssa.WidenType(x, v.Type) => x"
   - !string "(MOV%rUreg (VSMOV%sextr [i] x)) => (VMOV%sextr [i] x)"
   in:
   - &immIndex

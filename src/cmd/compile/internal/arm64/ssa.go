@@ -611,7 +611,7 @@ func simdV21Long2(s *ssagen.State, v *ssa.Value, arrangement int16) *obj.Prog {
 
 func ssaGenValue(s *ssagen.State, v *ssa.Value) {
 	switch v.Op {
-	case ssaop.OpCopy, ssaop.OpARM64MOVDreg:
+	case ssaop.OpCopy:
 		if v.Type.IsMemory() {
 			return
 		}
@@ -665,7 +665,7 @@ func ssaGenValue(s *ssagen.State, v *ssa.Value) {
 		p.From.Reg = x
 		p.To.Type = obj.TYPE_REG
 		p.To.Reg = y
-	case ssaop.OpARM64MOVDnop, ssaop.OpARM64ZERO:
+	case ssaop.OpARM64ZERO:
 		// nothing to do
 	case ssaop.OpARM64VMOVI16B:
 		simdV01Imm(s, v, arm64.ARNG_16B)
@@ -1657,7 +1657,7 @@ func ssaGenValue(s *ssagen.State, v *ssa.Value) {
 		ssaop.OpARM64MOVWreg,
 		ssaop.OpARM64MOVWUreg:
 		a := v.Args[0]
-		for a.Op == ssaop.OpCopy || a.Op == ssaop.OpARM64MOVDreg {
+		for a.Op == ssaop.OpCopy {
 			a = a.Args[0]
 		}
 		if a.Op == ssaop.OpLoadReg {

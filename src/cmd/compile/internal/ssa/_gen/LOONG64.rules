@@ -177,9 +177,9 @@
 
 // rotates
 (RotateLeft8 <t> x (MOVVconst [c])) => (Or8 (Lsh8x64 <t> x (MOVVconst [c&7])) (Rsh8Ux64 <t> x (MOVVconst [-c&7])))
-(RotateLeft8 <t> x y) => (OR <t> (SLLV <t> x (ANDconst <typ.Int64> [7] y)) (SRLV <t> (ZeroExt8to64 x) (ANDconst <typ.Int64> [7] (NEGV <typ.Int64> y))))
+(RotateLeft8 <t> x y) => (OR <t> (SLLV <t> x (ANDconst <y.Type> [7] y)) (SRLV <t> (ZeroExt8to64 x) (ANDconst <y.Type> [7] (NEGV <y.Type> y))))
 (RotateLeft16 <t> x (MOVVconst [c])) => (Or16 (Lsh16x64 <t> x (MOVVconst [c&15])) (Rsh16Ux64 <t> x (MOVVconst [-c&15])))
-(RotateLeft16 <t> x y) => (ROTR <t> (OR <typ.UInt32> (ZeroExt16to32 x) (SLLVconst <typ.UInt32> (ZeroExt16to32 x) [16])) (NEGV <typ.Int64> y))
+(RotateLeft16 <t> x y) => (ROTR <t> (OR <typ.UInt32> (ZeroExt16to32 x) (SLLVconst <typ.UInt32> (ZeroExt16to32 x) [16])) (NEGV <y.Type> y))
 (RotateLeft32 x y) => (ROTR  x (NEGV <y.Type> y))
 (RotateLeft64 x y) => (ROTRV x (NEGV <y.Type> y))
 
@@ -285,7 +285,7 @@
 (Eq(32|64)F x y) => (FPFlagTrue (CMPEQ(F|D) x y))
 
 (Neq8 x y)  => (SGTU (XOR (ZeroExt8to64 x) (ZeroExt8to64 y)) (MOVVconst [0]))
-(Neq16 x y) => (SGTU (XOR (ZeroExt16to32 x) (ZeroExt16to64 y)) (MOVVconst [0]))
+(Neq16 x y) => (SGTU (XOR (ZeroExt16to64 x) (ZeroExt16to64 y)) (MOVVconst [0]))
 (Neq32 x y) => (SGTU (XOR (ZeroExt32to64 x) (ZeroExt32to64 y)) (MOVVconst [0]))
 (Neq64 x y) => (SGTU (XOR x y) (MOVVconst [0]))
 (NeqPtr x y) => (SGTU (XOR x y) (MOVVconst [0]))
@@ -519,9 +519,9 @@
 (GetCallerPC ...) => (LoweredGetCallerPC ...)
 
 (If cond yes no) => (NEZ (MOVBUreg <typ.UInt64> cond) yes no)
-(MOVBUreg x:((SGT|SGTU) _ _)) => x
-(MOVBUreg x:(XOR (MOVVconst [1]) ((SGT|SGTU) _ _))) => x
-(MOVBUreg x:(FPFlag(True|False) _)) => x
+(MOVBUreg x:((SGT|SGTU) _ _)) && ssa.WidenType(x, v.Type) => x
+(MOVBUreg x:(XOR (MOVVconst [1]) ((SGT|SGTU) _ _))) && ssa.WidenType(x, v.Type) => x
+(MOVBUreg x:(FPFlag(True|False) _)) && ssa.WidenType(x, v.Type) => x
 
 (JumpTable idx) => (JUMPTABLE {ssa.MakeJumpTableSym(b)} idx (MOVVaddr <typ.Uintptr> {ssa.MakeJumpTableSym(b)} (SB)))
 
@@ -808,22 +808,21 @@
 (MOVHUreg (MOVVconst [c])) => (MOVVconst [int64(uint16(c))])
 (MOVWreg  (MOVVconst [c])) => (MOVVconst [int64(int32(c))])
 (MOVWUreg (MOVVconst [c])) => (MOVVconst [int64(uint32(c))])
-(MOVVreg  (MOVVconst [c])) => (MOVVconst [c])
 
 (MOVBUreg (ANDconst [c] x)) => (ANDconst [c&0xff] x)
 
 // Avoid extending when already sufficiently shifted.
-(MOVBUreg x:(SRLconst [c] y)) && c >= 24 => x
-(MOVHUreg x:(SRLconst [c] y)) && c >= 16 => x
-(MOVWUreg x:(SRLconst [c] y)) && c > 0 => x
+(MOVBUreg x:(SRLconst [c] y)) && c >= 24 && ssa.WidenType(x, v.Type) => x
+(MOVHUreg x:(SRLconst [c] y)) && c >= 16 && ssa.WidenType(x, v.Type) => x
+(MOVWUreg x:(SRLconst [c] y)) && c > 0 && ssa.WidenType(x, v.Type) => x
 
 // Avoid extending when already sufficiently masked.
-(MOVBreg  x:(ANDconst [c] y)) && c >= 0 && int64(int8(c)) == c => x
-(MOVHreg  x:(ANDconst [c] y)) && c >= 0 && int64(int16(c)) == c => x
-(MOVWreg  x:(ANDconst [c] y)) && c >= 0 && int64(int32(c)) == c => x
-(MOVBUreg x:(ANDconst [c] y)) && c >= 0 && int64(uint8(c)) == c => x
-(MOVHUreg x:(ANDconst [c] y)) && c >= 0 && int64(uint16(c)) == c => x
-(MOVWUreg x:(ANDconst [c] y)) && c >= 0 && int64(uint32(c)) == c => x
+(MOVBreg  x:(ANDconst [c] y)) && c >= 0 && int64(int8(c)) == c && ssa.WidenType(x, v.Type) => x
+(MOVHreg  x:(ANDconst [c] y)) && c >= 0 && int64(int16(c)) == c && ssa.WidenType(x, v.Type) => x
+(MOVWreg  x:(ANDconst [c] y)) && c >= 0 && int64(int32(c)) == c && ssa.WidenType(x, v.Type) => x
+(MOVBUreg x:(ANDconst [c] y)) && c >= 0 && int64(uint8(c)) == c && ssa.WidenType(x, v.Type) => x
+(MOVHUreg x:(ANDconst [c] y)) && c >= 0 && int64(uint16(c)) == c && ssa.WidenType(x, v.Type) => x
+(MOVWUreg x:(ANDconst [c] y)) && c >= 0 && int64(uint32(c)) == c && ssa.WidenType(x, v.Type) => x
 
 // Avoid sign extension after word shifts/rotates.
 // The .w forms (sll.w/srl.w/sra.w/rotr.w) already sign-extend their
@@ -831,9 +830,11 @@
 // in cases where regalloc might restore without it (see the
 // corresponding RISCV64 rules and issue 80577).
 (MOVWreg x:((SLL|SRL|SRA|ROTR) _ _)) &&
-	(x.Type.Size() == 8 || (x.Type.Size() == 4 && x.Type.IsSigned())) => x
+	(x.Type.Size() == 8 || (x.Type.Size() == 4 && x.Type.IsSigned())) &&
+	ssa.WidenType(x, v.Type) => x
 (MOVWreg x:((SLLconst|SRLconst|SRAconst|ROTRconst) _)) &&
-	(x.Type.Size() == 8 || (x.Type.Size() == 4 && x.Type.IsSigned())) => x
+	(x.Type.Size() == 8 || (x.Type.Size() == 4 && x.Type.IsSigned())) &&
+	ssa.WidenType(x, v.Type) => x
 
 // Don't bother extending if we're not using the higher bits.
 (MOV(B|BU)reg x) && v.Type.Size() <= 1 => x

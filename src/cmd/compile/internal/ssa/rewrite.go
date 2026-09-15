@@ -149,6 +149,10 @@ func DivisionNeedsFixUp(v *Value) bool {
 // ZeroUpper32Bits checks if value zeroes out upper 32-bit of 64-bit register.
 // depth limits recursion depth. In AMD64.rules 3 is used as limit,
 // because it catches same amount of cases as 4.
+//
+// If you do optimizations depending on this function returning true,
+// make sure that you call WidenType on x to ensure that a spill/restore
+// will not invalidate the results of this call.
 func ZeroUpper32Bits(x *Value) bool { return zeroUpperBits(x, 32, 3) }
 
 // zeroUpperBits reports whether the 64-bit register holding x provably has
@@ -156,15 +160,11 @@ func ZeroUpper32Bits(x *Value) bool { return zeroUpperBits(x, 32, 3) }
 //
 // Which ops guarantee this is declared per op in the _gen op definitions
 // (the zeroUpperBits attribute); only the value-dependent cases live here.
+//
+// If you do optimizations depending on this function returning true,
+// make sure that you call WidenType on x to ensure that a spill/restore
+// will not invalidate the results of this call.
 func zeroUpperBits(x *Value, bits int64, depth int) bool {
-	if x.Type.IsSigned() && 8*x.Type.Size() <= 64-bits {
-		// A spill/restore sign-extends from the type's width (issue 68227).
-		// A signed type no wider than the claimed value width may have its
-		// sign bit set, so a restore can write ones into the upper bits.
-		// Wider signed types are safe: their value is below the type's
-		// sign bit, so a restore zero-extends.
-		return false
-	}
 	if int64(ssaop.OpcodeTable[x.Op].ZeroUpperBits) >= bits {
 		return true
 	}
@@ -177,7 +177,8 @@ func zeroUpperBits(x *Value, bits int64, depth int) bool {
 	case ssaop.OpArg: // note: but not ArgIntReg
 		// amd64 always loads args from the stack unsigned.
 		// most other architectures load them sign/zero extended based on the type.
-		return 8*x.Type.Size() == 64-bits && x.Block.Func.Config.Arch == "amd64"
+		// TODO: reenable? But see CL 833045, it might not be easy.
+		//return 8*x.Type.Size() == 64-bits && x.Block.Func.Config.Arch == "amd64"
 	case ssaop.OpSelect0, ssaop.OpSelect1:
 		// A Select names one register result of a tuple-producing op, so
 		// the question is what that op's write does. The op's attribute
@@ -233,10 +234,88 @@ func zeroUpperVec(x *Value, depth int) bool {
 }
 
 // ZeroUpper48Bits is similar to ZeroUpper32Bits, but for upper 48 bits.
+//
+// If you do optimizations depending on this function returning true,
+// make sure that you call WidenType on x to ensure that a spill/restore
+// will not invalidate the results of this call.
 func ZeroUpper48Bits(x *Value) bool { return zeroUpperBits(x, 48, 3) }
 
 // ZeroUpper56Bits is similar to ZeroUpper32Bits, but for upper 56 bits.
+//
+// If you do optimizations depending on this function returning true,
+// make sure that you call WidenType on x to ensure that a spill/restore
+// will not invalidate the results of this call.
 func ZeroUpper56Bits(x *Value) bool { return zeroUpperBits(x, 56, 3) }
+
+// WidenType ensures v has width at least as wide as t.
+// Modifies the type of v if necessary.
+// Returns true if widening was successful.
+// This only typically works for integer and boolean types.
+func WidenType(v *Value, t *types.Type) bool {
+	if v.Type.Size() >= t.Size() {
+		// Quick exit if there is nothing to do.
+		return true
+	}
+	if !canWiden(v, nil) {
+		return false
+	}
+
+	// Promoting the type of v means we track of more low-order
+	// bytes of v. A widened type ensures that we spill+restore
+	// those extra bytes.
+	widen(v, t)
+
+	// Note: lots of issues relate to correctly removing sign/zero extensions.
+	// See 68227, 21963
+	return true
+}
+
+// canWiden reports whether it is possible to widen the type of v.
+func canWiden(v *Value, visited map[ID]bool) bool {
+	if !v.Type.IsInteger() && !v.Type.IsBoolean() {
+		return false
+	}
+	if v.Op == ssaop.OpArg {
+		// OpArg uses v.Type to decide how big the argument is,
+		// so we can't change its type.
+		return false
+	}
+	if v.Op == ssaop.OpPhi {
+		// Explore beyond a given Phi only once, to prevent infinite recursion.
+		if visited[v.ID] {
+			return true
+		}
+		if visited == nil {
+			visited = map[ID]bool{}
+		}
+		visited[v.ID] = true
+		for _, a := range v.Args {
+			if !canWiden(a, visited) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// widen makes v have a wider type.
+// canWiden must have already returned true.
+func widen(v *Value, t *types.Type) {
+	if v.Type.Size() >= t.Size() { // for Phi recursive cases
+		return
+	}
+	v.Type = t
+	switch v.Op {
+	case ssaop.OpPhi:
+		for _, a := range v.Args {
+			widen(a, t)
+		}
+	case ssaop.OpSelect0:
+		v.Args[0].Type = types.NewTuple(t, v.Args[0].Type.FieldType(1))
+	case ssaop.OpSelect1:
+		v.Args[0].Type = types.NewTuple(v.Args[0].Type.FieldType(0), t)
+	}
+}
 
 // IsSamePtr reports whether p1 and p2 point to the same address.
 func IsSamePtr(p1, p2 *Value) bool {

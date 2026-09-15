@@ -120,9 +120,9 @@
 // For GOAMD64>=3, BitLen can be calculated by OperandSize - LZCNT(x).
 (BitLen64 <t> x)        && buildcfg.GOAMD64 >= 3 => (NEGQ (ADDQconst <t> [-64] (LZCNTQ x)))
 // Use 64-bit version to allow const-fold remove unnecessary arithmetic.
-(BitLen32 <t> x) && buildcfg.GOAMD64 >= 3 => (NEGQ (ADDQconst <t> [-32] (LZCNTL x)))
-(BitLen16 <t> x) && buildcfg.GOAMD64 >= 3 => (NEGQ (ADDQconst <t> [-32] (LZCNTL (MOVWQZX <x.Type> x))))
-(BitLen8 <t> x) && buildcfg.GOAMD64 >= 3 => (NEGQ (ADDQconst <t> [-32] (LZCNTL (MOVBQZX <x.Type> x))))
+(BitLen32 <t> x) && buildcfg.GOAMD64 >= 3 => (NEGQ (ADDQconst <t> [-32] (LZCNTL <t> x)))
+(BitLen16 <t> x) && buildcfg.GOAMD64 >= 3 => (NEGQ (ADDQconst <t> [-32] (LZCNTL <t> (MOVWQZX <x.Type> x))))
+(BitLen8 <t> x) && buildcfg.GOAMD64 >= 3 => (NEGQ (ADDQconst <t> [-32] (LZCNTL <t> (MOVBQZX <x.Type> x))))
 
 (Bswap(64|32) ...) => (BSWAP(Q|L) ...)
 (Bswap16 x) => (ROLWconst [8] x)
@@ -844,24 +844,24 @@
 
 // Operations which don't affect the low 6/5 bits of the shift amount are NOPs.
 ((SHLQ|SHRQ|SARQ) x (ADDQconst [c] y)) && c & 63 == 0  => ((SHLQ|SHRQ|SARQ) x y)
-((SHLQ|SHRQ|SARQ) x (NEGQ <t> (ADDQconst [c] y))) && c & 63 == 0  => ((SHLQ|SHRQ|SARQ) x (NEGQ <t> y))
+((SHLQ|SHRQ|SARQ) x (NEGQ <t> (ADDQconst [c] y))) && c & 63 == 0  => ((SHLQ|SHRQ|SARQ) x (NEGQ <y.Type> y))
 ((SHLQ|SHRQ|SARQ) x (ANDQconst [c] y)) && c & 63 == 63 => ((SHLQ|SHRQ|SARQ) x y)
-((SHLQ|SHRQ|SARQ) x (NEGQ <t> (ANDQconst [c] y))) && c & 63 == 63 => ((SHLQ|SHRQ|SARQ) x (NEGQ <t> y))
+((SHLQ|SHRQ|SARQ) x (NEGQ <t> (ANDQconst [c] y))) && c & 63 == 63 => ((SHLQ|SHRQ|SARQ) x (NEGQ <y.Type> y))
 
 ((SHLL|SHRL|SARL) x (ADDQconst [c] y)) && c & 31 == 0  => ((SHLL|SHRL|SARL) x y)
-((SHLL|SHRL|SARL) x (NEGQ <t> (ADDQconst [c] y))) && c & 31 == 0  => ((SHLL|SHRL|SARL) x (NEGQ <t> y))
+((SHLL|SHRL|SARL) x (NEGQ <t> (ADDQconst [c] y))) && c & 31 == 0  => ((SHLL|SHRL|SARL) x (NEGQ <y.Type> y))
 ((SHLL|SHRL|SARL) x (ANDQconst [c] y)) && c & 31 == 31 => ((SHLL|SHRL|SARL) x y)
-((SHLL|SHRL|SARL) x (NEGQ <t> (ANDQconst [c] y))) && c & 31 == 31 => ((SHLL|SHRL|SARL) x (NEGQ <t> y))
+((SHLL|SHRL|SARL) x (NEGQ <t> (ANDQconst [c] y))) && c & 31 == 31 => ((SHLL|SHRL|SARL) x (NEGQ <y.Type> y))
 
 ((SHLQ|SHRQ|SARQ) x (ADDLconst [c] y)) && c & 63 == 0  => ((SHLQ|SHRQ|SARQ) x y)
-((SHLQ|SHRQ|SARQ) x (NEGL <t> (ADDLconst [c] y))) && c & 63 == 0  => ((SHLQ|SHRQ|SARQ) x (NEGL <t> y))
+((SHLQ|SHRQ|SARQ) x (NEGL <t> (ADDLconst [c] y))) && c & 63 == 0  => ((SHLQ|SHRQ|SARQ) x (NEGL <y.Type> y))
 ((SHLQ|SHRQ|SARQ) x (ANDLconst [c] y)) && c & 63 == 63 => ((SHLQ|SHRQ|SARQ) x y)
-((SHLQ|SHRQ|SARQ) x (NEGL <t> (ANDLconst [c] y))) && c & 63 == 63 => ((SHLQ|SHRQ|SARQ) x (NEGL <t> y))
+((SHLQ|SHRQ|SARQ) x (NEGL <t> (ANDLconst [c] y))) && c & 63 == 63 => ((SHLQ|SHRQ|SARQ) x (NEGL <y.Type> y))
 
 ((SHLL|SHRL|SARL) x (ADDLconst [c] y)) && c & 31 == 0  => ((SHLL|SHRL|SARL) x y)
-((SHLL|SHRL|SARL) x (NEGL <t> (ADDLconst [c] y))) && c & 31 == 0  => ((SHLL|SHRL|SARL) x (NEGL <t> y))
+((SHLL|SHRL|SARL) x (NEGL <t> (ADDLconst [c] y))) && c & 31 == 0  => ((SHLL|SHRL|SARL) x (NEGL <y.Type> y))
 ((SHLL|SHRL|SARL) x (ANDLconst [c] y)) && c & 31 == 31 => ((SHLL|SHRL|SARL) x y)
-((SHLL|SHRL|SARL) x (NEGL <t> (ANDLconst [c] y))) && c & 31 == 31 => ((SHLL|SHRL|SARL) x (NEGL <t> y))
+((SHLL|SHRL|SARL) x (NEGL <t> (ANDLconst [c] y))) && c & 31 == 31 => ((SHLL|SHRL|SARL) x (NEGL <y.Type> y))
 
 // rotate left negative = rotate right
 (ROLQ x (NEG(Q|L) y)) => (RORQ x y)
@@ -1554,21 +1554,23 @@
 (BSFQ (ORQconst <t> [1<<8] (MOVBQZX x))) => (BSFQ (ORQconst <t> [1<<8] x))
 (BSFQ (ORQconst <t> [1<<16] (MOVWQZX x))) => (BSFQ (ORQconst <t> [1<<16] x))
 
-// Redundant sign/zero extensions
-// Note: see issue 21963. We have to make sure we use the right type on
-// the resulting extension (the outer type, not the inner type).
-(MOVLQSX (MOVLQSX x)) => (MOVLQSX x)
-(MOVLQSX (MOVWQSX x)) => (MOVWQSX x)
-(MOVLQSX (MOVBQSX x)) => (MOVBQSX x)
-(MOVWQSX (MOVWQSX x)) => (MOVWQSX x)
-(MOVWQSX (MOVBQSX x)) => (MOVBQSX x)
-(MOVBQSX (MOVBQSX x)) => (MOVBQSX x)
-(MOVLQZX (MOVLQZX x)) => (MOVLQZX x)
-(MOVLQZX (MOVWQZX x)) => (MOVWQZX x)
-(MOVLQZX (MOVBQZX x)) => (MOVBQZX x)
-(MOVWQZX (MOVWQZX x)) => (MOVWQZX x)
-(MOVWQZX (MOVBQZX x)) => (MOVBQZX x)
-(MOVBQZX (MOVBQZX x)) => (MOVBQZX x)
+// Redundant zero extensions
+// Note: see issue 21963.
+(MOVLQZX x) && ssa.ZeroUpper32Bits(x) && ssa.WidenType(x, v.Type) => x
+(MOVWQZX x) && ssa.ZeroUpper48Bits(x) && ssa.WidenType(x, v.Type) => x
+(MOVBQZX x) && ssa.ZeroUpper56Bits(x) && ssa.WidenType(x, v.Type) => x
+
+// Redundant sign extensions (because they would always zero extend)
+(MOVLQSX x) && ssa.ZeroUpper48Bits(x) && ssa.WidenType(x, v.Type) => x
+(MOVWQSX x) && ssa.ZeroUpper56Bits(x) && ssa.WidenType(x, v.Type) => x
+
+// TODO: make and use SignExtendUpperBits instead of the group below.
+(MOVLQSX x:(MOVLQSX _)) && ssa.WidenType(x, v.Type) => x
+(MOVLQSX x:(MOVWQSX _)) && ssa.WidenType(x, v.Type) => x
+(MOVLQSX x:(MOVBQSX _)) && ssa.WidenType(x, v.Type) => x
+(MOVWQSX x:(MOVWQSX _)) && ssa.WidenType(x, v.Type) => x
+(MOVWQSX x:(MOVBQSX _)) && ssa.WidenType(x, v.Type) => x
+(MOVBQSX x:(MOVBQSX _)) && ssa.WidenType(x, v.Type) => x
 
 (MOVQstore [off] {sym} ptr a:((ADD|AND|OR|XOR)Qconst [c] l:(MOVQload [off] {sym} ptr2 mem)) mem)
 	&& ssa.IsSamePtr(ptr, ptr2) && a.Uses == 1 && l.Uses == 1 && ssa.Clobber(l, a) =>

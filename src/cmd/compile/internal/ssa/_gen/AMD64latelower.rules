@@ -7,11 +7,6 @@
 (SHL(Q|L) x y) && buildcfg.GOAMD64 >= 3 => (SHLX(Q|L) x y)
 (SHR(Q|L) x y) && buildcfg.GOAMD64 >= 3 => (SHRX(Q|L) x y)
 
-// See comments in ARM64latelower.rules for why these are here.
-(MOVLQZX x) && ssa.ZeroUpper32Bits(x) => x
-(MOVWQZX x) && ssa.ZeroUpper48Bits(x) => x
-(MOVBQZX x) && ssa.ZeroUpper56Bits(x) => x
-
 // VPBROADCAST and the register form of VBROADCASTSS require AVX2, even at 128
 // bits, but archsimd uses 128-bit broadcasts (for example, in the 128-bit
 // Broadcast functions) in operations that require only AVX. Unless AVX2 is

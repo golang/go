@@ -772,10 +772,11 @@ func cmpToCmnLessThan(a, b, c, d int) int {
 	if a*b+c < 0 {
 		c3 = 1
 	}
-	// arm64:`MSUB` `LSR`
+	// arm64:`MSUB`
 	if a-b*c < 0 {
 		c4 = 1
 	}
+	// arm64:`ADD R[0-9]+>>63`
 	return c1 + c2 + c3 + c4
 }
 

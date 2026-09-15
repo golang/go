@@ -198,7 +198,7 @@ func ssaGenValue(s *ssagen.State, v *ssa.Value) {
 		// input args need no code
 	case ssaop.OpPhi:
 		ssagen.CheckLoweredPhi(v)
-	case ssaop.OpCopy, ssaop.OpRISCV64MOVDreg:
+	case ssaop.OpCopy:
 		if v.Type.IsMemory() {
 			return
 		}
@@ -252,7 +252,7 @@ func ssaGenValue(s *ssagen.State, v *ssa.Value) {
 	case ssaop.OpRISCV64MOVBreg, ssaop.OpRISCV64MOVHreg, ssaop.OpRISCV64MOVWreg,
 		ssaop.OpRISCV64MOVBUreg, ssaop.OpRISCV64MOVHUreg, ssaop.OpRISCV64MOVWUreg:
 		a := v.Args[0]
-		for a.Op == ssaop.OpCopy || a.Op == ssaop.OpRISCV64MOVDreg {
+		for a.Op == ssaop.OpCopy {
 			a = a.Args[0]
 		}
 		as := v.Op.Asm()

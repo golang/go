@@ -8,11 +8,6 @@ package codegen
 
 // Shuffle SSA values to cover extensions lowered before their loads.
 
-func wasmSignExtendArgs(x int8, y int16, z int32) (int64, int64, int64) {
-	// wasm:`I64Load8S` `I64Load16S` `I64Load32S` -`I64Extend(8|16|32)S`
-	return int64(x), int64(y), int64(z)
-}
-
 func wasmSignExtendLoads(x *int8, y *int16, z *int32) (int64, int64, int64) {
 	// wasm:`I64Load8S` `I64Load16S` `I64Load32S` -`I64Extend(8|16|32)S`
 	return int64(*x), int64(*y), int64(*z)

@@ -329,8 +329,9 @@ func ubfx14(x uint64) uint64 {
 // merge ubfx and zero-extension into ubfx.
 func ubfx15(x uint64) bool {
 	midr := x + 10
+	// arm64:"UBFX [$]4, R[0-9]+, [$]12" -"MOVHU"
 	part_num := uint16((midr >> 4) & 0xfff)
-	if part_num == 0xd0c { // arm64:"UBFX [$]4, R[0-9]+, [$]12" -"MOVHU R[0-9]+, R[0-9]+"
+	if part_num == 0xd0c { // arm64:-"MOVHU"
 		return true
 	}
 	return false

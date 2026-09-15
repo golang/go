@@ -512,20 +512,20 @@
 
 // Remove zero extensions after zero extending load.
 // Note: take care that if x is spilled it is restored correctly.
-(MOV(B|H|W)Zreg x:(MOVBZload    _   _)) && (!x.Type.IsSigned() || x.Type.Size() > 1) => x
-(MOV(H|W)Zreg   x:(MOVHZload    _   _)) && (!x.Type.IsSigned() || x.Type.Size() > 2) => x
-(MOVWZreg       x:(MOVWZload    _   _)) && (!x.Type.IsSigned() || x.Type.Size() > 4) => x
+(MOV(B|H|W)Zreg x:(MOVBZload    _   _)) && (!x.Type.IsSigned() || x.Type.Size() > 1) && ssa.WidenType(x, v.Type) => x
+(MOV(H|W)Zreg   x:(MOVHZload    _   _)) && (!x.Type.IsSigned() || x.Type.Size() > 2) && ssa.WidenType(x, v.Type) => x
+(MOVWZreg       x:(MOVWZload    _   _)) && (!x.Type.IsSigned() || x.Type.Size() > 4) && ssa.WidenType(x, v.Type) => x
 
 // Remove sign extensions after sign extending load.
 // Note: take care that if x is spilled it is restored correctly.
-(MOV(B|H|W)reg x:(MOVBload    _   _)) && (x.Type.IsSigned() || x.Type.Size() == 8) => x
-(MOV(H|W)reg   x:(MOVHload    _   _)) && (x.Type.IsSigned() || x.Type.Size() == 8) => x
-(MOVWreg       x:(MOVWload    _   _)) && (x.Type.IsSigned() || x.Type.Size() == 8) => x
+(MOV(B|H|W)reg x:(MOVBload    _   _)) && (x.Type.IsSigned() || x.Type.Size() == 8) && ssa.WidenType(x, v.Type) => x
+(MOV(H|W)reg   x:(MOVHload    _   _)) && (x.Type.IsSigned() || x.Type.Size() == 8) && ssa.WidenType(x, v.Type) => x
+(MOVWreg       x:(MOVWload    _   _)) && (x.Type.IsSigned() || x.Type.Size() == 8) && ssa.WidenType(x, v.Type) => x
 
 // Remove sign extensions after zero extending load.
 // These type checks are probably unnecessary but do them anyway just in case.
-(MOV(H|W)reg x:(MOVBZload    _   _)) && (!x.Type.IsSigned() || x.Type.Size() > 1) => x
-(MOVWreg     x:(MOVHZload    _   _)) && (!x.Type.IsSigned() || x.Type.Size() > 2) => x
+(MOV(H|W)reg x:(MOVBZload    _   _)) && (!x.Type.IsSigned() || x.Type.Size() > 1) && ssa.WidenType(x, v.Type) => x
+(MOVWreg     x:(MOVHZload    _   _)) && (!x.Type.IsSigned() || x.Type.Size() > 2) && ssa.WidenType(x, v.Type) => x
 
 // Fold sign and zero extensions into loads.
 //
@@ -546,16 +546,6 @@
   && ssa.Clobber(x)
   => @x.Block (MOV(B|H|W)load <t> [o] {s} p mem)
 
-// Remove zero extensions after argument load.
-(MOVBZreg x:(Arg <t>)) && !t.IsSigned() && t.Size() == 1 => x
-(MOVHZreg x:(Arg <t>)) && !t.IsSigned() && t.Size() <= 2 => x
-(MOVWZreg x:(Arg <t>)) && !t.IsSigned() && t.Size() <= 4 => x
-
-// Remove sign extensions after argument load.
-(MOVBreg x:(Arg <t>)) && t.IsSigned() && t.Size() == 1 => x
-(MOVHreg x:(Arg <t>)) && t.IsSigned() && t.Size() <= 2 => x
-(MOVWreg x:(Arg <t>)) && t.IsSigned() && t.Size() <= 4 => x
-
 // Fold zero extensions into constants.
 (MOVBZreg (MOVDconst [c])) => (MOVDconst [int64( uint8(c))])
 (MOVHZreg (MOVDconst [c])) => (MOVDconst [int64(uint16(c))])
@@ -572,6 +562,7 @@
   && int64(uint8(c)) == c
   && int64(uint8(d)) == d
   && (!x.Type.IsSigned() || x.Type.Size() > 1)
+  && ssa.WidenType(x, v.Type)
   => x
 
 // Fold boolean tests into blocks.
