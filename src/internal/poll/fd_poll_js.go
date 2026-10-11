@@ -52,6 +52,8 @@ func (pd *pollDesc) waitRead(isFile bool) error { return pd.wait('r', isFile) }
 
 func (pd *pollDesc) waitWrite(isFile bool) error { return pd.wait('w', isFile) }
 
+func (pd *pollDesc) waitWriteTimeout(isFile bool, timeout int64) error { return pd.wait('w', isFile) }
+
 func (pd *pollDesc) waitCanceled(mode int) {}
 
 func (pd *pollDesc) pollable() bool { return true }

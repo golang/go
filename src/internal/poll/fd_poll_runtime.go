@@ -23,6 +23,7 @@ func runtime_pollServerInit()
 func runtime_pollOpen(fd uintptr) (uintptr, int)
 func runtime_pollClose(ctx uintptr)
 func runtime_pollWait(ctx uintptr, mode int) int
+func runtime_pollWaitWriteTimeout(ctx uintptr, timeout int64) int
 func runtime_pollWaitCanceled(ctx uintptr, mode int)
 func runtime_pollReset(ctx uintptr, mode int) int
 func runtime_pollSetDeadline(ctx uintptr, d int64, mode int)
@@ -91,6 +92,16 @@ func (pd *pollDesc) waitRead(isFile bool) error {
 
 func (pd *pollDesc) waitWrite(isFile bool) error {
 	return pd.wait('w', isFile)
+}
+
+// waitWriteTimeout is like waitWrite, but also returns nil after timeout
+// nanoseconds, without affecting the write deadline.
+func (pd *pollDesc) waitWriteTimeout(isFile bool, timeout int64) error {
+	if pd.runtimeCtx == 0 {
+		return errors.New("waiting for unsupported file type")
+	}
+	res := runtime_pollWaitWriteTimeout(pd.runtimeCtx, timeout)
+	return convertErr(res, isFile)
 }
 
 func (pd *pollDesc) waitCanceled(mode int) {

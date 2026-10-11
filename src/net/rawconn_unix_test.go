@@ -8,7 +8,10 @@ package net
 
 import (
 	"errors"
+	"os"
 	"syscall"
+	"testing"
+	"time"
 )
 
 func readRawConn(c syscall.RawConn, b []byte) (int, error) {
@@ -112,4 +115,58 @@ func controlOnConnSetup(network string, address string, c syscall.RawConn) error
 		return err
 	}
 	return operr
+}
+
+// Issue 73919: retry blocked datagram writes even when the poller does not
+// report that the socket is writable again.
+func TestRawConnWriteRetry(t *testing.T) {
+	if !testableNetwork("udp4") {
+		t.Skipf("skipping: udp4 not available")
+	}
+	// The callback returns false for the first failures calls to simulate
+	// EAGAIN. The socket stays writable, so the poller reports nothing new.
+	// The socket is unbound so that the write is retried on every system.
+	write := func(t *testing.T, failures int, setup func(*UDPConn)) (calls int, err error) {
+		s, err := syscall.Socket(syscall.AF_INET, syscall.SOCK_DGRAM, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f := os.NewFile(uintptr(s), "udp")
+		pc, err := FilePacketConn(f)
+		f.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		c := pc.(*UDPConn)
+		defer c.Close()
+		setup(c)
+		raw, err := c.SyscallConn()
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = raw.Write(func(uintptr) bool {
+			calls++
+			return calls > failures
+		})
+		return calls, err
+	}
+	const never = 1 << 30
+	t.Run("Retry", func(t *testing.T) {
+		calls, err := write(t, 6, func(c *UDPConn) { c.SetWriteDeadline(time.Now().Add(10 * time.Second)) })
+		if err != nil {
+			t.Fatalf("Write: %v (callback called %d times)", err, calls)
+		}
+	})
+	t.Run("Deadline", func(t *testing.T) {
+		calls, err := write(t, never, func(c *UDPConn) { c.SetWriteDeadline(time.Now().Add(300 * time.Millisecond)) })
+		if !isDeadlineExceeded(err) || calls < 3 {
+			t.Fatalf("Write: got %v after %d calls, want deadline exceeded after retries", err, calls)
+		}
+	})
+	t.Run("Close", func(t *testing.T) {
+		_, err := write(t, never, func(c *UDPConn) { time.AfterFunc(100*time.Millisecond, func() { c.Close() }) })
+		if err == nil {
+			t.Fatal("Write succeeded on a closed connection")
+		}
+	})
 }
