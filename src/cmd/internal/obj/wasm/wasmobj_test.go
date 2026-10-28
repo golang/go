@@ -453,3 +453,28 @@ func assembleOneDiag(t *testing.T, p *obj.Prog) []string {
 	}
 	return diags
 }
+
+// TestAssembleContRefLocal checks that wasm_resume declares its R1 local as
+// (ref null $cont) and that Get and Set R1 use it.
+func TestAssembleContRefLocal(t *testing.T) {
+	setStackSwitch(t, true)
+	ctxt := obj.Linknew(&Linkwasm)
+	ctxt.DiagFunc = t.Errorf
+	s := &obj.LSym{Name: "wasm_resume"}
+	s.NewFuncInfo()
+	get := &obj.Prog{Ctxt: ctxt, As: AGet, From: regAddr(REG_R1)}
+	get.Link = &obj.Prog{Ctxt: ctxt, As: ASet, To: regAddr(REG_R1)}
+	get.Link.Link = &obj.Prog{Ctxt: ctxt, As: AGet, From: regAddr(REG_R1)}
+	s.Func().Text = get
+	assemble(ctxt, s, nil)
+
+	want := []byte{
+		0x01, 0x01, 0x63, ContinuationTypeIndex, // 1 local declaration: 1 x (ref null $cont)
+		0x20, 0x01, // local.get 1
+		0x22, 0x01, // local.tee 1 (Set R1; Get R1)
+		0x0B, // end
+	}
+	if !bytes.Equal(s.P, want) {
+		t.Errorf("got % x, want % x", s.P, want)
+	}
+}

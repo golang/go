@@ -11,14 +11,15 @@
 // cannot be stored in linear memory, so they cannot live in a g. Instead the
 // linker declares a continuation table, wasm table wasmContTable, and every
 // g owns one slot of it, recorded in g.wasmCont.index. A slot holds the g's
-// suspended continuation, or null if the g has not started yet.
+// suspended continuation, or null if it has none: the g has not started yet,
+// or wasm_resume has taken the continuation out to resume it.
 //
-// m0.g0 is allocated statically rather than by malg, so its index is the zero
-// value: slot wasmContG0Slot belongs to it. malg gives every other g a slot
-// of its own, starting at 1, which the g and its continuation keep for their
-// existence, including while the g is on a free list. Like the g's
-// themselves, slots are never freed, so the table grows to the number of g's
-// ever allocated.
+// m0.g0 has no continuation: its code runs on the Wasm stack of the
+// goroutine that switched to it. m0.g0 is allocated statically rather than by
+// malg, so its index is 0 and slot 0 is unused. malg gives every other g a
+// slot of its own, starting at 1, which the g keeps permanently, including
+// while the g is on a free list. Like the g's themselves, slots are never
+// freed, so the table grows to the number of g's ever allocated.
 //
 // WebAssembly runs a single thread, so the allocation state below needs no locking.
 
@@ -31,15 +32,17 @@ const (
 	// contTableInitialSize. Assembly refers to it as $const_wasmContTable.
 	wasmContTable = 1
 
-	// wasmContG0Slot is m0.g0's slot in the continuation table.
-	// Assembly refers to it as $const_wasmContG0Slot.
-	wasmContG0Slot = 0
+	// wasmYieldTag is the Wasm tag index for $yield, which Suspend and
+	// Resume use to switch continuations. It must match
+	// cmd/internal/obj/wasm.YieldTagIndex. Assembly refers to it as
+	// $const_wasmYieldTag.
+	wasmYieldTag = 0
 )
 
 // wasmContPerG is the per-g state of WebAssembly stack switching.
 type wasmContPerG struct {
-	// index is the g's slot in the continuation table: wasmContG0Slot for
-	// m0.g0, and a slot of its own, assigned by malg, for every other g.
+	// index is the g's slot in the continuation table, assigned by malg.
+	// It is 0, an unused slot, for m0.g0.
 	index int32
 }
 
@@ -82,3 +85,31 @@ func wasmContTableSize() int32
 // wasmContTableGrow appends delta null slots to the continuation table and
 // returns its previous size, or -1 if it cannot grow (table.grow).
 func wasmContTableGrow(delta int32) int32
+
+// Called from stackswitch_wasm.s.
+
+// wasmBadReturn calls throw when a function returns normally to wasm_goentry
+// with a return address other than runtime.goexit+PCQuantum, unless a
+// recovered panic restarted the goroutine mid-function and the return
+// address is a resume point after a call.
+//
+//go:nosplit
+func wasmBadReturn() {
+	throw("wasm: unexpected return to wasm_goentry")
+}
+
+// wasmBadEntry calls throw when wasm_goentry sees a zero g.sched.pc or a
+// non-zero PC_B (not a function entry).
+//
+//go:nosplit
+func wasmBadEntry() {
+	throw("wasm: goroutine start PC is not a function entry")
+}
+
+// wasmBadG calls throw when wasm_goentry runs with g == g.m.g0, which has no
+// continuation.
+//
+//go:nosplit
+func wasmBadG() {
+	throw("wasm: wasm_goentry running on g0")
+}
