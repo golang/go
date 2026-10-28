@@ -100,6 +100,12 @@ var Register = map[string]int16{
 // The index at which to insert special continuation and its block type, for WasmFX extension.
 const ContinuationTypeIndex = 2
 
+// EmptyFuncTypeIndex is the type section index of the function signature
+// () -> (), used for all tags and as the underlying function type of
+// ContinuationTypeIndex under GOWASM=stackswitch.
+// Must match initStackSwitchingTypes in cmd/link/internal/wasm.
+const EmptyFuncTypeIndex = 1
+
 var registerNames []string
 
 func init() {

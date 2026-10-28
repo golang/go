@@ -319,13 +319,7 @@ func asmb(ctxt *ld.Link, ldr *loader.Loader) {
 // asmb writes the final WebAssembly module binary.
 // Spec: https://webassembly.github.io/spec/core/binary/modules.html
 func (st *wasm32State) asmb2(ctxt *ld.Link, ldr *loader.Loader) {
-	types := []*wasmFuncType{
-		// For normal Go functions, the single parameter is PC_B,
-		// the return value is
-		// 0 if the function returned normally or
-		// 1 if the stack needs to be unwound.
-		{Params: []byte{I32}, Results: []byte{I32}},
-	}
+	types := newTypes()
 
 	if buildcfg.GOWASM.StackSwitch {
 		initStackSwitchingTypes(&types)
@@ -496,11 +490,26 @@ func lookupType(sig *wasmFuncType, types *[]*wasmFuncType) uint32 {
 // contTableInitialSize is the initial capacity of the continuation table.
 const contTableInitialSize = 1024
 
+// newTypes returns the initial function type table, seeded with the Go
+// function signature (PC_B i32) -> (i32) at index 0.
+func newTypes() []*wasmFuncType {
+	return []*wasmFuncType{
+		// For normal Go functions, the single parameter is PC_B,
+		// the return value is
+		// 0 if the function returned normally or
+		// 1 if the stack needs to be unwound.
+		{Params: []byte{I32}, Results: []byte{I32}},
+	}
+}
+
 // initStackSwitchingTypes registers the fixed-index WasmFX continuation types
 // at the top of types so their indices remain constant across all Go programs.
 func initStackSwitchingTypes(types *[]*wasmFuncType) {
-	// Force () -> () function type to be at index 1.
+	// Force () -> () function type to be at index 1 (wasm.EmptyFuncTypeIndex).
 	emptyFuncType := lookupType(&wasmFuncType{Params: []byte{}, Results: []byte{}}, types)
+	if emptyFuncType != wasm.EmptyFuncTypeIndex {
+		panic("wasm: EmptyFuncTypeIndex is not at the expected index")
+	}
 
 	// Continuation type (cont $emptyFuncType) at index 2 (wasm.ContinuationTypeIndex).
 	if uint32(len(*types)) != wasm.ContinuationTypeIndex {
@@ -539,17 +548,23 @@ func writeTypeSec(ctxt *ld.Link, types []*wasmFuncType) {
 	writeUleb128(ctxt.Out, uint64(len(types)))
 
 	for _, t := range types {
-		if t.isCont {
-			ctxt.Out.WriteByte(0x5d)                // conttype
-			writeSleb128(ctxt.Out, int64(t.contOf)) // underlying functype index (s33)
-			continue
-		}
-		ctxt.Out.WriteByte(0x60) // functype
-		writeValTypes(ctxt.Out, t.Params)
-		writeValTypes(ctxt.Out, t.Results)
+		writeFuncType(ctxt.Out, t)
 	}
 
 	writeSecSize(ctxt, sizeOffset)
+}
+
+// writeFuncType writes a single type entry (functype or conttype) in the type
+// section.
+func writeFuncType(w io.ByteWriter, t *wasmFuncType) {
+	if t.isCont {
+		w.WriteByte(0x5d)                // conttype
+		writeSleb128(w, int64(t.contOf)) // underlying functype index (s33)
+		return
+	}
+	w.WriteByte(0x60) // functype
+	writeValTypes(w, t.Params)
+	writeValTypes(w, t.Results)
 }
 
 // writeContRefType writes the Wasm reference type (ref null $ContinuationTypeIndex).

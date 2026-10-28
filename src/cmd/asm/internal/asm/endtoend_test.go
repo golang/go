@@ -7,6 +7,7 @@ package asm
 import (
 	"bufio"
 	"bytes"
+	"encoding/hex"
 	"fmt"
 	"internal/buildcfg"
 	"os"
@@ -204,6 +205,11 @@ Diff:
 		t.FailNow()
 	}
 
+	if goarch == "wasm" {
+		checkWasmEncodings(t, top, hexByLine)
+		return
+	}
+
 	for p := top; p != nil; p = p.Link {
 		if p.As == obj.ATEXT {
 			text = p.From.Sym
@@ -256,6 +262,48 @@ Diff:
 		}
 	}
 
+}
+
+// checkWasmEncodings checks the instruction encodings in hexByLine for Wasm.
+// On Wasm, p.Pc is a resume-point index (PC_B), not a byte offset, so the
+// generic check, which slices text.P by p.Pc, can't find an instruction's
+// bytes. Instead, it relies on Wasm emitting a function's code in order:
+// each encoding must match the bytes that follow those of the previous
+// annotated line. A TEXT line's encoding is the function's locals
+// declaration and prologue. So every byte that the assembler emits must
+// belong to an annotated line.
+func checkWasmEncodings(t *testing.T, top *obj.Prog, hexByLine map[string]string) {
+	var code []byte
+	for p := top; p != nil; p = p.Link {
+		if p.As == obj.ATEXT {
+			code = p.From.Sym.P
+		}
+		hexes := hexByLine[p.Line()]
+		if hexes == "" {
+			continue
+		}
+		delete(hexByLine, p.Line())
+		want, err := hex.DecodeString(hexes)
+		if err != nil {
+			t.Errorf("%s: bad encoding %q: %v", p, hexes, err)
+			continue
+		}
+		have := code[:min(len(want), len(code))]
+		code = code[len(have):]
+		if !bytes.Equal(have, want) {
+			t.Errorf("%s: have encoding %x, want %s", p, have, hexes)
+		}
+	}
+	if len(hexByLine) > 0 {
+		var missing []string
+		for key := range hexByLine {
+			missing = append(missing, key)
+		}
+		sort.Strings(missing)
+		for _, line := range missing {
+			t.Errorf("%s: did not find instruction encoding", line)
+		}
+	}
 }
 
 func isHexes(s string) bool {
@@ -547,4 +595,8 @@ func TestRISCV64Validation(t *testing.T) {
 
 func TestS390XEndToEnd(t *testing.T) {
 	testEndToEnd(t, "s390x", "s390x")
+}
+
+func TestWasmEndToEnd(t *testing.T) {
+	testEndToEnd(t, "wasm", "wasm")
 }
