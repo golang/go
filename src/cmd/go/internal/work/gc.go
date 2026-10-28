@@ -477,6 +477,19 @@ func asmArgs(a *Action, p *load.Package) []any {
 		}
 	}
 
+	if cfg.Goarch == "wasm" {
+		// Define GOWASM_stackswitch from cfg.GOWASM, parsed with
+		// buildcfg.ParseGowasm so it agrees with buildcfg.GOWASM.StackSwitch
+		// in the rest of the toolchain (the legacy satconv and signext
+		// features are always enabled and get no macro). Any parse error is
+		// reported by buildcfg.Check / BuildInit; gating on err == nil here
+		// keeps this in sync with buildcfg.GogoarchTags.
+		f, err := buildcfg.ParseGowasm(cfg.GOWASM)
+		if err == nil && f.StackSwitch {
+			args = append(args, "-D", "GOWASM_stackswitch")
+		}
+	}
+
 	return args
 }
 

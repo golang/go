@@ -397,13 +397,13 @@ func goriscv64() int {
 	return v
 }
 
-// gowasmFeatures describes the WebAssembly features that GOWASM enables.
+// GowasmFeatures describes the WebAssembly features that GOWASM enables.
 // The legacy satconv and signext features are always enabled.
-type gowasmFeatures struct {
+type GowasmFeatures struct {
 	StackSwitch bool
 }
 
-func (f gowasmFeatures) String() string {
+func (f GowasmFeatures) String() string {
 	var flags []string
 	if f.StackSwitch {
 		flags = append(flags, "stackswitch")
@@ -411,10 +411,10 @@ func (f gowasmFeatures) String() string {
 	return strings.Join(flags, ",")
 }
 
-// parseGowasm parses a GOWASM value: a comma-separated list of features.
+// ParseGowasm parses a GOWASM value: a comma-separated list of features.
 // It returns the features it recognizes, and an error for the first feature it
 // doesn't.
-func parseGowasm(v string) (f gowasmFeatures, err error) {
+func ParseGowasm(v string) (f GowasmFeatures, err error) {
 	for opt := range strings.SplitSeq(v, ",") {
 		switch opt {
 		case "satconv":
@@ -434,8 +434,8 @@ func parseGowasm(v string) (f gowasmFeatures, err error) {
 	return f, err
 }
 
-func gowasm() gowasmFeatures {
-	f, err := parseGowasm(envOr("GOWASM", ""))
+func gowasm() GowasmFeatures {
+	f, err := ParseGowasm(envOr("GOWASM", ""))
 	if err != nil {
 		Error = err
 	}
@@ -559,7 +559,7 @@ func GogoarchTags(goarch, archEnv string) []string {
 		}
 		return list
 	case "wasm", "wasm32":
-		f, err := parseGowasm(archEnv)
+		f, err := ParseGowasm(archEnv)
 		var list []string
 		// SatConv is always enabled
 		list = append(list, goarch+".satconv")

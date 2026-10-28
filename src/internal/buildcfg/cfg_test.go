@@ -160,6 +160,35 @@ func TestGogoarchTags(t *testing.T) {
 	}
 }
 
+func TestParseGowasm(t *testing.T) {
+	tests := []struct {
+		in      string
+		want    GowasmFeatures
+		wantErr string
+	}{
+		{"", GowasmFeatures{}, ""},
+		{"stackswitch", GowasmFeatures{StackSwitch: true}, ""},
+		{"satconv,stackswitch", GowasmFeatures{StackSwitch: true}, ""},
+		{",stackswitch,", GowasmFeatures{StackSwitch: true}, ""},
+		{"bogus", GowasmFeatures{}, `invalid GOWASM: no such feature "bogus"`},
+		{"stackswitch,bogus", GowasmFeatures{StackSwitch: true}, `invalid GOWASM: no such feature "bogus"`},
+		{"first,second", GowasmFeatures{}, `invalid GOWASM: no such feature "first"`},
+	}
+	for _, tt := range tests {
+		got, err := ParseGowasm(tt.in)
+		if got != tt.want {
+			t.Errorf("ParseGowasm(%q) = %+v, want %+v", tt.in, got, tt.want)
+		}
+		if tt.wantErr == "" {
+			if err != nil {
+				t.Errorf("ParseGowasm(%q) unexpected error: %v", tt.in, err)
+			}
+		} else if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+			t.Errorf("ParseGowasm(%q) error = %v, want %q", tt.in, err, tt.wantErr)
+		}
+	}
+}
+
 var goodFIPS = []string{
 	"v1.0.0",
 	"v1.0.1",

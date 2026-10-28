@@ -16,6 +16,7 @@ import (
 	"cmd/internal/quoted"
 	"errors"
 	"fmt"
+	"internal/buildcfg"
 	"internal/platform"
 	"os"
 	"os/exec"
@@ -104,6 +105,9 @@ func BuildInit(ld *modload.Loader) {
 	}
 
 	modload.Init(ld)
+	if _, err := buildcfg.ParseGowasm(cfg.GOWASM); err != nil {
+		base.Fatal(err)
+	}
 	instrumentInit()
 	buildModeInit()
 	initCompilerConcurrencyPool()

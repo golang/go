@@ -137,6 +137,9 @@ func defaultContext() build.Context {
 	if archEnv != "" && !strings.Contains(archEnv, ",") && !slices.Contains(ctxt.ToolTags, Goarch+"."+archEnv) {
 		ctxt.ToolTags = append(ctxt.ToolTags, Goarch+"."+archEnv)
 	}
+	if _, err := buildcfg.ParseGowasm(GOWASM); err != nil && buildcfg.Error == nil {
+		buildcfg.Error = err
+	}
 
 	// The go/build rule for whether cgo is enabled is:
 	//  1. If $CGO_ENABLED is set, respect it.
