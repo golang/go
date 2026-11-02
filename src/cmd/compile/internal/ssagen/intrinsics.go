@@ -1067,7 +1067,7 @@ func initIntrinsics(cfg *intrinsicBuildConfig) {
 		// On Power10, 16-bit rotate is not available so use BRH instruction
 		addF("math/bits", "ReverseBytes16",
 			func(s *state, n *ir.CallExpr, args []*ssa.Value) *ssa.Value {
-				return s.newValue1(ssaop.OpBswap16, types.Types[types.TUINT], args[0])
+				return s.newValue1(ssaop.OpBswap16, types.Types[types.TUINT16], args[0])
 			},
 			sys.PPC64)
 	}
