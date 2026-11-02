@@ -1,0 +1,34 @@
+# go doc of a name that matches an installed program infers the version from
+# that program's build info, which reaches a versioned load. That load needs a
+# rootless loader, and used to get the one built for the working directory.
+# See issue 82510.
+
+env GOBIN=$WORK/bin
+go install example.com/zqxdoctool
+exists $GOBIN/zqxdoctool$GOEXE
+env PATH=$GOBIN${:}$PATH
+
+# The module is local, so there is no version to fetch and the load fails.
+# It has to fail with an error rather than a panic.
+cd $WORK/elsewhere
+! go doc zqxdoctool
+! stderr 'panic'
+! stderr 'ForceUseModules'
+
+# A name that matches no installed program is unaffected.
+! go doc notaninstalledprogram
+! stderr 'panic'
+
+-- go.mod --
+module example.com/zqxdoctool
+
+go 1.28
+
+-- main.go --
+// Package main is a program used to check go doc's version inference.
+package main
+
+func main() {}
+
+-- $WORK/elsewhere/keep.txt --
+This directory is deliberately outside any module.
