@@ -149,7 +149,8 @@ type Resolver struct {
 
 	// Dial optionally specifies an alternate dialer for use by
 	// Go's built-in DNS resolver to make TCP and UDP connections
-	// to DNS services. The host in the address parameter will
+	// to DNS services. It is not used by the native resolver.
+	// The host in the address parameter will
 	// always be a literal IP address and not a host name, and the
 	// port in the address parameter will be a literal port number
 	// and not a service name.
