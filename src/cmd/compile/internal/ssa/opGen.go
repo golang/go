@@ -10845,10 +10845,11 @@ var opcodeTable = [...]opInfo{
 		},
 	},
 	{
-		name:    "SBBLcarrymask",
-		argLen:  1,
-		earlyOk: true,
-		asm:     x86.ASBBL,
+		name:         "SBBLcarrymask",
+		argLen:       1,
+		clobberFlags: true,
+		earlyOk:      true,
+		asm:          x86.ASBBL,
 		reg: regInfo{
 			outputs: []outputInfo{
 				{0, regMask{v1: 239, v2: 0}}, // AX CX DX BX BP SI DI
@@ -18093,10 +18094,11 @@ var opcodeTable = [...]opInfo{
 		},
 	},
 	{
-		name:    "SBBQcarrymask",
-		argLen:  1,
-		earlyOk: true,
-		asm:     x86.ASBBQ,
+		name:         "SBBQcarrymask",
+		argLen:       1,
+		clobberFlags: true,
+		earlyOk:      true,
+		asm:          x86.ASBBQ,
 		reg: regInfo{
 			outputs: []outputInfo{
 				{0, regMask{v1: 49135, v2: 0}}, // AX CX DX BX BP SI DI R8 R9 R10 R11 R12 R13 R15
@@ -18104,10 +18106,11 @@ var opcodeTable = [...]opInfo{
 		},
 	},
 	{
-		name:    "SBBLcarrymask",
-		argLen:  1,
-		earlyOk: true,
-		asm:     x86.ASBBL,
+		name:         "SBBLcarrymask",
+		argLen:       1,
+		clobberFlags: true,
+		earlyOk:      true,
+		asm:          x86.ASBBL,
 		reg: regInfo{
 			outputs: []outputInfo{
 				{0, regMask{v1: 49135, v2: 0}}, // AX CX DX BX BP SI DI R8 R9 R10 R11 R12 R13 R15
