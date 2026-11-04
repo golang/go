@@ -1604,9 +1604,19 @@ var parseTests = []parseTest{
 }
 
 func TestParseQuery(t *testing.T) {
+	testParseQuery(t, ParseQuery)
+}
+
+func TestParseQueryWithLimits(t *testing.T) {
+	testParseQuery(t, func(query string) (Values, error) {
+		return ParseQueryWithLimits(query, {})
+	})
+}
+
+func testParseQuery(t *testing.T, parseQuery func(string) (Values, error)) {
 	for _, test := range parseTests {
 		t.Run(test.query, func(t *testing.T) {
-			form, err := ParseQuery(test.query)
+			form, err := parseQuery(test.query)
 			if test.ok != (err == nil) {
 				want := "<error>"
 				if test.ok {
@@ -1640,6 +1650,7 @@ func TestParseQuery(t *testing.T) {
 func TestParseQueryLimits(t *testing.T) {
 	for _, test := range []struct {
 		params  int
+		limits  QueryLimits
 		godebug string
 		wantErr bool
 	}{{
@@ -1656,9 +1667,56 @@ func TestParseQueryLimits(t *testing.T) {
 		godebug: "urlmaxqueryparams=9",
 		wantErr: true,
 	}, {
+		params:  10,
+		godebug: "urlmaxqueryparams=10",
+		wantErr: false,
+	}, {
 		params:  defaultMaxParams + 1,
 		godebug: "urlmaxqueryparams=0",
 		wantErr: false,
+	}, {
+		params:  10,
+		godebug: "urlmaxqueryparams=5",
+		limits:  {MaxValueCount: 10},
+		wantErr: false,
+	}, {
+		params:  10,
+		godebug: "urlmaxqueryparams=0",
+		limits:  {MaxValueCount: 9},
+		wantErr: true,
+	}, {
+		params:  0,
+		godebug: "urlmaxqueryparams=0",
+		limits:  {MaxValueCount: -1},
+		wantErr: true,
+	}, {
+		params:  10,
+		limits:  {MaxValueCount: 9},
+		wantErr: true,
+	}, {
+		params:  10,
+		limits:  {MaxValueCount: 10},
+		wantErr: false,
+	}, {
+		params:  10,
+		limits:  {MaxValueCount: 11},
+		wantErr: false,
+	}, {
+		params:  defaultMaxParams + 2,
+		limits:  {MaxValueCount: defaultMaxParams + 2},
+		wantErr: false,
+	}, {
+		params:  defaultMaxParams + 2,
+		limits:  {MaxValueCount: defaultMaxParams + 1},
+		wantErr: true,
+	}, {
+		params:  0,
+		limits:  {MaxValueCount: -1},
+		wantErr: true,
+	}, {
+		params:  1,
+		limits:  {MaxValueCount: -1},
+		wantErr: true,
 	}} {
 		t.Setenv("GODEBUG", test.godebug)
 		want := Values{}
@@ -1672,15 +1730,18 @@ func TestParseQueryLimits(t *testing.T) {
 			want[p] = []string{""}
 		}
 		query := b.String()
-		got, err := ParseQuery(query)
+		got, err := ParseQueryWithLimits(query, test.limits)
 		if gotErr, wantErr := err != nil, test.wantErr; gotErr != wantErr {
-			t.Errorf("GODEBUG=%v ParseQuery(%v params) = %v, want error: %v", test.godebug, test.params, err, wantErr)
+			t.Errorf("GODEBUG=%v ParseQueryWithLimits(%v params, %#v) = %v, want error: %v", test.godebug, test.params, test.limits, err, wantErr)
 		}
 		if err != nil {
+			if got == nil || len(got) != 0 {
+				t.Errorf("ParseQueryWithLimits returned a nil or non-empty map on error: %v", got)
+			}
 			continue
 		}
 		if got, want := len(got), test.params; got != want {
-			t.Errorf("GODEBUG=%v ParseQuery(%v params): got %v params, want %v", test.godebug, test.params, got, want)
+			t.Errorf("GODEBUG=%v ParseQueryWithLimits(%v params, %#v): got %v params, want %v", test.godebug, test.params, test.limits, got, want)
 		}
 	}
 }
