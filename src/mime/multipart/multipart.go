@@ -24,6 +24,8 @@ setting.
 Reader.ReadForm further limits the number of parts in a form to 1000.
 This limit may be adjusted with the GODEBUG=multipartmaxparts=<value>
 setting.
+
+[Reader.ReadFormWithLimits] provides finer grained control over form limits.
 */
 package multipart
 

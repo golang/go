@@ -1,3 +1,10 @@
+pkg mime/multipart, method (*Reader) ReadFormWithLimits(FormLimits) (*Form, error) #82173
+pkg mime/multipart, type FormLimits struct #82173
+pkg mime/multipart, type FormLimits struct, MaxFileDisk int64 #82173
+pkg mime/multipart, type FormLimits struct, MaxFileMemory int64 #82173
+pkg mime/multipart, type FormLimits struct, MaxHeaderValueCount int #82173
+pkg mime/multipart, type FormLimits struct, MaxMemory int64 #82173
+pkg mime/multipart, type FormLimits struct, MaxPartCount int #82173
 pkg net/http, method (*Request) ParsePostForm() error #82173
 pkg net/http, method (*Request) ParsePostFormWithLimits(PostFormLimits) error #82173
 pkg net/http, type PostFormLimits struct #82173
