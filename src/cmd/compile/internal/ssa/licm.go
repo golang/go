@@ -62,9 +62,10 @@ func licm(f *Func) {
 				if v.Type.IsMemory() || opcodeTable[v.Op].nilCheck || opcodeTable[v.Op].hasSideEffects || v.MemoryArg() != nil {
 					v.Fatalf("op %s has bad earlyOk mark", v.Op)
 				}
-				if !v.Type.IsPtr() {
+				if !v.Type.IsPtrShaped() {
 					// Note: can't move pointer arithmetic, as it may be guarded by conditionals
 					// and thus could materialize a bad pointer across a safepoint.
+					// This includes unsafe.Pointer arithmetic. See issue 82865.
 
 					continue // Ok to lift out of loop.
 				}
