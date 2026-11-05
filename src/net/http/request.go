@@ -254,7 +254,8 @@ type Request struct {
 	// PostForm contains the parsed form data from PATCH, POST
 	// or PUT body parameters.
 	//
-	// This field is only available after ParseForm is called.
+	// This field is only available after ParsePostForm,
+	// ParsePostFormWithLimits, or ParseForm is called.
 	// The HTTP client ignores PostForm and uses Body instead.
 	PostForm url.Values
 
@@ -511,23 +512,16 @@ func (r *Request) MultipartReader() (*multipart.Reader, error) {
 }
 
 func (r *Request) multipartReader(allowMixed bool) (*multipart.Reader, error) {
-	v := r.Header.Get("Content-Type")
-	if v == "" {
-		return nil, ErrNotMultipart
-	}
-	if r.Body == nil {
-		return nil, errors.New("missing form body")
-	}
-	d, params, err := mediatype.Parse(v)
-	if err != nil || !(d == "multipart/form-data" || allowMixed && d == "multipart/mixed") {
-		return nil, ErrNotMultipart
-	}
 	paramset := []mediatype.Param{{Name: "boundary"}}
-	if err := mediatype.ParseParams(params, paramset); err != nil {
+	d, err := parseContentType(r.Header, paramset)
+	if err != nil || !(d == "multipart/form-data" || allowMixed && d == "multipart/mixed") {
 		return nil, ErrNotMultipart
 	}
 	if !paramset[0].IsSet {
 		return nil, ErrMissingBoundary
+	}
+	if r.Body == nil {
+		return nil, errors.New("missing form body")
 	}
 	return multipart.NewReader(r.Body, paramset[0].Value), nil
 }
@@ -1290,54 +1284,63 @@ func copyValues(dst, src url.Values) {
 	}
 }
 
-func parsePostForm(r *Request) (vs url.Values, err error) {
+func maybeParsePostForm(r *Request) (vs url.Values, err error) {
+	contentType, err := parseContentType(r.Header, nil)
+	if err != nil {
+		return nil, err
+	}
+	if contentType != "application/x-www-form-urlencoded" {
+		return nil, nil
+	}
+	return parsePostForm(r, {})
+}
+
+// PostFormLimits sets limits on the size of parsed application/x-www-form-urlencoded forms.
+type PostFormLimits struct {
+	// MaxMemory controls the maximum size of the form body.
+	//
+	// If zero, the limit is 10MB, or unlimited if the request Body's size has
+	// been limited by [MaxBytesReader].
+	// If negative, parsing always fails.
+	MaxMemory int64
+
+	// MaxValueCount controls the maximum number of form values
+	// that may be parsed.
+	//
+	// If zero, the limit is the urlmaxqueryparams GODEBUG setting (10000 by default).
+	// If negative, parsing always fails.
+	MaxValueCount int
+}
+
+func parsePostForm(r *Request, limits PostFormLimits) (vs url.Values, err error) {
+	if limits.MaxMemory < 0 || limits.MaxValueCount < 0 {
+		return nil, errors.New("http: post form parsing disabled by PostFormLimits")
+	}
 	if r.Body == nil {
-		err = errors.New("missing form body")
-		return
+		return nil, errors.New("missing form body")
 	}
-	ct := r.Header.Get("Content-Type")
-	// RFC 7231, section 3.1.1.5 - empty type
-	//   MAY be treated as application/octet-stream
-	if ct == "" {
-		ct = "application/octet-stream"
+	if r.Body == NoBody {
+		return {}, nil
 	}
-	var params string
-	ct, params, err = mediatype.Parse(ct)
-	if err == nil {
-		err = mediatype.ParseParams(params, nil)
-	}
-	switch {
-	case ct == "application/x-www-form-urlencoded":
-		var reader io.Reader = r.Body
-		maxFormSize := int64(1<<63 - 1)
+	maxMemory := limits.MaxMemory
+	if maxMemory == 0 {
+		maxMemory = math.MaxInt64
 		if _, ok := r.Body.(*maxBytesReader); !ok {
-			maxFormSize = int64(10 << 20) // 10 MB is a lot of text.
-			reader = io.LimitReader(r.Body, maxFormSize+1)
+			maxMemory = int64(10 << 20) // 10 MB is a lot of text.
 		}
-		b, e := io.ReadAll(reader)
-		if e != nil {
-			if err == nil {
-				err = e
-			}
-			break
-		}
-		if int64(len(b)) > maxFormSize {
-			err = errors.New("http: POST too large")
-			return
-		}
-		vs, e = url.ParseQuery(string(b))
-		if err == nil {
-			err = e
-		}
-	case ct == "multipart/form-data":
-		// handled by ParseMultipartForm (which is calling us, or should be)
-		// TODO(bradfitz): there are too many possible
-		// orders to call too many functions here.
-		// Clean this up and write more tests.
-		// request_test.go contains the start of this,
-		// in TestParseMultipartFormOrder and others.
 	}
-	return
+	reader := io.Reader(r.Body)
+	if maxMemory < math.MaxInt64 {
+		reader = io.LimitReader(r.Body, maxMemory+1)
+	}
+	b, err := io.ReadAll(reader)
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(b)) > maxMemory {
+		return nil, errors.New("http: POST too large")
+	}
+	return url.ParseQueryWithLimits(string(b), {MaxValueCount: limits.MaxValueCount})
 }
 
 // ParseForm populates r.Form and r.PostForm.
@@ -1362,7 +1365,7 @@ func (r *Request) ParseForm() error {
 	var err error
 	if r.PostForm == nil {
 		if r.Method == "POST" || r.Method == "PUT" || r.Method == "PATCH" {
-			r.PostForm, err = parsePostForm(r)
+			r.PostForm, err = maybeParsePostForm(r)
 		}
 		if r.PostForm == nil {
 			r.PostForm = make(url.Values)
@@ -1389,6 +1392,53 @@ func (r *Request) ParseForm() error {
 		} else {
 			copyValues(r.Form, newValues)
 		}
+	}
+	return err
+}
+
+// ParsePostForm populates r.PostForm.
+//
+// Unlike [Request.ParseForm], it does not populate r.Form.
+//
+// If the request method is not POST, PUT, or PATCH,
+// or if the Content-Type is not application/x-www-form-urlencoded,
+// the request Body is not read and ParsePostForm returns an error.
+//
+// If ParsePostForm returns an error, it initializes r.PostForm to
+// a non-nil, empty value.
+//
+// ParsePostForm has no effect if r.PostForm is set.
+//
+// ParsePostForm is equivalent to [Request.ParsePostFormWithLimits]
+// with a zero-value [PostFormLimits].
+func (r *Request) ParsePostForm() error {
+	return r.ParsePostFormWithLimits({})
+}
+
+// ParsePostFormWithLimits is like [Request.ParsePostForm],
+// but permits specifying the form size limits.
+func (r *Request) ParsePostFormWithLimits(limits PostFormLimits) error {
+	if r.PostForm != nil {
+		return nil
+	}
+	err := func() error {
+		switch r.Method {
+		case "POST", "PUT", "PATCH":
+		default:
+			return errors.New("http: post form method is not POST, PUT, or PATCH")
+		}
+		contentType, err := parseContentType(r.Header, nil)
+		if err != nil {
+			return err
+		}
+		if contentType != "application/x-www-form-urlencoded" {
+			return errors.New("http: post form content type is not application/x-www-form-urlencoded")
+		}
+		r.PostForm, err = parsePostForm(r, limits)
+		return err
+	}()
+	if err != nil {
+		r.PostForm = {}
 	}
 	return err
 }
@@ -1614,4 +1664,31 @@ func requestMethodUsuallyLacksBody(method string) bool {
 func (r *Request) requiresHTTP1() bool {
 	return httpguts.HeaderValuesContainsToken(r.Header["Connection"], "upgrade") &&
 		ascii.EqualFold(r.Header.Get("Upgrade"), "websocket")
+}
+
+func parseContentType(h Header, paramset []mediatype.Param) (mtype string, err error) {
+	// The Content-Type header is a singleton.
+	// If multiple Content-Type headers are present, we historically pick the first.
+	//
+	// RFC 9110 mentions multiple Content-Types as a possible request smuggling vector,
+	// but doesn't commit to a correct way to handle the situation:
+	// https://www.rfc-editor.org/info/rfc9110/#section-8.3-7
+	//
+	// The WHATWG MIME Sniffing standard uses the *last* header value,
+	// but this standard is targeted at browsers parsing responses,
+	// not servers parsing requests.
+	//
+	// For now, we're sticking with our historical behavior.
+	v := h.Get("Content-Type")
+	if v == "" {
+		return "", nil
+	}
+	mtype, params, err := mediatype.Parse(v)
+	if err != nil {
+		return "", err
+	}
+	if err := mediatype.ParseParams(params, paramset); err != nil {
+		return "", err
+	}
+	return mtype, nil
 }

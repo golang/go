@@ -142,6 +142,7 @@ func TestParseFormUnknownContentType(t *testing.T) {
 
 func TestParseFormInitializeOnError(t *testing.T) {
 	nilBody, _ := NewRequest("POST", "http://www.google.com/search?q=foo", nil)
+	nilBody.Header = {"Content-Type": {"application/x-www-form-urlencoded"}}
 	tests := []*Request{
 		nilBody,
 		{Method: "GET", URL: nil},
@@ -154,6 +155,247 @@ func TestParseFormInitializeOnError(t *testing.T) {
 		if req.PostForm == nil {
 			t.Errorf("%d. PostForm not initialized, error %v", i, err)
 		}
+	}
+}
+
+func TestParsePostFormWithLimits(t *testing.T) {
+	long := strings.Repeat("x", (10<<20)+10)
+	rep := func(n int) string {
+		return long[:n]
+	}
+	concatBody := func(strs ...string) io.ReadCloser {
+		var r []io.Reader
+		for _, s := range strs {
+			r = append(r, strings.NewReader(s))
+		}
+		return io.NopCloser(io.MultiReader(r...))
+	}
+	const defaultMaxMemory = 10 << 20
+	for _, test := range []struct {
+		desc        string
+		method      string
+		contentType string
+		body        string
+		bodyr       io.ReadCloser
+		limits      PostFormLimits
+		want        url.Values
+		wantError   bool
+	}{{
+		desc:        "wrong method",
+		method:      "GET",
+		contentType: "application/x-www-form-urlencoded",
+		body:        "a=1",
+		want:        {},
+		wantError:   true,
+	}, {
+		desc:        "wrong content type",
+		method:      "POST",
+		contentType: "text/plain",
+		body:        "a=1",
+		want:        {},
+		wantError:   true,
+	}, {
+		desc:      "missing content type",
+		method:    "POST",
+		body:      "a=1",
+		want:      {},
+		wantError: true,
+	}, {
+		desc:        "invalid content type param",
+		method:      "POST",
+		contentType: "application/x-www-form-urlencoded; bad=",
+		body:        "a=1",
+		want:        {},
+		wantError:   true,
+	}, {
+		desc:        "valid content type param",
+		method:      "POST",
+		contentType: "application/x-www-form-urlencoded; charset=utf-8",
+		body:        "a=1",
+		want:        {"a": {"1"}},
+	}, {
+		desc:        "success",
+		method:      "POST",
+		contentType: "application/x-www-form-urlencoded",
+		body:        "a=1",
+		want:        {"a": {"1"}},
+	}, {
+		desc:        "content type case",
+		method:      "POST",
+		contentType: "APPLICATION/X-WWW-FORM-URLENCODED",
+		body:        "a=1",
+		want:        {"a": {"1"}},
+	}, {
+		desc:        "bad query",
+		method:      "POST",
+		contentType: "application/x-www-form-urlencoded",
+		body:        "b=1&a=foo%qqbar",
+		want:        {},
+		wantError:   true,
+	}, {
+		desc:        "negative max memory",
+		method:      "POST",
+		contentType: "application/x-www-form-urlencoded",
+		limits:      {MaxMemory: -1},
+		body:        "a=1",
+		want:        {},
+		wantError:   true,
+	}, {
+		desc:        "max int64 max memory",
+		method:      "POST",
+		contentType: "application/x-www-form-urlencoded",
+		limits:      {MaxMemory: math.MaxInt64},
+		body:        "a=1&b=2",
+		want:        {"a": {"1"}, "b": {"2"}},
+	}, {
+		desc:        "max memory ok",
+		method:      "POST",
+		contentType: "application/x-www-form-urlencoded",
+		limits:      {MaxMemory: 7},
+		body:        "a=1&b=2", // 7 bytes
+		want:        {"a": {"1"}, "b": {"2"}},
+	}, {
+		desc:        "max memory exceeded",
+		method:      "POST",
+		contentType: "application/x-www-form-urlencoded",
+		limits:      {MaxMemory: 6},
+		body:        "a=1&b=2", // 7 bytes
+		want:        {},
+		wantError:   true,
+	}, {
+		desc:        "default max memory ok",
+		method:      "POST",
+		contentType: "application/x-www-form-urlencoded",
+		body:        "a=" + rep(defaultMaxMemory-len("a=")),
+		want:        {"a": {rep(defaultMaxMemory - len("a="))}},
+	}, {
+		desc:        "default max memory exceeded",
+		method:      "POST",
+		contentType: "application/x-www-form-urlencoded",
+		body:        "a=" + rep(defaultMaxMemory-len("a=")+1),
+		want:        {},
+		wantError:   true,
+	}, {
+		desc:        "default max memory overridden",
+		method:      "POST",
+		contentType: "application/x-www-form-urlencoded",
+		limits:      {MaxMemory: defaultMaxMemory + 1},
+		body:        "a=" + rep(defaultMaxMemory-len("a=")+1),
+		want:        {"a": {rep(defaultMaxMemory - len("a=") + 1)}},
+	}, {
+		desc:        "negative max value count",
+		method:      "POST",
+		contentType: "application/x-www-form-urlencoded",
+		limits:      {MaxValueCount: -1},
+		body:        "a=1",
+		want:        {},
+		wantError:   true,
+	}, {
+		desc:        "max value count ok",
+		method:      "POST",
+		contentType: "application/x-www-form-urlencoded",
+		limits:      {MaxValueCount: 3},
+		body:        "a=1&b=2&b=3",
+		want:        {"a": {"1"}, "b": {"2", "3"}},
+	}, {
+		desc:        "max value count exceeded",
+		method:      "POST",
+		contentType: "application/x-www-form-urlencoded",
+		limits:      {MaxValueCount: 2},
+		body:        "a=1&b=2&b=3",
+		want:        {},
+		wantError:   true,
+	}, {
+		desc:        "PUT",
+		method:      "PUT",
+		contentType: "application/x-www-form-urlencoded",
+		body:        "a=1&b=2",
+		want:        {"a": {"1"}, "b": {"2"}},
+	}, {
+		desc:        "PATCH",
+		method:      "PATCH",
+		contentType: "application/x-www-form-urlencoded",
+		body:        "a=1&b=2",
+		want:        {"a": {"1"}, "b": {"2"}},
+	}, {
+		desc:        "empty body",
+		method:      "POST",
+		contentType: "application/x-www-form-urlencoded",
+		body:        "",
+		want:        {},
+	}, {
+		desc:        "NoBody",
+		method:      "POST",
+		contentType: "application/x-www-form-urlencoded",
+		bodyr:       NoBody,
+		want:        {},
+	}, {
+		desc:        "default limit with unlimited reader",
+		method:      "POST",
+		contentType: "application/x-www-form-urlencoded",
+		bodyr:       concatBody("a=", rep(defaultMaxMemory+1)),
+		wantError:   true,
+		want:        {},
+	}, {
+		desc:        "MaxBytesReader overrides default limit",
+		method:      "POST",
+		contentType: "application/x-www-form-urlencoded",
+		bodyr: MaxBytesReader(
+			nil,
+			concatBody("a=", rep(defaultMaxMemory+1)),
+			defaultMaxMemory+100,
+		),
+		want: {"a": {rep(defaultMaxMemory + 1)}},
+	}} {
+		t.Run(test.desc, func(t *testing.T) {
+			body := test.bodyr
+			if body == nil {
+				body = io.NopCloser(strings.NewReader(test.body))
+			}
+			req := &Request{
+				Method: test.method,
+				Header: Header{"Content-Type": {test.contentType}},
+				Body:   body,
+			}
+			err := req.ParsePostFormWithLimits(test.limits)
+			got := req.PostForm.Clone()
+			want := test.want.Clone()
+			abbreviate := func(s string) string {
+				if len(s) > 20 {
+					return fmt.Sprintf("(%v bytes)", len(s))
+				}
+				return s
+			}
+			if (err != nil) != test.wantError || !reflect.DeepEqual(got, want) {
+				desc := fmt.Sprintf("%v Content-Type=%v %v\nlimits: %#v", test.method, test.contentType, abbreviate(test.body), test.limits)
+				for _, vals := range []url.Values{got, want} {
+					for _, vs := range vals {
+						for i := range vs {
+							vs[i] = abbreviate(vs[i])
+						}
+					}
+				}
+				t.Errorf("req.ParsePostForm:\n%v\ngot  %q, %v\nwant %q, error=%v", desc, got, err, want, test.wantError)
+			}
+			if req.Form != nil {
+				t.Errorf("req.ParsePostForm unexpectedly set req.Form")
+			}
+		})
+	}
+}
+
+func TestParsePostForm(t *testing.T) {
+	req := &Request{
+		Method: "POST",
+		Header: Header{"Content-Type": {"application/x-www-form-urlencoded"}},
+		Body:   io.NopCloser(strings.NewReader("a=1&b=2")),
+	}
+	if err := req.ParsePostForm(); err != nil {
+		t.Errorf("req.ParsePostForm() = %v", err)
+	}
+	want := url.Values{"a": {"1"}, "b": {"2"}}
+	if !reflect.DeepEqual(req.PostForm, want) {
+		t.Errorf("req.PostForm = %q, want %q", req.PostForm, want)
 	}
 }
 

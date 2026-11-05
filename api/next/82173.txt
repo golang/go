@@ -1,3 +1,8 @@
+pkg net/http, method (*Request) ParsePostForm() error #82173
+pkg net/http, method (*Request) ParsePostFormWithLimits(PostFormLimits) error #82173
+pkg net/http, type PostFormLimits struct #82173
+pkg net/http, type PostFormLimits struct, MaxMemory int64 #82173
+pkg net/http, type PostFormLimits struct, MaxValueCount int #82173
 pkg net/url, func ParseQueryWithLimits(string, QueryLimits) (Values, error) #82173
 pkg net/url, type QueryLimits struct #82173
 pkg net/url, type QueryLimits struct, MaxValueCount int #82173
