@@ -33,11 +33,13 @@ import (
 // run analyzes the package described by the named request file (see
 // [protocol.AnalyzeRequest]).
 //
-// A failure of an analyzer on this package (an error or a panic) does
-// not cause run to fail: it is recorded in the analyzer's pass file,
-// and reported, once, by the go command. The passes that cannot run
-// because of it (or because of type errors in the package) are marked
-// as skipped. Only problems with the tool's inputs cause run to fail.
+// A failure of an analyzer on this package (an error, a panic, or a
+// disallowed file access) does not cause run to fail: it is recorded
+// in the analyzer's pass file, and reported, once, by the go command.
+// The passes that cannot run because of it (or because of type errors
+// in the package) are marked as skipped. Only problems with the tool's
+// inputs, and disallowed file accesses that cannot be blamed on one
+// pass (see hermetic.go), cause run to fail.
 func run(configFile string, vars []Var) error {
 	data, err := os.ReadFile(configFile)
 	if err != nil {
@@ -210,6 +212,11 @@ func analyze(areq *protocol.AnalyzeRequest, vars []Var, prof *profiler) error {
 		visit(a)
 	}
 
+	// From here until the facts of the package have been encoded,
+	// analyzer code (including methods of Fact types) may run,
+	// so its file accesses are checked (see hermetic.go).
+	hermetic := startHermetic(areq, requires)
+
 	// Decode a separate fact set for each analyzer in the Requires closure,
 	// from that analyzer's pass files for each direct import.
 	// (Analyzers that use no facts get an empty set.)
@@ -360,6 +367,10 @@ func analyze(areq *protocol.AnalyzeRequest, vars []Var, prof *profiler) error {
 			}()
 			result, err = runPass(a, pass)
 		})
+		if err == nil {
+			// A non-hermetic file access causes a pass to fail.
+			err = hermetic.passErr(a)
+		}
 		if err != nil {
 			act.failure = &protocol.Failure{Package: areq.ID, Analyzer: a.Name, Message: err.Error()}
 		} else {
@@ -389,13 +400,15 @@ func analyze(areq *protocol.AnalyzeRequest, vars []Var, prof *profiler) error {
 	}
 	wg.Wait()
 
-	// Write a pass file for each required analyzer.
-	for _, a := range outputs {
+	// Compute a pass file for each required analyzer.
+	pfs := make([]*protocol.Pass, len(outputs))
+	for i, a := range outputs {
 		act := actions[a]
 		pf := &protocol.Pass{
 			Failure: act.failure,
 			Skipped: act.skipped,
 		}
+		pfs[i] = pf
 		if pf.Failure == nil && !pf.Skipped && len(a.FactTypes) > 0 {
 			var (
 				data      []byte
@@ -433,8 +446,18 @@ func analyze(areq *protocol.AnalyzeRequest, vars []Var, prof *profiler) error {
 				pf.Diagnostics = append(pf.Diagnostics, diag)
 			}
 		}
+	}
+
+	// A disallowed file access that cannot be blamed on one pass
+	// fails the whole run (see hermetic.go).
+	if err := hermetic.stop(); err != nil {
+		return err
+	}
+
+	// Write the pass files.
+	for i, a := range outputs {
 		if err := prof.doErr(phaseWrite, -1, func() error {
-			return protocol.WritePass(areq.Outputs[g.index[a]], pf)
+			return protocol.WritePass(areq.Outputs[g.index[a]], pfs[i])
 		}); err != nil {
 			return err
 		}
@@ -444,17 +467,26 @@ func analyze(areq *protocol.AnalyzeRequest, vars []Var, prof *profiler) error {
 
 // trimStack trims the output of [debug.Stack], called during a panic
 // recovered beneath the call of the recoverer function (runPass or
-// encodeFacts), to the frames between the call of panic and the call of
-// that function, which are those of the analyzer (or of its fact
+// encodeFacts), or during a file access observed by the hermeticity
+// logger beneath runPass, to the frames between the call of panic (or
+// of the logger, by way of the internal/testlog hooks) and the call
+// of that function, which are those of the analyzer (or of its fact
 // types). The recoverer is a function value, not a name, so that it
 // cannot fail to exist.
 func trimStack(stack []byte, recoverer any) string {
-	name := runtime.FuncForPC(reflect.ValueOf(recoverer).Pointer()).Name()
+	funcName := func(f any) string {
+		return runtime.FuncForPC(reflect.ValueOf(f).Pointer()).Name()
+	}
+	name := funcName(recoverer)
+	// e.g. "internal/analysis/gotestchecker.(*hermeticLogger)."
+	loggerPrefix := strings.TrimSuffix(funcName((*hermeticLogger).report), "report")
 	lines := strings.Split(strings.TrimSpace(string(stack)), "\n")
 	start, end := 0, len(lines)
 	for i, line := range lines {
-		if strings.HasPrefix(line, "panic(") && start == 0 {
-			start = i + 2 // skip the panic frame and its file:line
+		if strings.HasPrefix(line, "panic(") && start == 0 ||
+			strings.HasPrefix(line, "internal/testlog.") ||
+			strings.HasPrefix(line, loggerPrefix) {
+			start = i + 2 // skip the panic (or logger) frame and its file:line
 		} else if strings.HasPrefix(line, name+"(") {
 			end = i
 			break
@@ -569,7 +601,8 @@ func resolveURL(a *analysis.Analyzer, d analysis.Diagnostic) string {
 }
 
 // runPass runs analyzer a on the pass. It is the frame at which
-// [trimStack] trims the stacks of panics in analyzers.
+// [trimStack] trims the stacks of panics in analyzers, and of their
+// disallowed file accesses (see hermetic.go).
 //
 //go:noinline
 func runPass(a *analysis.Analyzer, pass *analysis.Pass) (any, error) {

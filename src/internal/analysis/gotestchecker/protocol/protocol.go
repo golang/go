@@ -120,6 +120,10 @@ type AnalyzeRequest struct {
 	GOARCH       string
 	Module       *Module
 
+	// ExtraInputs are other files in the package's cache key that analyzers
+	// may read, e.g. the original files processed by cgo (read by cgocall).
+	ExtraInputs []string
+
 	// TypeImports maps the package path of each direct import to
 	// the name of a file holding its (deep) export data.
 	TypeImports map[string]string
@@ -155,6 +159,11 @@ type AnalyzeRequest struct {
 	// Report lists the indexes of the analyzers in Outputs whose
 	// diagnostics should be included in their pass files.
 	Report []int
+
+	// Hermetic enables file-access auditing: analyzers that open
+	// or stat files other than their inputs, or call os.Getenv or
+	// os.Chdir, will fail (see go test -debug-vethermetic).
+	Hermetic bool
 }
 
 // A Module describes the module to which a package belongs. Its JSON
@@ -212,8 +221,9 @@ type Pass struct {
 }
 
 // A Failure records the failure of an analyzer on a package: an
-// error returned by the analyzer, a panic in the analyzer, or a fact
-// that cannot be encoded.
+// error returned by the analyzer, a panic in the analyzer, a fact
+// that cannot be encoded, or a disallowed file access (see
+// [AnalyzeRequest.Hermetic]).
 type Failure struct {
 	Package  string // ID of the package (its import path, e.g. "fmt")
 	Analyzer string // Name of the analyzer

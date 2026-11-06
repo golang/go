@@ -156,7 +156,7 @@ type analysisState struct {
 type analysisPlan struct {
 	analyzers []analyzerInfo                   // index -> analyzer
 	driverID  cache.ActionID                   // dependency identity of the driver package
-	need      map[*Action][]int                // analysisvet action -> sorted indexes of needed pass files
+	need      map[*Action][]int                // analysisvet action -> sorted analyzer indexes of needed pass files
 	reported  map[*Action]map[int]*load.VetRef // root analysisvet action -> index of analyzer whose diagnostics are reported -> most specific reference that enabled it
 }
 
@@ -816,6 +816,7 @@ func (b *Builder) analysisVet(ctx context.Context, a *Action) error {
 		goFiles      = absFiles(vcfg0.GoFiles)
 		nonGoFiles   = absFiles(vcfg0.NonGoFiles)
 		ignoredFiles = absFiles(vcfg0.IgnoredFiles)
+		extraInputs  = mkAbsFiles(a.Package.Dir, a.Package.CgoFiles) // original cgo files, read by cgocall
 	)
 
 	// Compute a key for the package's inputs. (We don't use the
@@ -839,7 +840,7 @@ func (b *Builder) analysisVet(ctx context.Context, a *Action) error {
 		// directory, whose name varies from run to run, and which
 		// are identified by base name.
 		fmt.Fprintf(h, "dir %q\n", vcfg0.Dir)
-		for _, files := range [][]string{goFiles, nonGoFiles, ignoredFiles} {
+		for _, files := range [][]string{goFiles, nonGoFiles, ignoredFiles, extraInputs} {
 			for _, file := range files {
 				name := file
 				if str.HasFilePathPrefix(file, b.WorkDir) {
@@ -881,7 +882,7 @@ func (b *Builder) analysisVet(ctx context.Context, a *Action) error {
 	}()
 	passKey := func(index int) cache.ActionID {
 		h := cache.NewHash("analysis pass " + a.Package.ImportPath)
-		fmt.Fprintf(h, "pkg %x\nanalyzer %x\nreport %t\n", pkgID, plan.analyzers[index].id, reported(index))
+		fmt.Fprintf(h, "pkg %x\nanalyzer %x\nreport %t\nhermetic %t\n", pkgID, plan.analyzers[index].id, reported(index), cfg.DebugVetHermetic)
 		for _, h2 := range plan.analyzers[index].reqClosure {
 			if plan.analyzers[h2].Facts {
 				for _, a1 := range deps {
@@ -928,6 +929,7 @@ func (b *Builder) analysisVet(ctx context.Context, a *Action) error {
 			GoFiles:      goFiles,
 			NonGoFiles:   nonGoFiles,
 			IgnoredFiles: ignoredFiles,
+			ExtraInputs:  extraInputs,
 			ImportMap:    vcfg0.ImportMap,
 			GoVersion:    vcfg0.GoVersion,
 			GOARCH:       cfg.Goarch,
@@ -936,6 +938,7 @@ func (b *Builder) analysisVet(ctx context.Context, a *Action) error {
 			Facts:        make(map[int]map[string]string),
 			Outputs:      make(map[int]string),
 			Report:       []int{},
+			Hermetic:     cfg.DebugVetHermetic,
 		}
 		for _, a1 := range deps {
 			areq.TypeImports[a1.Package.ImportPath] = analysisResultOf(a1).types.file
@@ -1009,6 +1012,8 @@ func (b *Builder) analysisVet(ctx context.Context, a *Action) error {
 				return err
 			}
 		}
+
+		// Record and cache this package's newly computed pass files.
 		for _, index := range missing {
 			out, err := put(passKey(index), areq.Outputs[index])
 			if err != nil {
@@ -1022,11 +1027,9 @@ func (b *Builder) analysisVet(ctx context.Context, a *Action) error {
 	}
 	a.Provider = res
 
-	// Report the type errors of this package and the failures of
-	// analyzers on it, whether computed or cached. Each is
-	// reported once, here; the passes skipped because of it (here
-	// and in importers) are not.
-	var buf bytes.Buffer
+	// Report package's type errors and analysis failures.
+	// Downstream passes will be silently skipped.
+	var buf bytes.Buffer // "" => success
 	for _, msg := range res.typeErrs {
 		fmt.Fprintf(&buf, "%s\n", msg)
 	}

@@ -105,6 +105,7 @@ var (
 
 	DebugActiongraph  string // -debug-actiongraph flag (undocumented, unstable)
 	DebugTrace        string // -debug-trace flag
+	DebugVetHermetic  = true // go test -debug-vethermetic: fail analyzers that access files other than their inputs, read environment variables, or change directory
 	DebugRuntimeTrace string // -debug-runtime-trace flag (undocumented, unstable)
 
 	// GoPathError is set when GOPATH is not set. it contains an
