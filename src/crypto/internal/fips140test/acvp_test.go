@@ -206,8 +206,28 @@ var (
 		"HKDF/SHA3-384":     cmdHkdfAft(func() hash.Hash { return sha3.New384() }),
 		"HKDF/SHA3-512":     cmdHkdfAft(func() hash.Hash { return sha3.New512() }),
 
+		"HKDFExtract/SHA2-224":     cmdHkdfExtractAft(func() hash.Hash { return sha256.New224() }),
 		"HKDFExtract/SHA2-256":     cmdHkdfExtractAft(func() hash.Hash { return sha256.New() }),
 		"HKDFExtract/SHA2-384":     cmdHkdfExtractAft(func() hash.Hash { return sha512.New384() }),
+		"HKDFExtract/SHA2-512":     cmdHkdfExtractAft(func() hash.Hash { return sha512.New() }),
+		"HKDFExtract/SHA2-512/224": cmdHkdfExtractAft(func() hash.Hash { return sha512.New512_224() }),
+		"HKDFExtract/SHA2-512/256": cmdHkdfExtractAft(func() hash.Hash { return sha512.New512_256() }),
+		"HKDFExtract/SHA3-224":     cmdHkdfExtractAft(func() hash.Hash { return sha3.New224() }),
+		"HKDFExtract/SHA3-256":     cmdHkdfExtractAft(func() hash.Hash { return sha3.New256() }),
+		"HKDFExtract/SHA3-384":     cmdHkdfExtractAft(func() hash.Hash { return sha3.New384() }),
+		"HKDFExtract/SHA3-512":     cmdHkdfExtractAft(func() hash.Hash { return sha3.New512() }),
+
+		"HKDFExpand/SHA2-224":     cmdHkdfExpandAft(func() hash.Hash { return sha256.New224() }),
+		"HKDFExpand/SHA2-256":     cmdHkdfExpandAft(func() hash.Hash { return sha256.New() }),
+		"HKDFExpand/SHA2-384":     cmdHkdfExpandAft(func() hash.Hash { return sha512.New384() }),
+		"HKDFExpand/SHA2-512":     cmdHkdfExpandAft(func() hash.Hash { return sha512.New() }),
+		"HKDFExpand/SHA2-512/224": cmdHkdfExpandAft(func() hash.Hash { return sha512.New512_224() }),
+		"HKDFExpand/SHA2-512/256": cmdHkdfExpandAft(func() hash.Hash { return sha512.New512_256() }),
+		"HKDFExpand/SHA3-224":     cmdHkdfExpandAft(func() hash.Hash { return sha3.New224() }),
+		"HKDFExpand/SHA3-256":     cmdHkdfExpandAft(func() hash.Hash { return sha3.New256() }),
+		"HKDFExpand/SHA3-384":     cmdHkdfExpandAft(func() hash.Hash { return sha3.New384() }),
+		"HKDFExpand/SHA3-512":     cmdHkdfExpandAft(func() hash.Hash { return sha3.New512() }),
+
 		"HKDFExpandLabel/SHA2-256": cmdHkdfExpandLabelAft(func() hash.Hash { return sha256.New() }),
 		"HKDFExpandLabel/SHA2-384": cmdHkdfExpandLabelAft(func() hash.Hash { return sha512.New384() }),
 
@@ -784,6 +804,19 @@ func cmdHkdfExtractAft(h func() hash.Hash) command {
 			salt := args[1]
 
 			return [][]byte{hkdf.Extract(h, secret, salt)}, nil
+		},
+	}
+}
+
+func cmdHkdfExpandAft(h func() hash.Hash) command {
+	return command{
+		requiredArgs: 3, // pseudorandom key, info, length bytes
+		handler: func(args [][]byte) ([][]byte, error) {
+			prk := args[0]
+			info := args[1]
+			keyLen := int(binary.LittleEndian.Uint32(args[2]))
+
+			return [][]byte{hkdf.Expand(h, prk, string(info), keyLen)}, nil
 		},
 	}
 }
@@ -2113,9 +2146,9 @@ func TestACVP(t *testing.T) {
 
 	const (
 		bsslModule    = "boringssl.googlesource.com/boringssl.git"
-		bsslVersion   = "v0.0.0-20261110235043-6c69fa83db77"
+		bsslVersion   = "v0.0.0-20261111171859-cf762d02fe75"
 		goAcvpModule  = "github.com/geomys/acvp-testdata"
-		goAcvpVersion = "v0.0.0-20261111173058-834dbb5ab407"
+		goAcvpVersion = "v0.0.0-20261111173218-c1dd8151fa10"
 	)
 
 	// In crypto/tls/bogo_shim_test.go the test is skipped if run on a builder with runtime.GOOS == "windows"
