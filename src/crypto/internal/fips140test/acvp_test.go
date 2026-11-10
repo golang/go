@@ -2115,7 +2115,7 @@ func TestACVP(t *testing.T) {
 		bsslModule    = "boringssl.googlesource.com/boringssl.git"
 		bsslVersion   = "v0.0.0-20261110235032-585b5619bfcc"
 		goAcvpModule  = "github.com/geomys/acvp-testdata"
-		goAcvpVersion = "v0.0.0-20261110155229-ec82fa7ac39a"
+		goAcvpVersion = "v0.0.0-20261110164326-45beb9fca3b6"
 	)
 
 	// In crypto/tls/bogo_shim_test.go the test is skipped if run on a builder with runtime.GOOS == "windows"
