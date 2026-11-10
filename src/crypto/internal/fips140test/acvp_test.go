@@ -49,6 +49,7 @@ import (
 	_ "embed"
 	"encoding/binary"
 	"errors"
+	"flag"
 	"fmt"
 	"hash"
 	"internal/testenv"
@@ -63,6 +64,8 @@ import (
 )
 
 var noPAAPAI = os.Getenv("GONOPAAPAI") == "1"
+
+var acvpBSSLDir = flag.String("acvp-bssl-dir", "", "BoringSSL checkout to use instead of the pinned module")
 
 // Use the capabilities, configuration and commands for the entropy source.
 // This is used to test the separate entropy source in crypto/internal/entropy
@@ -2124,8 +2127,16 @@ func TestACVP(t *testing.T) {
 		t.Fatalf("failed to stat config file: %s", err)
 	}
 
-	// Fetch the BSSL module and use the JSON output to find the absolute path to the dir.
-	bsslDir := cryptotest.FetchModule(t, bsslModule, bsslVersion)
+	var bsslDir string
+	if *acvpBSSLDir != "" {
+		var err error
+		bsslDir, err = filepath.Abs(*acvpBSSLDir)
+		if err != nil {
+			t.Fatal(err)
+		}
+	} else {
+		bsslDir = cryptotest.FetchModule(t, bsslModule, bsslVersion)
+	}
 
 	t.Log("building acvptool")
 
