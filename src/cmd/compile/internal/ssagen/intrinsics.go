@@ -2326,7 +2326,7 @@ func immJumpTableN(s *state, idx *ssa.Value, intrinsicCall *ir.CallExpr, immLimi
 		s.Fatalf("immJumpTable expects uint8 or uint64 value, saw %v instead, val=%s", idx.Type.String(), idx.LongString())
 	}
 
-	if base.Flag.N != 0 || !Arch.LinkArch.CanJumpTable || base.Ctxt.Retpoline {
+	if base.Flag.N != 0 || !Arch.LinkArch.CanJumpTable || base.Ctxt.Retpoline || (Arch.LinkArch.MaxJumpTable != 0 && immLimit > uint64(Arch.LinkArch.MaxJumpTable)) {
 		return branchTableN(s, idx, intrinsicCall, nil, genOp, func(s *state) {
 			s.rtcall(ir.Syms.PanicSimdImm, false, nil)
 		}, immLimit, false)

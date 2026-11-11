@@ -730,3 +730,29 @@ func TestMemarg(t *testing.T) {
 		})
 	}
 }
+
+func TestBrTablePreprocessErrors(t *testing.T) {
+	t.Run("inside_block", func(t *testing.T) {
+		target := &obj.Prog{As: obj.ANOP}
+		blk := &obj.Prog{As: ABlock}
+		br := &obj.Prog{As: ABrTable, To: obj.Addr{Type: obj.TYPE_BRANCH, Val: target}}
+		end := &obj.Prog{As: AEnd}
+		_, diags := preprocessTest(t, blk, br, end, target)
+		if !slices.ContainsFunc(*diags, func(s string) bool {
+			return strings.Contains(s, "jump table can only be used on toplevel")
+		}) {
+			t.Errorf("diagnostics = %q, want toplevel error", *diags)
+		}
+	})
+
+	t.Run("no_resumepoints", func(t *testing.T) {
+		target := &obj.Prog{As: obj.ANOP}
+		br := &obj.Prog{As: ABrTable, To: obj.Addr{Type: obj.TYPE_BRANCH, Val: target}}
+		_, diags := preprocessTest(t, br, target)
+		if !slices.ContainsFunc(*diags, func(s string) bool {
+			return strings.Contains(s, "BrTable is not supported in assembly")
+		}) {
+			t.Errorf("diagnostics = %q, want unsupported assembly error", *diags)
+		}
+	})
+}
