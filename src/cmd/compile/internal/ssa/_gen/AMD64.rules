@@ -1336,13 +1336,25 @@
 (SETAEstore [off] {sym} ptr (FlagGT_UGT) mem) => (MOVBstore [off] {sym} ptr (MOVLconst <typ.UInt8> [1]) mem)
 
 // Remove redundant *const ops
-(ADD(Q|L)const [0] x) => x
-(SUB(Q|L)const [0] x) => x
+// Note L versions zero-extend, so if we ask for all 8 bytes of the result
+// we still need the zero extension.
+(ADDQconst [0] x) => x
+(ADDLconst [0] x) && v.Type.Size() <= 4 => x
+(ADDLconst [0] x) && v.Type.Size() > 4 => (MOVLQZX x)
+(SUBQconst [0] x) => x
+(SUBLconst [0] x) && v.Type.Size() <= 4 => x
+(SUBLconst [0] x) && v.Type.Size() > 4 => (MOVLQZX x)
 (AND(Q|L)const [0] _) => (MOVLconst [0])
-(AND(Q|L)const [-1] x) => x
-(OR(Q|L)const [0] x) => x
+(ANDQconst [-1] x) => x
+(ANDLconst [-1] x) && v.Type.Size() <= 4 => x
+(ANDLconst [-1] x) && v.Type.Size() > 4 => (MOVLQZX x)
+(ORQconst [0] x) => x
+(ORLconst [0] x) && v.Type.Size() <= 4 => x
+(ORLconst [0] x) && v.Type.Size() > 4 => (MOVLQZX x)
 (OR(Q|L)const [-1] _) => (MOV(Q|L)const [-1])
-(XOR(Q|L)const [0] x) => x
+(XORQconst [0] x) => x
+(XORLconst [0] x) && v.Type.Size() <= 4 => x
+(XORLconst [0] x) && v.Type.Size() > 4 => (MOVLQZX x)
 // TODO: since we got rid of the W/B versions, we might miss
 // things like (ANDLconst [0x100] x) which were formerly
 // (ANDBconst [0] x).  Probably doesn't happen very often.
@@ -1351,7 +1363,9 @@
 
 // Remove redundant ops
 // Not in generic rules, because they may appear after lowering e. g. Slicemask
-(NEG(Q|L) (NEG(Q|L) x)) => x
+(NEGQ (NEGQ x)) => x
+(NEGL (NEGL x)) && v.Type.Size() <= 4 => x
+(NEGL (NEGL x)) && v.Type.Size() > 4 => (MOVLQZX x)
 (NEG(Q|L) s:(SUB(Q|L) x y)) && s.Uses == 1 => (SUB(Q|L) y x)
 
 // Convert constant subtracts to constant adds
