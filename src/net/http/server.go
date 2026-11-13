@@ -18,6 +18,7 @@ import (
 	"log"
 	"maps"
 	"math/rand/v2"
+	"mime/multipart"
 	"net"
 	"net/http/internal"
 	"net/textproto"
@@ -3235,6 +3236,16 @@ type Server struct {
 	// otherwise responds with 200 OK and Content-Length: 0.
 	DisableGeneralOptionsHandler bool
 
+	// DisableImplicitMultipartForm, if true, disables implicit parsing of
+	// multipart/form-data form bodies.
+	// When this is set, Request.FormValue and Request.PostFormValue
+	// will never parse multipart form bodies.
+	//
+	// Request.FormFile, Request.MultipartReader, and Request.ParseMultipartForm
+	// explicitly request multipart form data, and will parse multipart forms
+	// regardless of the value of this setting.
+	DisableImplicitMultipartForm bool
+
 	// TLSConfig optionally provides a TLS configuration for use
 	// by ServeTLS and ListenAndServeTLS. Note that this value is
 	// cloned by ServeTLS and ListenAndServeTLS, so it's not
@@ -3292,6 +3303,27 @@ type Server struct {
 	// as each of them is expected to be received later as an
 	// individual trailer header line.
 	MaxHeaderValueCount int
+
+	// QueryLimits sets limits on the size of URL query parameters
+	// parsed by Request methods such as Request.ParseQuery.
+	//
+	// If zero, default limits are used as defined by url.QueryLimits.
+	// The Request.ParseQueryWithLimits method overrides the server limits.
+	QueryLimits url.QueryLimits
+
+	// PostFormLimits sets limits on the size of application/x-www-form-urlencoded
+	// forms parsed by Request methods such as Request.ParsePostForm.
+	//
+	// If zero, default limits are used as defined by PostFormLimits.
+	// The Request.ParsePostFormWithLimits method overrides the server limits.
+	PostFormLimits PostFormLimits
+
+	// MultipartFormLimits sets limits on the size of multipart/form-data
+	// forms parsed by Request methods such as Request.ParseMultipartForm.
+	//
+	// If zero, default limits are used as defined by multipart.FormLimits.
+	// The Request.ParseMultipartFormWithLimits method overrides the server limits.
+	MultipartFormLimits multipart.FormLimits
 
 	// TLSNextProto optionally specifies a function to take over
 	// ownership of the provided TLS connection when an ALPN
@@ -3841,6 +3873,10 @@ func (s *Server) ServeTLS(l net.Listener, certFile, keyFile string) error {
 //   - Panics in the handler are recovered.
 //     If the panic is not [ErrAbortHandler], the panic is logged.
 //
+// HandleRequest modifies the request to associate it with the server's parsing limits
+// ([Server.QueryLimits], [Server.PostFormLimits], [Server.MultipartFormLimits],
+// and [Server.DisableImplicitMultipartForm]).
+//
 // HandleRequest returns a non-nil error if the handler panics.
 // It returns [ErrAbortHandler] if the handler panicked with that value.
 func (s *Server) HandleRequest(w ResponseWriter, req *Request) error {
@@ -3872,6 +3908,7 @@ func (s *Server) handleRequest(w ResponseWriter, req *Request, disableOptionsHan
 }
 
 func (s *Server) serveHTTP(rw ResponseWriter, req *Request, disableOptionsHandler bool, handler Handler) {
+	req.server = s
 	if handler == nil {
 		handler = DefaultServeMux
 	}
@@ -3886,6 +3923,11 @@ func (s *Server) serveHTTP(rw ResponseWriter, req *Request, disableOptionsHandle
 	}()
 	handler.ServeHTTP(rw, req)
 }
+
+func (s *Server) queryLimits() url.QueryLimits              { return s.QueryLimits }
+func (s *Server) postFormLimits() PostFormLimits            { return s.PostFormLimits }
+func (s *Server) multipartFormLimits() multipart.FormLimits { return s.MultipartFormLimits }
+func (s *Server) disableImplicitMultipartForm() bool        { return s.DisableImplicitMultipartForm }
 
 func (s *Server) protocols() Protocols {
 	if s.Protocols != nil {

@@ -8607,3 +8607,418 @@ func testServerHandlerManyTrailers(t *testing.T, mode testMode) {
 	// It's okay if this fails because the server refuses to deal with this nonsense.
 	io.ReadAll(res.Body)
 }
+
+func TestServerRequestQueryLimits(t *testing.T) {
+	type multipartForm struct {
+		value map[string][]string
+	}
+	for _, test := range []struct {
+		name          string
+		server        *Server
+		method        string
+		query         string
+		post          string
+		multipart     *multipartForm
+		parse         func(*testing.T, *Request) error
+		wantErr       bool
+		wantForm      url.Values
+		wantQuery     url.Values
+		wantPostForm  url.Values
+		wantMultipart *multipartForm
+	}{{
+		name: "query at server limit",
+		server: {
+			QueryLimits: {MaxValueCount: 2},
+		},
+		method: "GET",
+		query:  "a=1&b=2",
+		parse: func(t *testing.T, req *Request) error {
+			return req.ParseQuery()
+		},
+		wantErr:   false,
+		wantQuery: {"a": {"1"}, "b": {"2"}},
+	}, {
+		name: "query over server limit",
+		server: {
+			QueryLimits: {MaxValueCount: 2},
+		},
+		method: "GET",
+		query:  "a=1&b=2&c=3",
+		parse: func(t *testing.T, req *Request) error {
+			return req.ParseQuery()
+		},
+		wantErr:   true,
+		wantQuery: {},
+	}, {
+		name: "query override server limit and allow",
+		server: {
+			QueryLimits: {MaxValueCount: 2},
+		},
+		method: "GET",
+		query:  "a=1&b=2&c=3",
+		parse: func(t *testing.T, req *Request) error {
+			return req.ParseQueryWithLimits({MaxValueCount: 3})
+		},
+		wantErr:   false,
+		wantQuery: {"a": {"1"}, "b": {"2"}, "c": {"3"}},
+	}, {
+		name: "query override server limit and deny",
+		server: {
+			QueryLimits: {MaxValueCount: 2},
+		},
+		method: "GET",
+		query:  "a=1&b=2",
+		parse: func(t *testing.T, req *Request) error {
+			return req.ParseQueryWithLimits({MaxValueCount: 1})
+		},
+		wantErr:   true,
+		wantQuery: {},
+	}, {
+		name: "post at server limit",
+		server: {
+			PostFormLimits: {MaxValueCount: 2},
+		},
+		method: "POST",
+		post:   "a=1&b=2",
+		parse: func(t *testing.T, req *Request) error {
+			return req.ParsePostForm()
+		},
+		wantPostForm: {"a": {"1"}, "b": {"2"}},
+	}, {
+		name: "post over server limit",
+		server: {
+			PostFormLimits: {MaxValueCount: 2},
+		},
+		method: "POST",
+		post:   "a=1&b=2&c=3",
+		parse: func(t *testing.T, req *Request) error {
+			return req.ParsePostForm()
+		},
+		wantErr:      true,
+		wantPostForm: {},
+	}, {
+		name: "post override server limit and allow",
+		server: {
+			PostFormLimits: {MaxValueCount: 2},
+		},
+		method: "POST",
+		post:   "a=1&b=2&c=3",
+		parse: func(t *testing.T, req *Request) error {
+			return req.ParsePostFormWithLimits({MaxValueCount: 3})
+		},
+		wantPostForm: {"a": {"1"}, "b": {"2"}, "c": {"3"}},
+	}, {
+		name: "post override server limit and deny",
+		server: {
+			PostFormLimits: {MaxValueCount: 2},
+		},
+		method: "POST",
+		post:   "a=1&b=2",
+		parse: func(t *testing.T, req *Request) error {
+			return req.ParsePostFormWithLimits({MaxValueCount: 1})
+		},
+		wantErr:      true,
+		wantPostForm: {},
+	}, {
+		name: "multipart at server limit",
+		server: {
+			MultipartFormLimits: {MaxPartCount: 2},
+		},
+		method: "POST",
+		multipart: {
+			value: {
+				"a": {"1", "2"},
+			},
+		},
+		parse: func(t *testing.T, req *Request) error {
+			return req.ParseMultipartForm(32 << 20)
+		},
+		wantQuery:    {},
+		wantForm:     {"a": {"1", "2"}},
+		wantPostForm: {"a": {"1", "2"}},
+		wantMultipart: {
+			value: {
+				"a": {"1", "2"},
+			},
+		},
+	}, {
+		name: "multipart over server limit",
+		server: {
+			MultipartFormLimits: {MaxPartCount: 2},
+		},
+		method: "POST",
+		multipart: {
+			value: {
+				"a": {"1", "2", "3"},
+			},
+		},
+		parse: func(t *testing.T, req *Request) error {
+			return req.ParseMultipartForm(32 << 20)
+		},
+		wantErr:      true,
+		wantQuery:    {},
+		wantForm:     {},
+		wantPostForm: {},
+	}, {
+		name: "multipart override server limit and allow",
+		server: {
+			MultipartFormLimits: {MaxPartCount: 2},
+		},
+		method: "POST",
+		multipart: {
+			value: {
+				"a": {"1", "2", "3"},
+			},
+		},
+		parse: func(t *testing.T, req *Request) error {
+			return req.ParseMultipartFormWithLimits({MaxPartCount: 3})
+		},
+		wantQuery:    {},
+		wantForm:     {"a": {"1", "2", "3"}},
+		wantPostForm: {"a": {"1", "2", "3"}},
+		wantMultipart: {
+			value: {
+				"a": {"1", "2", "3"},
+			},
+		},
+	}, {
+		name: "multipart override server limit and deny",
+		server: {
+			MultipartFormLimits: {MaxPartCount: 2},
+		},
+		method: "POST",
+		multipart: {
+			value: {
+				"a": {"1", "2"},
+			},
+		},
+		parse: func(t *testing.T, req *Request) error {
+			return req.ParseMultipartFormWithLimits({MaxPartCount: 1})
+		},
+		wantErr:      true,
+		wantQuery:    {},
+		wantForm:     {},
+		wantPostForm: {},
+	}, {
+		name: "ParseForm applies query limit",
+		server: {
+			QueryLimits: {MaxValueCount: 2},
+		},
+		method: "POST",
+		query:  "a=1&b=2&c=3",
+		parse: func(t *testing.T, req *Request) error {
+			return req.ParseForm()
+		},
+		wantErr:      true,
+		wantQuery:    {},
+		wantForm:     {},
+		wantPostForm: {},
+	}, {
+		name: "ParseForm applies post form limit",
+		server: {
+			PostFormLimits: {MaxValueCount: 2},
+		},
+		method: "POST",
+		post:   "a=1&b=2&c=3",
+		parse: func(t *testing.T, req *Request) error {
+			return req.ParseForm()
+		},
+		wantErr:      true,
+		wantQuery:    {},
+		wantForm:     {},
+		wantPostForm: {},
+	}, {
+		name: "FormFile applies multipart limit",
+		server: {
+			MultipartFormLimits: {MaxPartCount: 2},
+		},
+		method: "POST",
+		multipart: {
+			value: {
+				"a": {"1", "2", "3"},
+			},
+		},
+		parse: func(t *testing.T, req *Request) error {
+			// This form doesn't actually include any files,
+			// but really all we're testing is that it's rejected.
+			// wantMultipart being nil does that well enough.
+			_, _, err := req.FormFile("f")
+			return err
+		},
+		wantErr:      true,
+		wantQuery:    {},
+		wantForm:     {},
+		wantPostForm: {},
+	}, {
+		name: "FormValue applies query limit",
+		server: {
+			QueryLimits: {MaxValueCount: 2},
+		},
+		method: "POST",
+		query:  "a=1&b=2&c=3",
+		parse: func(t *testing.T, req *Request) error {
+			_ = req.FormValue("a")
+			return nil
+		},
+		wantQuery:    {},
+		wantForm:     {},
+		wantPostForm: {},
+	}, {
+		name: "FormValue applies post form limit",
+		server: {
+			PostFormLimits: {MaxValueCount: 2},
+		},
+		method: "POST",
+		post:   "a=1&b=2&c=3",
+		parse: func(t *testing.T, req *Request) error {
+			_ = req.FormValue("a")
+			return nil
+		},
+		wantQuery:    {},
+		wantForm:     {},
+		wantPostForm: {},
+	}, {
+		name: "FormValue applies multipart form limit",
+		server: {
+			MultipartFormLimits: {MaxPartCount: 2},
+		},
+		method: "POST",
+		multipart: {
+			value: {
+				"a": {"1", "2", "3"},
+			},
+		},
+		parse: func(t *testing.T, req *Request) error {
+			_ = req.FormValue("a")
+			return nil
+		},
+		wantQuery:    {},
+		wantForm:     {},
+		wantPostForm: {},
+	}, {
+		name: "DisableImplicitMultipartForm with FormValue",
+		server: {
+			DisableImplicitMultipartForm: true,
+		},
+		method: "POST",
+		query:  "q=1",
+		multipart: {
+			value: {
+				"m": {"1"},
+			},
+		},
+		parse: func(t *testing.T, req *Request) error {
+			_ = req.FormValue("a")
+			return nil
+		},
+		wantQuery:    {"q": {"1"}},
+		wantForm:     {"q": {"1"}},
+		wantPostForm: {},
+	}, {
+		name: "DisableImplicitMultipartForm with PostFormValue",
+		server: {
+			DisableImplicitMultipartForm: true,
+		},
+		method: "POST",
+		query:  "q=1",
+		multipart: {
+			value: {
+				"m": {"1"},
+			},
+		},
+		parse: func(t *testing.T, req *Request) error {
+			_ = req.PostFormValue("a")
+			return nil
+		},
+		wantQuery:    {"q": {"1"}},
+		wantForm:     {"q": {"1"}},
+		wantPostForm: {},
+	}, {
+		name: "DisableImplicitMultipartForm with FormFile",
+		server: {
+			DisableImplicitMultipartForm: true,
+		},
+		method: "POST",
+		query:  "q=1",
+		multipart: {
+			value: {
+				"m": {"1"},
+			},
+		},
+		parse: func(t *testing.T, req *Request) error {
+			_, _, _ = req.FormFile("a")
+			return nil
+		},
+		wantQuery:    {"q": {"1"}},
+		wantForm:     {"q": {"1"}, "m": {"1"}},
+		wantPostForm: {"m": {"1"}},
+		wantMultipart: {
+			value: {
+				"m": {"1"},
+			},
+		},
+	}} {
+		t.Run(test.name, func(t *testing.T) {
+			req, _ := NewRequest(test.method, "http://test.tld/", nil)
+			req.URL.RawQuery = test.query
+			if test.post != "" {
+				req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+				req.Body = io.NopCloser(strings.NewReader(test.post))
+			}
+			if test.multipart != nil {
+				if req.Body != nil {
+					t.Fatalf("set only one of post and multipart")
+				}
+				buf := &bytes.Buffer{}
+				w := multipart.NewWriter(buf)
+				w.SetBoundary("multipartboundary")
+				req.Header.Set("Content-Type", w.FormDataContentType())
+				for k, vs := range test.multipart.value {
+					for _, v := range vs {
+						pw, err := w.CreateFormField(k)
+						if err != nil {
+							t.Fatal(err)
+						}
+						if _, err := pw.Write([]byte(v)); err != nil {
+							t.Fatal(err)
+						}
+					}
+				}
+				if err := w.Close(); err != nil {
+					t.Fatal(err)
+				}
+				req.Body = io.NopCloser(buf)
+			}
+
+			// Associate request with server.
+			if test.server != nil {
+				test.server.Handler = HandlerFunc(func(ResponseWriter, *Request) {})
+				test.server.HandleRequest(nil, req)
+			}
+
+			err := test.parse(t, req)
+			if (err != nil) != test.wantErr {
+				t.Errorf("parsing: %v, want error:%v", err, test.wantErr)
+			}
+
+			if got, want := req.Form, test.wantForm; !reflect.DeepEqual(got, want) {
+				t.Errorf("req.Form:\ngot:  %q\nwant: %q", got, want)
+			}
+			if got, want := req.Query, test.wantQuery; !reflect.DeepEqual(got, want) {
+				t.Errorf("req.Query:\ngot:  %q\nwant: %q", got, want)
+			}
+			if got, want := req.PostForm, test.wantPostForm; !reflect.DeepEqual(got, want) {
+				t.Errorf("req.PostForm:\ngot:  %q\nwant: %q", got, want)
+			}
+			var gotMultipart *multipartForm
+			if got := req.MultipartForm; got != nil {
+				gotMultipart = &multipartForm{
+					value: got.Value,
+				}
+			}
+			if got, want := gotMultipart, test.wantMultipart; !reflect.DeepEqual(got, want) {
+				t.Errorf("req.MultipartForm:\ngot:  %q\nwant: %q", got, want)
+			}
+		})
+	}
+}
