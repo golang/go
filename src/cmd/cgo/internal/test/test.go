@@ -22,7 +22,7 @@ package cgotest
 #include <unistd.h>
 #include <sys/stat.h>
 #include <errno.h>
-#cgo !darwin LDFLAGS: -lm
+#cgo !darwin,!windows LDFLAGS: -lm
 
 #ifndef _WIN32
 #include <pthread.h>

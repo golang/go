@@ -5,7 +5,7 @@
 package issue8756
 
 /*
-#cgo !darwin LDFLAGS: -lm
+#cgo !darwin,!windows LDFLAGS: -lm
 #include <math.h>
 */
 import "C"
