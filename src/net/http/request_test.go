@@ -399,6 +399,72 @@ func TestParsePostForm(t *testing.T) {
 	}
 }
 
+func TestRequestParseQuery(t *testing.T) {
+	for _, test := range []struct {
+		desc    string
+		url     *url.URL
+		lim     url.QueryLimits
+		want    url.Values
+		wantErr bool
+	}{{
+		desc: "nil URL",
+		want: {},
+	}, {
+		desc: "success",
+		url:  {RawQuery: "a=1&b=2"},
+		want: {"a": {"1"}, "b": {"2"}},
+	}, {
+		desc:    "partial",
+		url:     {RawQuery: "a=%&b=2"},
+		want:    {"b": {"2"}},
+		wantErr: true,
+	}, {
+		desc:    "failure",
+		url:     {RawQuery: "a=%"},
+		want:    {},
+		wantErr: true,
+	}, {
+		desc: "limit ok",
+		url:  {RawQuery: "a=1&b=2"},
+		lim:  {MaxValueCount: 2},
+		want: {"a": {"1"}, "b": {"2"}},
+	}, {
+		desc:    "limit exceeded",
+		url:     {RawQuery: "a=1&b=2"},
+		lim:     {MaxValueCount: 1},
+		want:    {},
+		wantErr: true,
+	}} {
+		t.Run(test.desc, func(t *testing.T) {
+			req := &Request{
+				URL: test.url,
+			}
+			err := req.ParseQueryWithLimits(test.lim)
+			if (err != nil) != test.wantErr {
+				t.Errorf("ParseQuery() = %v; want error:%v", err, test.wantErr)
+			}
+			if !reflect.DeepEqual(req.Query, test.want) {
+				t.Errorf("req.Query:\ngot:  %q\nwant: %q", req.Query, test.want)
+			}
+		})
+	}
+}
+
+func TestRequestQueryValue(t *testing.T) {
+	req := &Request{
+		URL: {RawQuery: "a=1&b=2"},
+	}
+	if got, want := req.QueryValue("a"), "1"; got != want {
+		t.Errorf(`req.QueryValue("a") = %q, want %q`, got, want)
+	}
+	if got, want := req.QueryValue("b"), "2"; got != want {
+		t.Errorf(`req.QueryValue("b") = %q, want %q`, got, want)
+	}
+	if got, want := req.QueryValue("c"), ""; got != want {
+		t.Errorf(`req.QueryValue("c") = %q, want %q`, got, want)
+	}
+}
+
 func TestMultipartReader(t *testing.T) {
 	tests := []struct {
 		shouldError bool
@@ -1338,6 +1404,40 @@ func TestRequestClonePathValue(t *testing.T) {
 	}
 	if g, w := clonedReq.PathValue("p2"), "copy"; g != w {
 		t.Fatalf("p2 mismatch got %q, want %q", g, w)
+	}
+}
+
+func TestRequestCloneParsedValues(t *testing.T) {
+	req := &Request{
+		Query:    {},
+		Form:     {},
+		PostForm: {},
+		MultipartForm: {
+			Value: {},
+			File:  {},
+		},
+	}
+	clonedReq := req.Clone(context.Background())
+	req.Query.Set("x", "1")
+	req.Form.Set("x", "1")
+	req.PostForm.Set("x", "1")
+	req.MultipartForm.Value["x"] = {"1"}
+	req.MultipartForm.File["x"] = {{}}
+
+	if len(clonedReq.Query) != 0 {
+		t.Errorf("cloned req.Query modified")
+	}
+	if len(clonedReq.Form) != 0 {
+		t.Errorf("cloned req.Form modified")
+	}
+	if len(clonedReq.PostForm) != 0 {
+		t.Errorf("cloned req.PostForm modified")
+	}
+	if len(clonedReq.MultipartForm.Value) != 0 {
+		t.Errorf("cloned req.MultipartForm.Value modified")
+	}
+	if len(clonedReq.MultipartForm.File) != 0 {
+		t.Errorf("cloned req.MultipartForm.File modified")
 	}
 }
 

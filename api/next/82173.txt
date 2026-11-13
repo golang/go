@@ -7,9 +7,13 @@ pkg mime/multipart, type FormLimits struct, MaxMemory int64 #82173
 pkg mime/multipart, type FormLimits struct, MaxPartCount int #82173
 pkg net/http, method (*Request) ParsePostForm() error #82173
 pkg net/http, method (*Request) ParsePostFormWithLimits(PostFormLimits) error #82173
+pkg net/http, method (*Request) ParseQuery() error #82173
+pkg net/http, method (*Request) ParseQueryWithLimits(url.QueryLimits) error #82173
+pkg net/http, method (*Request) QueryValue(string) string #82173
 pkg net/http, type PostFormLimits struct #82173
 pkg net/http, type PostFormLimits struct, MaxMemory int64 #82173
 pkg net/http, type PostFormLimits struct, MaxValueCount int #82173
+pkg net/http, type Request struct, Query url.Values #82173
 pkg net/url, func ParseQueryWithLimits(string, QueryLimits) (Values, error) #82173
 pkg net/url, type QueryLimits struct #82173
 pkg net/url, type QueryLimits struct, MaxValueCount int #82173

@@ -249,7 +249,18 @@ type Request struct {
 	// field's query parameters and the PATCH, POST, or PUT form data.
 	// This field is only available after ParseForm is called.
 	// The HTTP client ignores Form and uses Body instead.
+	//
+	// Prefer using the Query or PostForm fields instead,
+	// which include URL query parameters and post form data
+	// respectively.
 	Form url.Values
+
+	// Query contains parsed query values from the URL field.
+	//
+	// This field is only available after ParseQuery,
+	// ParseQueryWithLimits, or ParseForm is called.
+	// The HTTP client ignores Query and uses URL instead.
+	Query url.Values
 
 	// PostForm contains the parsed form data from PATCH, POST
 	// or PUT body parameters.
@@ -404,6 +415,7 @@ func (r *Request) Clone(ctx context.Context) *Request {
 		copy(s2, s)
 		r2.TransferEncoding = s2
 	}
+	r2.Query = cloneURLValues(r.Query)
 	r2.Form = cloneURLValues(r.Form)
 	r2.PostForm = cloneURLValues(r.PostForm)
 	r2.MultipartForm = cloneMultipartForm(r.MultipartForm)
@@ -1343,7 +1355,7 @@ func parsePostForm(r *Request, limits PostFormLimits) (vs url.Values, err error)
 	return url.ParseQueryWithLimits(string(b), {MaxValueCount: limits.MaxValueCount})
 }
 
-// ParseForm populates r.Form and r.PostForm.
+// ParseForm populates r.Query, r.Form, and r.PostForm.
 //
 // For all requests, ParseForm parses the raw query from the URL and updates
 // r.Form.
@@ -1372,28 +1384,49 @@ func (r *Request) ParseForm() error {
 		}
 	}
 	if r.Form == nil {
-		if len(r.PostForm) > 0 {
-			r.Form = make(url.Values)
-			copyValues(r.Form, r.PostForm)
+		if queryErr := r.ParseQuery(); err == nil {
+			err = queryErr
 		}
-		var newValues url.Values
-		if r.URL != nil {
-			var e error
-			newValues, e = url.ParseQuery(r.URL.RawQuery)
-			if err == nil {
-				err = e
-			}
-		}
-		if newValues == nil {
-			newValues = make(url.Values)
-		}
-		if r.Form == nil {
-			r.Form = newValues
-		} else {
-			copyValues(r.Form, newValues)
-		}
+		r.Form = make(url.Values)
+		copyValues(r.Form, r.PostForm)
+		copyValues(r.Form, r.Query)
 	}
 	return err
+}
+
+// ParseQuery populates r.Query.
+//
+// Like [url.ParseQuery], it sets r.Query to a non-nil map containing all the valid
+// query parameters found.
+// The error returned describes the first decoding error encountered, if any.
+//
+// [Request.QueryValue] calls ParseQuery automatically.
+// ParseQuery returns nil if r.Query is non-nil.
+func (r *Request) ParseQuery() error {
+	return r.ParseQueryWithLimits({})
+}
+
+// ParseQueryWithLimits is like [Request.ParseQuery],
+// but permits specifying the query limits.
+func (r *Request) ParseQueryWithLimits(limits url.QueryLimits) error {
+	if r.Query != nil {
+		return nil
+	}
+	rawQuery := ""
+	if r.URL != nil {
+		rawQuery = r.URL.RawQuery
+	}
+	var err error
+	r.Query, err = url.ParseQueryWithLimits(rawQuery, limits)
+	return err
+}
+
+// QueryValue returns the first URL query parameter value associated with the given key.
+// QueryValue calls [Request.ParseQuery] if necessary and ignores any error returned.
+// If the key is not present, it returns the empty string.
+func (r *Request) QueryValue(key string) string {
+	r.ParseQuery()
+	return r.Query.Get(key)
 }
 
 // ParsePostForm populates r.PostForm.
