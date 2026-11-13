@@ -24,7 +24,7 @@ package cgotest
 #include <errno.h>
 #cgo !darwin LDFLAGS: -lm
 
-#ifndef WIN32
+#ifndef _WIN32
 #include <pthread.h>
 #include <signal.h>
 #endif
@@ -230,7 +230,7 @@ int hola = 0;
 int testHola() { return hola; }
 
 // issue 3250
-#ifdef WIN32
+#ifdef _WIN32
 void testSendSIG() {}
 #else
 static void *thread(void *p) {
@@ -284,7 +284,7 @@ const float _expB = 3.14159;
 const short _expC = 0x55aa;
 const int _expD = 0xdeadbeef;
 
-#ifdef WIN32
+#ifdef _WIN32
 void g(void) {}
 void g2(int x, char a, float b, short c, int d) {}
 #else
@@ -393,7 +393,7 @@ int issue5242(foo f, bar b) {
 // issue 5337
 // Verify that we can withstand SIGPROF received on foreign threads
 
-#ifdef WIN32
+#ifdef _WIN32
 void test5337() {}
 #else
 static void *thread1(void *p) {
