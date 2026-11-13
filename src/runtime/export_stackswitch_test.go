@@ -30,3 +30,10 @@ func WasmContCreated() int32 { return wasmContCreated }
 // WasmUnwindOff returns the recovering frame's offset while a recovered
 // panic unwinds, or 0.
 func WasmUnwindOff() uint32 { return wasmUnwindOff }
+
+// WasmUnwindPending returns the number of host levels with a pending
+// recovery action.
+func WasmUnwindPending() int32 { return wasmUnwindPending }
+
+// WasmHostDepth returns the number of host calls into Go in progress.
+func WasmHostDepth() int32 { return wasmHostDepth }

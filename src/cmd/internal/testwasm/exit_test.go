@@ -26,6 +26,33 @@ import (
 	"syscall/js"
 )
 
+//go:wasmimport env hostcb
+func hostcb() int32
+
+// outer is called by the harness from the event loop (callOuter). The
+// harness's hostcb calls pnc, whose panic outer recovers below the host
+// call, so that the recovery is pending at outer's level, and then ex.
+//
+//go:wasmexport outer
+func outer() (r int32) {
+	defer func() {
+		if recover() != nil {
+			r = -1
+		}
+	}()
+	return hostcb()
+}
+
+//go:wasmexport pnc
+func pnc() int32 { panic("pnc") }
+
+//go:wasmexport ex
+func ex() int32 {
+	println("exiting")
+	os.Exit(3)
+	return 0
+}
+
 func main() {
 	switch os.Args[1] {
 	case "main":
@@ -54,6 +81,9 @@ func main() {
 		// Setting syncTrigger invokes goCallback synchronously through a JS
 		// setter via syscall/js.valueSet (which calls Reflect.set without try/catch).
 		js.Global().Set("syncTrigger", 1)
+	case "export-pending":
+		js.Global().Call("setTimeout", js.Global().Get("callOuter"), 0)
+		select {}
 	}
 	println("unreachable")
 }
@@ -63,6 +93,10 @@ func main() {
 // module in process.argv[3] with argument process.argv[4], like
 // lib/wasm/wasm_exec_node.js, except go.exit returns as in a browser.
 // After go.run resolves, it prints "exit", the exit code, and go.exited.
+// It provides env.hostcb, which calls the exports pnc and ex, and
+// callOuter, which calls the export outer from the event loop and then
+// prints "after outer", the exit code, and go.exited (go.run does not
+// resolve when a call to an export exits).
 const exitHarness = `
 globalThis.require = require;
 globalThis.fs = require("fs");
@@ -83,7 +117,17 @@ Object.defineProperty(globalThis, "syncTrigger", {
 });
 let code = null;
 go.exit = (c) => { code = c; };
+let exp;
+go.importObject.env = {
+	hostcb: () => { exp.pnc(); exp.ex(); return 0; },
+};
+globalThis.callOuter = () => {
+	try { console.log("outer returned", exp.outer()); }
+	catch (e) { console.log("outer threw", String(e)); }
+	console.log("after outer", code, go.exited);
+};
 WebAssembly.instantiate(fs.readFileSync(process.argv[3]), go.importObject).then((r) => {
+	exp = r.instance.exports;
 	return go.run(r.instance);
 }).then(() => {
 	console.log("exit", code, go.exited);
@@ -165,6 +209,11 @@ func TestExitReturns(t *testing.T) {
 				// running after exit. Under GOWASM=stackswitch, nested wasm_host_loop
 				// rethrows $exit to stop the outer loop.
 				{name: "sync-callback", want: []string{"exiting", "exit 3 true"}, forbid: []string{"unreachable"}, onlySS: true},
+				// A top-level //go:wasmexport call that exits traps, as it has no
+				// result to return, even if a recovery across host calls is
+				// pending at its level (a nested export it called panicked, and
+				// it recovers) when a later nested export exits.
+				{name: "export-pending", want: []string{"exiting", "outer threw RuntimeError: unreachable", "after outer 3 true"}, forbid: []string{"outer returned"}, onlySS: true},
 			}
 			for _, tc := range modes {
 				if tc.onlySS && gowasm != "stackswitch" {

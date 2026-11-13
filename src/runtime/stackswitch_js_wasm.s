@@ -32,7 +32,7 @@ TEXT wasm_export_run(SB),NOSPLIT,$0
 			I32Const $0 // entry PC_B
 			Call runtime·rt0_go(SB)
 			Drop
-			Call wasm_host_loop(SB)
+			Call wasm_host_loop(SB) // wasmHostKind is wasmHostStart
 		End
 	End
 	Return
@@ -60,6 +60,9 @@ TEXT wasm_export_resume(SB),NOSPLIT,$0
 	End
 
 	MOVD $runtime·handleEvent(SB), g_sched+gobuf_pc(g)
+	I32Const $runtime·wasmHostKind(SB)
+	I32Const $const_wasmHostCallback
+	I32Store $0
 	Call wasm_host_loop(SB)
 	Return
 
