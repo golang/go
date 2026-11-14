@@ -668,3 +668,28 @@ func TestExportWrapperStackSwitch(t *testing.T) {
 		}
 	}
 }
+
+// TestAssembleFloatConst checks F32Const and F64Const with floating-point
+// and integer constants.
+func TestAssembleFloatConst(t *testing.T) {
+	tests := []struct {
+		name string
+		prog obj.Prog
+		want []byte
+	}{
+		{"F32Const $1.5", obj.Prog{As: AF32Const, From: obj.Addr{Type: obj.TYPE_FCONST, Val: 1.5}}, []byte{0x43, 0x00, 0x00, 0xC0, 0x3F}},
+		{"F32Const $0", obj.Prog{As: AF32Const, From: constAddr(0)}, []byte{0x43, 0x00, 0x00, 0x00, 0x00}},
+		{"F32Const $-1", obj.Prog{As: AF32Const, From: constAddr(-1)}, []byte{0x43, 0x00, 0x00, 0x80, 0xBF}},
+		{"F32Const $(1<<60+1<<36+1)", obj.Prog{As: AF32Const, From: constAddr(1<<60 + 1<<36 + 1)}, []byte{0x43, 0x01, 0x00, 0x80, 0x5D}},
+		{"F64Const $1.5", obj.Prog{As: AF64Const, From: obj.Addr{Type: obj.TYPE_FCONST, Val: 1.5}}, []byte{0x44, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xF8, 0x3F}},
+		{"F64Const $0", obj.Prog{As: AF64Const, From: constAddr(0)}, []byte{0x44, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00}},
+		{"F64Const $-2", obj.Prog{As: AF64Const, From: constAddr(-2)}, []byte{0x44, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xC0}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := assembleOne(t, &tt.prog); !bytes.Equal(got, tt.want) {
+				t.Errorf("got % x, want % x", got, tt.want)
+			}
+		})
+	}
+}

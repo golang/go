@@ -17,4 +17,6 @@ TEXT errors(SB),$0
 	RESUMEPOINT				// ERROR "RESUMEPOINT can only be used on toplevel"
 	End
 	End					// ERROR "End without block"
+	F32Const				// ERROR "bad type for F32Const"
+	F64Const	R0			// ERROR "bad type for F64Const"
 	RET
