@@ -3387,11 +3387,11 @@ func (b *Builder) gccCompilerID(compiler string) (id cache.ActionID, ok bool) {
 	key := h.Sum()
 	data, _, err := cache.GetBytes(cache.Default(), key)
 	if err == nil && len(data) > len(id) {
-		stats := strings.Split(string(data[:len(data)-len(id)]), "\x00")
+		stats := strings.Split(string(data[:len(data)-len(id)-1]), "\x00")
 		if len(stats)%2 != 0 {
 			goto Miss
 		}
-		for i := 0; i+2 <= len(stats); i++ {
+		for i := 0; i+2 <= len(stats); i += 2 {
 			info, err := os.Stat(stats[i])
 			if err != nil || statString(info) != stats[i+1] {
 				goto Miss
