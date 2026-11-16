@@ -12,6 +12,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"internal/abi"
+	"internal/buildcfg"
 	"io"
 	"math"
 )
@@ -97,14 +98,56 @@ var Register = map[string]int16{
 	"PC_B": REG_PC_B,
 }
 
-// The index at which to insert special continuation and its block type, for WasmFX extension.
-const ContinuationTypeIndex = 2
+// GoFuncTypeIndex is the type section index of the Go function signature
+// (PC_B i32) -> (i32). Must match newTypes in cmd/link/internal/wasm.
+const GoFuncTypeIndex = 0
 
 // EmptyFuncTypeIndex is the type section index of the function signature
 // () -> (), used for all tags and as the underlying function type of
 // ContinuationTypeIndex under GOWASM=stackswitch.
 // Must match initStackSwitchingTypes in cmd/link/internal/wasm.
 const EmptyFuncTypeIndex = 1
+
+// ContinuationTypeIndex is the type section index of the continuation type
+// (cont $EmptyFuncTypeIndex) under GOWASM=stackswitch.
+// Must match initStackSwitchingTypes in cmd/link/internal/wasm.
+const ContinuationTypeIndex = 2
+
+// Wasm tag indices declared by the linker under GOWASM=stackswitch. Throw and
+// TryTable take ExitTagIndex as a required constant operand; Suspend takes
+// YieldTagIndex.
+const (
+	// YieldTagIndex is the index of the $yield tag, which Suspend and
+	// Resume use to switch goroutine continuations.
+	YieldTagIndex = 0
+	// ExitTagIndex is the index of the $exit tag, which Throw raises to
+	// unwind to an enclosing TryTable and return to the host.
+	ExitTagIndex = 1
+	// NumTags is the number of Wasm tags declared under GOWASM=stackswitch.
+	NumTags = 2
+)
+
+// tagOperand validates and returns the tag index in p.From of instruction p
+// (Throw, TryTable, or Suspend), which must be wantTag. If the operand is
+// missing, non-constant, not wantTag, or followed by extra operands,
+// tagOperand reports a diagnostic and returns 0.
+func tagOperand(ctxt *obj.Link, p *obj.Prog, wantTag uint64) uint64 {
+	switch {
+	case p.From.Type == obj.TYPE_NONE:
+		ctxt.Diag("%v: missing tag operand", p)
+	case p.To.Type != obj.TYPE_NONE || p.Reg != 0 || len(p.RestArgs) > 0:
+		ctxt.Diag("%v: unexpected extra operand", p)
+	case p.From.Type != obj.TYPE_CONST:
+		ctxt.Diag("%v: tag operand must be a constant", p)
+	case p.From.Offset < 0 || p.From.Offset >= NumTags:
+		ctxt.Diag("%v: bad tag %d", p, p.From.Offset)
+	case uint64(p.From.Offset) != wantTag:
+		ctxt.Diag("%v: bad tag %d (want %d)", p, p.From.Offset, wantTag)
+	default:
+		return uint64(p.From.Offset)
+	}
+	return 0
+}
 
 var registerNames []string
 
@@ -140,7 +183,6 @@ var unaryDst = map[obj.As]bool{
 	AI64Store16:   true,
 	AI64Store32:   true,
 	AV128Store:    true,
-	ASuspend:      true,
 	ACALLNORESUME: true,
 }
 
@@ -321,8 +363,8 @@ func preprocess(ctxt *obj.Link, s *obj.LSym, newprog obj.ProgAlloc) {
 	// Introduce resume points for CALL instructions
 	// and collect other explicit resume points.
 	numResumePoints := 0
-	explicitBlockDepth := 0
-	pc := int64(0) // pc is only incremented when necessary, this avoids bloat of the BrTable instruction
+	var opens []*obj.Prog // explicit Block, Loop, If, or TryTable; innermost last
+	pc := int64(0)        // pc is only incremented when necessary, this avoids bloat of the BrTable instruction
 	var tableIdxs []uint64
 	tablePC := int64(0)
 	base := ctxt.PosTable.Pos(s.Func().Text.Pos).Base()
@@ -330,18 +372,32 @@ func preprocess(ctxt *obj.Link, s *obj.LSym, newprog obj.ProgAlloc) {
 		prevBase := base
 		base = ctxt.PosTable.Pos(p.Pos).Base()
 		switch p.As {
+		case ATryTable:
+			// TryTable's catch clause branches to label 0, the construct
+			// immediately enclosing the TryTable, which must be an explicit
+			// Block with the empty block type (no parameters, no results).
+			if n := len(opens); n == 0 || opens[n-1].As != ABlock || opens[n-1].From.Offset != 0 {
+				ctxt.Diag("%v: TryTable must be directly inside a Block with no parameters or results", p)
+			}
+			opens = append(opens, p)
+
 		case ABlock, ALoop, AIf:
-			explicitBlockDepth++
+			opens = append(opens, p)
 
 		case AEnd:
-			if explicitBlockDepth == 0 {
-				panic("End without block")
+			if len(opens) == 0 {
+				ctxt.Diag("%v: End without block", p)
+				continue
 			}
-			explicitBlockDepth--
+			opens = opens[:len(opens)-1]
 
 		case ARESUMEPOINT:
-			if explicitBlockDepth != 0 {
-				panic("RESUME can only be used on toplevel")
+			if len(opens) != 0 {
+				ctxt.Diag("%v: RESUMEPOINT can only be used on toplevel", p)
+				// Drop it: assemble runs despite errors (see obj.Flushplist)
+				// and cannot encode RESUMEPOINT.
+				p.As = obj.ANOP
+				continue
 			}
 			p.As = AEnd
 			for tablePC <= pc {
@@ -352,8 +408,11 @@ func preprocess(ctxt *obj.Link, s *obj.LSym, newprog obj.ProgAlloc) {
 			pc++
 
 		case obj.ACALL:
-			if explicitBlockDepth != 0 {
-				panic("CALL can only be used on toplevel, try CALLNORESUME instead")
+			if len(opens) != 0 {
+				ctxt.Diag("%v: CALL can only be used on toplevel, try CALLNORESUME instead", p)
+				// Drop it: lowering a CALL needs the resume point after it.
+				p.As = obj.ANOP
+				continue
 			}
 			appendp(p, ARESUMEPOINT)
 		}
@@ -374,6 +433,9 @@ func preprocess(ctxt *obj.Link, s *obj.LSym, newprog obj.ProgAlloc) {
 				pc++
 			}
 		}
+	}
+	if len(opens) != 0 {
+		ctxt.Diag("%v: unclosed %v", opens[len(opens)-1], opens[len(opens)-1].As)
 	}
 	tableIdxs = append(tableIdxs, uint64(numResumePoints))
 	s.Size = pc + 1
@@ -450,7 +512,7 @@ func preprocess(ctxt *obj.Link, s *obj.LSym, newprog obj.ProgAlloc) {
 	currentExplicitDepth := 0
 	for p := s.Func().Text; p != nil; p = p.Link {
 		switch p.As {
-		case ABlock, ALoop, AIf:
+		case ABlock, ALoop, AIf, ATryTable:
 			currentExplicitDepth++
 		case AEnd:
 			// A resume point is an End at depth 0. Its Block is added later.
@@ -795,7 +857,7 @@ func preprocess(ctxt *obj.Link, s *obj.LSym, newprog obj.ProgAlloc) {
 	blockDepths := make(map[*obj.Prog]int)
 	for p := s.Func().Text; p != nil; p = p.Link {
 		switch p.As {
-		case ABlock, ALoop, AIf:
+		case ABlock, ALoop, AIf, ATryTable:
 			currentDepth++
 			blockDepths[p] = currentDepth
 		case AEnd:
@@ -1348,6 +1410,17 @@ func assemble(ctxt *obj.Link, s *obj.LSym, newprog obj.ProgAlloc) {
 			continue
 		}
 
+		switch p.As {
+		case ARefNull, AContNew, AResume, ASuspend, AThrow, ATryTable:
+			if !buildcfg.GOWASM.StackSwitch {
+				ctxt.Diag("%v: requires GOWASM=stackswitch", p)
+				continue
+			}
+		case AContBind, AResumeThrow, AResumeThrowRef, ASwitch:
+			ctxt.Diag("%v: unsupported instruction", p)
+			continue
+		}
+
 		writeOpcode(w, p.As)
 
 		switch p.As {
@@ -1514,27 +1587,41 @@ func assemble(ctxt *obj.Link, s *obj.LSym, newprog obj.ProgAlloc) {
 			w.WriteByte(ContinuationTypeIndex)
 
 		case ASuspend:
-			// Hard coded tag index: We only need one tag, call it "yield" for
-			// the WasmFX implementation of the goroutine scheduler.
-			w.WriteByte(0x00)
+			writeUleb128(w, tagOperand(ctxt, p, YieldTagIndex))
 			if hasLocalSP {
 				// The stack may have moved while suspended.
 				updateLocalSP(w)
 			}
-
-		case ASwitch:
-			panic("Unimplemented: Wasm Switch instruction.")
 
 		case AResume:
 			// As with ARefNull, there is only one type at which we use this instruction.
 			w.WriteByte(ContinuationTypeIndex) // Continuation type index.
 			w.WriteByte(0x01)                  // size of handler table
 			w.WriteByte(0x00)                  // "on" clause with handler, not switch
-			w.WriteByte(0x00)                  // tag 0 ->
+			writeUleb128(w, YieldTagIndex)     // tag $yield ->
 			w.WriteByte(0x00)                  //   label 0  (hard-coded for the implementation in asm_wasm.s)
 
 		case AMemoryCopy:
 			w.WriteByte(0x00)
+			w.WriteByte(0x00)
+
+		case AThrow:
+			writeUleb128(w, tagOperand(ctxt, p, ExitTagIndex))
+
+		case ATryTable:
+			if hasLocalSP {
+				ctxt.Diag("%v: TryTable cannot be used in a function with a local SP", p)
+			}
+			// Unlike Block, Loop, and If, whose From is a block type,
+			// TryTable's From is the tag it catches. It encodes as a
+			// try_table with the empty block type (0x40: no parameters,
+			// no results) and 1 catch clause (0x00 = catch $tag $label)
+			// branching to label 0: the end of the Block enclosing the
+			// TryTable (see preprocess).
+			w.WriteByte(0x40)
+			w.WriteByte(0x01)
+			w.WriteByte(0x00)
+			writeUleb128(w, tagOperand(ctxt, p, ExitTagIndex))
 			w.WriteByte(0x00)
 		}
 	}
@@ -1555,12 +1642,16 @@ func writeOpcode(w *bytes.Buffer, as obj.As) {
 	switch {
 	case as < AUnreachable:
 		panic(fmt.Sprintf("unexpected assembler op: %s", as))
-	case as < AEnd:
+	case as < AThrow:
 		w.WriteByte(byte(as - AUnreachable + 0x00))
+	case as < AEnd:
+		w.WriteByte(byte(as - AThrow + 0x08))
 	case as < ADrop:
 		w.WriteByte(byte(as - AEnd + 0x0B))
-	case as < ALocalGet:
+	case as < ATryTable:
 		w.WriteByte(byte(as - ADrop + 0x1A))
+	case as < ALocalGet:
+		w.WriteByte(byte(as - ATryTable + 0x1F))
 	case as < AI32Load:
 		w.WriteByte(byte(as - ALocalGet + 0x20))
 	case as < ARefNull:

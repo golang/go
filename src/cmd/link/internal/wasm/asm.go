@@ -491,31 +491,31 @@ func lookupType(sig *wasmFuncType, types *[]*wasmFuncType) uint32 {
 const contTableInitialSize = 1024
 
 // newTypes returns the initial function type table, seeded with the Go
-// function signature (PC_B i32) -> (i32) at index 0.
+// function signature (PC_B i32) -> (i32) at wasm.GoFuncTypeIndex (0).
 func newTypes() []*wasmFuncType {
 	return []*wasmFuncType{
 		// For normal Go functions, the single parameter is PC_B,
 		// the return value is
 		// 0 if the function returned normally or
 		// 1 if the stack needs to be unwound.
-		{Params: []byte{I32}, Results: []byte{I32}},
+		wasm.GoFuncTypeIndex: {Params: []byte{I32}, Results: []byte{I32}},
 	}
 }
 
-// initStackSwitchingTypes registers the fixed-index WasmFX continuation types
-// at the top of types so their indices remain constant across all Go programs.
+// initStackSwitchingTypes reserves the fixed-index stack-switching types at
+// the start of the type section (after wasm.GoFuncTypeIndex) so their indices
+// remain constant across all Go programs; subsequent lookupType calls
+// deduplicate against them.
 func initStackSwitchingTypes(types *[]*wasmFuncType) {
-	// Force () -> () function type to be at index 1 (wasm.EmptyFuncTypeIndex).
-	emptyFuncType := lookupType(&wasmFuncType{Params: []byte{}, Results: []byte{}}, types)
-	if emptyFuncType != wasm.EmptyFuncTypeIndex {
-		panic("wasm: EmptyFuncTypeIndex is not at the expected index")
+	if len(*types) != wasm.EmptyFuncTypeIndex {
+		panic(fmt.Sprintf("wasm: initStackSwitchingTypes called with %d types, want %d (must be called immediately after newTypes)", len(*types), wasm.EmptyFuncTypeIndex))
 	}
-
-	// Continuation type (cont $emptyFuncType) at index 2 (wasm.ContinuationTypeIndex).
-	if uint32(len(*types)) != wasm.ContinuationTypeIndex {
-		panic("wasm: ContinuationTypeIndex is not at the expected index")
-	}
-	*types = append(*types, &wasmFuncType{isCont: true, contOf: emptyFuncType})
+	*types = append(*types,
+		// wasm.EmptyFuncTypeIndex (1): () -> (), used for tags and continuations.
+		&wasmFuncType{Params: []byte{}, Results: []byte{}},
+		// wasm.ContinuationTypeIndex (2): (cont $EmptyFuncTypeIndex).
+		&wasmFuncType{isCont: true, contOf: wasm.EmptyFuncTypeIndex},
+	)
 }
 
 func writeSecHeader(ctxt *ld.Link, id uint8) int64 {
@@ -673,19 +673,27 @@ func writeMemorySec(ctxt *ld.Link, ldr *loader.Loader) {
 	writeSecSize(ctxt, sizeOffset)
 }
 
-// writeTagSec writes the Wasm Tag section (ID 13) declaring effect tags
-// used to implement goroutines with stack-switching instructions (suspend/resume).
+// writeTagSec writes the Wasm tag section (ID 13) declaring the effect and
+// exception tags used under GOWASM=stackswitch:
+//   - tag 0 ($yield, wasm.YieldTagIndex): used by Suspend and Resume to switch continuations.
+//   - tag 1 ($exit, wasm.ExitTagIndex): thrown to unwind to a TryTable and return to the host.
 func writeTagSec(ctxt *ld.Link) {
 	if !buildcfg.GOWASM.StackSwitch {
 		return
 	}
 	sizeOffset := writeSecHeader(ctxt, sectionTag)
-
-	writeUleb128(ctxt.Out, 1) // number of tags
-	ctxt.Out.WriteByte(0x00)  // A tag we will call $yield, index 0
-	ctxt.Out.WriteByte(0x01)  // the tag's function type (forced at index 1 by initStackSwitchingTypes)
-
+	writeTags(ctxt.Out)
 	writeSecSize(ctxt, sizeOffset)
+}
+
+// writeTags writes the contents of the tag section. Every tag has the type
+// () -> (), which initStackSwitchingTypes puts at wasm.EmptyFuncTypeIndex.
+func writeTags(w io.ByteWriter) {
+	writeUleb128(w, wasm.NumTags) // number of tags
+	for range wasm.NumTags {
+		w.WriteByte(0x00)                        // attribute 0: exception
+		writeUleb128(w, wasm.EmptyFuncTypeIndex) // type () -> ()
+	}
 }
 
 // writeGlobalSec writes the section that declares global variables.

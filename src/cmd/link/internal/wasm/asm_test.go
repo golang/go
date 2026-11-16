@@ -68,3 +68,18 @@ func TestWriteValTypesContRef(t *testing.T) {
 		t.Errorf("got % x, want % x", w.Bytes(), want)
 	}
 }
+
+// TestTags checks the contents of the tag section under GOWASM=stackswitch:
+// $yield and $exit, both tags with attribute 0 and type () -> ().
+func TestTags(t *testing.T) {
+	var buf bytes.Buffer
+	writeTags(&buf)
+	want := []byte{
+		0x02,
+		0x00, 0x01, // tag 0 ($yield): exception attribute, type () -> ()
+		0x00, 0x01, // tag 1 ($exit): exception attribute, type () -> ()
+	}
+	if got := buf.Bytes(); !bytes.Equal(got, want) {
+		t.Errorf("tag section = % x, want % x", got, want)
+	}
+}

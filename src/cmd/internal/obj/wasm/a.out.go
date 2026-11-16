@@ -34,6 +34,8 @@ const (
 	AIf
 	AElse
 
+	AThrow // opcode 0x08
+
 	AEnd // opcode 0x0B
 	ABr
 	ABrIf
@@ -46,6 +48,8 @@ const (
 
 	ADrop // opcode 0x1A
 	ASelect
+
+	ATryTable // opcode 0x1F
 
 	ALocalGet // opcode 0x20
 	ALocalSet

@@ -598,5 +598,9 @@ func TestS390XEndToEnd(t *testing.T) {
 }
 
 func TestWasmEndToEnd(t *testing.T) {
+	// The test function uses stack-switching instructions.
+	defer func(old bool) { buildcfg.GOWASM.StackSwitch = old }(buildcfg.GOWASM.StackSwitch)
+	buildcfg.GOWASM.StackSwitch = true
+
 	testEndToEnd(t, "wasm", "wasm")
 }

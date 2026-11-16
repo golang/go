@@ -7,6 +7,10 @@ package wasm
 import (
 	"bytes"
 	"cmd/internal/obj"
+	"fmt"
+	"internal/buildcfg"
+	"slices"
+	"strings"
 	"testing"
 )
 
@@ -21,8 +25,10 @@ func TestWriteOpcode(t *testing.T) {
 		want []byte
 	}{
 		{AUnreachable, []byte{0x00}},
+		{AThrow, []byte{0x08}},
 		{AEnd, []byte{0x0B}},
 		{ADrop, []byte{0x1A}},
+		{ATryTable, []byte{0x1F}},
 		{ALocalGet, []byte{0x20}},
 		{ATableGet, []byte{0x25}},
 		{ATableSet, []byte{0x26}}, // last before the gap at 0x27
@@ -66,6 +72,7 @@ func TestWriteOpcode(t *testing.T) {
 // TestAssembleTableAndRef checks the encodings that assemble writes for
 // table, reference, and stack-switching instructions.
 func TestAssembleTableAndRef(t *testing.T) {
+	setStackSwitch(t, true)
 	tests := []struct {
 		name string
 		prog obj.Prog
@@ -78,9 +85,8 @@ func TestAssembleTableAndRef(t *testing.T) {
 		{"RefNull", obj.Prog{As: ARefNull}, []byte{0xD0, ContinuationTypeIndex}},
 		{"RefIsNull", obj.Prog{As: ARefIsNull}, []byte{0xD1}},
 		{"ContNew", obj.Prog{As: AContNew}, []byte{0xE0, ContinuationTypeIndex}},
-		{"Suspend", obj.Prog{As: ASuspend}, []byte{0xE2, 0x00}},
-		// Continuation type, then 1 handler: on-label clause (0x00), tag 0, label 0.
-		{"Resume", obj.Prog{As: AResume}, []byte{0xE3, ContinuationTypeIndex, 0x01, 0x00, 0x00, 0x00}},
+		// Continuation type, then 1 handler: on-label clause (0x00), $yield, label 0.
+		{"Resume", obj.Prog{As: AResume}, []byte{0xE3, ContinuationTypeIndex, 0x01, 0x00, YieldTagIndex, 0x00}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -91,14 +97,305 @@ func TestAssembleTableAndRef(t *testing.T) {
 	}
 }
 
+// TestAssembleTagOperands checks the tag operands of Throw, TryTable, and
+// Suspend, and the diagnostics for bad operands, missing GOWASM=stackswitch,
+// and unsupported stack-switching instructions.
+func TestAssembleTagOperands(t *testing.T) {
+	setStackSwitch(t, true)
+	tests := []struct {
+		name string
+		prog obj.Prog
+		want []byte
+	}{
+		{"Throw $exit", obj.Prog{As: AThrow, From: constAddr(ExitTagIndex)}, []byte{0x08, ExitTagIndex}},
+		{"TryTable $exit", obj.Prog{As: ATryTable, From: constAddr(ExitTagIndex)}, []byte{0x1F, 0x40, 0x01, 0x00, ExitTagIndex, 0x00}},
+		{"Suspend $yield", obj.Prog{As: ASuspend, From: constAddr(YieldTagIndex)}, []byte{0xE2, YieldTagIndex}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := assembleOne(t, &tt.prog); !bytes.Equal(got, tt.want) {
+				t.Errorf("got % x, want % x", got, tt.want)
+			}
+		})
+	}
+
+	bad := []struct {
+		name string
+		prog obj.Prog
+		diag string
+	}{
+		{"Throw", obj.Prog{As: AThrow}, "missing tag operand"},
+		{"TryTable", obj.Prog{As: ATryTable}, "missing tag operand"},
+		{"Suspend", obj.Prog{As: ASuspend}, "missing tag operand"},
+		{"Throw extra To", obj.Prog{As: AThrow, From: constAddr(ExitTagIndex), To: constAddr(0)}, "unexpected extra operand"},
+		{"TryTable extra To", obj.Prog{As: ATryTable, From: constAddr(ExitTagIndex), To: constAddr(0)}, "unexpected extra operand"},
+		{"Suspend extra To", obj.Prog{As: ASuspend, From: constAddr(YieldTagIndex), To: constAddr(0)}, "unexpected extra operand"},
+		{"Throw R0", obj.Prog{As: AThrow, From: regAddr(REG_R0)}, "tag operand must be a constant"},
+		{"Throw $2", obj.Prog{As: AThrow, From: constAddr(NumTags)}, "bad tag 2"},
+		{"Suspend $-1", obj.Prog{As: ASuspend, From: constAddr(-1)}, "bad tag -1"},
+		{"Throw $yield", obj.Prog{As: AThrow, From: constAddr(YieldTagIndex)}, "bad tag 0 (want 1)"},
+		{"TryTable $yield", obj.Prog{As: ATryTable, From: constAddr(YieldTagIndex)}, "bad tag 0 (want 1)"},
+		{"Suspend $exit", obj.Prog{As: ASuspend, From: constAddr(ExitTagIndex)}, "bad tag 1 (want 0)"},
+		{"ContBind", obj.Prog{As: AContBind}, "unsupported instruction"},
+		{"ResumeThrow", obj.Prog{As: AResumeThrow}, "unsupported instruction"},
+		{"ResumeThrowRef", obj.Prog{As: AResumeThrowRef}, "unsupported instruction"},
+		{"Switch", obj.Prog{As: ASwitch}, "unsupported instruction"},
+	}
+	for _, tt := range bad {
+		t.Run(tt.name, func(t *testing.T) {
+			diags := assembleOneDiag(t, &tt.prog)
+			if len(diags) != 1 || !strings.Contains(diags[0], tt.diag) {
+				t.Errorf("diagnostics = %q, want one containing %q", diags, tt.diag)
+			}
+		})
+	}
+
+	t.Run("TryTable with local SP", func(t *testing.T) {
+		ctxt := obj.Linknew(&Linkwasm)
+		var diags []string
+		ctxt.DiagFunc = func(format string, args ...any) {
+			diags = append(diags, fmt.Sprintf(format, args...))
+		}
+		s := &obj.LSym{Name: "test.f"} // Standard Go function with a local SP cache.
+		s.NewFuncInfo()
+		s.Func().Text = &obj.Prog{Ctxt: ctxt, As: ATryTable, From: constAddr(ExitTagIndex)}
+		assemble(ctxt, s, nil)
+		if len(diags) != 1 || !strings.Contains(diags[0], "TryTable cannot be used in a function with a local SP") {
+			t.Errorf("diagnostics = %q, want one about local SP", diags)
+		}
+	})
+
+	t.Run("without GOWASM=stackswitch", func(t *testing.T) {
+		setStackSwitch(t, false)
+		gated := []obj.Prog{
+			{As: ARefNull},
+			{As: AContNew},
+			{As: AResume},
+			{As: ASuspend, From: constAddr(YieldTagIndex)},
+			{As: AThrow, From: constAddr(ExitTagIndex)},
+			{As: ATryTable, From: constAddr(ExitTagIndex)},
+		}
+		for _, prog := range gated {
+			p := prog
+			diags := assembleOneDiag(t, &p)
+			if len(diags) != 1 || !strings.Contains(diags[0], "requires GOWASM=stackswitch") {
+				t.Errorf("%v: diagnostics = %q, want one about GOWASM=stackswitch", prog.As, diags)
+			}
+		}
+	})
+}
+
+// TestPreprocessTryTable checks that preprocess counts a TryTable as a
+// block when it resolves branch labels, requires it to be directly inside a
+// Block with no parameters or results, and rejects CALL inside it without
+// panicking.
+func TestPreprocessTryTable(t *testing.T) {
+	setStackSwitch(t, true)
+
+	// Block; TryTable; Br <Block>; End; End: the Br leaves the TryTable
+	// and the Block, so its depth is 1.
+	block := &obj.Prog{As: ABlock}
+	br := &obj.Prog{As: ABr, To: obj.Addr{Type: obj.TYPE_BRANCH, Val: block}}
+	_, diags := preprocessTest(t, block,
+		&obj.Prog{As: ATryTable, From: constAddr(ExitTagIndex)},
+		br,
+		&obj.Prog{As: AEnd},
+		&obj.Prog{As: AEnd})
+	if len(*diags) > 0 {
+		t.Fatalf("unexpected diagnostics: %v", *diags)
+	}
+	if br.To.Type != obj.TYPE_CONST || br.To.Offset != 1 {
+		t.Errorf("Br to the Block has depth %v, want 1", br.To.Offset)
+	}
+
+	bad := []struct {
+		name  string
+		progs []*obj.Prog
+		diag  string
+	}{
+		{
+			"top level",
+			[]*obj.Prog{
+				{As: ATryTable, From: constAddr(ExitTagIndex)},
+				{As: AEnd},
+			},
+			"TryTable must be directly inside a Block with no parameters or results",
+		},
+		{
+			"Loop parent",
+			[]*obj.Prog{
+				{As: ALoop},
+				{As: ATryTable, From: constAddr(ExitTagIndex)},
+				{As: AEnd},
+				{As: AEnd},
+			},
+			"TryTable must be directly inside a Block with no parameters or results",
+		},
+		{
+			"Block Loop parent",
+			[]*obj.Prog{
+				{As: ABlock},
+				{As: ALoop},
+				{As: ATryTable, From: constAddr(ExitTagIndex)},
+				{As: AEnd},
+				{As: AEnd},
+				{As: AEnd},
+			},
+			"TryTable must be directly inside a Block with no parameters or results",
+		},
+		{
+			"If parent",
+			[]*obj.Prog{
+				{As: AIf},
+				{As: ATryTable, From: constAddr(ExitTagIndex)},
+				{As: AEnd},
+				{As: AEnd},
+			},
+			"TryTable must be directly inside a Block with no parameters or results",
+		},
+		{
+			"nested TryTable",
+			[]*obj.Prog{
+				{As: ABlock},
+				{As: ATryTable, From: constAddr(ExitTagIndex)},
+				{As: ATryTable, From: constAddr(ExitTagIndex)},
+				{As: AEnd},
+				{As: AEnd},
+				{As: AEnd},
+			},
+			"TryTable must be directly inside a Block with no parameters or results",
+		},
+		{
+			"Block with result parent",
+			[]*obj.Prog{
+				{As: ABlock, From: constAddr(1)},
+				{As: ATryTable, From: constAddr(ExitTagIndex)},
+				{As: AEnd},
+				{As: AEnd},
+			},
+			"TryTable must be directly inside a Block with no parameters or results",
+		},
+		{
+			"CALL inside TryTable",
+			[]*obj.Prog{
+				{As: ABlock},
+				{As: ATryTable, From: constAddr(ExitTagIndex)},
+				{As: obj.ACALL, To: obj.Addr{Type: obj.TYPE_MEM, Name: obj.NAME_EXTERN, Sym: &obj.LSym{Name: "test.g"}}},
+				{As: AEnd},
+				{As: AEnd},
+			},
+			"CALL can only be used on toplevel",
+		},
+	}
+	for _, tt := range bad {
+		t.Run(tt.name, func(t *testing.T) {
+			_, diags := preprocessTest(t, tt.progs...)
+			if len(*diags) != 1 || !strings.Contains((*diags)[0], tt.diag) {
+				t.Errorf("diagnostics = %q, want one containing %q", *diags, tt.diag)
+			}
+		})
+	}
+}
+
+// preprocessTest runs preprocess on a zero-frame NOSPLIT function containing
+// progs followed by RET, and returns the link context and reported diagnostics.
+func preprocessTest(t *testing.T, progs ...*obj.Prog) (*obj.Link, *[]string) {
+	t.Helper()
+	ctxt := obj.Linknew(&Linkwasm)
+	diags := new([]string)
+	ctxt.DiagFunc = func(format string, args ...any) {
+		*diags = append(*diags, fmt.Sprintf(format, args...))
+	}
+	s := ctxt.Lookup("test.f")
+	s.NewFuncInfo()
+	s.Set(obj.AttrNoSplit, true)
+	text := &obj.Prog{Ctxt: ctxt, As: obj.ATEXT, From: obj.Addr{Type: obj.TYPE_MEM, Name: obj.NAME_EXTERN, Sym: s}, To: obj.Addr{Type: obj.TYPE_TEXTSIZE, Val: int32(0)}}
+	s.Func().Text = text
+	last := text
+	for _, p := range append(progs, &obj.Prog{As: obj.ARET}) {
+		p.Ctxt = ctxt
+		last.Link = p
+		last = p
+	}
+	preprocess(ctxt, s, ctxt.NewProg)
+	return ctxt, diags
+}
+
+// setStackSwitch sets the process-global buildcfg.GOWASM.StackSwitch for the
+// duration of t. Tests calling setStackSwitch must not use t.Parallel.
+func setStackSwitch(t *testing.T, on bool) {
+	old := buildcfg.GOWASM.StackSwitch
+	buildcfg.GOWASM.StackSwitch = on
+	t.Cleanup(func() { buildcfg.GOWASM.StackSwitch = old })
+}
+
+// TestPreprocessErrorNoPanic checks that after preprocess reports an error,
+// assemble does not panic: obj.Flushplist calls Assemble before it checks
+// ctxt.Errors.
+func TestPreprocessErrorNoPanic(t *testing.T) {
+	for _, tt := range []struct {
+		name        string
+		stackSwitch bool
+		progs       []*obj.Prog
+		diag        string
+	}{
+		{
+			"RESUMEPOINT in Block",
+			false,
+			[]*obj.Prog{
+				{As: ABlock},
+				{As: ARESUMEPOINT},
+				{As: AEnd},
+				{As: obj.ARET},
+			},
+			"RESUMEPOINT can only be used on toplevel",
+		},
+		{
+			"CALL ending unclosed Block",
+			false,
+			[]*obj.Prog{
+				{As: ABlock},
+				{As: obj.ACALL, To: obj.Addr{Type: obj.TYPE_MEM, Name: obj.NAME_EXTERN, Sym: &obj.LSym{Name: "test.g"}}},
+			},
+			"CALL can only be used on toplevel",
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			setStackSwitch(t, tt.stackSwitch)
+			ctxt := obj.Linknew(&Linkwasm)
+			var diags []string
+			ctxt.DiagFunc = func(format string, args ...any) {
+				diags = append(diags, fmt.Sprintf(format, args...))
+			}
+			s := ctxt.Lookup("test.f")
+			s.NewFuncInfo()
+			s.Set(obj.AttrNoSplit, true)
+			text := &obj.Prog{Ctxt: ctxt, As: obj.ATEXT, From: obj.Addr{Type: obj.TYPE_MEM, Name: obj.NAME_EXTERN, Sym: s}, To: obj.Addr{Type: obj.TYPE_TEXTSIZE, Val: int32(0)}}
+			s.Func().Text = text
+			last := text
+			for _, p := range tt.progs {
+				p.Ctxt = ctxt
+				last.Link = p
+				last = p
+			}
+			preprocess(ctxt, s, ctxt.NewProg)
+			assemble(ctxt, s, nil)
+			if !slices.ContainsFunc(diags, func(d string) bool { return strings.Contains(d, tt.diag) }) {
+				t.Errorf("diagnostics = %q, want one containing %q", diags, tt.diag)
+			}
+		})
+	}
+}
+
 // TestAssembleSuspendUpdatesLocalSP verifies that ASuspend refreshes the
 // function's cached local SP from global SP when hasLocalSP is true.
 func TestAssembleSuspendUpdatesLocalSP(t *testing.T) {
+	setStackSwitch(t, true)
 	ctxt := obj.Linknew(&Linkwasm)
 	ctxt.DiagFunc = t.Errorf
 	s := &obj.LSym{Name: "test.f"} // Standard Go function with a local SP cache.
 	s.NewFuncInfo()
-	s.Func().Text = &obj.Prog{Ctxt: ctxt, As: ASuspend}
+	s.Func().Text = &obj.Prog{Ctxt: ctxt, As: ASuspend, From: constAddr(YieldTagIndex)}
 	assemble(ctxt, s, nil)
 
 	want := []byte{
@@ -137,4 +434,22 @@ func assembleOne(t *testing.T, p *obj.Prog) []byte {
 		t.Fatalf("unexpected function framing: % x", s.P)
 	}
 	return s.P[1 : len(s.P)-1]
+}
+
+// assembleOneDiag assembles a single instruction p and returns the diagnostics
+// reported by assemble.
+func assembleOneDiag(t *testing.T, p *obj.Prog) []string {
+	t.Helper()
+	ctxt, s := newTestFunc()
+	var diags []string
+	ctxt.DiagFunc = func(format string, args ...any) {
+		diags = append(diags, fmt.Sprintf(format, args...))
+	}
+	p.Ctxt = ctxt
+	s.Func().Text = p
+	assemble(ctxt, s, nil)
+	if len(s.P) < 2 || s.P[0] != 0x00 || s.P[len(s.P)-1] != 0x0B {
+		t.Fatalf("unexpected function framing: % x", s.P)
+	}
+	return diags
 }

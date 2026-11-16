@@ -16,5 +16,8 @@ TEXT testWasm(SB), NOSPLIT, $0-0                          // 01017f23002101
 	RefIsNull                                         // d1
 	RefFunc testWasm(SB)                              // d2
 	ContNew                                           // e002
-	Suspend                                           // e20023002101
+	Suspend $0                                        // e20023002101
 	Resume                                            // e30201000000
+	Block                                             // 0240
+	Throw $1                                          // 0801
+	End                                               // 0b
