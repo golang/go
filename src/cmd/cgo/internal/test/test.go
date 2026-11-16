@@ -19,12 +19,16 @@ package cgotest
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <unistd.h>
 #include <sys/stat.h>
 #include <errno.h>
 #cgo !darwin,!windows LDFLAGS: -lm
+#cgo windows CFLAGS: -D_CRT_SECURE_NO_WARNINGS
 
-#ifndef _WIN32
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#else
+#include <unistd.h>
 #include <pthread.h>
 #include <signal.h>
 #endif
@@ -838,6 +842,15 @@ const unsigned long long int issue26066 = (const unsigned long long) -1;
 // where va_list expands to a named char* type.
 typedef va_list TypeOne;
 typedef char *TypeTwo;
+
+// issues 3775 and 27660
+void cgoSleep(unsigned int milliseconds) {
+#ifdef _WIN32
+	Sleep(milliseconds);
+#else
+	usleep(milliseconds * 1000);
+#endif
+}
 
 // issue 28540
 
@@ -2194,7 +2207,7 @@ func test27660(t *testing.T) {
 			for ctx.Err() == nil {
 				// Sleep in C for long enough that it is likely that the runtime
 				// will retake this goroutine's currently wired P.
-				C.usleep(1000 /* 1ms */)
+				C.cgoSleep(1)
 				runtime.Gosched() // avoid starvation (see #28701)
 			}
 		}()
