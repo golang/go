@@ -1522,6 +1522,13 @@ var trimTests = []TrimTest{
 	{"Trim", "ĠaĠ", "Ġ", "a"},
 	{"Trim", "Ġa", "\xa0\xc4", "Ġa"},
 	{"Trim", "a\xff", "a\xff", ""},
+	{"Trim", strings.Repeat(" \t", 40) + "a" + strings.Repeat("\t ", 40), " \t", "a"},
+	{"Trim", strings.Repeat(" \t", 40), " \t", ""},
+	{"Trim", "a" + strings.Repeat(" \t", 40) + "a", "\t ", "a" + strings.Repeat(" \t", 40) + "a"},
+	{"TrimLeft", strings.Repeat(" ", 32) + "a ", " \t", "a "},
+	{"TrimLeft", strings.Repeat("\t", 33) + "a\t", " \t", "a\t"},
+	{"TrimRight", " a" + strings.Repeat(" ", 32), " \t", " a"},
+	{"TrimRight", "\ta" + strings.Repeat("\t", 33), " \t", "\ta"},
 	//empty string tests
 	{"Trim", "abba", "", "abba"},
 	{"Trim", "", "123", ""},
