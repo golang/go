@@ -2181,6 +2181,97 @@ func TestTwoLevelReturnCheck(t *testing.T) {
 	}
 }
 
+// returnResults has multiple named results which are never referenced
+// and returns from range-over-func loop bodies in a few ways.
+func returnResults(want int) (n int, s string) {
+	for _, x := range OfSliceIndex([]int{1, 2}) {
+		for _, y := range OfSliceIndex([]int{10, 20}) {
+			if x+y == want {
+				return x + y, "first"
+			}
+		}
+	}
+	for _, x := range OfSliceIndex([]int{3, 4}) {
+		if x == want {
+			return x, "second"
+		}
+		if x == -want {
+			return
+		}
+	}
+	return -1, "none"
+}
+
+// returnRepeated runs range-over-func loops many times per call,
+// via an enclosing loop and via goto, and returns from a later run.
+func returnRepeated(want int) (int, string) {
+	for i := range 3 {
+		for _, x := range OfSliceIndex([]int{1, 2}) {
+			if i*10+x == want {
+				return x, "loop"
+			}
+		}
+	}
+	i := 0
+again:
+	for _, x := range OfSliceIndex([]int{3, 4}) {
+		if i*10+x == want {
+			return x, "goto"
+		}
+	}
+	if i++; i < 3 {
+		goto again
+	}
+	return -1, "none"
+}
+
+func TestReturnFromBody(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		f     func(int) (int, string)
+		arg   int
+		wantN int
+		wantS string
+	}{
+		{"returnResults", returnResults, 21, 21, "first"},
+		{"returnResults", returnResults, 4, 4, "second"},
+		{"returnResults", returnResults, -3, 0, ""},
+		{"returnResults", returnResults, 5, -1, "none"},
+		{"returnRepeated", returnRepeated, 22, 2, "loop"},
+		{"returnRepeated", returnRepeated, 24, 4, "goto"},
+		{"returnRepeated", returnRepeated, 5, -1, "none"},
+	} {
+		n, s := tc.f(tc.arg)
+		if n != tc.wantN || s != tc.wantS {
+			t.Errorf("%s(%d) = %d, %q; want %d, %q", tc.name, tc.arg, n, s, tc.wantN, tc.wantS)
+		}
+	}
+}
+
+// returnGeneric has type parameter, array, and interface results.
+func returnGeneric[T any](s []T, want int) (T, [2]T, error) {
+	for i, x := range OfSliceIndex(s) {
+		for j, y := range OfSliceIndex(s) {
+			if i+j == want {
+				return x, [2]T{x, y}, nil
+			}
+		}
+	}
+	var zero T
+	return zero, [2]T{}, fmt.Errorf("none")
+}
+
+func TestReturnGenericFromBody(t *testing.T) {
+	x, pair, err := returnGeneric([]string{"a", "b", "c"}, 3)
+	if x != "b" || pair != [2]string{"b", "c"} || err != nil {
+		t.Errorf(`returnGeneric(3) = %q, %q, %v; want "b", ["b" "c"], nil`, x, pair, err)
+	}
+	x, pair, err = returnGeneric([]string{"a", "b", "c"}, 5)
+	if x != "" || pair != [2]string{} || err == nil {
+		t.Errorf(`returnGeneric(5) = %q, %q, %v; want "", ["" ""], none`, x, pair, err)
+	}
+}
+
 func Bug70035(s1, s2, s3 []string) string {
 	var c1 string
 	for v1 := range slices.Values(s1) {
