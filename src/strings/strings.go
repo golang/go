@@ -1017,10 +1017,13 @@ func trimLeftByte(s string, c byte) string {
 const twoBytesCutoff = 32
 
 func trimLeftTwoBytes(s string, a, b byte) string {
-	for n := 0; n < twoBytesCutoff && len(s) > 0 && (s[0] == a || s[0] == b); n++ {
-		s = s[1:]
+	n := min(len(s), twoBytesCutoff)
+	for i := 0; i < n; i++ {
+		if s[i] != a && s[i] != b {
+			return s[i:]
+		}
 	}
-	return s
+	return s[n:]
 }
 
 func trimLeftASCII(s string, as *asciiSet) string {
