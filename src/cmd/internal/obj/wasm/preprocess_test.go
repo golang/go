@@ -8,7 +8,6 @@ import (
 	"bytes"
 	"cmd/internal/obj"
 	"flag"
-	"fmt"
 	"internal/diff"
 	"internal/testenv"
 	"os"
@@ -114,23 +113,22 @@ func TestPreprocessGolden(t *testing.T) {
 
 // TestPreprocessStackSwitch checks the instructions preprocess generates for
 // the functions in testdata/preprocess.s with GOWASM=stackswitch against
-// those without it: functions that don't call deferreturn are the same, and
+// those without it: the stack check is the same, there is no br_table, and
 // a function that calls deferreturn gets an unwind handler.
 func TestPreprocessStackSwitch(t *testing.T) {
 	off := splitListing(t, asmListing(t, ""))
 	on := splitListing(t, asmListing(t, "stackswitch"))
 
-	// Functions that don't call deferreturn are the same either way, except
-	// that under stackswitch the prologue's morestack check is in a loop:
-	// runtime.morestack returns to the prologue, which branches back to
-	// check again, rather than re-entering the function at its start.
+	// Under GOWASM=stackswitch, the prologue's stack check is the same
+	// but in a loop: runtime.morestack returns to the prologue, which
+	// branches back to check again, rather than re-entering the function
+	// at its start. Calls have no resume points, so functions without
+	// explicit resume points have no br_table.
 	for name := range off {
-		if name == "runtime.wasmTestDeferReturn" {
-			continue
-		}
-		if a, b := instrs(off[name]), withoutPrologueLoop(t, name, instrs(on[name])); !slices.Equal(a, b) {
-			t.Errorf("GOWASM=stackswitch changed %s:\n%s", name,
-				diff.Diff("GOWASM=", []byte(strings.Join(a, "\n")), "GOWASM=stackswitch", []byte(strings.Join(b, "\n"))))
+		checkSamePrologue(t, name, instrs(off[name]), instrs(on[name]))
+		checkPrologueLoop(t, name, instrs(on[name]))
+		if slices.Contains(instrs(on[name]), "BrTable") {
+			t.Errorf("%s: BrTable with GOWASM=stackswitch", name)
 		}
 	}
 	if !slices.Equal(sortedKeys(off), sortedKeys(on)) {
@@ -180,32 +178,22 @@ func checkSamePrologue(t *testing.T, fn string, off, on []string) {
 	}
 }
 
-// withoutPrologueLoop returns ins, generated with GOWASM=stackswitch,
-// without the loop around its stack check, as generated without
-// GOWASM=stackswitch. With the loop, the call to morestack is followed by
-// BrIf $n+1 (to unwindExit, one level further out) and Br $1 (back to the
-// check) instead of BrIf $n. It reports an error if the stack check is not
-// in such a loop.
-func withoutPrologueLoop(t *testing.T, fn string, ins []string) []string {
+// checkPrologueLoop checks that fn's stack check, generated with
+// GOWASM=stackswitch, is in a loop: Loop before it, and after the call to
+// morestack, BrIf (to unwindExit) and Br $1 (back to the check).
+func checkPrologueLoop(t *testing.T, fn string, ins []string) {
 	t.Helper()
 	p := prologue(ins)
 	if p == nil {
-		return ins
+		return
 	}
 	start := slices.Index(ins, "Get\tSP")
 	call := start + len(p) - 1
-	n := -1
-	if call+1 < len(ins) {
-		fmt.Sscanf(ins[call+1], "BrIf\t$%d", &n)
-	}
-	if start == 0 || ins[start-1] != "Loop" || call+4 >= len(ins) || n < 1 ||
+	if start == 0 || ins[start-1] != "Loop" || call+4 >= len(ins) ||
+		!strings.HasPrefix(ins[call+1], "BrIf\t") ||
 		ins[call+2] != "Br\t$1" || ins[call+3] != "End" || ins[call+4] != "End" {
 		t.Errorf("%s: stack check not in a loop with GOWASM=stackswitch:\n%s", fn, strings.Join(ins, "\n"))
-		return ins
 	}
-	out := slices.Concat(ins[:start-1], ins[start:call+1])
-	out = append(out, fmt.Sprintf("BrIf\t$%d", n-1), "End")
-	return append(out, ins[call+5:]...)
 }
 
 // checkUnwindHandler checks that fn's instructions contain no TryTable, set

@@ -385,14 +385,23 @@ func preprocess(ctxt *obj.Link, s *obj.LSym, newprog obj.ProgAlloc) {
 		p.Spadj = -tempFrame
 
 		// Add an explicit ARESUMEPOINT after maymorestack for
-		// morestack to resume at.
-		pMorestack = appendp(p, ARESUMEPOINT)
+		// morestack to resume at. Under GOWASM=stackswitch,
+		// morestack returns to the stack check instead, which
+		// needs no resume point, only a PC after the SP
+		// adjustment above: the NOP gets one, and the first
+		// instruction of the stack check replaces it.
+		if buildcfg.GOWASM.StackSwitch {
+			pMorestack = appendp(p, obj.ANOP)
+		} else {
+			pMorestack = appendp(p, ARESUMEPOINT)
+		}
 	}
 
-	// Introduce resume points for CALL instructions
-	// and collect other explicit resume points.
+	// Introduce resume points for CALL instructions (except under
+	// GOWASM=stackswitch) and collect explicit resume points.
 	numResumePoints := 0
 	var opens []*obj.Prog // explicit Block, Loop, If, or TryTable; innermost last
+	openTryTables := 0    // the number of TryTables in opens
 	pc := int64(0)        // pc is only incremented when necessary, this avoids bloat of the BrTable instruction
 	var tableIdxs []uint64
 	tablePC := int64(0)
@@ -410,6 +419,7 @@ func preprocess(ctxt *obj.Link, s *obj.LSym, newprog obj.ProgAlloc) {
 				ctxt.Diag("%v: TryTable must be directly inside a Block with no parameters or results", p)
 			}
 			opens = append(opens, p)
+			openTryTables++
 
 		case ABlock, ALoop, AIf:
 			opens = append(opens, p)
@@ -418,6 +428,9 @@ func preprocess(ctxt *obj.Link, s *obj.LSym, newprog obj.ProgAlloc) {
 			if len(opens) == 0 {
 				ctxt.Diag("%v: End without block", p)
 				continue
+			}
+			if opens[len(opens)-1].As == ATryTable {
+				openTryTables--
 			}
 			opens = opens[:len(opens)-1]
 
@@ -438,17 +451,33 @@ func preprocess(ctxt *obj.Link, s *obj.LSym, newprog obj.ProgAlloc) {
 			pc++
 
 		case obj.ACALL:
-			if len(opens) != 0 {
-				ctxt.Diag("%v: CALL can only be used on toplevel, try CALLNORESUME instead", p)
-				// Drop it: lowering a CALL needs the resume point after it.
-				p.As = obj.ANOP
+			// Under GOWASM=stackswitch, nothing re-enters a function after
+			// a call: a goroutine switch suspends the Wasm stack instead of
+			// unwinding it, and a recovered panic runs the function's exit
+			// sequence in its handler. So a call needs no resume point, and
+			// may be in a block. It still advances the PC (below), so that
+			// return addresses and pc-value tables stay the same.
+			//
+			// A call may not be inside a TryTable: if the TryTable caught
+			// a $exit thrown by the callee, execution would continue after
+			// the TryTable without the call's unwind check, and with the
+			// callee's frame and the return address still on the Go stack.
+			if !buildcfg.GOWASM.StackSwitch {
+				if len(opens) != 0 {
+					ctxt.Diag("%v: CALL can only be used on toplevel, try CALLNORESUME instead", p)
+					// Drop it: lowering a CALL needs the resume point after it.
+					p.As = obj.ANOP
+					continue
+				}
+				appendp(p, ARESUMEPOINT)
+			} else if openTryTables != 0 {
+				ctxt.Diag("%v: CALL cannot be used inside TryTable", p)
 				continue
 			}
-			appendp(p, ARESUMEPOINT)
-			// Record the resume point targeted by runtime.recovery when unwinding
+			// Record the instruction targeted by runtime.recovery when unwinding
 			// a recovered panic: the first deferreturn call, which the linker's
-			// computeDeferReturn records in _func.deferreturn, or the resume
-			// point after Goexit's call to _panic.start. Under
+			// computeDeferReturn records in _func.deferreturn, or the
+			// instruction after Goexit's call to _panic.start. Under
 			// GOWASM=stackswitch the function gets an unwind handler for it
 			// (see appendUnwindHandler).
 			if p.To.Sym == deferreturn {
@@ -473,7 +502,8 @@ func preprocess(ctxt *obj.Link, s *obj.LSym, newprog obj.ProgAlloc) {
 		// more often to avoid bloat of the BrTable instruction.
 		// The "base != prevBase" condition detects inlined instructions. They are an
 		// implicit call, so entering and leaving this section affects the stack trace.
-		if p.As == ACALLNORESUME || p.As == obj.ANOP || p.As == ANop || p.Spadj != 0 || base != prevBase {
+		if p.As == ACALLNORESUME || p.As == obj.ANOP || p.As == ANop || p.Spadj != 0 || base != prevBase ||
+			p.As == obj.ACALL && buildcfg.GOWASM.StackSwitch {
 			pc++
 			if p.To.Sym == sigpanic {
 				// The panic stack trace expects the PC at the call of sigpanic,
@@ -682,9 +712,19 @@ func preprocess(ctxt *obj.Link, s *obj.LSym, newprog obj.ProgAlloc) {
 			call := *p
 			p.As = obj.ANOP
 
-			pcAfterCall := call.Link.Pc
-			if call.To.Sym == sigpanic {
-				pcAfterCall-- // sigpanic expects to be called without advancing the pc
+			// A call that ends the function's body (under
+			// GOWASM=stackswitch, a CALL has no resume point after it)
+			// is followed by nothing, or by the unwind handler, whose PCs
+			// start one past the body's (see appendUnwindHandler). Its
+			// return address is call.Pc+1 either way: a call advances
+			// the PC by one, and sigpanic advances it by two but expects
+			// one less, as below.
+			pcAfterCall := call.Pc + 1
+			if call.Link != nil && call.Link != handler {
+				pcAfterCall = call.Link.Pc
+				if call.To.Sym == sigpanic {
+					pcAfterCall-- // sigpanic expects to be called without advancing the pc
+				}
 			}
 
 			// SP -= 8
@@ -1253,16 +1293,16 @@ func appendUnwindHandler(ctxt *obj.Link, s *obj.LSym, last, target *obj.Prog, go
 		ret := false
 		for p := target; p != nil && !ret; p = p.Link {
 			switch {
-			case p.As == AEnd || p.As == obj.ANOP || p.As == obj.AFUNCDATA:
-				// AEnd is a resume point, which the exit sequence doesn't
-				// need: any other AEnd closes a Block, Loop or If, which
-				// the case below rejects first.
+			case p.As == obj.ANOP || p.As == obj.AFUNCDATA:
 				continue
 			case p.To.Type == obj.TYPE_BRANCH,
-				p.As == ABlock, p.As == ALoop, p.As == AIf, p.As == AElse,
+				p.As == ABlock, p.As == ALoop, p.As == AIf, p.As == AElse, p.As == AEnd,
 				p.As == ABr, p.As == ABrIf, p.As == ABrTable:
-				// The copy runs outside the body's blocks, so it may have
-				// no control flow of its own.
+				// The copied exit sequence must be straight-line code
+				// inside the handler's loop. Under GOWASM=stackswitch,
+				// calls no longer insert a trailing ARESUMEPOINT (AEnd),
+				// so reject AEnd along with other control flow between
+				// deferreturn and RET.
 				ctxt.Diag("%v: %s: the exit sequence after deferreturn has control flow", p, s.Name)
 				return loop, pc
 			}

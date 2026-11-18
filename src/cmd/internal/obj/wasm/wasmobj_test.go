@@ -284,7 +284,7 @@ func TestPreprocessTryTable(t *testing.T) {
 				{As: AEnd},
 				{As: AEnd},
 			},
-			"CALL can only be used on toplevel",
+			"CALL cannot be used inside TryTable",
 		},
 	}
 	for _, tt := range bad {
@@ -301,6 +301,13 @@ func TestPreprocessTryTable(t *testing.T) {
 // progs followed by RET, and returns the link context and reported diagnostics.
 func preprocessTest(t *testing.T, progs ...*obj.Prog) (*obj.Link, *[]string) {
 	t.Helper()
+	return preprocessProgs(t, append(progs, &obj.Prog{As: obj.ARET})...)
+}
+
+// preprocessProgs runs preprocess on a zero-frame NOSPLIT function containing
+// just progs, and returns the link context and reported diagnostics.
+func preprocessProgs(t *testing.T, progs ...*obj.Prog) (*obj.Link, *[]string) {
+	t.Helper()
 	ctxt := obj.Linknew(&Linkwasm)
 	diags := new([]string)
 	ctxt.DiagFunc = func(format string, args ...any) {
@@ -312,13 +319,149 @@ func preprocessTest(t *testing.T, progs ...*obj.Prog) (*obj.Link, *[]string) {
 	text := &obj.Prog{Ctxt: ctxt, As: obj.ATEXT, From: obj.Addr{Type: obj.TYPE_MEM, Name: obj.NAME_EXTERN, Sym: s}, To: obj.Addr{Type: obj.TYPE_TEXTSIZE, Val: int32(0)}}
 	s.Func().Text = text
 	last := text
-	for _, p := range append(progs, &obj.Prog{As: obj.ARET}) {
+	for _, p := range progs {
 		p.Ctxt = ctxt
 		last.Link = p
 		last = p
 	}
 	preprocess(ctxt, s, ctxt.NewProg)
 	return ctxt, diags
+}
+
+// TestPreprocessCall checks where preprocess allows a CALL (in a Block under
+// GOWASM=stackswitch, rejected without it; TestPreprocessTryTable checks
+// TryTable), and that under GOWASM=stackswitch it emits no br_table and
+// gives the call the expected return address and unwind branch.
+func TestPreprocessCall(t *testing.T) {
+	Linkwasm.Init(obj.Linknew(&Linkwasm)) // sets deferreturn and sigpanic
+	call := func(name string) *obj.Prog {
+		return &obj.Prog{As: obj.ACALL, To: obj.Addr{Type: obj.TYPE_MEM, Name: obj.NAME_EXTERN, Sym: &obj.LSym{Name: name}}}
+	}
+
+	t.Run("in Block", func(t *testing.T) {
+		setStackSwitch(t, true)
+		c := call("test.g")
+		ctxt, diags := preprocessTest(t, &obj.Prog{As: ABlock}, c, &obj.Prog{As: AEnd})
+		if len(*diags) > 0 {
+			t.Fatalf("unexpected diagnostics: %v", *diags)
+		}
+		for p := ctxt.Lookup("test.f").Func().Text; p != nil; p = p.Link {
+			if p.As == ABrTable {
+				t.Errorf("CALL in a Block has a resume point: %v", p)
+			}
+		}
+		if ret := returnAddr(c); ret != c.Pc+1 {
+			t.Errorf("return address = %d, want %d", ret, c.Pc+1)
+		}
+		// The call's unwind check leaves the Block for unwindExit, the
+		// function's outermost block.
+		for p := c; p != nil; p = p.Link {
+			if p.As == ABrIf {
+				if p.To.Type != obj.TYPE_CONST || p.To.Offset != 1 {
+					t.Errorf("unwind BrIf has depth %v, want 1", p.To.Offset)
+				}
+				break
+			}
+		}
+	})
+
+	t.Run("in Block without GOWASM=stackswitch", func(t *testing.T) {
+		setStackSwitch(t, false)
+		_, diags := preprocessTest(t, &obj.Prog{As: ABlock}, call("test.g"), &obj.Prog{As: AEnd})
+		if len(*diags) != 1 || !strings.Contains((*diags)[0], "CALL can only be used on toplevel") {
+			t.Errorf("diagnostics = %q, want one about CALL on toplevel", *diags)
+		}
+	})
+
+	// A call that ends the function's body has return address call.Pc+1,
+	// even if the unwind handler follows it, or it calls sigpanic, which
+	// advances the PC by 2.
+	for _, tt := range []struct {
+		name  string
+		progs func(c *obj.Prog) []*obj.Prog
+	}{
+		{"last", func(c *obj.Prog) []*obj.Prog { return []*obj.Prog{c} }},
+		{"before unwind handler", func(c *obj.Prog) []*obj.Prog {
+			d := &obj.Prog{As: obj.ACALL, To: obj.Addr{Type: obj.TYPE_MEM, Name: obj.NAME_EXTERN, Sym: deferreturn}}
+			return []*obj.Prog{d, {As: obj.ARET}, c}
+		}},
+	} {
+		for _, callee := range []string{"test.g", sigpanic.Name} {
+			t.Run(tt.name+" "+callee, func(t *testing.T) {
+				setStackSwitch(t, true)
+				c := call(callee)
+				if callee == sigpanic.Name {
+					c.To.Sym = sigpanic
+				}
+				_, diags := preprocessProgs(t, tt.progs(c)...)
+				if len(*diags) > 0 {
+					t.Fatalf("unexpected diagnostics: %v", *diags)
+				}
+				if ret := returnAddr(c); ret != c.Pc+1 {
+					t.Errorf("return address = %d, want %d", ret, c.Pc+1)
+				}
+			})
+		}
+	}
+}
+
+// returnAddr returns the return address that the preprocessed call c
+// stores.
+func returnAddr(c *obj.Prog) int64 {
+	for p := c; p != nil; p = p.Link {
+		if _, ok := p.From.Val.(wasmPCRelocMarker); ok && p.As == AI64Const {
+			return p.From.Offset
+		}
+	}
+	return -1
+}
+
+// TestPreprocessMayMoreStack checks that with -d=maymorestack and
+// GOWASM=stackswitch, a function has no resume point for morestack, and
+// morestack's return address is after maymorestack's frame is popped.
+func TestPreprocessMayMoreStack(t *testing.T) {
+	for _, on := range []bool{false, true} {
+		t.Run(fmt.Sprintf("stackswitch=%v", on), func(t *testing.T) {
+			setStackSwitch(t, on)
+			ctxt := obj.Linknew(&Linkwasm)
+			ctxt.DiagFunc = t.Errorf
+			ctxt.Flag_maymorestack = "test.mayMoreStack"
+			ctxt.Arch.Init(ctxt)
+			s := ctxt.Lookup("test.f")
+			s.NewFuncInfo()
+			text := &obj.Prog{Ctxt: ctxt, As: obj.ATEXT, From: obj.Addr{Type: obj.TYPE_MEM, Name: obj.NAME_EXTERN, Sym: s}, To: obj.Addr{Type: obj.TYPE_TEXTSIZE, Val: int32(0), Offset: 16}}
+			s.Func().Text = text
+			text.Link = &obj.Prog{Ctxt: ctxt, As: obj.ARET}
+			preprocess(ctxt, s, ctxt.NewProg)
+
+			var popPC, retAddr int64 = -1, -1
+			var lastRet int64
+			brTable := false
+			for p := text; p != nil; p = p.Link {
+				switch {
+				case p.Spadj == -8:
+					popPC = p.Pc // maymorestack's frame is popped
+				case p.As == AI64Const:
+					if _, ok := p.From.Val.(wasmPCRelocMarker); ok {
+						lastRet = p.From.Offset
+					}
+				case p.As == ACall && p.To.Sym != nil && p.To.Sym.Name == "runtime.morestack_noctxt":
+					retAddr = lastRet
+				case p.As == ABrTable:
+					brTable = true
+				}
+			}
+			if popPC < 0 || retAddr < 0 {
+				t.Fatalf("no maymorestack frame (PC %d) or morestack call (return address %d)", popPC, retAddr)
+			}
+			if retAddr <= popPC {
+				t.Errorf("morestack's return address %d is not after maymorestack's frame is popped at %d", retAddr, popPC)
+			}
+			if brTable != !on {
+				t.Errorf("BrTable = %v, want %v", brTable, !on)
+			}
+		})
+	}
 }
 
 // setStackSwitch sets the process-global buildcfg.GOWASM.StackSwitch for the
@@ -358,6 +501,16 @@ func TestPreprocessErrorNoPanic(t *testing.T) {
 				{As: obj.ACALL, To: obj.Addr{Type: obj.TYPE_MEM, Name: obj.NAME_EXTERN, Sym: &obj.LSym{Name: "test.g"}}},
 			},
 			"CALL can only be used on toplevel",
+		},
+		{
+			"CALL ending unclosed TryTable",
+			true,
+			[]*obj.Prog{
+				{As: ABlock},
+				{As: ATryTable, From: constAddr(ExitTagIndex)},
+				{As: obj.ACALL, To: obj.Addr{Type: obj.TYPE_MEM, Name: obj.NAME_EXTERN, Sym: &obj.LSym{Name: "test.g"}}},
+			},
+			"CALL cannot be used inside TryTable",
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
