@@ -26,3 +26,7 @@ func WasmContPooled() int32 { return wasmContPooled }
 
 // WasmContCreated returns the number of continuations created so far.
 func WasmContCreated() int32 { return wasmContCreated }
+
+// WasmUnwindOff returns the recovering frame's offset while a recovered
+// panic unwinds, or 0.
+func WasmUnwindOff() uint32 { return wasmUnwindOff }

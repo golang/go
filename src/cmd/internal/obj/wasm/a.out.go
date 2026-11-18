@@ -652,6 +652,13 @@ const (
 
 	REG_PC_B // also first parameter, i32
 
+	// REG_FRAMEOFF is an i32 local in functions that call runtime.deferreturn
+	// (and runtime.Goexit) under GOWASM=stackswitch. It holds the frame's
+	// offset below g.stack.hi, compared against runtime.wasmUnwindOff when
+	// unwinding a recovered panic (see appendUnwindHandler). It is not
+	// available to hand-written assembly and is emitted only by preprocess.
+	REG_FRAMEOFF
+
 	MAXREG
 
 	MINREG  = REG_SP

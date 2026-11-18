@@ -160,6 +160,7 @@ func init() {
 	for name, reg := range Register {
 		registerNames[reg-MINREG] = name
 	}
+	registerNames[REG_FRAMEOFF-MINREG] = "FRAMEOFF" // not available to assembly
 }
 
 func rconv(r int) string {
@@ -208,6 +209,11 @@ var (
 	morestack             *obj.LSym
 	morestackNoCtxt       *obj.LSym
 	sigpanic              *obj.LSym
+	deferreturn           *obj.LSym
+	panicStart            *obj.LSym
+	wasm_unwind_stop      *obj.LSym
+	wasmGoexitResume      *obj.LSym
+	wasmUnwindOff         *obj.LSym
 	wasm_pc_f_loop_export *obj.LSym
 	wasmExportCall        *obj.LSym
 	runtimeNotInitialized *obj.LSym
@@ -242,6 +248,11 @@ func instinit(ctxt *obj.Link) {
 	morestack = ctxt.Lookup("runtime.morestack")
 	morestackNoCtxt = ctxt.Lookup("runtime.morestack_noctxt")
 	sigpanic = ctxt.LookupABI("runtime.sigpanic", obj.ABIInternal)
+	deferreturn = ctxt.LookupABI("runtime.deferreturn", obj.ABIInternal)
+	panicStart = ctxt.LookupABI("runtime.(*_panic).start", obj.ABIInternal)
+	wasm_unwind_stop = ctxt.Lookup("wasm_unwind_stop")
+	wasmGoexitResume = ctxt.LookupABI("runtime.wasmGoexitResume", obj.ABIInternal)
+	wasmUnwindOff = ctxt.Lookup("runtime.wasmUnwindOff")
 	wasm_pc_f_loop_export = ctxt.Lookup("wasm_pc_f_loop_export")
 	// Looked up in every build, like wasm_pc_f_loop_export; only
 	// GOWASM=stackswitch builds refer to it.
@@ -309,6 +320,11 @@ func preprocess(ctxt *obj.Link, s *obj.LSym, newprog obj.ProgAlloc) {
 		genWasmExportWrapper(ctxt, s, appendp)
 	}
 
+	// frameStart is the last instruction of the prologue's frame setup,
+	// after which SP points to this frame. Without a frame to allocate, it is
+	// the TEXT instruction: SP at entry points to this frame, and there is no
+	// stack check, since framesize 0 implies NOSPLIT (below).
+	frameStart := s.Func().Text
 	if framesize > 0 && s.Func().WasmExport == nil { // genWasmExportWrapper has its own prologue generation
 		p := s.Func().Text
 		p = appendp(p, AGet, regAddr(REG_SP))
@@ -316,6 +332,7 @@ func preprocess(ctxt *obj.Link, s *obj.LSym, newprog obj.ProgAlloc) {
 		p = appendp(p, AI32Sub)
 		p = appendp(p, ASet, regAddr(REG_SP))
 		p.Spadj = int32(framesize)
+		frameStart = p
 	}
 
 	// If the framesize is 0, then imply nosplit because it's a specially
@@ -372,6 +389,7 @@ func preprocess(ctxt *obj.Link, s *obj.LSym, newprog obj.ProgAlloc) {
 	pc := int64(0)        // pc is only incremented when necessary, this avoids bloat of the BrTable instruction
 	var tableIdxs []uint64
 	tablePC := int64(0)
+	var unwindTargetProg, goexitTarget *obj.Prog
 	base := ctxt.PosTable.Pos(s.Func().Text.Pos).Base()
 	for p := s.Func().Text; p != nil; p = p.Link {
 		prevBase := base
@@ -420,6 +438,26 @@ func preprocess(ctxt *obj.Link, s *obj.LSym, newprog obj.ProgAlloc) {
 				continue
 			}
 			appendp(p, ARESUMEPOINT)
+			// Record the resume point targeted by runtime.recovery when unwinding
+			// a recovered panic: the first deferreturn call, which the linker's
+			// computeDeferReturn records in _func.deferreturn, or the resume
+			// point after Goexit's call to _panic.start. Under
+			// GOWASM=stackswitch the function gets an unwind handler for it
+			// (see appendUnwindHandler).
+			if p.To.Sym == deferreturn {
+				if goexitTarget != nil && buildcfg.GOWASM.StackSwitch {
+					ctxt.Diag("%v: %s has more than one panic recovery target", p, s.Name)
+				}
+				if unwindTargetProg == nil {
+					unwindTargetProg = p
+				}
+			} else if p.To.Sym == panicStart && s.Name == "runtime.Goexit" {
+				if unwindTargetProg != nil && buildcfg.GOWASM.StackSwitch {
+					ctxt.Diag("%v: %s has more than one panic recovery target", p, s.Name)
+				}
+				goexitTarget = p.Link
+				unwindTargetProg = goexitTarget
+			}
 		}
 
 		p.Pc = pc
@@ -443,6 +481,42 @@ func preprocess(ctxt *obj.Link, s *obj.LSym, newprog obj.ProgAlloc) {
 		ctxt.Diag("%v: unclosed %v", opens[len(opens)-1], opens[len(opens)-1].As)
 	}
 	tableIdxs = append(tableIdxs, uint64(numResumePoints))
+	if buildcfg.GOWASM.StackSwitch && s.Name == "runtime.Goexit" && goexitTarget == nil {
+		// Without it, a panic recovered by a deferred call that Goexit
+		// runs would not resume Goexit.
+		ctxt.Diag("%s: no call to runtime.(*_panic).start", s.Name)
+	}
+	// Under GOWASM=stackswitch, append a self-contained unwind handler (with
+	// PCs after the body) for functions with a recovery target, and record
+	// the frame's stack offset in FRAMEOFF after the prologue.
+	hasUnwind := unwindTargetProg != nil && buildcfg.GOWASM.StackSwitch
+	var handler *obj.Prog
+	if hasUnwind {
+		last := s.Func().Text
+		for last.Link != nil {
+			last = last.Link
+		}
+		handler, pc = appendUnwindHandler(ctxt, s, last, unwindTargetProg, goexitTarget != nil, pc+1, newprog)
+
+		// FRAMEOFF = g.stack.hi - SP. Linear memory addresses fit in 32
+		// bits on Wasm, so loading the low 32 bits of g.stack.hi is enough.
+		// Give these instructions next.Pc so pcsp reflects the post-prologue
+		// SP delta (at frameStart.Pc, pcsp still reflects the caller's SP).
+		next := frameStart.Link
+		p := frameStart
+		p = appendp(p, AGet, regAddr(REGG))
+		p = appendp(p, AI32WrapI64)
+		p = appendp(p, AI32Load, constAddr(int64(ctxt.Arch.PtrSize))) // g.stack.hi
+		p = appendp(p, AGet, regAddr(REG_SP))
+		p = appendp(p, AI32Sub)
+		p = appendp(p, ASet, regAddr(REG_FRAMEOFF))
+		if next != nil {
+			for q := frameStart.Link; q != next; q = q.Link {
+				q.Pc = next.Pc
+			}
+		}
+	}
+
 	s.Size = pc + 1
 	if ctxt.Arch.PtrSize == 4 {
 		// Keep the standard PC-to-function table's minimum function spacing.
@@ -530,8 +604,13 @@ func preprocess(ctxt *obj.Link, s *obj.LSym, newprog obj.ProgAlloc) {
 	// their targets will be filled in later
 	var entryPointLoopBranches []*obj.Prog
 	var unwindExitBranches []*obj.Prog
+	var handlerBranches []*obj.Prog // the unwind branches of calls in the handler
+	inHandler := false
 	currentExplicitDepth := 0
 	for p := s.Func().Text; p != nil; p = p.Link {
+		if p == handler {
+			inHandler = true
+		}
 		switch p.As {
 		case ABlock, ALoop, AIf, ATryTable:
 			currentExplicitDepth++
@@ -646,9 +725,13 @@ func preprocess(ctxt *obj.Link, s *obj.LSym, newprog obj.ProgAlloc) {
 				p = appendp(p, obj.AUNDEF)
 				p = appendp(p, AEnd)
 			} else {
-				// unwinding WebAssembly stack to switch goroutine, return 1
+				// On unwind (callee returned 1), branch to the handler loop or unwindExit.
 				p = appendp(p, ABrIf)
-				unwindExitBranches = append(unwindExitBranches, p)
+				if inHandler {
+					handlerBranches = append(handlerBranches, p)
+				} else {
+					unwindExitBranches = append(unwindExitBranches, p)
+				}
 			}
 
 		case obj.ARET, ARETUNWIND:
@@ -839,9 +922,14 @@ func preprocess(ctxt *obj.Link, s *obj.LSym, newprog obj.ProgAlloc) {
 	}
 
 	{
+		if hasUnwind {
+			for _, b := range handlerBranches {
+				b.To = obj.Addr{Type: obj.TYPE_BRANCH, Val: handler}
+			}
+		}
 		p := s.Func().Text
-		if len(unwindExitBranches) > 0 {
-			p = appendp(p, ABlock) // unwindExit, used to return 1 when unwinding the stack
+		if len(unwindExitBranches) > 0 || hasUnwind {
+			p = appendp(p, ABlock) // unwindExit: enters unwind handler (if hasUnwind) or returns 1
 			for _, b := range unwindExitBranches {
 				b.To = obj.Addr{Type: obj.TYPE_BRANCH, Val: p}
 			}
@@ -861,14 +949,32 @@ func preprocess(ctxt *obj.Link, s *obj.LSym, newprog obj.ProgAlloc) {
 			p = appendp(p, ABrTable, obj.Addr{Val: tableIdxs})
 			p = appendp(p, AEnd) // end of Block
 		}
-		for p.Link != nil {
-			p = p.Link // function instructions
+		if hasUnwind {
+			// Stop before the handler, which follows unwindExit so a call
+			// returning 1 enters it; the handler returns 1 unless this is
+			// the recovering frame.
+			if handler == nil {
+				panic("no unwind handler")
+			}
+			for p.Link != handler {
+				p = p.Link
+			}
+		} else {
+			for p.Link != nil {
+				p = p.Link // function instructions
+			}
 		}
 		if len(entryPointLoopBranches) > 0 {
 			p = appendp(p, AEnd) // end of entryPointLoop
 		}
 		p = appendp(p, obj.AUNDEF)
-		if len(unwindExitBranches) > 0 {
+		if hasUnwind {
+			p = appendp(p, AEnd) // end of unwindExit
+			for p.Link != nil {
+				p = p.Link // the handler
+			}
+			p = appendp(p, obj.AUNDEF)
+		} else if len(unwindExitBranches) > 0 {
 			p = appendp(p, AEnd) // end of unwindExit
 			p = appendp(p, AI32Const, constAddr(1))
 		}
@@ -1037,6 +1143,139 @@ func genWasmImportWrapper(ctxt *obj.Link, s *obj.LSym, appendp func(p *obj.Prog,
 	}
 
 	p = appendp(p, obj.ARET)
+}
+
+// appendUnwindHandler appends to s, after last, the unwind handler entered on
+// an unwind (see runtime.wasmPrepareUnwind), and returns its first
+// instruction and its last PC (numbered from pc).
+//
+// A recovered panic unwinds frames above the recovering one by returning 1,
+// so each call branches to unwindExit, which in s enters this handler. The
+// handler returns 1 unless FRAMEOFF is non-zero and equals wasmUnwindOff;
+// checking FRAMEOFF == 0 prevents a false match on non-recovery unwinds
+// (such as dead-frame reuse or PAUSE), when wasmUnwindOff == 0. Wasm locals
+// start at zero; FRAMEOFF is set after the prologue's stack check and frame
+// allocation (SP -= framesize), and a live frame's offset is never 0. (A
+// frame on g0, whose stack.hi may be 0, has a non-zero FRAMEOFF too, and is
+// never the recovering frame.) FRAMEOFF is also 0 in a frame entered at a
+// resume point rather than at its entry, after its goroutine restarted at
+// wasm_goentry: a recovery into such a frame unwinds to wasm_goentry, which
+// restarts the goroutine at the frame's deferreturn. The handler is
+// self-contained, so that a recovered panic doesn't re-enter the function's
+// body:
+//
+//	loop $h
+//	    wasmUnwindOff != FRAMEOFF || FRAMEOFF == 0
+//	    if i32.const 1; return end ;; not the recovering frame
+//	    i64.const s+target; call wasm_unwind_stop ;; check it, end the unwinding
+//	    <the exit sequence> ;; its calls' unwinding branches to $h
+//	end
+//
+// s+target is the PC of target, where runtime.recovery resumes the frame:
+// wasm_unwind_stop checks it against the PC that recovery recorded.
+//
+// For a function that calls deferreturn, the exit sequence is a copy of the
+// straight-line code from its first call to deferreturn (target, the one in
+// _func.deferreturn) up to its RET, with the PCDATA in effect at the call.
+// The compiler emits only the result loads and the epilogue there (see
+// ssagen's state.exit, and the open-coded defer exit in genssa), and a
+// function with any other control flow there is rejected. A deferred call
+// the exit sequence runs may panic again, and a recovery into this frame
+// re-enters the handler at $h. For runtime.Goexit (goexit), whose deferred
+// call recovered a panic, it is a call to runtime.wasmGoexitResume, which
+// continues Goexit's defer loop: Goexit's code after its call to
+// _panic.start is that loop, which has control flow and cannot be copied.
+func appendUnwindHandler(ctxt *obj.Link, s *obj.LSym, last, target *obj.Prog, goexit bool, pc int64, newprog obj.ProgAlloc) (*obj.Prog, int64) {
+	q := last
+	add := func(as obj.As, args ...obj.Addr) *obj.Prog {
+		q = obj.Appendp(q, newprog)
+		q.As = as
+		q.Pc = pc
+		q.Pos = target.Pos
+		switch len(args) {
+		case 1:
+			if unaryDst[as] {
+				q.To = args[0]
+			} else {
+				q.From = args[0]
+			}
+		case 2:
+			q.From, q.To = args[0], args[1]
+		}
+		return q
+	}
+	loop := add(ALoop)
+	add(AI32Const, obj.Addr{Type: obj.TYPE_ADDR, Name: obj.NAME_EXTERN, Sym: wasmUnwindOff})
+	add(AI32Load, constAddr(0))
+	add(AGet, regAddr(REG_FRAMEOFF))
+	add(AI32Ne)
+	add(AGet, regAddr(REG_FRAMEOFF))
+	add(AI32Eqz)
+	add(AI32Or)
+	add(AIf)
+	add(AI32Const, constAddr(1))
+	add(AReturn)
+	add(AEnd)
+	add(AI64Const, wasmPCAddr(s, target.Pc))
+	add(ACall, obj.Addr{Type: obj.TYPE_MEM, Name: obj.NAME_EXTERN, Sym: wasm_unwind_stop})
+
+	// The PCDATA in effect at the target: the stack map and unsafe-point
+	// indexes, which the exit sequence's calls need, and the inline tree
+	// index. Copying all of them is safe: the exit sequence runs at the
+	// target's SP, with the target's live values, so each table's value at
+	// the target holds for it too. PCDATA within the exit sequence is copied
+	// with it.
+	pcdata := map[int64]*obj.Prog{}
+	var order []int64
+	for p := s.Func().Text; p != target && p != nil; p = p.Link {
+		if p.As == obj.APCDATA {
+			if _, ok := pcdata[p.From.Offset]; !ok {
+				order = append(order, p.From.Offset)
+			}
+			pcdata[p.From.Offset] = p
+		}
+	}
+	for _, i := range order {
+		add(obj.APCDATA, pcdata[i].From, pcdata[i].To)
+	}
+
+	if goexit {
+		c := add(obj.ACALL)
+		c.To = obj.Addr{Type: obj.TYPE_MEM, Name: obj.NAME_EXTERN, Sym: wasmGoexitResume}
+		pc++
+		add(obj.AUNDEF)
+	} else {
+		ret := false
+		for p := target; p != nil && !ret; p = p.Link {
+			switch {
+			case p.As == AEnd || p.As == obj.ANOP || p.As == obj.AFUNCDATA:
+				// AEnd is a resume point, which the exit sequence doesn't
+				// need: any other AEnd closes a Block, Loop or If, which
+				// the case below rejects first.
+				continue
+			case p.To.Type == obj.TYPE_BRANCH,
+				p.As == ABlock, p.As == ALoop, p.As == AIf, p.As == AElse,
+				p.As == ABr, p.As == ABrIf, p.As == ABrTable:
+				// The copy runs outside the body's blocks, so it may have
+				// no control flow of its own.
+				ctxt.Diag("%v: %s: the exit sequence after deferreturn has control flow", p, s.Name)
+				return loop, pc
+			}
+			c := add(p.As)
+			c.From, c.To, c.Reg, c.Pos, c.Spadj = p.From, p.To, p.Reg, p.Pos, p.Spadj
+			c.RestArgs = append([]obj.AddrPos(nil), p.RestArgs...)
+			if p.As == obj.ACALL || p.As == ACALLNORESUME {
+				pc++ // the return address
+			}
+			ret = p.As == obj.ARET
+		}
+		if !ret {
+			ctxt.Diag("%s: no RET after deferreturn", s.Name)
+			return loop, pc
+		}
+	}
+	add(AEnd) // end of Loop
+	return loop, pc
 }
 
 // Generate function body for wasmexport wrapper function.
@@ -1229,6 +1468,7 @@ var notUsePC_B = map[string]bool{
 	"wasm_scheduler_loop":     true,
 	"wasm_resume":             true,
 	"wasm_host_loop":          true,
+	"wasm_unwind_stop":        true,
 }
 
 func assemble(ctxt *obj.Link, s *obj.LSym, newprog obj.ProgAlloc) {
@@ -1267,7 +1507,8 @@ func assemble(ctxt *obj.Link, s *obj.LSym, newprog obj.ProgAlloc) {
 	case "_rt0_wasm_js", "_rt0_wasm_wasip1", "_rt0_wasm_wasip1_lib",
 		"_rt0_wasm32_wasip1", "_rt0_wasm32_wasip1_lib",
 		"wasm_export_run", "wasm_export_resume", "wasm_export_getsp",
-		"runtime.wasmDiv", "runtime.wasmTruncS", "runtime.wasmTruncU", "memeqbody":
+		"runtime.wasmDiv", "runtime.wasmTruncS", "runtime.wasmTruncU", "memeqbody",
+		"wasm_unwind_stop":
 		varDecls = []*varDecl{}
 		useAssemblyRegMap()
 	case "wasm_scheduler_loop":
@@ -1345,6 +1586,9 @@ func assemble(ctxt *obj.Link, s *obj.LSym, newprog obj.ProgAlloc) {
 			if regUsed[reg-MINREG] {
 				regs = append(regs, reg)
 			}
+		}
+		if regUsed[REG_FRAMEOFF-MINREG] {
+			regs = append(regs, REG_FRAMEOFF)
 		}
 
 		var lastDecl *varDecl
@@ -1745,7 +1989,7 @@ const (
 
 func regType(reg int16) valueType {
 	switch {
-	case reg == REG_SP:
+	case reg == REG_SP, reg == REG_FRAMEOFF:
 		return i32
 	case reg >= REG_R0 && reg <= REG_R15:
 		return i64

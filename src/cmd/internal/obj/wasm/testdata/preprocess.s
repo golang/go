@@ -30,7 +30,10 @@ TEXT ·wasmTestNoSplit(SB), NOSPLIT, $16-0
 	CALL ·wasmTestCallee(SB)
 	RET
 
-// Calls deferreturn, as a compiled function with a defer does.
+// Calls deferreturn: under GOWASM=stackswitch, it sets FRAMEOFF after the
+// prologue. An unwinding call enters a handler that returns 1 unless this is
+// the recovering frame; otherwise it calls wasm_unwind_stop and runs the
+// exit sequence.
 TEXT ·wasmTestDeferReturn(SB), 0, $16-0
 	CALL ·wasmTestCallee(SB)
 	CALL runtime·deferreturn<ABIInternal>(SB)

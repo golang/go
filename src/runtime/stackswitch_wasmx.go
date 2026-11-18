@@ -342,3 +342,93 @@ func wasmBadPause() {
 func wasmBadExportReturn() {
 	throw("wasm: out-of-order //go:wasmexport return")
 }
+
+// wasmBadUnwindStop calls throw when a recovered panic's unwinding stops in
+// a frame that doesn't resume at the PC runtime.recovery recorded
+// (wasmUnwindTarget).
+//
+//go:nosplit
+func wasmBadUnwindStop() {
+	throw("wasm: recovered panic unwound to the wrong frame")
+}
+
+// wasmBadUnwindOff calls throw when wasmUnwindOff is non-zero while dead
+// frames unwind after a goroutine switch (see RESUME_AFTER_G0).
+//
+//go:nosplit
+func wasmBadUnwindOff() {
+	throw("wasm: goroutine switch during a recovered panic's unwinding")
+}
+
+// wasmUnwindOff is non-zero while a recovered panic unwinds the Wasm frames
+// above the recovering frame: it is the recovering frame's offset below the
+// top of its goroutine's stack (g.stack.hi minus the frame's SP), which does
+// not change if the stack moves. RESUME_AFTER_G0 sets it (wasmPrepareUnwind)
+// and returns 1, as gogo does, and each frame above the recovering one
+// returns 1 in turn. Functions calling runtime.deferreturn (and
+// runtime.Goexit) record their own offset after the prologue, and their
+// unwind handler compares the two when a call returns 1 (see
+// cmd/internal/obj/wasm.appendUnwindHandler): the recovering frame clears
+// wasmUnwindOff via wasm_unwind_stop and runs its exit sequence
+// (deferreturn, or wasmGoexitResume for runtime.Goexit). Unwinding
+// costs no stack walk, and returning 1 is what a goroutine switch did before
+// GOWASM=stackswitch, so every call already checks for it.
+//
+// The recovering frame may have no live Wasm frame on the continuation that
+// unwinds: a host callback (JavaScript or //go:wasmexport) may have run above
+// it, leaving it on an outer continuation below the host's frames. The
+// unwinding then reaches wasm_goentry, which clears wasmUnwindOff and
+// restarts the goroutine at g.sched.pc (the recovering frame's deferreturn or
+// Goexit resume point), as the port without stack switching does. As on that
+// port, the interrupted host call and the outer continuation's Wasm frames
+// from the recovering frame up to the import stay live: if the host returned
+// into that call, Go frames that have already run would run again, on a Go
+// stack that may have been reused.
+//
+// wasmUnwindOff is 0 at all other times. Unwinds that are not a recovery (of
+// dead frames after a goroutine switch, see RESUME_AFTER_G0, or to pause to
+// the host) rely on it: an unwind handler returns 1 unless its non-zero
+// FRAMEOFF equals wasmUnwindOff, so a stale non-zero wasmUnwindOff could
+// match a live frame and run its exit sequence instead.
+//
+// It is 32 bits, as FRAMEOFF is: linear memory addresses fit in 32 bits.
+var wasmUnwindOff uint32
+
+// wasmUnwindTarget is the PC that runtime.recovery resumes at. It is valid
+// only while wasmUnwindOff is non-zero; wasm_unwind_stop checks that the
+// unwind handler's target PC equals it.
+var wasmUnwindTarget uintptr
+
+// wasmGoexitResume continues runtime.Goexit when a panic that one of the
+// deferred calls it runs recovered would unwind past Goexit's frame:
+// runtime.recovery stops there instead, leaves Goexit's _panic in
+// getg()._panic, and resumes Goexit where its call to _panic.start returns,
+// at the loop that runs the deferred calls. Under GOWASM=stackswitch, the
+// unwind handler of Goexit calls wasmGoexitResume instead of re-entering
+// Goexit's body (see cmd/internal/obj/wasm.appendUnwindHandler): it runs the
+// rest of that loop, which ends the goroutine. It never returns.
+func wasmGoexitResume() {
+	p := getg()._panic
+	if p == nil || !p.goexit {
+		throw("wasm: Goexit resumed without its panic")
+	}
+	// The rest of Goexit's loop. Keep in sync with Goexit.
+	for {
+		fn, ok := p.nextDefer()
+		if !ok {
+			break
+		}
+		fn()
+	}
+	goexit1()
+}
+
+// wasmPrepareUnwind sets wasmUnwindOff and wasmUnwindTarget for an unwinding
+// that resumes gp at targetPC in its frame at targetSP, after
+// runtime.recovery.
+//
+// It runs on g0's stack (see RESUME_AFTER_G0), called from assembly.
+func wasmPrepareUnwind(gp *g, targetSP, targetPC uintptr) {
+	wasmUnwindOff = uint32(gp.stack.hi - targetSP)
+	wasmUnwindTarget = targetPC
+}
