@@ -39,6 +39,11 @@ type ArchInfo struct {
 	// SSAMarkMoves marks any MOVXconst ops that need to avoid clobbering flags.
 	SSAMarkMoves func(*State, *ssa.Block)
 
+	// SSAGenBlockStart, if non-nil, emits Progs at the start of a block,
+	// before its values. Used on Wasm to open structured control flow
+	// before the first block.
+	SSAGenBlockStart func(*State, *ssa.Block)
+
 	// SSAGenValue emits Prog(s) for the Value.
 	SSAGenValue func(*State, *ssa.Value)
 

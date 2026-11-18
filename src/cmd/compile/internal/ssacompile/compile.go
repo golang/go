@@ -480,9 +480,8 @@ var passes = [...]ssa.Pass{
 	{Name: "regalloc", Fn: regalloc, Required: true},   // allocate int & float registers + stack slots
 	{Name: "loop rotate", Fn: loopRotate},
 	{Name: "trim", Fn: trim}, // remove empty blocks
-	// wasm structure must be last: it fixes the order of the blocks.
-	// It is disabled until the Wasm code generator uses its result.
-	{Name: "wasm structure", Fn: wasmStructure, Disabled: true},
+	// wasm structure must be last: it sets the final block order.
+	{Name: "wasm structure", Fn: wasmStructure},
 }
 
 // Double-check phase ordering constraints.

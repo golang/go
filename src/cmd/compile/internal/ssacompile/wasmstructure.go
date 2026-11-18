@@ -34,12 +34,9 @@ import (
 // goto can produce), unreachable blocks, and unsupported block kinds fall
 // back to the dispatch loop.
 //
-// Without the dispatch loop, nothing may re-enter a function after a call,
-// which is what GOWASM=stackswitch provides, so the pass runs only then. It
-// is an optimization, and -N skips it.
-//
-// The code generator does not use the result yet, so the pass is disabled;
-// -d=ssa/wasm_structure/on runs it.
+// Dropping the dispatch loop requires that functions be entered only at
+// the start, which GOWASM=stackswitch guarantees. The pass is optional, so
+// -N and -d=ssa/wasm_structure/off skip it and keep the dispatch loop.
 func wasmStructure(f *ssa.Func) {
 	if f.Config.Arch != "wasm" || !buildcfg.GOWASM.StackSwitch {
 		return

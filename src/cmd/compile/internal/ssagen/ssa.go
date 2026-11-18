@@ -2427,6 +2427,11 @@ func (s *state) exit() *ssa.Block {
 			// the return PC, and the runtime would need to use that instead of
 			// the deferreturn retrieved from the pcln information.
 			// opendefers would remain a problem, however.
+			// On Wasm with GOWASM=stackswitch, cmd/internal/obj/wasm
+			// copies the code from this call to the RET into the
+			// function's unwind handler, so that code must be
+			// straight-line, with no branches or blocks (see
+			// appendUnwindHandler).
 			s.pushLine(s.curfn.Endlineno)
 			s.rtcall(ir.Syms.Deferreturn, true, nil)
 			s.popLine()
@@ -7206,6 +7211,9 @@ func genssa(htmlWriter ssa.HTMLWriter, f *ssa.Func, pp *objw.Progs) {
 
 		// Emit values in block
 		Arch.SSAMarkMoves(&s, b)
+		if Arch.SSAGenBlockStart != nil {
+			Arch.SSAGenBlockStart(&s, b)
+		}
 		for _, v := range b.Values {
 			x := s.pp.Next
 			s.DebugFriendlySetPosFrom(v)

@@ -149,6 +149,7 @@ func Init(arch *ssagen.ArchInfo) {
 	arch.Ginsnop = ginsnop
 
 	arch.SSAMarkMoves = ssaMarkMoves
+	arch.SSAGenBlockStart = ssaGenBlockStart
 	arch.SSAGenValue = ssaGenValue
 	arch.SSAGenBlock = ssaGenBlock
 }
@@ -183,7 +184,27 @@ func ginsnop(pp *objw.Progs) *obj.Prog {
 func ssaMarkMoves(s *ssagen.State, b *ssa.Block) {
 }
 
+func ssaGenBlockStart(s *ssagen.State, b *ssa.Block) {
+	if ws := b.Func.WasmStructure; ws != nil && b == b.Func.Blocks[0] && len(ws.Prologue) > 0 {
+		genStructured(s, b, ws.Prologue)
+		// The prologue does not advance the PC, and it hides the first
+		// body instruction from genssa's inlined-entry check (issue 58300).
+		// Advance the PC with a NOP at the function's own position so PC 0
+		// does not take an inlined callee's position.
+		p := s.Prog(obj.ANOP)
+		p.Pos = s.FuncInfo().Text.Pos.WithNotStmt()
+	}
+}
+
 func ssaGenBlock(s *ssagen.State, b, next *ssa.Block) {
+	if ws := b.Func.WasmStructure; ws != nil {
+		genStructuredBlock(s, b, ws)
+		if s.OnWasmStackSkipped != 0 {
+			panic("wasm: bad stack")
+		}
+		return
+	}
+
 	switch b.Kind {
 	case block.BlockPlain, block.BlockDefer:
 		if next != b.Succs[0].Block() {
@@ -240,8 +261,18 @@ func ssaGenValue(s *ssagen.State, v *ssa.Value) {
 			// deferreturn calls using the address in
 			// _func.deferreturn. Hence, the call to
 			// deferreturn must itself be a resumption
-			// point so it gets a target PC.
-			s.Prog(wasm.ARESUMEPOINT)
+			// point so it gets a target PC. Under structured
+			// control flow, nothing jumps to it (a recovered
+			// panic runs a copy of the exit sequence instead),
+			// and a resume point cannot be inside a block.
+			// Emit a NOP so the call still gets its own
+			// non-zero PC for _func.deferreturn, which
+			// runtime.recovery requires.
+			if v.Block.Func.WasmStructure != nil {
+				s.Prog(obj.ANOP)
+			} else {
+				s.Prog(wasm.ARESUMEPOINT)
+			}
 		}
 		if v.Op == ssaop.OpWasmLoweredClosureCall {
 			getValue64(s, v.Args[1])
