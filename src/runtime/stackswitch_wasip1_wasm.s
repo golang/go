@@ -15,5 +15,5 @@ TEXT _rt0_wasm_wasip1(SB),NOSPLIT,$0
 	I32Const $0 // entry PC_B
 	Call runtime·rt0_go(SB)
 	Drop
-	Call wasm_scheduler_loop(SB)
+	Call wasm_host_loop(SB)
 	Return

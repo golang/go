@@ -82,13 +82,14 @@ loop:
 // wasm_resume resumes the continuation in wasmContTable slot R0 (signature
 // (slot i32) -> (ref null $cont)) and returns the continuation that
 // suspends on $yield, which the caller stores back into the slot. If the
-// slot is null (a new slot, or on js a synchronous callback), wasm_resume
-// takes a continuation from the pool (see wasmContFree) if non-empty, or
-// creates one starting at wasm_goentry (ContNew); a pooled continuation is
-// parked in RESUME_AFTER_G0 and unwinds to wasm_goentry. If the slot is
-// non-null, wasm_resume clears it: resuming consumes the continuation, so
-// the slot must not keep the reference. Either way, a slot is null while its
-// goroutine runs.
+// slot is null (it is new, or the host called into Go while the goroutine
+// runs on an outer continuation), wasm_resume takes a continuation from the
+// pool (see wasmContFree), or creates one that starts at wasm_goentry
+// (ContNew) if the pool is empty. A pooled continuation is parked in
+// RESUME_AFTER_MCALL (and unwinds to wasm_goentry) or in wasm_goentry. If
+// the slot is non-null, wasm_resume clears it: resuming consumes the
+// continuation, so the slot must not keep the reference. Either way, a slot
+// is null while its goroutine runs.
 //
 // Resume transfers control to wasm_goentry (for a new continuation) or to
 // where the continuation last suspended. When that code suspends on $yield,
@@ -311,6 +312,28 @@ entry:
 	End
 	UNDEF
 
+// POOL_CHECK throws if wasmContFree has no null slot, which wasmHostEnter's
+// reservations make impossible when wasm_host_loop pools a level's
+// continuation.
+#define POOL_CHECK \
+	I32Const $runtime·wasmContPooled(SB); \
+	I32Load $0; \
+	I32Const $runtime·wasmContFree+8(SB); \
+	I32Load $0; \
+	I32GeU; \
+	If; \
+		CALLNORESUME runtime·wasmBadPool(SB); \
+	End
+
+// POOL_INC increments wasmContPooled.
+#define POOL_INC \
+	I32Const $runtime·wasmContPooled(SB); \
+	I32Const $runtime·wasmContPooled(SB); \
+	I32Load $0; \
+	I32Const $1; \
+	I32Add; \
+	I32Store $0
+
 // FREE_END pushes the address of wasmContFree[len(wasmContFree)].
 #define FREE_END \
 	I32Const $runtime·wasmContFree(SB); \
@@ -326,8 +349,17 @@ entry:
 // null slot there to the end), increments wasmContPooled and
 // len(wasmContFree), and resets gp.wasmCont.index to 0. When this
 // continuation suspends, wasm_scheduler_loop stores it in gp's old slot,
-// now in the pool.
+// now in the pool. wasmContFree has room because gp's slot is not in it (see
+// wasmContNext); POOL_PUSH throws if wasmContFree is full.
 #define POOL_PUSH(gp) \
+	I32Const $runtime·wasmContFree+8(SB); \
+	I32Load $0; \
+	I32Const $runtime·wasmContFree+16(SB); \
+	I32Load $0; \
+	I32GeU; \
+	If; \
+		CALLNORESUME runtime·wasmBadPool(SB); \
+	End; \
 	FREE_END; \
 	FREE_SLOT; \
 	I32Load $0; \
@@ -345,27 +377,22 @@ entry:
 	I64Const $1; \
 	I64Add; \
 	I64Store $0; \
-	I32Const $runtime·wasmContPooled(SB); \
-	I32Const $runtime·wasmContPooled(SB); \
-	I32Load $0; \
-	I32Const $1; \
-	I32Add; \
-	I32Store $0
+	POOL_INC
 
-// RESUME_AFTER_G0 finishes a switch to g0 whose code unwound back here (via
-// gogo or, on js, runtime.exit). owner is the g that this Wasm stack belongs
-// to; pc and goid are owner.sched.pc and owner.goid saved before switching.
+// RESUME_AFTER_G0 (for morestack) and RESUME_AFTER_MCALL (for mcall) finish
+// a switch to g0 whose code unwound back here (via gogo or, on js,
+// runtime.exit). owner is the g that this Wasm stack belongs to; pc and goid
+// are owner.sched.pc and owner.goid saved before switching.
 //
 // If PAUSE is set (runtime.exit on js), RESUME_AFTER_G0 returns 1 to keep
 // unwinding to wasm_goentry, which yields to wasm_scheduler_loop. Otherwise,
 // if gogo switched to another goroutine, it suspends this continuation,
 // which wasm_scheduler_loop stores in owner's slot and resumes when owner
-// runs again. If owner is still _Gdead (goexit0's scheduling may already
-// have reused owner for a new goroutine, which then resumes this
-// continuation itself) and wasmContFree has room (which it always does; see
-// wasmContFree), it first pools this continuation with owner's slot
-// (POOL_PUSH) so any goroutine may reuse it; otherwise it stays in owner's
-// slot.
+// runs again. In RESUME_AFTER_MCALL, if owner is still _Gdead, it first
+// pools this continuation with owner's slot (POOL_PUSH) so any goroutine may
+// reuse it (goexit0's scheduling may already have reused owner for a new
+// goroutine, which then resumes this continuation itself). morestack uses
+// RESUME_AFTER_G0, which omits pooling because goroutines die only in mcall.
 //
 // A goroutine dies here in mcall(goexit0) (from runtime.goexit or
 // runtime.Goexit) or mcall(coroswitch_m) (coroutine exit): as on other
@@ -392,20 +419,34 @@ entry:
 	Get owner; \
 	I64Ne; \
 	If; \
+		Suspend $const_wasmYieldTag; \
+	End; \
+	RESUME_SAME_G(owner, pc, goid)
+
+#define RESUME_AFTER_MCALL(owner, pc, goid) \
+	Get PAUSE; \
+	If; \
+		I32Const $1; \
+		Return; \
+	End; \
+	Get g; \
+	Get owner; \
+	I64Ne; \
+	If; \
 		I32Load g_atomicstatus(owner); \
 		I32Const $const__Gdead; \
 		I32Eq; \
-		I32Const $runtime·wasmContFree+8(SB); \
-		I32Load $0; \
-		I32Const $runtime·wasmContFree+16(SB); \
-		I32Load $0; \
-		I32LtU; \
-		I32And; \
 		If; \
 			POOL_PUSH(owner); \
 		End; \
 		Suspend $const_wasmYieldTag; \
 	End; \
+	RESUME_SAME_G(owner, pc, goid)
+
+// RESUME_SAME_G is the tail shared by RESUME_AFTER_G0 and
+// RESUME_AFTER_MCALL, run once this continuation resumes (on owner or
+// another g from the pool).
+#define RESUME_SAME_G(owner, pc, goid) \
 	Get pc; \
 	I64Load g_sched+gobuf_pc(g); \
 	I64Ne; \
@@ -424,7 +465,7 @@ entry:
 // to keep running g.
 //
 // fn runs on g0's Go stack but on this goroutine's Wasm stack; see
-// RESUME_AFTER_G0.
+// RESUME_AFTER_MCALL.
 TEXT runtime·mcall(SB), NOSPLIT, $0-8
 	MOVD fn+0(FP), CTXT
 	// R2 = m.g0
@@ -472,7 +513,7 @@ TEXT runtime·mcall(SB), NOSPLIT, $0-8
 		CALLNORESUME runtime·abort(SB)
 	End
 
-	RESUME_AFTER_G0(R3, R0, R4)
+	RESUME_AFTER_MCALL(R3, R0, R4)
 	I32Const $0
 	Return
 
@@ -549,4 +590,74 @@ TEXT runtime·morestack(SB), NOSPLIT, $0-0
 	RESUME_AFTER_G0(R3, R0, R4)
 
 	I32Const $0
+	Return
+
+// wasm_host_loop runs wasm_scheduler_loop for a call from the host, on a new
+// host level d (see wasmHostEnter). Level 0 is the program's start, or a js
+// event after Go returned to the event loop.
+//
+// At a level d >= 1, the host called back into Go synchronously, while g
+// runs on an outer continuation, so g's slot is null, and the nested loop
+// runs g on a pooled or new continuation (see wasm_resume). When the call
+// ends, that continuation is parked in g's slot; wasm_host_loop moves it
+// into a null slot of wasmContFree (reserved by wasmHostEnter), leaving g's
+// slot null again.
+TEXT wasm_host_loop(SB), NOSPLIT, $0
+	CALLNORESUME runtime·wasmHostEnter(SB)
+
+	// R1 = d, the new level.
+	I32Const $runtime·wasmHostDepth(SB)
+	I32Load $0
+	I32Const $1
+	I32Sub
+	Set R1
+
+	// R0 = g's slot, R2 = g.
+	I32Load (g_wasmCont+wasmContPerG_index)(g)
+	Set R0
+	MOVD g, R2
+
+	Call wasm_scheduler_loop(SB)
+
+	// wasmHostDepth = d.
+	I32Const $runtime·wasmHostDepth(SB)
+	Get R1
+	I32Store $0
+
+	Get R1
+	I32Eqz
+	If
+		// Level 0: g's continuation stays parked in its slot.
+		Return
+	End
+
+	// The loop returns when the call ends, on the goroutine that the host
+	// called in on, whose continuation is then in its slot (R0). If
+	// another goroutine paused instead, R0's continuation is parked in the
+	// middle of the call: it must not be pooled. Compare g's, not slots: a
+	// new goroutine may take the same slot back from the pool. A new
+	// goroutine that reuses R2 after the callback's goroutine exits cannot
+	// end the level: a js callback ends only when the original goroutine
+	// returns from handleEvent, and while its event is pending,
+	// beforeIdle starts no goroutine that pauses.
+	Get R2
+	Get g
+	I64Ne
+	If
+		CALLNORESUME runtime·wasmHostBadReturn(SB)
+	End
+
+	// Pool R0's continuation: table[wasmContFree[wasmContPooled]] =
+	// table[R0]; table[R0] = null; wasmContPooled++. g keeps its slot: the
+	// outer wasm_scheduler_loop stores g's outer continuation there.
+	POOL_CHECK
+	FREE_SLOT
+	I32Load $0
+	Get R0
+	TableGet $const_wasmContTable
+	TableSet $const_wasmContTable
+	Get R0
+	RefNull
+	TableSet $const_wasmContTable
+	POOL_INC
 	Return

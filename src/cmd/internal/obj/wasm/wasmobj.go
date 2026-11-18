@@ -1210,6 +1210,7 @@ var notUsePC_B = map[string]bool{
 	"wasm_goentry":            true,
 	"wasm_scheduler_loop":     true,
 	"wasm_resume":             true,
+	"wasm_host_loop":          true,
 }
 
 func assemble(ctxt *obj.Link, s *obj.LSym, newprog obj.ProgAlloc) {
@@ -1272,6 +1273,9 @@ func assemble(ctxt *obj.Link, s *obj.LSym, newprog obj.ProgAlloc) {
 		if ctxt.Arch.PtrSize == 4 {
 			varDecls[0].count++
 		}
+		useAssemblyRegMap()
+	case "wasm_host_loop":
+		varDecls = []*varDecl{{count: 2, typ: i32}, {count: 1, typ: i64}} // R0, R1, R2
 		useAssemblyRegMap()
 	case "memchr", "memcmp":
 		varDecls = []*varDecl{{count: 2, typ: i32}}

@@ -187,6 +187,7 @@ var wasmFuncTypes = map[string]*wasmFuncType{
 	"memchr":                  {Params: []byte{I32, I32, I32}, Results: []byte{I32}},      // s, c, len -> index
 	"wasm_scheduler_loop":     {Params: []byte{}},                                         //
 	"wasm_resume":             {Params: []byte{I32}, Results: []byte{contRef}},            // slot -> cont
+	"wasm_host_loop":          {Params: []byte{}},                                         //
 	"wasm_goentry":            {Params: []byte{}},                                         //
 }
 

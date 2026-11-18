@@ -30,18 +30,17 @@ TEXT wasm_export_run(SB),NOSPLIT,$0
 	I32Const $0 // entry PC_B
 	Call runtime·rt0_go(SB)
 	Drop
-	Call wasm_scheduler_loop(SB)
+	Call wasm_host_loop(SB)
 	Return
 
 // wasm_export_resume gets called from JavaScript. It resumes the execution of Go code until it needs to wait for
 // an event.
 //
-// It runs handleEvent on g, from g's slot (see wasm_resume). If g paused,
-// its continuation is parked in wasm_goentry, which restarts at
-// g.sched.pc. If JavaScript calls back synchronously while g runs, g's
-// slot is initially null, so the host callback runs in a new continuation
-// that stays in g's slot when it pauses (reused by further callbacks until
-// g's next suspend replaces it).
+// It runs handleEvent on g, from g's slot, under wasm_host_loop. If g
+// paused, its continuation is parked in wasm_goentry, which restarts at
+// g.sched.pc. If JavaScript called back into Go synchronously while g runs,
+// g's slot is null, and the callback runs in a pooled or new continuation
+// (see wasm_host_loop).
 // Overwriting g.sched.pc is safe in both cases: nothing still needs the PC
 // it held. (It would not be safe for a goroutine parked in mcall or
 // morestack: RESUME_AFTER_G0 would take the change for a recovered panic.)
@@ -57,5 +56,5 @@ TEXT wasm_export_resume(SB),NOSPLIT,$0
 	End
 
 	MOVD $runtime·handleEvent(SB), g_sched+gobuf_pc(g)
-	Call wasm_scheduler_loop(SB)
+	Call wasm_host_loop(SB)
 	Return
