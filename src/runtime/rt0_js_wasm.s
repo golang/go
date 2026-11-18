@@ -52,10 +52,11 @@ TEXT wasm_export_resume(SB),NOSPLIT,$0
 TEXT wasm_export_getsp(SB),NOSPLIT,$0
 	Get SP
 	Return
-
+#ifndef GOWASM_stackswitch // see stackswitch_js_wasm.s
 TEXT runtime·exit(SB), NOSPLIT, $0-4
 	I32Const $0
 	Call runtime·wasmExit(SB)
 	I32Const $1
 	Set PAUSE
 	RETUNWIND
+#endif

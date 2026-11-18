@@ -56,6 +56,12 @@ const (
 	// cmd/internal/obj/wasm.YieldTagIndex. Assembly refers to it as
 	// $const_wasmYieldTag.
 	wasmYieldTag = 0
+
+	// wasmExitTag is the Wasm tag index for $exit, which Throw and TryTable
+	// use to unwind to wasm_host_loop (or wasm_export_run during startup)
+	// and return to the host. It must match cmd/internal/obj/wasm.ExitTagIndex.
+	// Assembly refers to it as $const_wasmExitTag.
+	wasmExitTag = 1
 )
 
 // wasmContPerG is the per-g state of WebAssembly stack switching.
@@ -315,6 +321,16 @@ func wasmBadHostCall() {
 //go:nosplit
 func wasmBadExportExit() {
 	throw("wasm: goroutine exited during a //go:wasmexport call")
+}
+
+// wasmBadPause calls throw when RESUME_AFTER_G0 or RESUME_AFTER_MCALL sees
+// PAUSE set on return from g0. Under GOWASM=stackswitch, runtime.exit throws
+// $exit instead of setting PAUSE, and runtime.pause runs only on non-g0
+// goroutines.
+//
+//go:nosplit
+func wasmBadPause() {
+	throw("wasm: pause called on g0")
 }
 
 // wasmBadExportReturn calls throw when a //go:wasmexport function returns to

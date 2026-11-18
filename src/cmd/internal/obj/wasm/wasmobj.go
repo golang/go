@@ -115,7 +115,8 @@ const ContinuationTypeIndex = 2
 
 // Wasm tag indices declared by the linker under GOWASM=stackswitch. Throw and
 // TryTable take ExitTagIndex as a required constant operand; Suspend takes
-// YieldTagIndex.
+// YieldTagIndex. Must match wasmYieldTag and wasmExitTag in
+// runtime/stackswitch_wasmx.go.
 const (
 	// YieldTagIndex is the index of the $yield tag, which Suspend and
 	// Resume use to switch goroutine continuations.
@@ -1296,7 +1297,7 @@ func assemble(ctxt *obj.Link, s *obj.LSym, newprog obj.ProgAlloc) {
 		varDecls = []*varDecl{{count: 2, typ: i32}, {count: 1, typ: i64}} // R1, R2, R3
 		useAssemblyRegMap()
 	case "wasm_host_loop":
-		varDecls = []*varDecl{{count: 2, typ: i32}, {count: 1, typ: i64}} // R0, R1, R2
+		varDecls = []*varDecl{{count: 2, typ: i32}, {count: 1, typ: i64}, {count: 1, typ: i32}} // R0, R1, R2, R3
 		useAssemblyRegMap()
 	case "memchr", "memcmp":
 		varDecls = []*varDecl{{count: 2, typ: i32}}

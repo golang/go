@@ -7,7 +7,7 @@
 #include "go_asm.h"
 #include "textflag.h"
 
-// The js entry points under GOWASM=stackswitch.
+// The js entry points and runtime·exit under GOWASM=stackswitch.
 // rt0_js_wasm.s has the versions for builds without GOWASM=stackswitch.
 
 // wasm_export_run gets called from JavaScript. It initializes the Go runtime and executes Go code until it needs
@@ -27,10 +27,14 @@ TEXT wasm_export_run(SB),NOSPLIT,$0
 	I64ExtendI32U
 	I64Store $8
 
-	I32Const $0 // entry PC_B
-	Call runtime·rt0_go(SB)
-	Drop
-	Call wasm_host_loop(SB)
+	Block
+		TryTable $const_wasmExitTag // catch $exit during startup (rt0_go)
+			I32Const $0 // entry PC_B
+			Call runtime·rt0_go(SB)
+			Drop
+			Call wasm_host_loop(SB)
+		End
+	End
 	Return
 
 // wasm_export_resume gets called from JavaScript. It resumes the execution of Go code until it needs to wait for
@@ -58,3 +62,11 @@ TEXT wasm_export_resume(SB),NOSPLIT,$0
 	MOVD $runtime·handleEvent(SB), g_sched+gobuf_pc(g)
 	Call wasm_host_loop(SB)
 	Return
+
+// runtime·exit returns to the host by calling runtime.wasmExit and throwing
+// $exit (caught by wasm_host_loop or wasm_export_run) instead of returning 1
+// (RETUNWIND) through every frame.
+TEXT runtime·exit(SB), NOSPLIT, $0-4
+	I32Const $0
+	Call runtime·wasmExit(SB)
+	Throw $const_wasmExitTag
