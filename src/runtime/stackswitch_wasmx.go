@@ -12,7 +12,14 @@
 // linker declares a continuation table, wasm table wasmContTable, and every
 // g owns one slot of it, recorded in g.wasmCont.index. A slot holds the g's
 // suspended continuation, or null if it has none: the g has not started yet,
-// or wasm_resume has taken the continuation out to resume it.
+// or wasm_resume has taken the continuation out to resume it. (On js, a
+// synchronous callback leaves its continuation in the slot of the g that
+// called into JavaScript; see wasm_export_resume.)
+//
+// When a goroutine exits, its frames are abandoned and its continuation
+// stays suspended in its g's slot. The next goroutine to run on that g
+// resumes it and unwinds the dead frames to wasm_goentry, which starts the
+// new goroutine on the same Wasm stack.
 //
 // m0.g0 has no continuation: its code runs on the Wasm stack of the
 // goroutine that switched to it. m0.g0 is allocated statically rather than by
@@ -112,4 +119,13 @@ func wasmBadEntry() {
 //go:nosplit
 func wasmBadG() {
 	throw("wasm: wasm_goentry running on g0")
+}
+
+// wasmBadHostCall calls throw when a host callback enters Go while g is g0,
+// which has no continuation (for example, from a host import called on the
+// system stack).
+//
+//go:nosplit
+func wasmBadHostCall() {
+	throw("wasm: host called into Go while running on g0")
 }

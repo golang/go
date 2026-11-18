@@ -88,7 +88,13 @@ func growStack(n int64) {
 	}
 }
 
+// skipWasmExport, if set, is the reason to skip TestWasmExport.
+var skipWasmExport string
+
 func TestWasmExport(t *testing.T) {
+	if skipWasmExport != "" {
+		t.Skip(skipWasmExport)
+	}
 	testExportCalled = false
 	a := int32(123)
 	b := int64(456)

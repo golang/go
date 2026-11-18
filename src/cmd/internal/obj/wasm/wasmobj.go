@@ -450,6 +450,15 @@ func preprocess(ctxt *obj.Link, s *obj.LSym, newprog obj.ProgAlloc) {
 	if needMoreStack {
 		p := pMorestack
 
+		// With GOWASM=stackswitch, morestack returns to the
+		// prologue, which loops to check again, as on other
+		// architectures (CALL morestack; JMP start).
+		var loop *obj.Prog
+		if buildcfg.GOWASM.StackSwitch {
+			p = appendp(p, ALoop)
+			loop = p
+		}
+
 		if framesize <= abi.StackSmall {
 			// small stack: SP <= stackguard
 			// Get SP
@@ -486,19 +495,26 @@ func preprocess(ctxt *obj.Link, s *obj.LSym, newprog obj.ProgAlloc) {
 
 		p = appendp(p, AIf)
 		// This CALL does *not* have a resume point after it
-		// (we already inserted all of the resume points). As
-		// a result, morestack will resume at the *previous*
-		// resume point (typically, the beginning of the
-		// function) and perform the morestack check again.
-		// This is why we don't need an explicit loop like
-		// other architectures.
+		// (we already inserted all of the resume points).
+		// Without GOWASM=stackswitch, morestack resumes at
+		// the *previous* resume point (typically, the
+		// beginning of the function) and performs the
+		// morestack check again, so we don't need an explicit
+		// loop like other architectures.
 		p = appendp(p, obj.ACALL, constAddr(0))
 		if s.Func().Text.From.Sym.NeedCtxt() {
 			p.To = obj.Addr{Type: obj.TYPE_MEM, Name: obj.NAME_EXTERN, Sym: morestack}
 		} else {
 			p.To = obj.Addr{Type: obj.TYPE_MEM, Name: obj.NAME_EXTERN, Sym: morestackNoCtxt}
 		}
+		if loop != nil {
+			p = appendp(p, ABr)
+			p.To = obj.Addr{Type: obj.TYPE_BRANCH, Val: loop}
+		}
 		p = appendp(p, AEnd)
+		if loop != nil {
+			p = appendp(p, AEnd)
+		}
 	}
 
 	resumeIdx := func(p *obj.Prog) uint64 {
