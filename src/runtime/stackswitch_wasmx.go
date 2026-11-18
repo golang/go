@@ -66,6 +66,17 @@ type wasmContPerG struct {
 	// goroutine's first resume until it pools the slot on exit (see
 	// POOL_PUSH).
 	index int32
+
+	// exports is the number of active //go:wasmexport calls running on
+	// this g (see wasm_export_call). The goroutine must not exit while it
+	// is non-zero: the calls could not return, and wasm_goentry and
+	// wasm_host_loop identify a call by its g, which a new goroutine may
+	// reuse. mcall throws if the goroutine calls it to exit:
+	// mcall(goexit0), from runtime.Goexit, or mcall(coroswitch_m) from
+	// coroexit, for a coroutine. On other architectures, gdestroy, which
+	// both reach, throws for a goroutine that exits in a call from C into
+	// Go, which locks it to its thread (cgocallbackg).
+	exports int32
 }
 
 var (
@@ -180,10 +191,12 @@ func wasmContTableGrow(delta int32) int32
 
 // Host calls into Go.
 //
-// The host may call back into Go while Go runs a host import, such as a
-// js.FuncOf callback (wasm_export_resume) during syscall/js.valueCall. Each
-// such call runs a nested wasm_host_loop on a new host level, on top of the
-// native frames of the host and of the continuation that called the import.
+// The host may call back into Go while Go runs a //go:wasmimport function
+// (including gojs imports such as syscall/js.valueCall), via a js.FuncOf
+// callback (wasm_export_resume) or a //go:wasmexport function
+// (wasm_export_call). Each such call runs a nested wasm_host_loop on a new
+// host level, on top of the native frames of the host and of the
+// continuation that called the import.
 
 var (
 	// wasmHostDepth is the number of host calls into Go in progress.
@@ -222,12 +235,31 @@ func wasmHostGrow() {
 	wasmContFree[n] = slot
 }
 
+// wasmExportStop is the PC_F (function index) of the //go:wasmexport wrapper
+// whose call wasm_export_call is running, or -1 if none (or if it just
+// returned). wasmExportG is the goroutine the host called in on, and
+// wasmExportSP is its g.stack.hi minus the wrapper's SP at the call, which
+// stays the same if the stack moves. wasm_goentry ends the export call when
+// the exported function returns to that wrapper on that g at that SP.
+//
+// The SP offset alone does not identify the call: goroutines started the
+// same way can enter export calls at the same offset. Together, g and the
+// offset do: nested export calls on the same g have distinct offsets, a g
+// is never freed (allgs keeps every g reachable), and a goroutine cannot
+// exit while running an export call (see wasmContPerG.exports), so its g
+// cannot be reused while the call is active.
+var (
+	wasmExportStop int32 = -1
+	wasmExportSP   int32
+	wasmExportG    guintptr
+)
+
 // Called from stackswitch_wasm.s.
 
 // wasmBadReturn calls throw when a function returns normally to wasm_goentry
-// with a return address other than runtime.goexit+PCQuantum, unless a
-// recovered panic restarted the goroutine mid-function and the return
-// address is a resume point after a call.
+// with a return address other than the active //go:wasmexport wrapper or
+// runtime.goexit+PCQuantum, unless a recovered panic restarted the goroutine
+// mid-function and the return address is a resume point after a call.
 //
 //go:nosplit
 func wasmBadReturn() {
@@ -274,4 +306,23 @@ func wasmBadPool() {
 //go:nosplit
 func wasmBadHostCall() {
 	throw("wasm: host called into Go while running on g0")
+}
+
+// wasmBadExportExit calls throw when a goroutine exits (runtime.Goexit, or a
+// coroutine's exit) while running a //go:wasmexport call (see
+// wasmContPerG.exports).
+//
+//go:nosplit
+func wasmBadExportExit() {
+	throw("wasm: goroutine exited during a //go:wasmexport call")
+}
+
+// wasmBadExportReturn calls throw when a //go:wasmexport function returns to
+// the wrapper of the active export call on another goroutine or at another
+// SP, or to another wrapper while its goroutine runs an export call: an
+// outer export call returned before an inner one.
+//
+//go:nosplit
+func wasmBadExportReturn() {
+	throw("wasm: out-of-order //go:wasmexport return")
 }

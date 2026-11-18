@@ -208,6 +208,7 @@ var (
 	morestackNoCtxt       *obj.LSym
 	sigpanic              *obj.LSym
 	wasm_pc_f_loop_export *obj.LSym
+	wasmExportCall        *obj.LSym
 	runtimeNotInitialized *obj.LSym
 )
 
@@ -241,6 +242,9 @@ func instinit(ctxt *obj.Link) {
 	morestackNoCtxt = ctxt.Lookup("runtime.morestack_noctxt")
 	sigpanic = ctxt.LookupABI("runtime.sigpanic", obj.ABIInternal)
 	wasm_pc_f_loop_export = ctxt.Lookup("wasm_pc_f_loop_export")
+	// Looked up in every build, like wasm_pc_f_loop_export; only
+	// GOWASM=stackswitch builds refer to it.
+	wasmExportCall = ctxt.Lookup("wasm_export_call")
 	runtimeNotInitialized = ctxt.Lookup("runtime.notInitialized")
 }
 
@@ -1111,24 +1115,36 @@ func genWasmExportWrapper(ctxt *obj.Link, s *obj.LSym, appendp func(p *obj.Prog,
 	}
 	p = appendp(p, AI64Const, retAddr)
 	p = appendp(p, AI64Store, constAddr(0))
-	// Set PC_B parameter to function entry
-	p = appendp(p, AI32Const, constAddr(0))
-	p = appendp(p, ACall, obj.Addr{Type: obj.TYPE_MEM, Name: obj.NAME_EXTERN, Sym: we.WrappedSym})
-	// Return value is on the top of the stack, indicating whether to unwind the Wasm stack.
-	// In the unwinding case, we call wasm_pc_f_loop_export to handle stack switch and rewinding,
-	// until a normal return (non-unwinding) back to this function.
-	p = appendp(p, AIf)
-	if ctxt.Arch.PtrSize == 4 {
-		// Stop at this exact logical continuation token.
-		p = appendp(p, AI32Const, retAddr)
+	if buildcfg.GOWASM.StackSwitch {
+		if ctxt.Arch.PtrSize == 4 {
+			ctxt.Diag("%s: GOWASM=stackswitch requires 64-bit PCs for //go:wasmexport", s.Name)
+		}
+		// The Go function may suspend to switch goroutines, so it cannot
+		// run on the host's Wasm stack. wasm_export_call runs it from its
+		// entry PC in a continuation under wasm_host_loop until it returns
+		// to this wrapper.
+		p = appendp(p, AI64Const, obj.Addr{Type: obj.TYPE_ADDR, Name: obj.NAME_EXTERN, Sym: we.WrappedSym})
+		p = appendp(p, ACall, obj.Addr{Type: obj.TYPE_MEM, Name: obj.NAME_EXTERN, Sym: wasmExportCall})
 	} else {
-		p = appendp(p, AI64Const, retAddr)
-		p = appendp(p, AI64Const, constAddr(16))
-		p = appendp(p, AI64ShrU)
-		p = appendp(p, AI32WrapI64)
+		// Set PC_B parameter to function entry
+		p = appendp(p, AI32Const, constAddr(0))
+		p = appendp(p, ACall, obj.Addr{Type: obj.TYPE_MEM, Name: obj.NAME_EXTERN, Sym: we.WrappedSym})
+		// Return value is on the top of the stack, indicating whether to unwind the Wasm stack.
+		// In the unwinding case, we call wasm_pc_f_loop_export to handle stack switch and rewinding,
+		// until a normal return (non-unwinding) back to this function.
+		p = appendp(p, AIf)
+		if ctxt.Arch.PtrSize == 4 {
+			// Stop at this exact logical continuation token.
+			p = appendp(p, AI32Const, retAddr)
+		} else {
+			p = appendp(p, AI64Const, retAddr)
+			p = appendp(p, AI64Const, constAddr(16))
+			p = appendp(p, AI64ShrU)
+			p = appendp(p, AI32WrapI64)
+		}
+		p = appendp(p, ACall, obj.Addr{Type: obj.TYPE_MEM, Name: obj.NAME_EXTERN, Sym: wasm_pc_f_loop_export})
+		p = appendp(p, AEnd)
 	}
-	p = appendp(p, ACall, obj.Addr{Type: obj.TYPE_MEM, Name: obj.NAME_EXTERN, Sym: wasm_pc_f_loop_export})
-	p = appendp(p, AEnd)
 
 	// Load result
 	if len(we.Results) > 1 {
@@ -1190,6 +1206,7 @@ var notUsePC_B = map[string]bool{
 	"wasm_export_getsp":       true,
 	"wasm_pc_f_loop":          true,
 	"wasm_pc_f_loop_export":   true,
+	"wasm_export_call":        true,
 	"gcWriteBarrier":          true,
 	"runtime.gcWriteBarrier1": true,
 	"runtime.gcWriteBarrier2": true,
@@ -1273,6 +1290,10 @@ func assemble(ctxt *obj.Link, s *obj.LSym, newprog obj.ProgAlloc) {
 		if ctxt.Arch.PtrSize == 4 {
 			varDecls[0].count++
 		}
+		useAssemblyRegMap()
+	case "wasm_export_call":
+		// R0 is the i64 pc parameter.
+		varDecls = []*varDecl{{count: 2, typ: i32}, {count: 1, typ: i64}} // R1, R2, R3
 		useAssemblyRegMap()
 	case "wasm_host_loop":
 		varDecls = []*varDecl{{count: 2, typ: i32}, {count: 1, typ: i64}} // R0, R1, R2

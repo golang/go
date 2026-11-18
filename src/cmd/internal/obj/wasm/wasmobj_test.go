@@ -480,3 +480,38 @@ func TestAssembleContRefLocal(t *testing.T) {
 		t.Errorf("got % x, want % x", s.P, want)
 	}
 }
+
+// TestExportWrapperStackSwitch checks that, under GOWASM=stackswitch, the
+// wrapper of a //go:wasmexport function calls wasm_export_call with the
+// wrapped function's PC rather than calling the function directly.
+func TestExportWrapperStackSwitch(t *testing.T) {
+	for _, on := range []bool{false, true} {
+		setStackSwitch(t, on)
+		ctxt := obj.Linknew(&Linkwasm)
+		ctxt.DiagFunc = t.Errorf
+		instinit(ctxt)
+		wrapped := ctxt.Lookup("test.f")
+		s := ctxt.Lookup("test.f.wrapper")
+		s.NewFuncInfo()
+		s.Func().WasmExport = &obj.WasmExport{WrappedSym: wrapped}
+		s.Func().Text = &obj.Prog{Ctxt: ctxt, As: obj.ATEXT, From: obj.Addr{Type: obj.TYPE_MEM, Name: obj.NAME_EXTERN, Sym: s}, To: obj.Addr{Type: obj.TYPE_TEXTSIZE, Val: int32(0)}}
+		preprocess(ctxt, s, ctxt.NewProg)
+		var calls []string
+		var pcArg bool
+		for p := s.Func().Text; p != nil; p = p.Link {
+			if p.As == ACall && p.To.Sym != nil {
+				calls = append(calls, p.To.Sym.Name)
+			}
+			if p.As == AI64Const && p.From.Type == obj.TYPE_ADDR && p.From.Sym == wrapped && p.Link != nil && p.Link.As == ACall && p.Link.To.Sym == wasmExportCall {
+				pcArg = true
+			}
+		}
+		if on {
+			if !slices.Contains(calls, "wasm_export_call") || slices.Contains(calls, "test.f") || !pcArg {
+				t.Errorf("stackswitch: calls %q, want wasm_export_call with test.f's PC", calls)
+			}
+		} else if slices.Contains(calls, "wasm_export_call") || !slices.Contains(calls, "test.f") {
+			t.Errorf("default: calls %q, want test.f and no wasm_export_call", calls)
+		}
+	}
+}
