@@ -926,9 +926,6 @@ func init() {
 	}
 }
 
-// skipConcurrentCache, if set, is the reason to skip TestConcurrentCache.
-var skipConcurrentCache string
-
 // TestConcurrentCache tests HashTrieMap in a scenario where it is used as
 // the basis of a memory-efficient concurrent cache. We're specifically
 // looking to make sure that CompareAndSwap and CompareAndDelete are
@@ -937,9 +934,6 @@ var skipConcurrentCache string
 //
 // This test is a regression test for issue #70970.
 func TestConcurrentCache(t *testing.T) {
-	if skipConcurrentCache != "" {
-		t.Skip(skipConcurrentCache)
-	}
 	t.Parallel()
 	type dummy [32]byte
 

@@ -36,10 +36,20 @@ TEXT ·wasmContTableGrow(SB), NOSPLIT, $0-12
 // between goroutines (g1 -> g0 -> g2) is one $yield suspend and one resume.
 // On each $yield, the yielded continuation is stored back into the slot of
 // the goroutine just resumed; if PAUSE == 0, the loop resumes the goroutine
-// now in g.
+// now in g. A goroutine that has not run yet has no slot: this loop calls
+// wasmContStart to give it one first, saving CTXT (the new goroutine's
+// closure context, loaded by gogo) on the operand stack across the call.
 TEXT wasm_scheduler_loop(SB), NOSPLIT, $0
 loop:
 	Loop
+		I32Load (g_wasmCont+wasmContPerG_index)(g)
+		I32Eqz
+		If
+			Get CTXT
+			CALLNORESUME runtime·wasmContStart(SB)
+			Set CTXT
+		End
+
 		// Push the slot twice (Tee and Get): g may change before
 		// wasm_resume returns, so the first copy stays on the stack for
 		// TableSet.
@@ -59,13 +69,26 @@ loop:
 
 	Return
 
+// FREE_SLOT pushes the address of wasmContFree[wasmContPooled].
+#define FREE_SLOT \
+	I32Const $runtime·wasmContFree(SB); \
+	I32Load $0; \
+	I32Const $runtime·wasmContPooled(SB); \
+	I32Load $0; \
+	I32Const $4; \
+	I32Mul; \
+	I32Add
+
 // wasm_resume resumes the continuation in wasmContTable slot R0 (signature
 // (slot i32) -> (ref null $cont)) and returns the continuation that
 // suspends on $yield, which the caller stores back into the slot. If the
-// slot is null, the goroutine has no continuation yet: wasm_resume creates
-// one that starts at wasm_goentry (ContNew). Otherwise it clears the slot:
-// resuming consumes the continuation, so the slot must not keep the
-// reference. Either way, a slot is null while its goroutine runs.
+// slot is null (a new slot, or on js a synchronous callback), wasm_resume
+// takes a continuation from the pool (see wasmContFree) if non-empty, or
+// creates one starting at wasm_goentry (ContNew); a pooled continuation is
+// parked in RESUME_AFTER_G0 and unwinds to wasm_goentry. If the slot is
+// non-null, wasm_resume clears it: resuming consumes the continuation, so
+// the slot must not keep the reference. Either way, a slot is null while its
+// goroutine runs.
 //
 // Resume transfers control to wasm_goentry (for a new continuation) or to
 // where the continuation last suspended. When that code suspends on $yield,
@@ -80,9 +103,38 @@ TEXT wasm_resume(SB), NOSPLIT, $0
 	Get R1
 	RefIsNull
 	If
-		RefFunc wasm_goentry(SB)
-		ContNew
-		Set R1
+		I32Const $runtime·wasmContPooled(SB)
+		I32Load $0
+		If
+			// wasmContPooled--; R2 = wasmContFree[wasmContPooled].
+			I32Const $runtime·wasmContPooled(SB)
+			I32Const $runtime·wasmContPooled(SB)
+			I32Load $0
+			I32Const $1
+			I32Sub
+			I32Store $0
+			FREE_SLOT
+			I32Load $0
+			Set R2
+
+			// R1 = the continuation in slot R2, which becomes null.
+			Get R2
+			TableGet $const_wasmContTable
+			Set R1
+			Get R2
+			RefNull
+			TableSet $const_wasmContTable
+		Else
+			RefFunc wasm_goentry(SB)
+			ContNew
+			Set R1
+			I32Const $runtime·wasmContCreated(SB)
+			I32Const $runtime·wasmContCreated(SB)
+			I32Load $0
+			I32Const $1
+			I32Add
+			I32Store $0
+		End
 	Else
 		Get R0
 		RefNull
@@ -259,6 +311,47 @@ entry:
 	End
 	UNDEF
 
+// FREE_END pushes the address of wasmContFree[len(wasmContFree)].
+#define FREE_END \
+	I32Const $runtime·wasmContFree(SB); \
+	I32Load $0; \
+	I32Const $runtime·wasmContFree+8(SB); \
+	I32Load $0; \
+	I32Const $4; \
+	I32Mul; \
+	I32Add
+
+// POOL_PUSH pools the dead g gp's slot and about-to-suspend continuation:
+// it inserts gp.wasmCont.index at wasmContFree[wasmContPooled] (moving any
+// null slot there to the end), increments wasmContPooled and
+// len(wasmContFree), and resets gp.wasmCont.index to 0. When this
+// continuation suspends, wasm_scheduler_loop stores it in gp's old slot,
+// now in the pool.
+#define POOL_PUSH(gp) \
+	FREE_END; \
+	FREE_SLOT; \
+	I32Load $0; \
+	I32Store $0; \
+	FREE_SLOT; \
+	I32Load (g_wasmCont+wasmContPerG_index)(gp); \
+	I32Store $0; \
+	Get gp; \
+	I32WrapI64; \
+	I32Const $0; \
+	I32Store $(g_wasmCont+wasmContPerG_index); \
+	I32Const $runtime·wasmContFree+8(SB); \
+	I32Const $runtime·wasmContFree+8(SB); \
+	I64Load $0; \
+	I64Const $1; \
+	I64Add; \
+	I64Store $0; \
+	I32Const $runtime·wasmContPooled(SB); \
+	I32Const $runtime·wasmContPooled(SB); \
+	I32Load $0; \
+	I32Const $1; \
+	I32Add; \
+	I32Store $0
+
 // RESUME_AFTER_G0 finishes a switch to g0 whose code unwound back here (via
 // gogo or, on js, runtime.exit). owner is the g that this Wasm stack belongs
 // to; pc and goid are owner.sched.pc and owner.goid saved before switching.
@@ -267,14 +360,20 @@ entry:
 // unwinding to wasm_goentry, which yields to wasm_scheduler_loop. Otherwise,
 // if gogo switched to another goroutine, it suspends this continuation,
 // which wasm_scheduler_loop stores in owner's slot and resumes when owner
-// runs again.
+// runs again. If owner is still _Gdead (goexit0's scheduling may already
+// have reused owner for a new goroutine, which then resumes this
+// continuation itself) and wasmContFree has room (which it always does; see
+// wasmContFree), it first pools this continuation with owner's slot
+// (POOL_PUSH) so any goroutine may reuse it; otherwise it stays in owner's
+// slot.
 //
 // A goroutine dies here in mcall(goexit0) (from runtime.goexit or
 // runtime.Goexit) or mcall(coroswitch_m) (coroutine exit): as on other
 // architectures, its frames are abandoned, not unwound. When a new goroutine
-// reuses owner, it resumes this continuation with a new goid, so
-// RESUME_AFTER_G0 returns 1 to unwind the dead frames to wasm_goentry, which
-// starts the new goroutine at g.sched.pc. Nothing re-enters the dead frames.
+// reuses this continuation, on owner or another g, it resumes it with a new
+// goid, so RESUME_AFTER_G0 returns 1 to unwind the dead frames to
+// wasm_goentry, which starts the new goroutine at g.sched.pc. Nothing
+// re-enters the dead frames.
 //
 // If g.sched.pc changed (a recovered panic), RESUME_AFTER_G0 also returns 1
 // to unwind to wasm_goentry, which restarts at g.sched.pc. Otherwise it
@@ -293,6 +392,18 @@ entry:
 	Get owner; \
 	I64Ne; \
 	If; \
+		I32Load g_atomicstatus(owner); \
+		I32Const $const__Gdead; \
+		I32Eq; \
+		I32Const $runtime·wasmContFree+8(SB); \
+		I32Load $0; \
+		I32Const $runtime·wasmContFree+16(SB); \
+		I32Load $0; \
+		I32LtU; \
+		I32And; \
+		If; \
+			POOL_PUSH(owner); \
+		End; \
 		Suspend $const_wasmYieldTag; \
 	End; \
 	Get pc; \

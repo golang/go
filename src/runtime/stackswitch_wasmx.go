@@ -9,28 +9,41 @@
 // With stack switching, a g's WebAssembly execution stack is a continuation,
 // a reference of type (ref null $cont). Reference values are opaque and
 // cannot be stored in linear memory, so they cannot live in a g. Instead the
-// linker declares a continuation table, wasm table wasmContTable, and every
-// g owns one slot of it, recorded in g.wasmCont.index. A slot holds the g's
-// suspended continuation, or null if it has none: the g has not started yet,
-// or wasm_resume has taken the continuation out to resume it. (On js, a
-// synchronous callback leaves its continuation in the slot of the g that
-// called into JavaScript; see wasm_export_resume.)
+// linker declares a continuation table, wasm table wasmContTable, and each
+// live g whose goroutine has started owns one slot of it, recorded in
+// g.wasmCont.index. A slot holds the g's suspended continuation, or null if
+// it has none: the slot is new, or wasm_resume has taken the continuation
+// out to resume it. (On js, a synchronous callback leaves its continuation
+// in the slot of the g that called into JavaScript; see
+// wasm_export_resume.)
 //
 // When a goroutine exits, its frames are abandoned and its continuation
-// stays suspended in its g's slot. The next goroutine to run on that g
-// resumes it and unwinds the dead frames to wasm_goentry, which starts the
-// new goroutine on the same Wasm stack.
+// stays suspended. It goes to a pool of continuations (wasmContFree), and
+// the next goroutine that needs one, on any g, takes it from there and
+// unwinds the dead frames to wasm_goentry, which starts the new goroutine
+// on the same Wasm stack. So the number of continuations ever created stays
+// close to the peak number of goroutines that have begun executing and not
+// yet exited, not the number of g's, which can be far larger (a program may
+// start many goroutines before any of them runs). That matters because each
+// continuation holds an engine stack, which costs far more than a
+// goroutine's starting Go stack, and engines can hold only so many.
+// Continuations are never finished; like the g's, they live as long as the
+// program.
 //
-// m0.g0 has no continuation: its code runs on the Wasm stack of the
-// goroutine that switched to it. m0.g0 is allocated statically rather than by
-// malg, so its index is 0 and slot 0 is unused. malg gives every other g a
-// slot of its own, starting at 1, which the g keeps permanently, including
-// while the g is on a free list. Like the g's themselves, slots are never
-// freed, so the table grows to the number of g's ever allocated.
+// Index 0 means no slot, and slot 0 is unused. m0.g0 never has one: it has
+// no continuation, and its code runs on the Wasm stack of the goroutine that
+// switched to it. Other g's get a slot lazily, when wasm_scheduler_loop first
+// resumes them (see wasmContStart): the slot of the most recently pooled
+// continuation, which comes with it, or a new one. A dead g pools its
+// continuation together with its slot and goes back to index 0. So the table
+// holds only unused slot 0, slots owned by live goroutines that have
+// started, and slots in wasmContFree, not one per g. Slots are never freed.
 //
 // WebAssembly runs a single thread, so the allocation state below needs no locking.
 
 package runtime
+
+import "unsafe"
 
 const (
 	// wasmContTable is the index of the continuation table among the
@@ -48,25 +61,90 @@ const (
 
 // wasmContPerG is the per-g state of WebAssembly stack switching.
 type wasmContPerG struct {
-	// index is the g's slot in the continuation table, assigned by malg.
-	// It is 0, an unused slot, for m0.g0.
+	// index is the g's slot in the continuation table, or 0 if it has
+	// none: m0.g0, a dead g that pooled its slot, or a g whose goroutine
+	// has not run yet (see wasmContStart). A g keeps its slot from its
+	// goroutine's first resume until it pools the slot on exit (see
+	// POOL_PUSH).
 	index int32
 }
 
 var (
-	wasmContLast int32 // the highest slot assigned by wasmContAlloc so far
+	// wasmContFree holds the slots that no g owns. The first
+	// wasmContPooled hold the suspended continuations of dead goroutines
+	// (the pool); the others are null. A dead g pools its continuation
+	// with its own slot (POOL_PUSH inserts it at
+	// wasmContFree[wasmContPooled], moving any null slot there to the end),
+	// and a goroutine's first resume takes the most recently pooled slot
+	// (wasmContStart). When wasm_resume sees a null slot (a new slot, or on
+	// js a synchronous callback), it either decrements wasmContPooled and
+	// resumes the continuation from slot wasmContFree[wasmContPooled]
+	// (setting that pooled slot to null) if wasmContPooled > 0, or creates
+	// one with ContNew; wasm_scheduler_loop stores the yielded continuation
+	// in the goroutine's slot. cap(wasmContFree) is at least the number of
+	// assigned slots (wasmContLast; see wasmContNext), and each assigned
+	// slot is either a g's or in wasmContFree, so POOL_PUSH always has
+	// room. Its backing array is not in the GC heap, and assembly reads its
+	// pointer, length, and capacity (and updates its length).
+	wasmContFree   []int32
+	wasmContPooled int32
+
+	// wasmContCreated counts the continuations wasm_resume has created.
+	wasmContCreated int32
+)
+
+var (
+	wasmContLast int32 // the highest slot assigned by wasmContNext so far
 	wasmContSize int32 // the continuation table's size, as last read or grown
 )
 
-// wasmContAlloc gives gp, which malg just allocated, the next unused slot of
-// the continuation table, growing the table if the slot does not fit.
-func wasmContAlloc(gp *g) {
+// wasmContStart gives g a slot when wasm_scheduler_loop is about to resume
+// it with none (its goroutine has not run yet): the most recently pooled
+// continuation's slot, which wasm_resume then resumes, or else a new, null
+// slot, for which wasm_resume creates a continuation. It runs outside any
+// goroutine's continuation, so it must not switch goroutines or allocate
+// from the GC heap.
+//
+//go:nosplit
+func wasmContStart() {
+	gp := getg()
+	if p := wasmContPooled - 1; p >= 0 {
+		// Fill wasmContFree[p] with the last entry, so that the null
+		// slots stay after the pooled ones.
+		n := len(wasmContFree) - 1
+		gp.wasmCont.index = wasmContFree[p]
+		wasmContFree[p] = wasmContFree[n]
+		wasmContFree = wasmContFree[:n]
+		wasmContPooled = p
+		return
+	}
+	// systemstack overwrites gp.sched, which wasm_goentry reads.
+	pc, sp := gp.sched.pc, gp.sched.sp
+	var slot int32
+	systemstack(func() { slot = wasmContNext() })
+	gp.sched.pc, gp.sched.sp = pc, sp
+	gp.wasmCont.index = slot
+}
+
+// wasmContNext returns the next unused slot of the continuation table,
+// growing the table if the slot does not fit. It keeps cap(wasmContFree) at
+// least the number of assigned slots (wasmContLast), so that pooling never
+// allocates. wasmContFree is allocated with persistentalloc, so that
+// goroutine starts can grow it without triggering a garbage collection. Old
+// arrays are not freed.
+func wasmContNext() int32 {
 	slot := wasmContLast + 1
 	if slot >= wasmContSize {
 		wasmContGrow(slot)
 	}
+	if n := cap(wasmContFree); int(slot) > n {
+		c := max(2*n, 64)
+		p := persistentalloc(uintptr(c)*4, 4, &memstats.other_sys)
+		s := unsafe.Slice((*int32)(p), c)
+		wasmContFree = s[:copy(s, wasmContFree)]
+	}
 	wasmContLast = slot
-	gp.wasmCont.index = slot
+	return slot
 }
 
 // wasmContGrow grows the continuation table so that it has slot n. It at

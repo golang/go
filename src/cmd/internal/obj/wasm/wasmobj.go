@@ -1265,7 +1265,7 @@ func assemble(ctxt *obj.Link, s *obj.LSym, newprog obj.ProgAlloc) {
 		useAssemblyRegMap()
 	case "wasm_resume":
 		// R0 is the i32 slot parameter.
-		varDecls = []*varDecl{{count: 1, typ: contRef}} // R1
+		varDecls = []*varDecl{{count: 1, typ: contRef}, {count: 1, typ: i32}} // R1, R2
 		useAssemblyRegMap()
 	case "wasm_pc_f_loop_export":
 		varDecls = []*varDecl{{count: 2, typ: i32}}

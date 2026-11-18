@@ -10,5 +10,3 @@ package runtime
 // (GOWASM=stackswitch). It's empty in every other
 // build, so it adds nothing to the g.
 type wasmContPerG struct{}
-
-func wasmContAlloc(gp *g) {}

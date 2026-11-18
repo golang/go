@@ -12,3 +12,17 @@ var WasmContTableGrow = wasmContTableGrow
 func WasmContSlot() int32 {
 	return getg().wasmCont.index
 }
+
+// WasmContSlotOfM0G0 returns m0.g0's continuation table slot, which is
+// unused: m0.g0 has no continuation.
+func WasmContSlotOfM0G0() int32 { return m0.g0.wasmCont.index }
+
+// WasmContSlots returns the number of continuation table slots assigned
+// so far.
+func WasmContSlots() int32 { return wasmContLast }
+
+// WasmContPooled returns the number of continuations in the pool.
+func WasmContPooled() int32 { return wasmContPooled }
+
+// WasmContCreated returns the number of continuations created so far.
+func WasmContCreated() int32 { return wasmContCreated }

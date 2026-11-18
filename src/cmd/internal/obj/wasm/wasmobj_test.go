@@ -455,7 +455,7 @@ func assembleOneDiag(t *testing.T, p *obj.Prog) []string {
 }
 
 // TestAssembleContRefLocal checks that wasm_resume declares its R1 local as
-// (ref null $cont) and that Get and Set R1 use it.
+// (ref null $cont), followed by its i32 R2, and that Get and Set R1 use it.
 func TestAssembleContRefLocal(t *testing.T) {
 	setStackSwitch(t, true)
 	ctxt := obj.Linknew(&Linkwasm)
@@ -469,7 +469,9 @@ func TestAssembleContRefLocal(t *testing.T) {
 	assemble(ctxt, s, nil)
 
 	want := []byte{
-		0x01, 0x01, 0x63, ContinuationTypeIndex, // 1 local declaration: 1 x (ref null $cont)
+		0x02,                              // 2 local declarations:
+		0x01, 0x63, ContinuationTypeIndex, // 1 x (ref null $cont)
+		0x01, 0x7F, // 1 x i32
 		0x20, 0x01, // local.get 1
 		0x22, 0x01, // local.tee 1 (Set R1; Get R1)
 		0x0B, // end
