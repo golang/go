@@ -458,16 +458,38 @@
     => (CMOVW(EQ|NE|GT|LT|GE|LE|CS|HI|LS|CC) x y cond)
 
 // Absorb constants generated during lower
-(CMOV(QEQ|QLE|QGE|QCC|QLS|LEQ|LLE|LGE|LCC|LLS|WEQ|WLE|WGE|WCC|WLS) _ x (FlagEQ)) => x
-(CMOV(QNE|QLT|QGT|QCS|QHI|LNE|LLT|LGT|LCS|LHI|WNE|WLT|WGT|WCS|WHI) y _ (FlagEQ)) => y
-(CMOV(QNE|QGT|QGE|QHI|QCC|LNE|LGT|LGE|LHI|LCC|WNE|WGT|WGE|WHI|WCC) _ x (FlagGT_UGT)) => x
-(CMOV(QEQ|QLE|QLT|QLS|QCS|LEQ|LLE|LLT|LLS|LCS|WEQ|WLE|WLT|WLS|WCS) y _ (FlagGT_UGT)) => y
-(CMOV(QNE|QGT|QGE|QLS|QCS|LNE|LGT|LGE|LLS|LCS|WNE|WGT|WGE|WLS|WCS) _ x (FlagGT_ULT)) => x
-(CMOV(QEQ|QLE|QLT|QHI|QCC|LEQ|LLE|LLT|LHI|LCC|WEQ|WLE|WLT|WHI|WCC) y _ (FlagGT_ULT)) => y
-(CMOV(QNE|QLT|QLE|QCS|QLS|LNE|LLT|LLE|LCS|LLS|WNE|WLT|WLE|WCS|WLS) _ x (FlagLT_ULT)) => x
-(CMOV(QEQ|QGT|QGE|QHI|QCC|LEQ|LGT|LGE|LHI|LCC|WEQ|WGT|WGE|WHI|WCC) y _ (FlagLT_ULT)) => y
-(CMOV(QNE|QLT|QLE|QHI|QCC|LNE|LLT|LLE|LHI|LCC|WNE|WLT|WLE|WHI|WCC) _ x (FlagLT_UGT)) => x
-(CMOV(QEQ|QGT|QGE|QCS|QLS|LEQ|LGT|LGE|LCS|LLS|WEQ|WGT|WGE|WCS|WLS) y _ (FlagLT_UGT)) => y
+// Note: CMOVL zero-extends its result even when the condition is false,
+// so if we ask for all 8 bytes of the result we still need the zero extension.
+(CMOV(QEQ|QLE|QGE|QCC|QLS|WEQ|WLE|WGE|WCC|WLS) _ x (FlagEQ)) => x
+(CMOVL(EQ|LE|GE|CC|LS) _ x (FlagEQ)) && v.Type.Size() <= 4 => x
+(CMOVL(EQ|LE|GE|CC|LS) _ x (FlagEQ)) && v.Type.Size() > 4 => (MOVLQZX x)
+(CMOV(QNE|QLT|QGT|QCS|QHI|WNE|WLT|WGT|WCS|WHI) y _ (FlagEQ)) => y
+(CMOVL(NE|LT|GT|CS|HI) y _ (FlagEQ)) && v.Type.Size() <= 4 => y
+(CMOVL(NE|LT|GT|CS|HI) y _ (FlagEQ)) && v.Type.Size() > 4 => (MOVLQZX y)
+(CMOV(QNE|QGT|QGE|QHI|QCC|WNE|WGT|WGE|WHI|WCC) _ x (FlagGT_UGT)) => x
+(CMOVL(NE|GT|GE|HI|CC) _ x (FlagGT_UGT)) && v.Type.Size() <= 4 => x
+(CMOVL(NE|GT|GE|HI|CC) _ x (FlagGT_UGT)) && v.Type.Size() > 4 => (MOVLQZX x)
+(CMOV(QEQ|QLE|QLT|QLS|QCS|WEQ|WLE|WLT|WLS|WCS) y _ (FlagGT_UGT)) => y
+(CMOVL(EQ|LE|LT|LS|CS) y _ (FlagGT_UGT)) && v.Type.Size() <= 4 => y
+(CMOVL(EQ|LE|LT|LS|CS) y _ (FlagGT_UGT)) && v.Type.Size() > 4 => (MOVLQZX y)
+(CMOV(QNE|QGT|QGE|QLS|QCS|WNE|WGT|WGE|WLS|WCS) _ x (FlagGT_ULT)) => x
+(CMOVL(NE|GT|GE|LS|CS) _ x (FlagGT_ULT)) && v.Type.Size() <= 4 => x
+(CMOVL(NE|GT|GE|LS|CS) _ x (FlagGT_ULT)) && v.Type.Size() > 4 => (MOVLQZX x)
+(CMOV(QEQ|QLE|QLT|QHI|QCC|WEQ|WLE|WLT|WHI|WCC) y _ (FlagGT_ULT)) => y
+(CMOVL(EQ|LE|LT|HI|CC) y _ (FlagGT_ULT)) && v.Type.Size() <= 4 => y
+(CMOVL(EQ|LE|LT|HI|CC) y _ (FlagGT_ULT)) && v.Type.Size() > 4 => (MOVLQZX y)
+(CMOV(QNE|QLT|QLE|QCS|QLS|WNE|WLT|WLE|WCS|WLS) _ x (FlagLT_ULT)) => x
+(CMOVL(NE|LT|LE|CS|LS) _ x (FlagLT_ULT)) && v.Type.Size() <= 4 => x
+(CMOVL(NE|LT|LE|CS|LS) _ x (FlagLT_ULT)) && v.Type.Size() > 4 => (MOVLQZX x)
+(CMOV(QEQ|QGT|QGE|QHI|QCC|WEQ|WGT|WGE|WHI|WCC) y _ (FlagLT_ULT)) => y
+(CMOVL(EQ|GT|GE|HI|CC) y _ (FlagLT_ULT)) && v.Type.Size() <= 4 => y
+(CMOVL(EQ|GT|GE|HI|CC) y _ (FlagLT_ULT)) && v.Type.Size() > 4 => (MOVLQZX y)
+(CMOV(QNE|QLT|QLE|QHI|QCC|WNE|WLT|WLE|WHI|WCC) _ x (FlagLT_UGT)) => x
+(CMOVL(NE|LT|LE|HI|CC) _ x (FlagLT_UGT)) && v.Type.Size() <= 4 => x
+(CMOVL(NE|LT|LE|HI|CC) _ x (FlagLT_UGT)) && v.Type.Size() > 4 => (MOVLQZX x)
+(CMOV(QEQ|QGT|QGE|QCS|QLS|WEQ|WGT|WGE|WCS|WLS) y _ (FlagLT_UGT)) => y
+(CMOVL(EQ|GT|GE|CS|LS) y _ (FlagLT_UGT)) && v.Type.Size() <= 4 => y
+(CMOVL(EQ|GT|GE|CS|LS) y _ (FlagLT_UGT)) && v.Type.Size() > 4 => (MOVLQZX y)
 
 // Miscellaneous
 (IsNonNil p) => (SETNE (TESTQ p p))
@@ -776,7 +798,8 @@
 
 // fold constants into instructions
 (ADDQ x (MOVQconst <t> [c])) && ssa.Is32Bit(c) && !t.IsPtr() => (ADDQconst [int32(c)] x)
-(ADDQ x (MOVLconst [c])) => (ADDQconst [c] x)
+// MOVLconst [c] zero-extends c, but the Q const ops sign-extend it.
+(ADDQ x (MOVLconst [c])) && (c >= 0 || v.Type.Size() <= 4) => (ADDQconst [c] x)
 (ADDL x (MOVLconst [c])) => (ADDLconst [c] x)
 
 (SUBQ x (MOVQconst [c])) && ssa.Is32Bit(c) => (SUBQconst x [int32(c)])
@@ -798,7 +821,7 @@
 (MULQconst [c] (MULQconst [d] x)) && ssa.Is32Bit(int64(c)*int64(d)) => (MULQconst [c * d] x)
 
 (ORQ x (MOVQconst [c])) && ssa.Is32Bit(c) => (ORQconst [int32(c)] x)
-(ORQ x (MOVLconst [c])) => (ORQconst [c] x)
+(ORQ x (MOVLconst [c])) && (c >= 0 || v.Type.Size() <= 4) => (ORQconst [c] x)
 (ORL x (MOVLconst [c])) => (ORLconst [c] x)
 
 (XORQ x (MOVQconst [c])) && ssa.Is32Bit(c) => (XORQconst [int32(c)] x)
@@ -865,10 +888,15 @@
 
 // Constant shift simplifications
 ((SHLQ|SHRQ|SARQ)const      x [0]) => x
-((SHLL|SHRL|SARL)const      x [0]) => x
+// Note L versions zero-extend, so if we ask for all 8 bytes of the result
+// we still need the zero extension.
+((SHLL|SHRL|SARL)const x [0]) && v.Type.Size() <= 4 => x
+((SHLL|SHRL|SARL)const x [0]) && v.Type.Size() > 4 => (MOVLQZX x)
 ((SHRW|SARW)const           x [0]) => x
 ((SHRB|SARB)const           x [0]) => x
-((ROLQ|ROLL|ROLW|ROLB)const x [0]) => x
+((ROLQ|ROLW|ROLB)const x [0]) => x
+(ROLLconst x [0]) && v.Type.Size() <= 4 => x
+(ROLLconst x [0]) && v.Type.Size() > 4 => (MOVLQZX x)
 
 // Note: the word and byte shifts keep the low 5 bits (not the low 4 or 3 bits)
 // because the x86 instructions are defined to use all 5 bits of the shift even
@@ -899,7 +927,9 @@
 
 // strength reduction
 (MUL(Q|L)const [ 0] _) => (MOV(Q|L)const [0])
-(MUL(Q|L)const [ 1] x) => x
+(MULQconst [ 1] x) => x
+(MULLconst [ 1] x) && v.Type.Size() <= 4 => x
+(MULLconst [ 1] x) && v.Type.Size() > 4 => (MOVLQZX x)
 (MULQconst [c] x) && ssa.CanMulStrengthReduce(config, int64(c)) => {ssa.MulStrengthReduce(v, x, int64(c))}
 (MULLconst [c] x) && v.Type.Size() <= 4 && ssa.CanMulStrengthReduce32(config, c) => {ssa.MulStrengthReduce32(v, x, c)}
 
@@ -1167,12 +1197,19 @@
       (LEAQ8 [off1+4*off2] {sym1} x y)
 // TODO: more?
 
-// Lower LEAQ2/4/8 when the offset is a constant
-(LEAQ2 [off] {sym} x (MOV(Q|L)const [scale])) && ssa.Is32Bit(int64(off)+int64(scale)*2) =>
+// Lower LEAQ2/4/8 when the offset is a constant.
+// Note that MOVLconst zero-extends its constant.
+(LEAQ2 [off] {sym} x (MOVQconst [scale])) && ssa.Is32Bit(int64(off)+int64(scale)*2) =>
 	(LEAQ [off+int32(scale)*2] {sym} x)
-(LEAQ4 [off] {sym} x (MOV(Q|L)const [scale])) && ssa.Is32Bit(int64(off)+int64(scale)*4) =>
+(LEAQ2 [off] {sym} x (MOVLconst [scale])) && ssa.Is32Bit(int64(off)+int64(uint32(scale))*2) =>
+	(LEAQ [off+int32(scale)*2] {sym} x)
+(LEAQ4 [off] {sym} x (MOVQconst [scale])) && ssa.Is32Bit(int64(off)+int64(scale)*4) =>
 	(LEAQ [off+int32(scale)*4] {sym} x)
-(LEAQ8 [off] {sym} x (MOV(Q|L)const [scale])) && ssa.Is32Bit(int64(off)+int64(scale)*8) =>
+(LEAQ4 [off] {sym} x (MOVLconst [scale])) && ssa.Is32Bit(int64(off)+int64(uint32(scale))*4) =>
+	(LEAQ [off+int32(scale)*4] {sym} x)
+(LEAQ8 [off] {sym} x (MOVQconst [scale])) && ssa.Is32Bit(int64(off)+int64(scale)*8) =>
+	(LEAQ [off+int32(scale)*8] {sym} x)
+(LEAQ8 [off] {sym} x (MOVLconst [scale])) && ssa.Is32Bit(int64(off)+int64(uint32(scale))*8) =>
 	(LEAQ [off+int32(scale)*8] {sym} x)
 
 // Absorb InvertFlags into branches.
@@ -1381,7 +1418,7 @@
 (SUBQconst (MOVQconst [d]) [c]) => (MOVQconst [d-int64(c)])
 (SUBQconst (SUBQconst x [d]) [c]) && ssa.Is32Bit(int64(-c)-int64(d)) => (ADDQconst [-c-d] x)
 (SARQconst [c] (MOVQconst [d])) => (MOVQconst [d>>uint64(c)])
-(SARLconst [c] (MOVQconst [d])) => (MOVQconst [int64(int32(d))>>uint64(c)])
+(SARLconst [c] (MOVQconst [d])) => (MOVQconst [int64(uint32(int32(d)>>uint64(c)))])
 (SARWconst [c] (MOVQconst [d])) => (MOVQconst [int64(int16(d))>>uint64(c)])
 (SARBconst [c] (MOVQconst [d])) => (MOVQconst [int64(int8(d))>>uint64(c)])
 (NEG(Q|L) (MOV(Q|L)const [c])) => (MOV(Q|L)const [-c])
@@ -1408,13 +1445,17 @@
 // TODO: more of this
 (ADD(Q|L) x (NEG(Q|L) y)) => (SUB(Q|L) x y)
 (SUB(Q|L) x x) => (MOVLconst [0])
-(AND(Q|L) x x) => x
-(OR(Q|L) x x)  => x
+(ANDQ x x) => x
+(ORQ x x)  => x
+(ANDL x x) && v.Type.Size() <= 4 => x
+(ANDL x x) && v.Type.Size() > 4 => (MOVLQZX x)
+(ORL x x)  && v.Type.Size() <= 4 => x
+(ORL x x)  && v.Type.Size() > 4 => (MOVLQZX x)
 (XOR(Q|L) x x) => (MOVLconst [0])
 
 (SHLLconst [d] (MOVLconst [c])) => (MOVLconst [c << uint64(d)])
 (SHLQconst [d] (MOVQconst [c])) => (MOVQconst [c << uint64(d)])
-(SHLQconst [d] (MOVLconst [c])) => (MOVQconst [int64(c) << uint64(d)])
+(SHLQconst [d] (MOVLconst [c])) => (MOVQconst [int64(uint32(c)) << uint64(d)])
 
 // Fold NEG into ADDconst/MULconst. Take care to keep c in 32 bit range.
 (NEGQ (ADDQconst [c] (NEGQ x))) && c != -(1<<31) => (ADDQconst [-c] x)
@@ -1686,13 +1727,15 @@
 (CMOVLNE x y (TEST(Q|L) s:(Select0 blsr:(BLSR(Q|L) _)) s))        => (CMOVLNE x y (Select1 <types.TypeFlags> blsr))
 (NE          (TEST(Q|L) s:(Select0 blsr:(BLSR(Q|L) _)) s) yes no) => (NE          (Select1 <types.TypeFlags> blsr) yes no)
 
-(BSWAP(Q|L) (BSWAP(Q|L) p)) => p
+(BSWAPQ (BSWAPQ p)) => p
+(BSWAPL (BSWAPL p)) && v.Type.Size() <= 4 => p
+(BSWAPL (BSWAPL p)) && v.Type.Size() > 4 => (MOVLQZX p)
 
 // CPUID feature: MOVBE.
 (MOV(Q|L)store   [i] {s} p x:(BSWAP(Q|L) w) mem) && x.Uses == 1 && buildcfg.GOAMD64 >= 3 => (MOVBE(Q|L)store [i] {s} p w mem)
 (MOVBE(Q|L)store [i] {s} p x:(BSWAP(Q|L) w) mem) && x.Uses == 1                          => (MOV(Q|L)store   [i] {s} p w mem)
-(BSWAP(Q|L) x:(MOV(Q|L)load   [i] {s} p mem))  && x.Uses == 1 && buildcfg.GOAMD64 >= 3 => @x.Block (MOVBE(Q|L)load [i] {s} p mem)
-(BSWAP(Q|L) x:(MOVBE(Q|L)load [i] {s} p mem))  && x.Uses == 1                          => @x.Block (MOV(Q|L)load   [i] {s} p mem)
+(BSWAP(Q|L) x:(MOV(Q|L)load   [i] {s} p mem))  && x.Uses == 1 && buildcfg.GOAMD64 >= 3 => @x.Block (MOVBE(Q|L)load <v.Type> [i] {s} p mem)
+(BSWAP(Q|L) x:(MOVBE(Q|L)load [i] {s} p mem))  && x.Uses == 1                          => @x.Block (MOV(Q|L)load <v.Type> [i] {s} p mem)
 (MOVWstore [i] {s} p x:(ROLWconst [8] w) mem)   && x.Uses == 1 && buildcfg.GOAMD64 >= 3 => (MOVBEWstore [i] {s} p w mem)
 (MOVBEWstore [i] {s} p x:(ROLWconst [8] w) mem) && x.Uses == 1 => (MOVWstore [i] {s} p w mem)
 
