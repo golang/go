@@ -7690,19 +7690,19 @@ func rewriteValue_OpPPC64MOVBZreg(v *ssa.Value) bool {
 		}
 		break
 	}
-	// match: (MOVBZreg z:(ANDconst [c] (MOVBZload ptr x)))
-	// cond: ssa.WidenType(z, v.Type)
+	// match: (MOVBZreg z:(ANDconst [c] l:(MOVBZload ptr x)))
+	// cond: ssa.WidenType(l, v.Type) && ssa.WidenType(z, v.Type)
 	// result: z
 	for {
 		z := v_0
 		if z.Op != ssaop.OpPPC64ANDconst {
 			break
 		}
-		z_0 := z.Args[0]
-		if z_0.Op != ssaop.OpPPC64MOVBZload {
+		l := z.Args[0]
+		if l.Op != ssaop.OpPPC64MOVBZload {
 			break
 		}
-		if !(ssa.WidenType(z, v.Type)) {
+		if !(ssa.WidenType(l, v.Type) && ssa.WidenType(z, v.Type)) {
 			break
 		}
 		r := z
@@ -7712,8 +7712,8 @@ func rewriteValue_OpPPC64MOVBZreg(v *ssa.Value) bool {
 		v.CopyOf(r)
 		return true
 	}
-	// match: (MOVBZreg z:(AND y (MOVBZload ptr x)))
-	// cond: ssa.WidenType(z, v.Type)
+	// match: (MOVBZreg z:(AND y l:(MOVBZload ptr x)))
+	// cond: ssa.WidenType(l, v.Type) && ssa.WidenType(z, v.Type)
 	// result: z
 	for {
 		z := v_0
@@ -7724,10 +7724,11 @@ func rewriteValue_OpPPC64MOVBZreg(v *ssa.Value) bool {
 		z_0 := z.Args[0]
 		z_1 := z.Args[1]
 		for _i0 := 0; _i0 <= 1; _i0, z_0, z_1 = _i0+1, z_1, z_0 {
-			if z_1.Op != ssaop.OpPPC64MOVBZload {
+			l := z_1
+			if l.Op != ssaop.OpPPC64MOVBZload {
 				continue
 			}
-			if !(ssa.WidenType(z, v.Type)) {
+			if !(ssa.WidenType(l, v.Type) && ssa.WidenType(z, v.Type)) {
 				continue
 			}
 			r := z
@@ -9541,19 +9542,19 @@ func rewriteValue_OpPPC64MOVHZreg(v *ssa.Value) bool {
 		}
 		break
 	}
-	// match: (MOVHZreg z:(ANDconst [c] (MOVBZload ptr x)))
-	// cond: ssa.WidenType(z, v.Type)
+	// match: (MOVHZreg z:(ANDconst [c] l:(MOVBZload ptr x)))
+	// cond: ssa.WidenType(l, v.Type) && ssa.WidenType(z, v.Type)
 	// result: z
 	for {
 		z := v_0
 		if z.Op != ssaop.OpPPC64ANDconst {
 			break
 		}
-		z_0 := z.Args[0]
-		if z_0.Op != ssaop.OpPPC64MOVBZload {
+		l := z.Args[0]
+		if l.Op != ssaop.OpPPC64MOVBZload {
 			break
 		}
-		if !(ssa.WidenType(z, v.Type)) {
+		if !(ssa.WidenType(l, v.Type) && ssa.WidenType(z, v.Type)) {
 			break
 		}
 		r := z
@@ -9563,8 +9564,8 @@ func rewriteValue_OpPPC64MOVHZreg(v *ssa.Value) bool {
 		v.CopyOf(r)
 		return true
 	}
-	// match: (MOVHZreg z:(AND y (MOVHZload ptr x)))
-	// cond: ssa.WidenType(z, v.Type)
+	// match: (MOVHZreg z:(AND y l:(MOVHZload ptr x)))
+	// cond: ssa.WidenType(l, v.Type) && ssa.WidenType(z, v.Type)
 	// result: z
 	for {
 		z := v_0
@@ -9575,10 +9576,11 @@ func rewriteValue_OpPPC64MOVHZreg(v *ssa.Value) bool {
 		z_0 := z.Args[0]
 		z_1 := z.Args[1]
 		for _i0 := 0; _i0 <= 1; _i0, z_0, z_1 = _i0+1, z_1, z_0 {
-			if z_1.Op != ssaop.OpPPC64MOVHZload {
+			l := z_1
+			if l.Op != ssaop.OpPPC64MOVHZload {
 				continue
 			}
-			if !(ssa.WidenType(z, v.Type)) {
+			if !(ssa.WidenType(l, v.Type) && ssa.WidenType(z, v.Type)) {
 				continue
 			}
 			r := z
@@ -9590,19 +9592,19 @@ func rewriteValue_OpPPC64MOVHZreg(v *ssa.Value) bool {
 		}
 		break
 	}
-	// match: (MOVHZreg z:(ANDconst [c] (MOVHZload ptr x)))
-	// cond: ssa.WidenType(z, v.Type)
+	// match: (MOVHZreg z:(ANDconst [c] l:(MOVHZload ptr x)))
+	// cond: ssa.WidenType(l, v.Type) && ssa.WidenType(z, v.Type)
 	// result: z
 	for {
 		z := v_0
 		if z.Op != ssaop.OpPPC64ANDconst {
 			break
 		}
-		z_0 := z.Args[0]
-		if z_0.Op != ssaop.OpPPC64MOVHZload {
+		l := z.Args[0]
+		if l.Op != ssaop.OpPPC64MOVHZload {
 			break
 		}
-		if !(ssa.WidenType(z, v.Type)) {
+		if !(ssa.WidenType(l, v.Type) && ssa.WidenType(z, v.Type)) {
 			break
 		}
 		r := z
@@ -10926,19 +10928,19 @@ func rewriteValue_OpPPC64MOVWZreg(v *ssa.Value) bool {
 		}
 		break
 	}
-	// match: (MOVWZreg z:(ANDconst [c] (MOVBZload ptr x)))
-	// cond: ssa.WidenType(z, v.Type)
+	// match: (MOVWZreg z:(ANDconst [c] l:(MOVBZload ptr x)))
+	// cond: ssa.WidenType(l, v.Type) && ssa.WidenType(z, v.Type)
 	// result: z
 	for {
 		z := v_0
 		if z.Op != ssaop.OpPPC64ANDconst {
 			break
 		}
-		z_0 := z.Args[0]
-		if z_0.Op != ssaop.OpPPC64MOVBZload {
+		l := z.Args[0]
+		if l.Op != ssaop.OpPPC64MOVBZload {
 			break
 		}
-		if !(ssa.WidenType(z, v.Type)) {
+		if !(ssa.WidenType(l, v.Type) && ssa.WidenType(z, v.Type)) {
 			break
 		}
 		r := z
@@ -10948,8 +10950,8 @@ func rewriteValue_OpPPC64MOVWZreg(v *ssa.Value) bool {
 		v.CopyOf(r)
 		return true
 	}
-	// match: (MOVWZreg z:(AND y (MOVWZload ptr x)))
-	// cond: ssa.WidenType(z, v.Type)
+	// match: (MOVWZreg z:(AND y l:(MOVWZload ptr x)))
+	// cond: ssa.WidenType(l, v.Type) && ssa.WidenType(z, v.Type)
 	// result: z
 	for {
 		z := v_0
@@ -10960,10 +10962,11 @@ func rewriteValue_OpPPC64MOVWZreg(v *ssa.Value) bool {
 		z_0 := z.Args[0]
 		z_1 := z.Args[1]
 		for _i0 := 0; _i0 <= 1; _i0, z_0, z_1 = _i0+1, z_1, z_0 {
-			if z_1.Op != ssaop.OpPPC64MOVWZload {
+			l := z_1
+			if l.Op != ssaop.OpPPC64MOVWZload {
 				continue
 			}
-			if !(ssa.WidenType(z, v.Type)) {
+			if !(ssa.WidenType(l, v.Type) && ssa.WidenType(z, v.Type)) {
 				continue
 			}
 			r := z
@@ -10975,19 +10978,19 @@ func rewriteValue_OpPPC64MOVWZreg(v *ssa.Value) bool {
 		}
 		break
 	}
-	// match: (MOVWZreg z:(ANDconst [c] (MOVHZload ptr x)))
-	// cond: ssa.WidenType(z, v.Type)
+	// match: (MOVWZreg z:(ANDconst [c] l:(MOVHZload ptr x)))
+	// cond: ssa.WidenType(l, v.Type) && ssa.WidenType(z, v.Type)
 	// result: z
 	for {
 		z := v_0
 		if z.Op != ssaop.OpPPC64ANDconst {
 			break
 		}
-		z_0 := z.Args[0]
-		if z_0.Op != ssaop.OpPPC64MOVHZload {
+		l := z.Args[0]
+		if l.Op != ssaop.OpPPC64MOVHZload {
 			break
 		}
-		if !(ssa.WidenType(z, v.Type)) {
+		if !(ssa.WidenType(l, v.Type) && ssa.WidenType(z, v.Type)) {
 			break
 		}
 		r := z
@@ -10997,19 +11000,19 @@ func rewriteValue_OpPPC64MOVWZreg(v *ssa.Value) bool {
 		v.CopyOf(r)
 		return true
 	}
-	// match: (MOVWZreg z:(ANDconst [c] (MOVWZload ptr x)))
-	// cond: ssa.WidenType(z, v.Type)
+	// match: (MOVWZreg z:(ANDconst [c] l:(MOVWZload ptr x)))
+	// cond: ssa.WidenType(l, v.Type) && ssa.WidenType(z, v.Type)
 	// result: z
 	for {
 		z := v_0
 		if z.Op != ssaop.OpPPC64ANDconst {
 			break
 		}
-		z_0 := z.Args[0]
-		if z_0.Op != ssaop.OpPPC64MOVWZload {
+		l := z.Args[0]
+		if l.Op != ssaop.OpPPC64MOVWZload {
 			break
 		}
-		if !(ssa.WidenType(z, v.Type)) {
+		if !(ssa.WidenType(l, v.Type) && ssa.WidenType(z, v.Type)) {
 			break
 		}
 		r := z

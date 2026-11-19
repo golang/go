@@ -710,10 +710,10 @@
 (MOVBZreg ((OR|XOR|AND) x (MOVHZreg y))) => (MOVBZreg ((OR|XOR|AND) <typ.UInt8> x y))
 (MOVBZreg ((OR|XOR|AND) x (MOVBZreg y))) => (MOVBZreg ((OR|XOR|AND) <typ.UInt8> x y))
 
-(MOV(B|H|W)Zreg z:(ANDconst [c] (MOVBZload ptr x))) && ssa.WidenType(z, v.Type) => z
-(MOV(B|H|W)Zreg z:(AND y (MOV(B|H|W)Zload ptr x))) && ssa.WidenType(z, v.Type) => z
-(MOV(H|W)Zreg z:(ANDconst [c] (MOVHZload ptr x))) && ssa.WidenType(z, v.Type) => z
-(MOVWZreg z:(ANDconst [c] (MOVWZload ptr x))) && ssa.WidenType(z, v.Type) => z
+(MOV(B|H|W)Zreg z:(ANDconst [c] l:(MOVBZload ptr x))) && ssa.WidenType(l, v.Type) && ssa.WidenType(z, v.Type) => z
+(MOV(B|H|W)Zreg z:(AND y l:(MOV(B|H|W)Zload ptr x))) && ssa.WidenType(l, v.Type) && ssa.WidenType(z, v.Type) => z
+(MOV(H|W)Zreg z:(ANDconst [c] l:(MOVHZload ptr x))) && ssa.WidenType(l, v.Type) && ssa.WidenType(z, v.Type) => z
+(MOVWZreg z:(ANDconst [c] l:(MOVWZload ptr x))) && ssa.WidenType(l, v.Type) && ssa.WidenType(z, v.Type) => z
 
 // Arithmetic constant ops
 

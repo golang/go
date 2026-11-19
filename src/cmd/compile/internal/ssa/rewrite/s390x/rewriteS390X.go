@@ -8577,8 +8577,8 @@ func rewriteValue_OpS390XMOVBZreg(v *ssa.Value) bool {
 		v.AuxInt = ssa.Int64ToAuxInt(int64(uint8(c)))
 		return true
 	}
-	// match: (MOVBZreg x:(LOCGR (MOVDconst [c]) (MOVDconst [d]) _))
-	// cond: int64(uint8(c)) == c && int64(uint8(d)) == d && (!x.Type.IsSigned() || x.Type.Size() > 1) && ssa.WidenType(x, v.Type)
+	// match: (MOVBZreg x:(LOCGR y:(MOVDconst [c]) z:(MOVDconst [d]) _))
+	// cond: int64(uint8(c)) == c && int64(uint8(d)) == d && (!x.Type.IsSigned() || x.Type.Size() > 1) && ssa.WidenType(y, v.Type) && ssa.WidenType(z, v.Type) && ssa.WidenType(x, v.Type)
 	// result: x
 	for {
 		x := v_0
@@ -8586,17 +8586,17 @@ func rewriteValue_OpS390XMOVBZreg(v *ssa.Value) bool {
 			break
 		}
 		_ = x.Args[1]
-		x_0 := x.Args[0]
-		if x_0.Op != ssaop.OpS390XMOVDconst {
+		y := x.Args[0]
+		if y.Op != ssaop.OpS390XMOVDconst {
 			break
 		}
-		c := ssa.AuxIntToInt64(x_0.AuxInt)
-		x_1 := x.Args[1]
-		if x_1.Op != ssaop.OpS390XMOVDconst {
+		c := ssa.AuxIntToInt64(y.AuxInt)
+		z := x.Args[1]
+		if z.Op != ssaop.OpS390XMOVDconst {
 			break
 		}
-		d := ssa.AuxIntToInt64(x_1.AuxInt)
-		if !(int64(uint8(c)) == c && int64(uint8(d)) == d && (!x.Type.IsSigned() || x.Type.Size() > 1) && ssa.WidenType(x, v.Type)) {
+		d := ssa.AuxIntToInt64(z.AuxInt)
+		if !(int64(uint8(c)) == c && int64(uint8(d)) == d && (!x.Type.IsSigned() || x.Type.Size() > 1) && ssa.WidenType(y, v.Type) && ssa.WidenType(z, v.Type) && ssa.WidenType(x, v.Type)) {
 			break
 		}
 		r := x
