@@ -4162,7 +4162,7 @@ func rewriteValue_OpARM64ADDshiftLL(v *ssa.Value) bool {
 		return true
 	}
 	// match: (ADDshiftLL <t> [c] (UBFX [bfc] x) x2)
-	// cond: c < 32 && t.Size() == 4 && bfc == ssa.ArmBFAuxInt(32-c, c)
+	// cond: c > 0 && c < 32 && t.Size() == 4 && bfc == ssa.ArmBFAuxInt(32-c, c)
 	// result: (EXTRWconst [32-c] x2 x)
 	for {
 		t := v.Type
@@ -4173,7 +4173,7 @@ func rewriteValue_OpARM64ADDshiftLL(v *ssa.Value) bool {
 		bfc := ssa.AuxIntToArm64BitField(v_0.AuxInt)
 		x := v_0.Args[0]
 		x2 := v_1
-		if !(c < 32 && t.Size() == 4 && bfc == ssa.ArmBFAuxInt(32-c, c)) {
+		if !(c > 0 && c < 32 && t.Size() == 4 && bfc == ssa.ArmBFAuxInt(32-c, c)) {
 			break
 		}
 		v.Reset(ssaop.OpARM64EXTRWconst)
@@ -16737,7 +16737,7 @@ func rewriteValue_OpARM64ORshiftLL(v *ssa.Value) bool {
 		return true
 	}
 	// match: ( ORshiftLL <t> [c] (UBFX [bfc] x) x2)
-	// cond: c < 32 && t.Size() == 4 && bfc == ssa.ArmBFAuxInt(32-c, c)
+	// cond: c > 0 && c < 32 && t.Size() == 4 && bfc == ssa.ArmBFAuxInt(32-c, c)
 	// result: (EXTRWconst [32-c] x2 x)
 	for {
 		t := v.Type
@@ -16748,7 +16748,7 @@ func rewriteValue_OpARM64ORshiftLL(v *ssa.Value) bool {
 		bfc := ssa.AuxIntToArm64BitField(v_0.AuxInt)
 		x := v_0.Args[0]
 		x2 := v_1
-		if !(c < 32 && t.Size() == 4 && bfc == ssa.ArmBFAuxInt(32-c, c)) {
+		if !(c > 0 && c < 32 && t.Size() == 4 && bfc == ssa.ArmBFAuxInt(32-c, c)) {
 			break
 		}
 		v.Reset(ssaop.OpARM64EXTRWconst)
@@ -21055,7 +21055,7 @@ func rewriteValue_OpARM64XORshiftLL(v *ssa.Value) bool {
 		return true
 	}
 	// match: (XORshiftLL <t> [c] (UBFX [bfc] x) x2)
-	// cond: c < 32 && t.Size() == 4 && bfc == ssa.ArmBFAuxInt(32-c, c)
+	// cond: c > 0 && c < 32 && t.Size() == 4 && bfc == ssa.ArmBFAuxInt(32-c, c)
 	// result: (EXTRWconst [32-c] x2 x)
 	for {
 		t := v.Type
@@ -21066,7 +21066,7 @@ func rewriteValue_OpARM64XORshiftLL(v *ssa.Value) bool {
 		bfc := ssa.AuxIntToArm64BitField(v_0.AuxInt)
 		x := v_0.Args[0]
 		x2 := v_1
-		if !(c < 32 && t.Size() == 4 && bfc == ssa.ArmBFAuxInt(32-c, c)) {
+		if !(c > 0 && c < 32 && t.Size() == 4 && bfc == ssa.ArmBFAuxInt(32-c, c)) {
 			break
 		}
 		v.Reset(ssaop.OpARM64EXTRWconst)
