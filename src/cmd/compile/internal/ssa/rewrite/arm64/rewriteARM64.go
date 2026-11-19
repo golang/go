@@ -5972,8 +5972,8 @@ func rewriteValue_OpARM64CSEL(v *ssa.Value) bool {
 		return true
 	}
 	// match: (CSEL [cc] x y (CMPWconst [0] boolval))
-	// cond: cc == ssaop.OpARM64NotEqual && ssa.FlagArg(boolval) != nil
-	// result: (CSEL [boolval.Op] x y ssa.FlagArg(boolval))
+	// cond: cc == ssaop.OpARM64NotEqual && arm64CondFlagArg(boolval) != nil
+	// result: (CSEL [boolval.Op] x y arm64CondFlagArg(boolval))
 	for {
 		cc := ssa.AuxIntToOp(v.AuxInt)
 		x := v_0
@@ -5982,17 +5982,17 @@ func rewriteValue_OpARM64CSEL(v *ssa.Value) bool {
 			break
 		}
 		boolval := v_2.Args[0]
-		if !(cc == ssaop.OpARM64NotEqual && ssa.FlagArg(boolval) != nil) {
+		if !(cc == ssaop.OpARM64NotEqual && arm64CondFlagArg(boolval) != nil) {
 			break
 		}
 		v.Reset(ssaop.OpARM64CSEL)
 		v.AuxInt = ssa.OpToAuxInt(boolval.Op)
-		v.AddArg3(x, y, ssa.FlagArg(boolval))
+		v.AddArg3(x, y, arm64CondFlagArg(boolval))
 		return true
 	}
 	// match: (CSEL [cc] x y (CMPWconst [0] boolval))
-	// cond: cc == ssaop.OpARM64Equal && ssa.FlagArg(boolval) != nil
-	// result: (CSEL [arm64Negate(boolval.Op)] x y ssa.FlagArg(boolval))
+	// cond: cc == ssaop.OpARM64Equal && arm64CondFlagArg(boolval) != nil
+	// result: (CSEL [arm64Negate(boolval.Op)] x y arm64CondFlagArg(boolval))
 	for {
 		cc := ssa.AuxIntToOp(v.AuxInt)
 		x := v_0
@@ -6001,12 +6001,12 @@ func rewriteValue_OpARM64CSEL(v *ssa.Value) bool {
 			break
 		}
 		boolval := v_2.Args[0]
-		if !(cc == ssaop.OpARM64Equal && ssa.FlagArg(boolval) != nil) {
+		if !(cc == ssaop.OpARM64Equal && arm64CondFlagArg(boolval) != nil) {
 			break
 		}
 		v.Reset(ssaop.OpARM64CSEL)
 		v.AuxInt = ssa.OpToAuxInt(arm64Negate(boolval.Op))
-		v.AddArg3(x, y, ssa.FlagArg(boolval))
+		v.AddArg3(x, y, arm64CondFlagArg(boolval))
 		return true
 	}
 	return false
@@ -6055,8 +6055,8 @@ func rewriteValue_OpARM64CSEL0(v *ssa.Value) bool {
 		return true
 	}
 	// match: (CSEL0 [cc] x (CMPWconst [0] boolval))
-	// cond: cc == ssaop.OpARM64NotEqual && ssa.FlagArg(boolval) != nil
-	// result: (CSEL0 [boolval.Op] x ssa.FlagArg(boolval))
+	// cond: cc == ssaop.OpARM64NotEqual && arm64CondFlagArg(boolval) != nil
+	// result: (CSEL0 [boolval.Op] x arm64CondFlagArg(boolval))
 	for {
 		cc := ssa.AuxIntToOp(v.AuxInt)
 		x := v_0
@@ -6064,17 +6064,17 @@ func rewriteValue_OpARM64CSEL0(v *ssa.Value) bool {
 			break
 		}
 		boolval := v_1.Args[0]
-		if !(cc == ssaop.OpARM64NotEqual && ssa.FlagArg(boolval) != nil) {
+		if !(cc == ssaop.OpARM64NotEqual && arm64CondFlagArg(boolval) != nil) {
 			break
 		}
 		v.Reset(ssaop.OpARM64CSEL0)
 		v.AuxInt = ssa.OpToAuxInt(boolval.Op)
-		v.AddArg2(x, ssa.FlagArg(boolval))
+		v.AddArg2(x, arm64CondFlagArg(boolval))
 		return true
 	}
 	// match: (CSEL0 [cc] x (CMPWconst [0] boolval))
-	// cond: cc == ssaop.OpARM64Equal && ssa.FlagArg(boolval) != nil
-	// result: (CSEL0 [arm64Negate(boolval.Op)] x ssa.FlagArg(boolval))
+	// cond: cc == ssaop.OpARM64Equal && arm64CondFlagArg(boolval) != nil
+	// result: (CSEL0 [arm64Negate(boolval.Op)] x arm64CondFlagArg(boolval))
 	for {
 		cc := ssa.AuxIntToOp(v.AuxInt)
 		x := v_0
@@ -6082,12 +6082,12 @@ func rewriteValue_OpARM64CSEL0(v *ssa.Value) bool {
 			break
 		}
 		boolval := v_1.Args[0]
-		if !(cc == ssaop.OpARM64Equal && ssa.FlagArg(boolval) != nil) {
+		if !(cc == ssaop.OpARM64Equal && arm64CondFlagArg(boolval) != nil) {
 			break
 		}
 		v.Reset(ssaop.OpARM64CSEL0)
 		v.AuxInt = ssa.OpToAuxInt(arm64Negate(boolval.Op))
-		v.AddArg2(x, ssa.FlagArg(boolval))
+		v.AddArg2(x, arm64CondFlagArg(boolval))
 		return true
 	}
 	return false
@@ -30482,28 +30482,28 @@ func rewriteValue_OpCondSelect(v *ssa.Value) bool {
 	v_0 := v.Args[0]
 	b := v.Block
 	// match: (CondSelect x y boolval)
-	// cond: ssa.FlagArg(boolval) != nil
-	// result: (CSEL [boolval.Op] x y ssa.FlagArg(boolval))
+	// cond: arm64CondFlagArg(boolval) != nil
+	// result: (CSEL [boolval.Op] x y arm64CondFlagArg(boolval))
 	for {
 		x := v_0
 		y := v_1
 		boolval := v_2
-		if !(ssa.FlagArg(boolval) != nil) {
+		if !(arm64CondFlagArg(boolval) != nil) {
 			break
 		}
 		v.Reset(ssaop.OpARM64CSEL)
 		v.AuxInt = ssa.OpToAuxInt(boolval.Op)
-		v.AddArg3(x, y, ssa.FlagArg(boolval))
+		v.AddArg3(x, y, arm64CondFlagArg(boolval))
 		return true
 	}
 	// match: (CondSelect x y boolval)
-	// cond: ssa.FlagArg(boolval) == nil
+	// cond: arm64CondFlagArg(boolval) == nil
 	// result: (CSEL [ssaop.OpARM64NotEqual] x y (TSTWconst [1] boolval))
 	for {
 		x := v_0
 		y := v_1
 		boolval := v_2
-		if !(ssa.FlagArg(boolval) == nil) {
+		if !(arm64CondFlagArg(boolval) == nil) {
 			break
 		}
 		v.Reset(ssaop.OpARM64CSEL)
