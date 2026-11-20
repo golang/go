@@ -10,6 +10,7 @@ import (
 	"context"
 	"internal/testenv"
 	"testing"
+	"unsafe"
 )
 
 func TestCgoLookupIP(t *testing.T) {
@@ -75,5 +76,49 @@ func TestCgoLookupCNAME(t *testing.T) {
 	defer dnsWaitGroup.Wait()
 	if _, err := cgoLookupCNAME(t.Context(), "www.iana.org."); err != nil {
 		t.Error(err)
+	}
+}
+
+func TestCgoResStateSize(t *testing.T) {
+	resStateSize := unsafe.Sizeof(_C_struct___res_state{})
+	if resStateSize == 0 {
+		t.Skip("cgo resolver does not allocate struct __res_state on this platform")
+	}
+
+	const canarySize = 4096
+	mem := _C_malloc(resStateSize + canarySize)
+	defer _C_free(mem)
+	memSlice := unsafe.Slice((*byte)(mem), resStateSize+canarySize)
+	stateBuf := memSlice[:resStateSize]
+	canary := memSlice[resStateSize:]
+	state := (*_C_struct___res_state)(unsafe.Pointer(&memSlice[0]))
+
+	checkCanary := func(stage string, fill byte) {
+		t.Helper()
+		var past int
+		for i, b := range canary {
+			if b != fill {
+				past = i + 1
+			}
+		}
+		if past > 0 {
+			t.Fatalf("%s wrote %d bytes past sizeof(_C_struct___res_state) (%d)", stage, past, resStateSize)
+		}
+	}
+
+	for _, fill := range []byte{0xa5, 0x5a} {
+		clear(stateBuf)
+		for i := range canary {
+			canary[i] = fill
+		}
+
+		err := _C_res_ninit(state)
+		checkCanary("res_ninit", fill)
+		if err != nil {
+			t.Fatalf("res_ninit: %v", err)
+		}
+
+		_C_res_nclose(state)
+		checkCanary("res_nclose", fill)
 	}
 }

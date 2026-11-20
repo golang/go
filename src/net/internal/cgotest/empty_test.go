@@ -8,6 +8,6 @@ import "testing"
 
 // Nothing to test here.
 // The test is that the package compiles at all.
-// See resstate.go.
+// See resstate.go, sockaddr_unix.go, and sockaddr_len.go.
 func Test(t *testing.T) {
 }
