@@ -138,6 +138,26 @@ func TestGogoarchTags(t *testing.T) {
 
 	GOARCH = old_goarch
 	GOARM64 = old_goarm64
+
+	// GogoarchTags uses its arguments, not the current configuration.
+	for _, tt := range []struct {
+		goarch, archEnv string
+		want            []string
+	}{
+		{"amd64", "v3", []string{"amd64.v1", "amd64.v2", "amd64.v3"}},
+		{"arm", "6", []string{"arm.5", "arm.6"}},
+		{"arm", "7", []string{"arm.5", "arm.6", "arm.7"}},
+		{"ppc64le", "power9", []string{"ppc64le.power8", "ppc64le.power9"}},
+		{"riscv64", "rva22u64", []string{"riscv64.rva20u64", "riscv64.rva22u64"}},
+	} {
+		if got := GogoarchTags(tt.goarch, tt.archEnv); strings.Join(got, ",") != strings.Join(tt.want, ",") {
+			t.Errorf("GogoarchTags(%s, %s) = %v, want %v", tt.goarch, tt.archEnv, got, tt.want)
+		}
+	}
+
+	if got, want := GogoarchTags("wasm", "satconv,stackswitch"), []string{"wasm.satconv", "wasm.signext", "wasm.stackswitch"}; strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Errorf("GogoarchTags(wasm, satconv,stackswitch) = %v, want %v", got, want)
+	}
 }
 
 var goodFIPS = []string{
