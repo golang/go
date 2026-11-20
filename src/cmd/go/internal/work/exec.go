@@ -1272,6 +1272,13 @@ func (b *Builder) cgoCompileActionID(a *Action, f string, flags []string) cache.
 	// in the resulting .o file.
 	b.addPackageOrigin(h, p)
 
+	// The file may include the package's header files and the
+	// _cgo_export.h written by the cgo run action.
+	for _, file := range p.HFiles {
+		fmt.Fprintf(h, "hfile %s %s\n", file, b.fileHash(filepath.Join(p.Dir, file)))
+	}
+	fmt.Fprintf(h, "exportheader %s\n", b.fileHash(a.Objdir+"_cgo_export.h"))
+
 	// This has too much information.
 	// We only need to choose CC/CXX/FC based on which kind of compilation this
 	// action is doing. Perhaps we could add a getCCIDFunc to cgoCompileActor?
@@ -1343,6 +1350,10 @@ func (b *Builder) cgoRunActionID(a *Action, cover bool) cache.ActionID {
 	}
 	for _, file := range slices.Concat(p.SwigFiles, p.SwigCXXFiles) {
 		fmt.Fprintf(h, "file %s %s\n", file, b.fileHash(filepath.Join(p.Dir, file)))
+	}
+	// Header files may be included by the cgo preamble.
+	for _, file := range p.HFiles {
+		fmt.Fprintf(h, "hfile %s %s\n", file, b.fileHash(filepath.Join(p.Dir, file)))
 	}
 
 	return h.Sum()
