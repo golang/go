@@ -1940,6 +1940,10 @@ func makeArrayUnmarshaler(t reflect.Type) *unmarshaler {
 			}
 			var i int
 			var errUnmarshal error
+			// Save the error state at the start of decoding, so we can distinguish
+			// between an error which occurred before this point and one which happens
+			// while decoding an array element.
+			hadPriorErr := export.Decoder(dec).HasPriorErr
 			for dec.PeekKind() != ']' {
 				if i >= n {
 					if err := dec.SkipValue(); err != nil {
@@ -1968,6 +1972,13 @@ func makeArrayUnmarshaler(t reflect.Type) *unmarshaler {
 				return err
 			}
 			if err != nil && !uo.Flags.Get(jsonflags.UnmarshalArrayFromAnyLength) {
+				// This is an underflow or overflow error, which supersedes
+				// any error from unmarshaling an array element.
+				//
+				// Restore the error state from the start of decoding the array.
+				// If !hadPriorErr, we will return an under/overflow error.
+				// If hadPriorErr, we will return a sentinel.
+				export.Decoder(dec).HasPriorErr = hadPriorErr
 				return newUnmarshalErrorAfter(dec, t, err)
 			}
 			return errUnmarshal
