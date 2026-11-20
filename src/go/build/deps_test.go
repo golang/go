@@ -266,8 +266,11 @@ var depsRules = `
 
 	fmt !< encoding/base32, encoding/base64;
 
+	STR, errors
+	< internal/mediatype;
+
 	FMT, encoding, encoding/base32, encoding/base64, encoding/binary,
-	internal/saferio
+	internal/mediatype, internal/saferio
 	< encoding/ascii85, encoding/csv, encoding/gob, encoding/hex,
 	  encoding/pem, encoding/xml, mime;
 
