@@ -32,16 +32,14 @@ import (
 	"bytes"
 	"fmt"
 	"internal/godebug"
+	"internal/mediatype"
 	"io"
-	"mime"
 	"mime/quotedprintable"
 	"net/textproto"
 	"path/filepath"
 	"strconv"
 	"strings"
 )
-
-var emptyParams = make(map[string]string)
 
 // This constant needs to be at least 76 for this package to work correctly.
 // This is because \r\n--separator_of_len_70- would fill the buffer and it
@@ -57,8 +55,10 @@ type Part struct {
 
 	mr *Reader
 
+	dispositionParsed bool
 	disposition       string
-	dispositionParams map[string]string
+	formName          string
+	fileName          string
 
 	// r is either a reader directly reading from mr, or it's a
 	// wrapper around such a reader, decoding the
@@ -76,38 +76,47 @@ type Part struct {
 func (p *Part) FormName() string {
 	// See https://tools.ietf.org/html/rfc2183 section 2 for EBNF
 	// of Content-Disposition value format.
-	if p.dispositionParams == nil {
+	if !p.dispositionParsed {
 		p.parseContentDisposition()
 	}
 	if p.disposition != "form-data" {
 		return ""
 	}
-	return p.dispositionParams["name"]
+	return p.formName
 }
 
 // FileName returns the filename parameter of the [Part]'s Content-Disposition
 // header. If not empty, the filename is passed through filepath.Base (which is
 // platform dependent) before being returned.
 func (p *Part) FileName() string {
-	if p.dispositionParams == nil {
+	if !p.dispositionParsed {
 		p.parseContentDisposition()
 	}
-	filename := p.dispositionParams["filename"]
-	if filename == "" {
+	if p.fileName == "" {
 		return ""
 	}
 	// RFC 7578, Section 4.2 requires that if a filename is provided, the
 	// directory path information must not be used.
-	return filepath.Base(filename)
+	return filepath.Base(p.fileName)
 }
 
 func (p *Part) parseContentDisposition() {
+	p.dispositionParsed = true
 	v := p.Header.Get("Content-Disposition")
-	var err error
-	p.disposition, p.dispositionParams, err = mime.ParseMediaType(v)
+	d, params, err := mediatype.Parse(v)
 	if err != nil {
-		p.dispositionParams = emptyParams
+		return
 	}
+	paramset := []mediatype.Param{
+		{Name: "name"},
+		{Name: "filename", AllowExt: true},
+	}
+	if err := mediatype.ParseParams(params, paramset); err != nil {
+		return
+	}
+	p.disposition = d
+	p.formName = paramset[0].Value
+	p.fileName = paramset[1].Value
 }
 
 // NewReader creates a new multipart [Reader] reading from r using the
