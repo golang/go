@@ -904,7 +904,7 @@ TEXT wasm_host_loop(SB), NOSPLIT, $0
 	// new goroutine may take the same slot back from the pool. A new
 	// goroutine that reuses R2 after the callback's goroutine exits cannot
 	// end the level: a js callback ends only when the original goroutine
-	// returns from handleEvent or abandons the level (recovery or
+	// returns from wasmHandleEvent or abandons the level (recovery or
 	// wasmMcallGoexit, which need wasmHostLevel.gp, cleared on exit by
 	// wasmHostGoexit), and while its event is pending, beforeIdle starts
 	// no goroutine that pauses. For an export call, the goroutine cannot
@@ -945,8 +945,8 @@ TEXT wasm_host_loop(SB), NOSPLIT, $0
 // The Go function may switch goroutines (suspending the Wasm stack), so it
 // cannot run on the host's stack. It runs in a continuation via g's slot
 // under wasm_host_loop, as wasm_export_resume runs
-// runtime.handleEvent: if the host called in while g is running, g's slot
-// is null, and a pooled or new continuation runs it (see wasm_resume).
+// runtime.wasmHandleEvent: if the host called in while g is running, g's
+// slot is null, and a pooled or new continuation runs it (see wasm_resume).
 // wasm_goentry ends the loop when the function returns to the
 // wrapper: it checks that the wrapper's PC_F, g and the wrapper's SP (as an
 // offset below g.stack.hi) match wasmExportStop, wasmExportG and

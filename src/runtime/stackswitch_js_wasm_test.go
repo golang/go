@@ -341,4 +341,8 @@ func TestWasmCallbackAfterAbandonState(t *testing.T) {
 	if r := <-done; r != "inner" {
 		t.Errorf("after a Goexit: second callback recovered %v, want inner", r)
 	}
+	// The second callback returned to JavaScript without waiting for this
+	// goroutine to be idle, so JavaScript has returned from f.Invoke and
+	// the pending Goexit has run.
+	checkWasmHostState(t, "after abandon", runtime.WasmHostDepth())
 }

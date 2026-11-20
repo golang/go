@@ -40,7 +40,7 @@ TEXT wasm_export_run(SB),NOSPLIT,$0
 // wasm_export_resume gets called from JavaScript. It resumes the execution of Go code until it needs to wait for
 // an event.
 //
-// It runs handleEvent on g, from g's slot, under wasm_host_loop. If g
+// It runs wasmHandleEvent on g, from g's slot, under wasm_host_loop. If g
 // paused, its continuation is parked in wasm_goentry, which restarts at
 // g.sched.pc. If JavaScript called back into Go synchronously while g runs,
 // g's slot is null, and the callback runs in a pooled or new continuation
@@ -59,7 +59,7 @@ TEXT wasm_export_resume(SB),NOSPLIT,$0
 		CALLNORESUME runtime·wasmBadHostCall(SB)
 	End
 
-	MOVD $runtime·handleEvent(SB), g_sched+gobuf_pc(g)
+	MOVD $runtime·wasmHandleEvent(SB), g_sched+gobuf_pc(g)
 	I32Const $runtime·wasmHostKind(SB)
 	I32Const $const_wasmHostCallback
 	I32Store $0

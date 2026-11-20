@@ -288,7 +288,7 @@ func clearTimeoutEvent(id int32)
 // handleEvent gets invoked on a call from JavaScript into Go. It calls the event handler of the syscall/js package
 // and then parks the handler goroutine to allow other goroutines to run before giving execution back to JavaScript.
 // When no other goroutine is awake any more, beforeIdle resumes the handler goroutine. Now that the same goroutine
-// is running as was running when the call came in from JavaScript, execution can be safely passed back to JavaScript.
+// is running as when JavaScript called in, execution can safely return to JavaScript. Keep in sync with wasmHandleEvent.
 func handleEvent() {
 	sched.idleTime.Add(nanotime() - idleStart)
 

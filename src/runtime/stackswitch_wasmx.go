@@ -420,7 +420,7 @@ var wasmUnwindTarget uintptr
 type wasmHostLevel struct {
 	gp     guintptr // the goroutine running when the host called in, or 0
 	spOff  uintptr  // gp.stack.hi minus the SP the host expects back
-	event  bool     // a js.FuncOf callback, whose handleEvent pushed an event
+	event  bool     // a js.FuncOf callback, whose wasmHandleEvent pushed an event
 	export bool     // a //go:wasmexport call (wasm_export_call)
 
 	// action is what to do when the host returns to this level's import,
