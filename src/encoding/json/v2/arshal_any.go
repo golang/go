@@ -209,7 +209,7 @@ func unmarshalObjectAny(dec *jsontext.Decoder, uo *jsonopts.Struct) (map[string]
 			if isFatalError(err, uo.Flags) {
 				return obj, err
 			}
-			errUnmarshal = cmp.Or(err, errUnmarshal)
+			errUnmarshal = cmp.Or(errUnmarshal, err)
 		}
 	}
 	if _, err := dec.ReadToken(); err != nil {

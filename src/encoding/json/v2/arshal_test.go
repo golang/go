@@ -9333,6 +9333,40 @@ func TestUnmarshal(t *testing.T) {
 		inBuf: `"2000-01-01T00:00:00Z"`,
 		inVal: addr(time.Time{}),
 		want:  addr(time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC)),
+	}, {
+		name:    jsontest.Name("Errors/New/Object/NoDuplicateNames"),
+		inBuf:   `{"a":1e999,"b":1e998}`,
+		inVal:   new(any),
+		wantErr: EU(strconv.ErrRange).withVal(`1e999`).withPos(`{"a":`, "/a").withType('0', T[float64]()),
+	}, {
+		name:    jsontest.Name("Errors/Legacy/Object/NoDuplicateNames"),
+		opts:    []Options{jsonflags.ReportErrorsWithLegacySemantics | 1},
+		inBuf:   `{"a":1e999,"b":1e998}`,
+		inVal:   new(any),
+		wantErr: internal.TransformUnmarshalError(new(any), EU(strconv.ErrRange).withVal(`1e999`).withPos(`{"a":1e999`, "/a").withType('0', T[float64]())),
+	}, {
+		name:    jsontest.Name("Errors/New/Object/AllowDuplicateNames"),
+		opts:    []Options{jsonflags.AllowDuplicateNames | 1},
+		inBuf:   `{"a":1e999,"b":1e998}`,
+		inVal:   new(any),
+		wantErr: EU(strconv.ErrRange).withVal(`1e999`).withPos(`{"a":`, "/a").withType('0', T[float64]()),
+	}, {
+		name:    jsontest.Name("Errors/Legacy/Object/AllowDuplicateNames"),
+		opts:    []Options{jsonflags.ReportErrorsWithLegacySemantics | 1, jsonflags.AllowDuplicateNames | 1},
+		inBuf:   `{"a":1e999,"b":1e998}`,
+		inVal:   new(any),
+		wantErr: internal.TransformUnmarshalError(new(any), EU(strconv.ErrRange).withVal(`1e999`).withPos(`{"a":1e999`, "/a").withType('0', T[float64]())),
+	}, {
+		name:    jsontest.Name("Errors/New/Array/Overflow"),
+		inBuf:   `["a",1,"b"]`,
+		inVal:   new([2]string),
+		wantErr: EU(nil).withPos(`["a",`, "/1").withType('0', T[string]()),
+	}, {
+		name:    jsontest.Name("Errors/Legacy/Array/Overflow"),
+		opts:    []Options{jsonflags.ReportErrorsWithLegacySemantics | 1},
+		inBuf:   `["a",1,"b"]`,
+		inVal:   new([2]string),
+		wantErr: internal.TransformUnmarshalError(new([2]string), EU(errArrayOverflow).withPos(`["a",1,"b"]`, "").withType('[', T[[2]string]())),
 	}}
 
 	for _, tt := range tests {

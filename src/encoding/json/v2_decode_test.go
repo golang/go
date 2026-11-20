@@ -12,12 +12,17 @@ import (
 	"errors"
 	"fmt"
 	"image"
+	"internal/asan"
+	"internal/msan"
+	"internal/race"
+	"internal/testenv"
 	"io"
 	"maps"
 	"math"
 	"math/big"
 	"net"
 	"reflect"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -2993,5 +2998,38 @@ func TestUnmarshalMaxDepth(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestUnmarshalRepeatedErrorAllocs(t *testing.T) {
+	if race.Enabled || asan.Enabled || msan.Enabled {
+		t.Skip("skipping test in race, asan, and msan modes")
+	}
+	testenv.SkipIfOptimizationOff(t)
+
+	// <64 KB input: one 32 KB field name, followed by 5000 invalid numbers.
+	var in []byte
+	in = append(in, `{"`...)
+	in = append(in, bytes.Repeat([]byte("a"), 32<<10)...)
+	in = append(in, `":[`...)
+	for i := range 5000 {
+		if i > 0 {
+			in = append(in, ',')
+		}
+		in = append(in, `1e999`...)
+	}
+	in = append(in, `]}`...)
+
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	var v any
+	if err := Unmarshal(in, &v); err == nil {
+		t.Fatal("expected error, got nil")
+	}
+	runtime.ReadMemStats(&after)
+
+	allocMB := float64(after.TotalAlloc-before.TotalAlloc) / (1 << 20)
+	if allocMB > 1 {
+		t.Errorf("Unmarshal %v-byte input allocated %.1fMB; want <1MB", len(in), allocMB)
 	}
 }
