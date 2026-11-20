@@ -56,7 +56,6 @@ type Part struct {
 	mr *Reader
 
 	dispositionParsed bool
-	disposition       string
 	formName          string
 	fileName          string
 
@@ -79,9 +78,6 @@ func (p *Part) FormName() string {
 	if !p.dispositionParsed {
 		p.parseContentDisposition()
 	}
-	if p.disposition != "form-data" {
-		return ""
-	}
 	return p.formName
 }
 
@@ -92,12 +88,7 @@ func (p *Part) FileName() string {
 	if !p.dispositionParsed {
 		p.parseContentDisposition()
 	}
-	if p.fileName == "" {
-		return ""
-	}
-	// RFC 7578, Section 4.2 requires that if a filename is provided, the
-	// directory path information must not be used.
-	return filepath.Base(p.fileName)
+	return p.fileName
 }
 
 func (p *Part) parseContentDisposition() {
@@ -114,9 +105,21 @@ func (p *Part) parseContentDisposition() {
 	if err := mediatype.ParseParams(params, paramset); err != nil {
 		return
 	}
-	p.disposition = d
-	p.formName = paramset[0].Value
-	p.fileName = paramset[1].Value
+	if d == "form-data" {
+		p.formName = paramset[0].Value
+	}
+	if fileName := paramset[1].Value; fileName != "" {
+		// RFC 7578, Section 4.2 requires that if a filename is provided, the
+		// directory path information must not be used.
+		p.fileName = filepath.Base(fileName)
+	}
+	// Don't let a small name pin a large header value.
+	if len(v)-len(p.formName) > 64 {
+		p.formName = strings.Clone(p.formName)
+	}
+	if len(v)-len(p.fileName) > 64 {
+		p.fileName = strings.Clone(p.fileName)
+	}
 }
 
 // NewReader creates a new multipart [Reader] reading from r using the
