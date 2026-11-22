@@ -684,6 +684,45 @@ func TestNestedInterfaces(t *testing.T) {
 	}
 }
 
+// Issue 34879: ignoring an interface value must record the types defined
+// inside it, as decoding it would.
+func TestIgnoreInterfaceNestedTypes(t *testing.T) {
+	Register(new(Bug0Outer))
+	var buf bytes.Buffer
+	enc := NewEncoder(&buf)
+	if err := enc.Encode(Bug0Outer{Bug0Outer{[]float64{1}}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := enc.Encode([]float64{2}); err != nil {
+		t.Fatal(err)
+	}
+	dec := NewDecoder(&buf)
+	if err := dec.Decode(nil); err != nil {
+		t.Fatal("ignoring:", err)
+	}
+	var f []float64
+	if err := dec.Decode(&f); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(f, []float64{2}) {
+		t.Fatalf("got %v; want [2]", f)
+	}
+}
+
+// A failed compilation of an ignore engine must not leave a broken engine
+// in the cache for the next value to use.
+func TestIgnoreUndefinedType(t *testing.T) {
+	// Two messages, each a value of the undefined type id 100.
+	data := []byte{0x03, 0xff, 0xc8, 0x00, 0x03, 0xff, 0xc8, 0x00}
+	dec := NewDecoder(bytes.NewReader(data))
+	for i := range 2 {
+		err := dec.Decode(nil)
+		if err == nil || !strings.Contains(err.Error(), "undefined type") {
+			t.Fatalf("#%d: got error %v; want undefined type", i, err)
+		}
+	}
+}
+
 // The bugs keep coming. We forgot to send map subtypes before the map.
 
 type Bug1Elem struct {
