@@ -26,6 +26,7 @@ func CompareString1(s string) bool {
 	// ppc64le:`MOVHZ \(.*\), [R]` `CMPW .*, [$]`
 	// s390x:`MOVHBR \(.*\), [R]` `CMPW .*, [$]`
 	// wasm:`I64Load16U` -`I64Load8U`
+	// wasm32:`I64Load16U` -`I64Load8U`
 	return s == "xx"
 }
 
@@ -35,6 +36,7 @@ func CompareString2(s string) bool {
 	// ppc64le:`MOVWZ \(.*\), [R]` `CMPW .*, [R]`
 	// s390x:`MOVWBR \(.*\), [R]` `CMPW .*, [$]`
 	// wasm:`I64Load32U` -`I64Load8U`
+	// wasm32:`I64Load32U` -`I64Load8U`
 	return s == "xxxx"
 }
 
@@ -54,6 +56,7 @@ func CompareArray1(a, b [2]byte) bool {
 	// ppc64le:-`MOVBZ `
 	// s390x:-`MOVBZ `
 	// wasm:-`I64Load8U`
+	// wasm32:-`I64Load8U`
 	return a == b
 }
 
@@ -73,12 +76,14 @@ func CompareArray4(a, b [12]int8) bool {
 	// amd64:`CMPQ command-line-arguments[.+_a-z0-9]+\(SP\), [A-Z]`
 	// amd64:`CMPL command-line-arguments[.+_a-z0-9]+\(SP\), [A-Z]`
 	// wasm:`I64Load\s` -`Call`
+	// wasm32:`I64Load\s` -`Call`
 	return a == b
 }
 
 func CompareArray5(a, b [15]byte) bool {
 	// amd64:`CMPQ command-line-arguments[.+_a-z0-9]+\(SP\), [A-Z]`
 	// wasm:`I64Load\s` -`Call`
+	// wasm32:`I64Load\s` -`Call`
 	return a == b
 }
 
@@ -101,6 +106,7 @@ func CompareStruct1(s1, s2 T1) bool {
 	// amd64:`CMPQ command-line-arguments[.+_a-z0-9]+\(SP\), [A-Z]`
 	// amd64:-`CALL`
 	// wasm:`I64Load\s` -`Call`
+	// wasm32:`I64Load\s` -`Call`
 	return s1 == s2
 }
 
@@ -112,6 +118,7 @@ func CompareStruct2(s1, s2 T2) bool {
 	// amd64:`CMPQ command-line-arguments[.+_a-z0-9]+\(SP\), [A-Z]`
 	// amd64:-`CALL`
 	// wasm:`I64Load\s` -`Call`
+	// wasm32:`I64Load\s` -`Call`
 	return s1 == s2
 }
 
