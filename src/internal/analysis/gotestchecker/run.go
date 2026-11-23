@@ -139,6 +139,7 @@ func analyze(areq *protocol.AnalyzeRequest, vars []Var, prof *profiler) error {
 		if err != nil {
 			return nil, err
 		}
+		// TODO(adonovan): use go/types/exportdata.
 		return gcexportdata.Read(bytes.NewReader(data), fset, imports, path)
 	})
 	tc := &types.Config{
@@ -185,6 +186,7 @@ func analyze(areq *protocol.AnalyzeRequest, vars []Var, prof *profiler) error {
 	if areq.TypeExport != "" {
 		if err := prof.doErr(phaseExport, -1, func() error {
 			var buf bytes.Buffer
+			// TODO(adonovan): use go/types/exportdata.
 			if err := gcexportdata.Write(&buf, fset, pkg); err != nil {
 				return fmt.Errorf("type export failed: %v", err)
 			}

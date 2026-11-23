@@ -642,6 +642,9 @@ var depsRules = `
 	hash/maphash, container/heap, go/constant, go/parser, internal/buildcfg, internal/goversion, internal/types/errors
 	< go/types;
 
+	encoding/binary, go/types
+	< go/types/exportdata;
+
 	FMT, flag, go/types, time
 	< go/analysis;
 

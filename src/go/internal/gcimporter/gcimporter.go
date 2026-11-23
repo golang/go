@@ -77,6 +77,7 @@ func Import(fset *token.FileSet, packages map[string]*types.Package, path, srcDi
 		return
 	}
 	if peek[0] == 'i' {
+		// TODO(adonovan): use go/types/exportdata.
 		pkg, err = gcexportdata.Read(buf, fset, packages, path)
 		return
 	}

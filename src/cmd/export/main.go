@@ -158,6 +158,7 @@ func makeTypesImporter(cfg *config, fset *token.FileSet) types.Importer {
 			return nil, err
 		}
 		defer f.Close()
+		// TODO(adonovan): use go/types/exportdata.
 		return gcexportdata.Read(f, fset, imports, pkgPath)
 	})
 }
