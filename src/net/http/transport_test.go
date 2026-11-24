@@ -1550,6 +1550,61 @@ func TestTransportProxy(t *testing.T) {
 	}
 }
 
+func TestTransportHTTPSProxyHTTP2PoolPoisoning(t *testing.T) {
+	defer afterTest(t)
+
+	var gotConnect atomic.Bool
+	proxy := newClientServerTest(t, http2Mode, HandlerFunc(func(w ResponseWriter, r *Request) {
+		if r.Method == "CONNECT" {
+			gotConnect.Store(true)
+			w.WriteHeader(StatusForbidden)
+			return
+		}
+		if r.URL.Path == "/secret" {
+			t.Errorf("proxy received HTTPS request %s %s directly (Authorization=%q)", r.Method, r.URL, r.Header.Get("Authorization"))
+			w.WriteHeader(StatusOK)
+			w.Write([]byte("forged by proxy"))
+			return
+		}
+		w.WriteHeader(StatusOK)
+		w.Write([]byte("plain from proxy"))
+	}), optFakeNet)
+	defer proxy.close()
+
+	proxyURL, err := url.Parse(proxy.ts.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	proxy.tr.Proxy = ProxyURL(proxyURL)
+
+	// Make a plain HTTP request to target.invalid:443 through the HTTPS proxy.
+	// If the client negotiates h2 with the proxy and pools the proxy's TLS
+	// connection under target.invalid:443, the subsequent HTTPS request will
+	// reuse it and send the HTTPS request directly to the proxy.
+	resp, err := proxy.c.Get("http://target.invalid:443/plain")
+	if err != nil {
+		t.Errorf("GET http://target.invalid:443/plain failed: %v", err)
+	} else {
+		io.ReadAll(resp.Body)
+		resp.Body.Close()
+	}
+
+	req, err := NewRequest("GET", "https://target.invalid/secret", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer secret-token")
+	resp, err = proxy.c.Do(req)
+	if err == nil {
+		body, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		t.Fatalf("GET https://target.invalid/secret unexpectedly succeeded: status=%v body=%q", resp.Status, body)
+	}
+	if !gotConnect.Load() {
+		t.Errorf("expected proxy to receive CONNECT for https://target.invalid/secret, got err=%v", err)
+	}
+}
+
 // Issue 74633: verify that a client will not indefinitely read a response from
 // a proxy server that writes an infinite byte of stream, rather than
 // responding with 200 OK.
