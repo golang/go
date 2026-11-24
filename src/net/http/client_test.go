@@ -1335,7 +1335,13 @@ func testClientTimeout_Headers(t *testing.T, mode testMode) {
 
 // Issue 16094: if Client.Timeout is set but not hit, a Timeout error shouldn't be
 // returned.
-func TestClientTimeoutCancel(t *testing.T) { runCancelTest(t, testClientTimeoutCancel) }
+func TestClientTimeoutCancel(t *testing.T) {
+	// This test has never worked with Transport.CancelRequest,
+	// because when Client.Timeout is set the Client makes a copy of the *Request
+	// to apply the timeout. CancelRequest on the original *Request won't find the
+	// request that was actually sent.
+	runCancelTest(t, testClientTimeoutCancel, optNoTransportCancel)
+}
 func testClientTimeoutCancel(t *testing.T, test cancelTest) {
 	testDone := make(chan struct{})
 

@@ -156,6 +156,11 @@ and the [go command documentation](/cmd/go#hdr-Build_and_test_caching).
 
 ### Go 1.28
 
+Go 1.28 changed the long-deprecated
+[`net/http.Transport.CancelRequest`](/pkg/net/http#Transport.CancelRequest) method
+to do nothing. The `httptransportcancelrequest=1` setting restores its previous behavior.
+We plan to remove this setting in Go 1.32.
+
 Go 1.28 added a new `tlsechgrease` setting that controls whether crypto/tls
 sends a GREASE'd `encrypted_client_hello` extension on outer ClientHellos when
 no real ECH configuration is available (RFC 9849, Section 6.2). The default

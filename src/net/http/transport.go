@@ -98,6 +98,9 @@ const DefaultMaxIdleConnsPerHost = 2
 type Transport struct {
 	pool clientConnPool
 
+	reqMu       sync.Mutex
+	reqCanceler map[*Request]context.CancelCauseFunc
+
 	altMu    sync.Mutex   // guards changing altProto only
 	altProto atomic.Value // of nil or map[string]RoundTripper, key is URI scheme
 
@@ -632,11 +635,6 @@ func (t *Transport) roundTrip(req *Request) (_ *Response, err error) {
 		return nil, errors.New("http: no Host in request URL")
 	}
 
-	// Transport request context.
-	//
-	// RoundTrip cancels this context before returning.
-	// On the HTTP/1 path, persistConn.RoundTrip creates its own context
-	// that persistConn.readLoop cancels after reading the response body.
 	ctx, cancel := context.WithCancelCause(req.Context())
 
 	// Convert Request.Cancel into context cancellation.
@@ -644,7 +642,16 @@ func (t *Transport) roundTrip(req *Request) (_ *Response, err error) {
 		go awaitLegacyCancel(ctx, cancel, origReq)
 	}
 
+	// Convert Transport.CancelRequest into context cancellation,
+	// but only when GODEBUG=httptransportcancelrequest=1.
+	if httptransportcancelrequest.Value() == "1" {
+		cancel = t.prepareTransportCancel(origReq, cancel)
+	}
+
 	defer func() {
+		if cancel == nil {
+			return
+		}
 		if err != nil {
 			cancel(err)
 		} else {
@@ -676,7 +683,16 @@ func (t *Transport) roundTrip(req *Request) (_ *Response, err error) {
 			return nil, err
 		}
 
-		resp, err := pconn.cc.RoundTrip(req)
+		var resp *Response
+		if pc, ok := pconn.cc.(*persistConn); ok {
+			resp, err = pc.roundTripWithCancel(ctx, cancel, req)
+			if err == nil {
+				// persistConn will call cancel.
+				cancel = nil
+			}
+		} else {
+			resp, err = pconn.cc.RoundTrip(req)
+		}
 		if err == nil {
 			resp.Request = origReq
 			return resp, nil
@@ -956,11 +972,49 @@ func (t *Transport) CloseIdleConnections() {
 	}
 }
 
+// GODEBUG=httptransportcancelrequest=1 restores Transport.CancelRequest (for now).
+var httptransportcancelrequest = godebug.New("httptransportcancelrequest")
+
+// prepareTransportCancel sets up state to convert Transport.CancelRequest into context cancellation.
+func (t *Transport) prepareTransportCancel(req *Request, origCancel context.CancelCauseFunc) context.CancelCauseFunc {
+	cancel := func(err error) {
+		origCancel(err)
+		t.reqMu.Lock()
+		delete(t.reqCanceler, req)
+		t.reqMu.Unlock()
+	}
+	t.reqMu.Lock()
+	if t.reqCanceler == nil {
+		t.reqCanceler = make(map[*Request]context.CancelCauseFunc)
+	}
+	t.reqCanceler[req] = cancel
+	t.reqMu.Unlock()
+	return cancel
+}
+
+var cancelRequestOnce sync.Once
+
 // CancelRequest is obsolete and does nothing.
+//
+// CancelRequest was changed to do nothing in Go 1.28.
+// GODEBUG=httptransportcancelrequest=1 temporarily reenables the pre-Go 1.28 behavior
+// of CancelRequest. This GODEBUG will be removed in a later version of Go.
 //
 // Deprecated: Use [NewRequestWithContext] to create a request with a
 // cancelable context instead.
 func (t *Transport) CancelRequest(req *Request) {
+	if httptransportcancelrequest.Value() != "1" {
+		log.Println("net/http: Use of unsupported Transport.CancelRequest. Use NewRequestWithContext instead.")
+		return
+	}
+	t.reqMu.Lock()
+	cancel := t.reqCanceler[req]
+	delete(t.reqCanceler, req)
+	t.reqMu.Unlock()
+	if cancel != nil {
+		httptransportcancelrequest.IncNonDefault()
+		cancel(errRequestCanceled)
+	}
 }
 
 //

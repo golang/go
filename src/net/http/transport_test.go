@@ -2582,6 +2582,25 @@ type cancelTest struct {
 	checkErr func(when string, err error)      // verify the expected error
 }
 
+// runCancelTestTransport uses Transport.CancelRequest.
+func runCancelTestTransport(t *testing.T, mode testMode, f func(t *testing.T, test cancelTest)) {
+	t.Setenv("GODEBUG", "httptransportcancelrequest=1")
+	f(t, cancelTest{
+		mode: mode,
+		newReq: func(req *Request) *Request {
+			return req
+		},
+		cancel: func(tr *Transport, req *Request) {
+			tr.CancelRequest(req)
+		},
+		checkErr: func(when string, err error) {
+			if !errors.Is(err, ExportErrRequestCanceled) && !errors.Is(err, ExportErrRequestCanceledConn) {
+				t.Errorf("%v error = %v, want errRequestCanceled or errRequestCanceledConn", when, err)
+			}
+		},
+	})
+}
+
 // runCancelTestChannel uses Request.Cancel.
 func runCancelTestChannel(t *testing.T, mode testMode, f func(t *testing.T, test cancelTest)) {
 	cancelc := make(chan struct{})
@@ -2622,8 +2641,25 @@ func runCancelTestContext(t *testing.T, mode testMode, f func(t *testing.T, test
 	})
 }
 
+var optNoTransportCancel = "optNoTransportCancel"
+
 func runCancelTest(t *testing.T, f func(t *testing.T, test cancelTest), opts ...any) {
+	noTransportCancel := false
+	opts = slices.DeleteFunc(opts, func(v any) bool {
+		if v == optNoTransportCancel {
+			noTransportCancel = true
+			return true
+		}
+		return false
+	})
+
+	opts = append([]any{testNotParallel}, opts...)
 	runNoSynctest(t, func(t *testing.T, mode testMode) {
+		if mode == http1Mode && !noTransportCancel {
+			synctest.Subtest(t, "TransportCancel", func(t *testing.T) {
+				runCancelTestTransport(t, mode, f)
+			})
+		}
 		synctest.Subtest(t, "RequestCancel", func(t *testing.T) {
 			if mode == http3Mode {
 				t.Skip("Request.Cancel not supported for HTTP/3")
@@ -2640,6 +2676,41 @@ func TestTransportCancelRequest(t *testing.T) {
 	runCancelTest(t, testTransportCancelRequest)
 }
 func testTransportCancelRequest(t *testing.T, test cancelTest) {
+	const msg = "Hello"
+	unblockc := make(chan bool)
+	cst := newClientServerTest(t, test.mode, HandlerFunc(func(w ResponseWriter, r *Request) {
+		io.WriteString(w, msg)
+		w.(Flusher).Flush() // send headers and some body
+		<-unblockc
+	}))
+	defer close(unblockc)
+
+	req, _ := NewRequest("GET", cst.ts.URL, nil)
+	req = test.newReq(req)
+	res, err := cst.tr.RoundTrip(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := make([]byte, len(msg))
+	n, _ := io.ReadFull(res.Body, body)
+	if n != len(body) || !bytes.Equal(body, []byte(msg)) {
+		t.Errorf("Body = %q; want %q", body[:n], msg)
+	}
+	synctest.Wait()
+	test.cancel(cst.tr, req)
+
+	tail, err := io.ReadAll(res.Body)
+	res.Body.Close()
+	test.checkErr("Body.Read", err)
+	if len(tail) > 0 {
+		t.Errorf("Spurious bytes from Body.Read: %q", tail)
+	}
+}
+
+func TestClientConnCancelRequest(t *testing.T) {
+	runCancelTest(t, testClientConnCancelRequest, optNoTransportCancel)
+}
+func testClientConnCancelRequest(t *testing.T, test cancelTest) {
 	const msg = "Hello"
 	unblockc := make(chan bool)
 	cst := newClientServerTest(t, test.mode, HandlerFunc(func(w ResponseWriter, r *Request) {
@@ -2788,6 +2859,42 @@ func testTransportCancelRequestWithBody(t *testing.T, test cancelTest) {
 	}))
 	defer close(unblockc)
 
+	req, _ := NewRequest("POST", cst.ts.URL, strings.NewReader("withbody"))
+	req = test.newReq(req)
+
+	res, err := cst.tr.RoundTrip(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := make([]byte, len(msg))
+	n, _ := io.ReadFull(res.Body, body)
+	if n != len(body) || !bytes.Equal(body, []byte(msg)) {
+		t.Errorf("Body = %q; want %q", body[:n], msg)
+	}
+	synctest.Wait()
+	test.cancel(cst.tr, req)
+
+	tail, err := io.ReadAll(res.Body)
+	res.Body.Close()
+	test.checkErr("Body.Read", err)
+	if len(tail) > 0 {
+		t.Errorf("Spurious bytes from Body.Read: %q", tail)
+	}
+}
+
+func TestClientConnCancelRequestWithBody(t *testing.T) {
+	runCancelTest(t, testClientConnCancelRequestWithBody, optNoTransportCancel)
+}
+func testClientConnCancelRequestWithBody(t *testing.T, test cancelTest) {
+	const msg = "Hello"
+	unblockc := make(chan struct{})
+	cst := newClientServerTest(t, test.mode, HandlerFunc(func(w ResponseWriter, r *Request) {
+		io.WriteString(w, msg)
+		w.(Flusher).Flush() // send headers and some body
+		<-unblockc
+	}))
+	defer close(unblockc)
+
 	conn, err := cst.tr.NewClientConn(t.Context(), test.mode.Scheme(), "example.tld:80")
 	if err != nil {
 		t.Fatal(err)
@@ -2826,7 +2933,8 @@ func testTransportCancelRequestWithBody(t *testing.T, test cancelTest) {
 }
 
 func TestTransportCancelRequestBeforeDo(t *testing.T) {
-	runCancelTest(t, testTransportCancelRequestBeforeDo)
+	// Transport.CancelRequest does not support canceling a request before RoundTrip is called.
+	runCancelTest(t, testTransportCancelRequestBeforeDo, optNoTransportCancel)
 }
 func testTransportCancelRequestBeforeDo(t *testing.T, test cancelTest) {
 	unblockc := make(chan bool)
