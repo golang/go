@@ -105,14 +105,17 @@ import (
 //
 // Each Profile has a unique name. A few profiles are predefined:
 //
+//	memory         - a breakdown of process memory usage
+//	heap           - a sampling of memory allocations of live objects
+//	allocs         - a sampling of all past memory allocations
+//
 //	goroutine      - stack traces of all current goroutines
 //	goroutineleak  - stack traces of all leaked goroutines
-//	allocs         - a sampling of all past memory allocations
-//	heap           - a sampling of memory allocations of live objects
-//	memory         - a breakdown of process memory usage at the last completed GC
-//	threadcreate   - stack traces that led to the creation of new OS threads
+//
 //	block          - stack traces that led to blocking on synchronization primitives
 //	mutex          - stack traces of holders of contended mutexes
+//
+//	threadcreate   - stack traces that led to the creation of new OS threads
 //
 // These predefined profiles maintain themselves and panic on an explicit
 // [Profile.Add] or [Profile.Remove] method call.
@@ -120,6 +123,31 @@ import (
 // The CPU profile is not available as a Profile. It has a special API,
 // the [StartCPUProfile] and [StopCPUProfile] functions, because it streams
 // output to a writer during profiling.
+//
+// # Memory profile
+//
+// The memory profile breaks down the process's resident set size (RSS) into Go
+// and non-Go memory. Go memory is further split into the heap, stacks, and
+// runtime metadata, using the runtime's memory metrics (see [runtime/metrics]).
+// The heap includes sampled live objects, as well as dead objects the most
+// recently completed garbage collection found unreachable. Both are attributed
+// to the allocation stacks of sampled objects, scaled to match the runtime's
+// heap metrics.
+//
+// The live heap portion of this profile is equivalent to the inuse_space
+// portion of the heap profile described below.
+//
+// Non-Go memory, such as memory allocated by C libraries, is estimated as RSS
+// minus Go memory and is only reported where RSS is available (currently
+// Linux and Darwin). On Linux, it is further split into file-backed and shared
+// memory, and anonymous memory.
+//
+// The breakdown is expressed as virtual frames at the root of each sample,
+// such as [Go Memory] and [Non-Go Memory]. Their names and structure are
+// intended for human consumption and may change between releases.
+//
+// For most uses, prefer this profile to the heap profile, as it contains
+// additional detail not available in the heap profile.
 //
 // # Heap profile
 //
@@ -136,27 +164,14 @@ import (
 // flags select which to display, defaulting to -inuse_space (live objects,
 // scaled by size).
 //
+// For most uses, prefer the memory profile, which includes the same live heap
+// samples along with the rest of the process's memory usage.
+//
 // # Allocs profile
 //
 // The allocs profile is the same as the heap profile but changes the default
 // pprof display to -alloc_space, the total number of bytes allocated since
 // the program began (including garbage-collected bytes).
-//
-// # Memory profile
-//
-// The memory profile is a superset of the inuse_space heap profile. It breaks
-// down the process's resident set size (RSS) into Go and non-Go memory. Go
-// memory is further split into the heap, stacks, and runtime metadata, using
-// the runtime's memory metrics (see [runtime/metrics]). The heap includes the
-// same live object samples as the heap profile, as well as dead objects the
-// most recently completed garbage collection found unreachable. Both are
-// attributed to the allocation stacks of sampled objects, scaled to match the
-// runtime's heap metrics.
-//
-// Non-Go memory, such as memory allocated by C libraries, is estimated as RSS
-// minus Go memory and is only reported where RSS is available (currently
-// Linux and Darwin). On Linux, it is further split into file-backed and shared
-// memory, and anonymous memory. Prefer this profile to the heap profile.
 //
 // # Block profile
 //
@@ -273,14 +288,14 @@ func lockProfiles() {
 	if profiles.m == nil {
 		// Initial built-in profiles.
 		profiles.m = map[string]*Profile{
-			"goroutine":     goroutineProfile,
-			"threadcreate":  threadcreateProfile,
+			"memory":        memoryProfile,
 			"heap":          heapProfile,
 			"allocs":        allocsProfile,
+			"goroutine":     goroutineProfile,
+			"goroutineleak": goroutineLeakProfile,
 			"block":         blockProfile,
 			"mutex":         mutexProfile,
-			"memory":        memoryProfile,
-			"goroutineleak": goroutineLeakProfile,
+			"threadcreate":  threadcreateProfile,
 		}
 	}
 }
