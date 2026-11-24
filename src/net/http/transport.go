@@ -1778,13 +1778,13 @@ func (t *Transport) decConnsPerHost(key connectMethodKey) {
 // Add TLS to a persistent connection, i.e. negotiate a TLS session. If pconn is already a TLS
 // tunnel, this function establishes a nested TLS session inside the encrypted channel.
 // The remote endpoint's name may be overridden by TLSClientConfig.ServerName.
-func (pconn *persistConn) addTLS(ctx context.Context, name string, trace *httptrace.ClientTrace) error {
+func (pconn *persistConn) addTLS(ctx context.Context, name string, onlyH1 bool, trace *httptrace.ClientTrace) error {
 	// Initiate TLS and check remote host name against certificate.
 	cfg := cloneTLSConfig(pconn.t.TLSClientConfig)
 	if cfg.ServerName == "" {
 		cfg.ServerName = name
 	}
-	if pconn.cacheKey.onlyH1 {
+	if pconn.cacheKey.onlyH1 || onlyH1 {
 		cfg.NextProtos = nil
 	}
 	plainConn := pconn.conn
@@ -1927,7 +1927,8 @@ func (t *Transport) dialConn(ctx context.Context, cm connectMethod, isClientConn
 			if firstTLSHost, _, err = net.SplitHostPort(cm.addr()); err != nil {
 				return nil, wrapErr(err)
 			}
-			if err = pconn.addTLS(ctx, firstTLSHost, trace); err != nil {
+			onlyH1 := cm.proxyURL != nil // don't negotiate HTTP/2 with a proxy
+			if err = pconn.addTLS(ctx, firstTLSHost, onlyH1, trace); err != nil {
 				return nil, wrapErr(err)
 			}
 		}
@@ -2044,76 +2045,80 @@ func (t *Transport) dialConn(ctx context.Context, cm connectMethod, isClientConn
 	}
 
 	if cm.proxyURL != nil && cm.targetScheme == "https" {
-		if err := pconn.addTLS(ctx, cm.tlsHost(), trace); err != nil {
+		const onlyH1 = false // HTTP/2 tunneled through a proxy is fine
+		if err := pconn.addTLS(ctx, cm.tlsHost(), onlyH1, trace); err != nil {
 			return nil, err
 		}
 	}
 
-	// Possible unencrypted HTTP/2 with prior knowledge.
-	unencryptedHTTP2 := pconn.tlsState == nil &&
-		t.Protocols != nil &&
-		t.Protocols.UnencryptedHTTP2() &&
-		!t.Protocols.HTTP1()
+	// Never try to use HTTP/2 on a proxy connection.
+	if !pconn.isProxy {
+		// Possible unencrypted HTTP/2 with prior knowledge.
+		unencryptedHTTP2 := pconn.tlsState == nil &&
+			t.Protocols != nil &&
+			t.Protocols.UnencryptedHTTP2() &&
+			!t.Protocols.HTTP1()
 
-	http2 := unencryptedHTTP2 ||
-		(pconn.tlsState != nil && pconn.tlsState.NegotiatedProtocol == "h2")
+		http2 := unencryptedHTTP2 ||
+			(pconn.tlsState != nil && pconn.tlsState.NegotiatedProtocol == "h2")
 
-	if http2 && t.h2Transport != nil {
-		if isClientConn {
-			cc, err := t.http2NewClientConn(pconn.conn, internalStateHook)
-			if err == nil {
-				return &persistConn{t: t, cacheKey: pconn.cacheKey, alt: cc, isClientConn: true}, nil
+		if http2 && t.h2Transport != nil {
+			if isClientConn {
+				cc, err := t.http2NewClientConn(pconn.conn, internalStateHook)
+				if err == nil {
+					return &persistConn{t: t, cacheKey: pconn.cacheKey, alt: cc, isClientConn: true}, nil
+				}
+				if err != errors.ErrUnsupported {
+					return nil, err
+				}
+			} else {
+				rt, err := t.http2AddConn(cm.targetScheme, cm.targetAddr, pconn.conn)
+				if err == nil {
+					return &persistConn{t: t, cacheKey: pconn.cacheKey, alt: rt}, nil
+				}
+				if err != errors.ErrUnsupported {
+					return nil, err
+				}
 			}
-			if err != errors.ErrUnsupported {
+		}
+
+		if isClientConn && (unencryptedHTTP2 || (pconn.tlsState != nil && pconn.tlsState.NegotiatedProtocol == "h2")) {
+			altProto, _ := t.altProto.Load().(map[string]RoundTripper)
+			h2, ok := altProto["https"].(newClientConner)
+			if !ok {
+				return nil, errors.New("http: HTTP/2 implementation does not support NewClientConn (update golang.org/x/net?)")
+			}
+			alt, err := h2.NewClientConn(pconn.conn, internalStateHook)
+			if err != nil {
+				pconn.conn.Close()
 				return nil, err
 			}
-		} else {
-			rt, err := t.http2AddConn(cm.targetScheme, cm.targetAddr, pconn.conn)
-			if err == nil {
-				return &persistConn{t: t, cacheKey: pconn.cacheKey, alt: rt}, nil
+			return &persistConn{t: t, cacheKey: pconn.cacheKey, alt: alt, isClientConn: true}, nil
+		}
+
+		if unencryptedHTTP2 {
+			next, ok := t.TLSNextProto[nextProtoUnencryptedHTTP2]
+			if !ok {
+				return nil, errors.New("http: Transport does not support unencrypted HTTP/2")
 			}
-			if err != errors.ErrUnsupported {
-				return nil, err
-			}
-		}
-	}
-
-	if isClientConn && (unencryptedHTTP2 || (pconn.tlsState != nil && pconn.tlsState.NegotiatedProtocol == "h2")) {
-		altProto, _ := t.altProto.Load().(map[string]RoundTripper)
-		h2, ok := altProto["https"].(newClientConner)
-		if !ok {
-			return nil, errors.New("http: HTTP/2 implementation does not support NewClientConn (update golang.org/x/net?)")
-		}
-		alt, err := h2.NewClientConn(pconn.conn, internalStateHook)
-		if err != nil {
-			pconn.conn.Close()
-			return nil, err
-		}
-		return &persistConn{t: t, cacheKey: pconn.cacheKey, alt: alt, isClientConn: true}, nil
-	}
-
-	if unencryptedHTTP2 {
-		next, ok := t.TLSNextProto[nextProtoUnencryptedHTTP2]
-		if !ok {
-			return nil, errors.New("http: Transport does not support unencrypted HTTP/2")
-		}
-		alt := next(cm.targetAddr, unencryptedTLSConn(pconn.conn))
-		if e, ok := alt.(erringRoundTripper); ok {
-			// pconn.conn was closed by next (http2configureTransports.upgradeFn).
-			return nil, e.RoundTripErr()
-		}
-		return &persistConn{t: t, cacheKey: pconn.cacheKey, alt: alt}, nil
-	}
-
-	if s := pconn.tlsState; s != nil && s.NegotiatedProtocolIsMutual && s.NegotiatedProtocol != "" {
-		tlsConn, tlsConnOK := pconn.conn.(*tls.Conn)
-		if next, ok := t.TLSNextProto[s.NegotiatedProtocol]; tlsConnOK && ok {
-			alt := next(cm.targetAddr, tlsConn)
+			alt := next(cm.targetAddr, unencryptedTLSConn(pconn.conn))
 			if e, ok := alt.(erringRoundTripper); ok {
 				// pconn.conn was closed by next (http2configureTransports.upgradeFn).
 				return nil, e.RoundTripErr()
 			}
 			return &persistConn{t: t, cacheKey: pconn.cacheKey, alt: alt}, nil
+		}
+
+		if s := pconn.tlsState; s != nil && s.NegotiatedProtocolIsMutual && s.NegotiatedProtocol != "" {
+			tlsConn, tlsConnOK := pconn.conn.(*tls.Conn)
+			if next, ok := t.TLSNextProto[s.NegotiatedProtocol]; tlsConnOK && ok {
+				alt := next(cm.targetAddr, tlsConn)
+				if e, ok := alt.(erringRoundTripper); ok {
+					// pconn.conn was closed by next (http2configureTransports.upgradeFn).
+					return nil, e.RoundTripErr()
+				}
+				return &persistConn{t: t, cacheKey: pconn.cacheKey, alt: alt}, nil
+			}
 		}
 	}
 
