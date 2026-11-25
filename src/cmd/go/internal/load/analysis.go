@@ -36,6 +36,7 @@ import (
 
 	"cmd/go/internal/build"
 	"cmd/go/internal/modload"
+	"cmd/go/internal/search"
 	"cmd/go/internal/vetfile"
 )
 
@@ -168,8 +169,9 @@ var vetLegacyNames = map[string]string{
 // A negated variable is linked only if its package is already in the
 // import closure of the packages of the positive references, since
 // otherwise there is nothing for the negation to match. The package
-// of a negation that is not linked must still resolve, unless the
-// negation textually matched a positive reference.
+// of a negation that is not linked must still resolve against the
+// build list, unless the negation textually matched a positive
+// reference.
 //
 // A disable by name is not linked, and needs no checks.
 //
@@ -178,9 +180,9 @@ var vetLegacyNames = map[string]string{
 //
 // The package's imports are loaded without regard to the rule for
 // internal packages, like the generated testmain: the tool must
-// import analyzers (and negated variables) from internal packages,
-// and the driver itself is an internal package of the standard
-// library.
+// import analyzers (and negated variables) from internal packages of
+// the main module and its dependencies, and the driver itself is an
+// internal package of the standard library.
 func AnalysisToolPackage(ld *modload.Loader, ctx context.Context, opts PackageOpts, refs []*VetRef) (pmain *Package, src []byte) {
 	pmain = &Package{
 		// Avoid de-nesting this literal until bootstrap has go1.27.
@@ -202,14 +204,51 @@ func AnalysisToolPackage(ld *modload.Loader, ctx context.Context, opts PackageOp
 	defer stk.Pop()
 
 	// Load the driver and the packages of positive references.
-	// (For now, all are standard packages.)
+	// Standard packages are loaded directly. Others are loaded as
+	// if named on the command line, so that they are added to the
+	// module loader's package graph. Either way, they are exempt
+	// from the rule for internal packages.
 	//
-	// TODO(adonovan): relax this restriction (see CL 857003).
+	// TODO(adonovan): loading non-standard packages calls
+	// modload.LoadPackages again, which mutates state shared with
+	// the rest of the command, with observable consequences:
+	//
+	//  - It exits if errors have already been reported
+	//    (base.ExitIfErrors). So if any package under test failed
+	//    setup, or any go.vet file has an error, go test exits
+	//    here, having built and run no tests, and reports nothing
+	//    but those errors.
+	//
+	//  - It replaces the loader's package graph and requirements
+	//    with those of these packages, so a later lookup of a
+	//    package under test (or of its imports) would fail. For now,
+	//    nothing in go test loads packages after this point.
+	//
+	//  - It marks these packages as named on the command line, so
+	//    pattern-less -gcflags and -asmflags apply to them. As
+	//    Packages are shared, that changes the build of the tests
+	//    that import them, too.
+	//
+	// (So packages are loaded in batches, not one at a time.)
+	// The fix is for the module loader to load the analyzer
+	// packages along with the packages under test, or to extend its
+	// package graph without replacing it.
 	pkgs := make(map[string]*Package)
 	load := func(paths []string) {
+		var missing []string
 		for _, path := range paths {
-			if _, ok := pkgs[path]; !ok {
+			if _, ok := pkgs[path]; ok {
+				continue
+			}
+			if search.IsStandardImportPath(path) {
 				pkgs[path], _ = loadImport(ld, ctx, opts, nil, path, "", nil, &stk, nil, 0)
+			} else {
+				missing = append(missing, path)
+			}
+		}
+		if len(missing) > 0 {
+			for _, p1 := range PackagesAndErrors(ld, ctx, opts, missing) {
+				pkgs[p1.ImportPath] = p1
 			}
 		}
 	}
@@ -277,8 +316,9 @@ func AnalysisToolPackage(ld *modload.Loader, ctx context.Context, opts PackageOp
 	// Pass 2: disable
 	//
 	// Link the negative references in the (now complete) import closure.
-	// The package of each other negation must resolve,
+	// The package of each other negation must resolve (against the build list),
 	// unless the negation textually matched a positive reference.
+	// (Those packages are loaded in a single batch; see load.)
 	var unlinked []*VetRef
 	for _, ref := range negative {
 		switch {

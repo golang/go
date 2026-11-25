@@ -1,5 +1,5 @@
-# Tests of go.vet files in go test for the standard library
-# (GOEXPERIMENT=vetfiles).
+# Tests of go.vet files in go test for the standard library,
+# whose go.vet files are always read.
 # An overlay adds a go.vet file to GOROOT/src/fmt, and two
 # analyzers: zzcheck, in a top-level internal package of std
 # (internal/zzcheck), visible throughout std but not to user code,
@@ -33,10 +33,11 @@ stderr 'd.go:1:1: zzcheck$'
 stderr 'd.go:1:1: zzpublic$'
 stderr 'd.go:1:1: zzcheck$'
 
-# The go.vet files of user packages are not read: dquiet's attempt to
-# disable "zzcheck" has no effect.
+# The go.vet files of user packages are read too: a user package can
+# disable the internal analyzer by name.
 ! go test -overlay=overlay.json ./dquiet
-stderr 'dquiet.go:1:1: zzcheck$'
+stderr 'dquiet.go:1:1: zzpublic$'
+! stderr ': zzcheck$'
 
 # The internal analyzer does apply to std importers of fmt.
 ! go test -overlay=overlay.json -run=^$ log
@@ -55,6 +56,12 @@ stderr 'e.go:1:1: zzpublic$'
 stderr 'e.go:1:1: zzcheck$'
 cd $WORK/gopath/src
 env GO111MODULE=
+
+# Std packages, including those that use cgo, are analyzed as
+# dependencies of user packages: helper's facts are computed for
+# os/user and net and their dependencies.
+! go test ./c
+stderr 'c.go:1:1: beta: 2 imports analyzed$'
 
 -- go.mod --
 module example.com/m
@@ -119,3 +126,66 @@ import "fmt"
 func F() { fmt.Println() }
 -- d/d_test.go --
 package d
+-- c/c.go --
+package c
+
+import (
+	"net"
+	"os/user"
+)
+
+var _ = net.Dial
+var _ = user.Current
+-- c/c_test.go --
+package c
+-- c/go.vet --
+enable . example.com/m/beta.Analyzer
+-- helper/helper.go --
+// Package helper defines an analyzer that uses facts.
+// Its result is the number of direct imports that have its fact.
+package helper
+
+import (
+	"go/analysis"
+	"reflect"
+)
+
+type seen struct{ Path string }
+
+func (*seen) AFact() {}
+
+var Analyzer = &analysis.Analyzer{
+	Name:       "helper",
+	Doc:        "count the imports analyzed by helper",
+	FactTypes:  []analysis.Fact{new(seen)},
+	ResultType: reflect.TypeFor[int](),
+	Run: func(pass *analysis.Pass) (any, error) {
+		pass.ExportPackageFact(&seen{pass.Pkg.Path()})
+		n := 0
+		for _, imp := range pass.Pkg.Imports() {
+			if pass.ImportPackageFact(imp, new(seen)) {
+				n++
+			}
+		}
+		return n, nil
+	},
+}
+-- beta/beta.go --
+// Package beta defines an analyzer that requires helper.
+package beta
+
+import (
+	"go/analysis"
+
+	"example.com/m/helper"
+)
+
+var Analyzer = &analysis.Analyzer{
+	Name:     "beta",
+	Doc:      "report the analyzer name and the result of helper",
+	Requires: []*analysis.Analyzer{helper.Analyzer},
+	Run: func(pass *analysis.Pass) (any, error) {
+		pass.Reportf(pass.Files[0].Package, "%s: %d imports analyzed", pass.Analyzer.Name, pass.ResultOf[helper.Analyzer].(int))
+		return nil, nil
+	},
+}

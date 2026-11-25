@@ -1,0 +1,231 @@
+# Tests of annotation-driven analysis in go test (GOEXPERIMENT=vetfiles).
+# The test analyzers report their name on the package declaration
+# of the first file.
+
+[short] skip 'builds and runs an analysis tool'
+
+# Without GOEXPERIMENT=vetfiles, go test runs cmd/vet, and go.vet files
+# are ignored.
+go test ./a
+env GOEXPERIMENT=vetfiles
+
+# The root analyzers of package a are reported. beta requires helper,
+# which uses facts, so helper runs on a's dependency lib.
+# As with vet, the test does not run if the analysis fails.
+! go test ./a
+stderr 'a.go:1:1: alpha$'
+stderr 'a.go:1:1: beta: 1 imports analyzed$'
+stdout '^FAIL\s+example.com/m/a\s.*\[build failed\]$'
+
+# A second run uses cached results: the tool analyzes no packages,
+# and its metadata query is not executed.
+! go test -x ./a
+stderr 'a.go:1:1: alpha$'
+stderr 'a.go:1:1: beta: 1 imports analyzed$'
+! stderr 'analysistool.* .*analysis\.cfg'
+! stderr 'analysistool(\.exe)?"? "?-describe='
+
+# A change to lib that preserves its API and facts re-analyzes lib
+# but not a (early cutoff). The change must also preserve the size and
+# line count of lib.go, which the export data records.
+cp lib_v2.go.txt lib/lib.go
+! go test -x ./a
+stderr 'a.go:1:1: beta: 1 imports analyzed$'
+stderr -count=1 'analysistool.* .*analysis\.cfg'
+
+# A change to a re-analyzes only a.
+cp a_v2.go.txt a/a.go
+! go test -x ./a
+stderr 'a.go:1:1: beta: 1 imports analyzed$'
+stderr -count=1 'analysistool.* .*analysis\.cfg'
+
+# A change to the root analyzer beta re-runs beta on a. Its
+# prerequisite helper, reached only through Requires, takes its
+# identity from the package of the variable beta.Analyzer, which
+# changed, so helper re-runs too, on a and on its dependency lib.
+cp beta_v2.go.txt beta/beta.go
+! go test -x ./a
+stderr 'a.go:1:1: beta v2: 1 imports analyzed$'
+stderr -count=2 'analysistool.* .*analysis\.cfg'
+
+# helper is required by two roots, beta (enabled for a) and gamma
+# (enabled for b). Its identity derives from the packages of the
+# variables from which it is reachable, so it depends on which of
+# them are linked into the tool: after go test ./..., which links
+# both, go test ./b, which links only gamma, re-analyzes b and lib.
+# Repeating it analyzes nothing.
+! go test ./...
+stderr 'b.go:1:1: gamma: 1 imports analyzed$'
+! go test -x ./b
+stderr 'b.go:1:1: gamma: 1 imports analyzed$'
+stderr 'analysistool(\.exe)?"? "?-describe='
+stderr -count=2 'analysistool.* .*analysis\.cfg'
+! go test -x ./b
+stderr 'b.go:1:1: gamma: 1 imports analyzed$'
+! stderr 'analysistool.* .*analysis\.cfg'
+
+# Declarations in an ancestor directory apply to the packages beneath
+# it ("./..."), but not to those in testdata or _ directories. The
+# ancestor (tree) need not contain a package.
+! go test ./tree/...
+stderr 'sub[/\\]sub.go:1:1: alpha$'
+go test ./tree/_hidden
+stdout '^ok\s+example.com/m/tree/_hidden'
+! stderr 'alpha'
+
+-- go.mod --
+module example.com/m
+
+go 1.26
+-- alpha/alpha.go --
+// Package alpha defines an analyzer that uses no facts.
+package alpha
+
+import "go/analysis"
+
+var Analyzer = &analysis.Analyzer{
+	Name: "alpha",
+	Doc:  "report the analyzer name",
+	Run: func(pass *analysis.Pass) (any, error) {
+		pass.Reportf(pass.Files[0].Package, "%s", pass.Analyzer.Name)
+		return nil, nil
+	},
+}
+-- helper/helper.go --
+// Package helper defines an analyzer that uses facts.
+// Its result is the number of direct imports that have its fact.
+package helper
+
+import (
+	"go/analysis"
+	"reflect"
+)
+
+type seen struct{ Path string }
+
+func (*seen) AFact() {}
+
+var Analyzer = &analysis.Analyzer{
+	Name:       "helper",
+	Doc:        "count the imports analyzed by helper",
+	FactTypes:  []analysis.Fact{new(seen)},
+	ResultType: reflect.TypeFor[int](),
+	Run: func(pass *analysis.Pass) (any, error) {
+		pass.ExportPackageFact(&seen{pass.Pkg.Path()})
+		n := 0
+		for _, imp := range pass.Pkg.Imports() {
+			if pass.ImportPackageFact(imp, new(seen)) {
+				n++
+			}
+		}
+		return n, nil
+	},
+}
+-- beta/beta.go --
+// Package beta defines an analyzer that requires helper.
+package beta
+
+import (
+	"go/analysis"
+
+	"example.com/m/helper"
+)
+
+var Analyzer = &analysis.Analyzer{
+	Name:     "beta",
+	Doc:      "report the analyzer name and the result of helper",
+	Requires: []*analysis.Analyzer{helper.Analyzer},
+	Run: func(pass *analysis.Pass) (any, error) {
+		pass.Reportf(pass.Files[0].Package, "%s: %d imports analyzed", pass.Analyzer.Name, pass.ResultOf[helper.Analyzer].(int))
+		return nil, nil
+	},
+}
+-- beta_v2.go.txt --
+// Package beta defines an analyzer that requires helper.
+package beta
+
+import (
+	"go/analysis"
+
+	"example.com/m/helper"
+)
+
+var Analyzer = &analysis.Analyzer{
+	Name:     "beta",
+	Doc:      "report the analyzer name and the result of helper",
+	Requires: []*analysis.Analyzer{helper.Analyzer},
+	Run: func(pass *analysis.Pass) (any, error) {
+		pass.Reportf(pass.Files[0].Package, "%s v2: %d imports analyzed", pass.Analyzer.Name, pass.ResultOf[helper.Analyzer].(int))
+		return nil, nil
+	},
+}
+-- gamma/gamma.go --
+// Package gamma defines another analyzer that requires helper.
+package gamma
+
+import (
+	"go/analysis"
+
+	"example.com/m/helper"
+)
+
+var Analyzer = &analysis.Analyzer{
+	Name:     "gamma",
+	Doc:      "report the analyzer name and the result of helper",
+	Requires: []*analysis.Analyzer{helper.Analyzer},
+	Run: func(pass *analysis.Pass) (any, error) {
+		pass.Reportf(pass.Files[0].Package, "%s: %d imports analyzed", pass.Analyzer.Name, pass.ResultOf[helper.Analyzer].(int))
+		return nil, nil
+	},
+}
+-- lib/lib.go --
+package lib
+
+func F() {}
+
+// Version 1 of lib.
+-- lib_v2.go.txt --
+package lib
+
+func F() {}
+
+// Version 2 of lib.
+-- a/a.go --
+package a
+
+import "example.com/m/lib"
+
+func G() { lib.F() }
+-- a_v2.go.txt --
+package a
+
+import "example.com/m/lib"
+
+func G() { lib.F() }
+
+// A trailing comment.
+-- a/a_test.go --
+package a
+-- a/go.vet --
+enable . example.com/m/alpha.Analyzer
+enable . example.com/m/beta.Analyzer
+
+// A comment.
+-- b/b.go --
+package b
+
+import "example.com/m/lib"
+
+func G() { lib.F() }
+-- b/b_test.go --
+package b
+-- b/go.vet --
+enable . example.com/m/gamma.Analyzer
+-- tree/go.vet --
+enable ./... example.com/m/alpha.Analyzer
+-- tree/sub/sub.go --
+package sub
+-- tree/_hidden/hidden.go --
+package hidden
+-- tree/_hidden/hidden_test.go --
+package hidden

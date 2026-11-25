@@ -1,0 +1,38 @@
+# Without GOEXPERIMENT=vetfiles, go test runs cmd/vet, as it always has:
+# the analysis driver, the go.vet files of the standard library and of
+# the user have no effect.
+
+[short] skip 'runs go test'
+
+go test -n ./p
+stderr '[/\\]vet(\.exe)?"? .*vet\.cfg'
+! stderr analysistool
+
+# A go.vet file, even an invalid one, is ignored.
+go test ./q
+
+# With the setting, the analysis driver runs instead of cmd/vet, and
+# the go.vet files are read.
+env GOEXPERIMENT=vetfiles
+go test -n ./p
+stderr 'analysistool(\.exe)?"? "?-describe='
+! stderr '[/\\]vet(\.exe)?"? .*vet\.cfg'
+! go test ./q
+stderr 'q[/\\]go.vet:1: unknown directive: nonsense'
+
+-- go.mod --
+module example.com/m
+
+go 1.26
+-- p/p.go --
+package p
+-- p/p_test.go --
+package p
+
+import "testing"
+
+func TestP(t *testing.T) {}
+-- q/q.go --
+package q
+-- q/go.vet --
+nonsense . example.com/m/p.Analyzer

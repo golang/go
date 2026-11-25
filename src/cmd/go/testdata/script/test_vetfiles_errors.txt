@@ -1,0 +1,237 @@
+# Tests of errors in go.vet files for annotation-driven analysis
+# in go test (GOEXPERIMENT=vetfiles). Each error is positioned at the
+# offending declaration.
+
+[short] skip 'builds and runs an analysis tool'
+
+env GOEXPERIMENT=vetfiles
+
+# Malformed declarations.
+! go test ./malformed
+stderr '^go: malformed[/\\]go.vet:1: malformed enable declaration: want scope and reference'
+stderr '^go: malformed[/\\]go.vet:2: malformed enable declaration: want scope and reference'
+stderr '^go: malformed[/\\]go.vet:3: malformed enable declaration: extra operand "extra"'
+stderr '^go: malformed[/\\]go.vet:4: invalid scope "everywhere" in enable declaration \(want ., ./..., or importers\)'
+stderr '^go: malformed[/\\]go.vet:5: disable does not accept scope "importers" \(want . or ./...\)'
+stderr '^go: malformed[/\\]go.vet:6: invalid reference "Analyzer": enable requires a qualified name pkgpath.Var \(analyzer names may be used only in disable\)$'
+stderr '^go: malformed[/\\]go.vet:7: invalid reference "example.com/m/alpha.analyzer": "analyzer" is not an exported identifier'
+stderr '^go: malformed[/\\]go.vet:8: invalid reference "example.com/m/alpha.Suite\[": missing '']'''
+stderr '^go: malformed[/\\]go.vet:9: invalid reference "example.com/m/alpha.Suite\[\]": empty member name'
+stderr '^go: malformed[/\\]go.vet:10: invalid reference "example.com/m/alpha.Suite\[A,,B\]": empty member name'
+stderr '^go: malformed[/\\]go.vet:11: invalid reference "example.com/m/alpha.Suite\[A,A\]": duplicate member name "A"'
+stderr '^go: malformed[/\\]go.vet:12: invalid reference ".Analyzer": empty package path'
+stderr '^go: malformed[/\\]go.vet:13: malformed disable declaration: extra operand "example.com/m/alpha.Analyzer"'
+! stderr 'go.vet:14'
+stderr '^go: malformed[/\\]go.vet:15: unknown directive: enabler \(want enable or disable\)'
+stderr '^go: malformed[/\\]go.vet:16: unknown block type: frobnicate'
+! stderr 'go.vet:17'
+stderr '^go: malformed[/\\]go.vet:20:2: invalid reference "example.com/m/alpha.analyzer": "analyzer" is not an exported identifier'
+stderr '^go: malformed[/\\]go.vet:22: invalid reference "alpha": want qualified name pkgpath.Var \(to disable analyzers by name, quote it: "alpha"\)$'
+stderr '^go: malformed[/\\]go.vet:23: invalid analyzer name "alpha"\[A\]: want a quoted identifier$'
+
+# go.vet files are not subject to build constraints:
+# a //go:build line is merely a comment.
+! go test ./constrained
+stderr 'constrained.go:1:1: alpha'
+
+# A go.vet file may be in a directory that contains no package.
+! go test ./nopkg/...
+stderr 'nopkg[/\\]sub[/\\]sub.go:1:1: alpha'
+
+# References whose packages do not load are reported at their
+# annotations, and dropped; the others still run. A reference to a
+# function compiles, and is rejected by the tool for its type.
+! go test ./resolve
+stderr '^resolve[/\\]go.vet:2:1: enable example.com/m/nonesuch.Analyzer: cannot load package example.com/m/nonesuch: '
+stderr '^resolve[/\\]go.vet:3:1: enable example.com/m/cmd.Analyzer: package example.com/m/cmd is a program, not an importable package$'
+stderr '^resolve[/\\]go.vet:1:1: enable example.com/m/alpha.Func: variable has type func\(\), want \*go/analysis.Analyzer or \[\]\*go/analysis.Analyzer$'
+stderr 'resolve.go:1:1: alpha$'
+
+# References that do not resolve dynamically (the wrong type or kind,
+# or a missing member) are reported at their annotations, for the
+# packages that enable them.
+! go test ./dynamic
+stderr '^dynamic[/\\]go.vet:1:1: enable example.com/m/alpha.NotAnalyzer: variable has type int, want \*go/analysis.Analyzer or \[\]\*go/analysis.Analyzer$'
+stderr '^dynamic[/\\]go.vet:2:1: enable example.com/m/alpha.Suite: example.com/m/alpha.Suite is a suite \(use example.com/m/alpha.Suite\[\*\] or select members by name\)$'
+stderr '^dynamic[/\\]go.vet:3:1: enable example.com/m/alpha.Analyzer\[\*\]: example.com/m/alpha.Analyzer is an analyzer, not a suite \(remove the brackets\)$'
+stderr '^dynamic[/\\]go.vet:4:1: enable example.com/m/alpha.Suite\[alpha,nonesuch\]: suite example.com/m/alpha.Suite has no member named nonesuch$'
+stderr '^dynamic[/\\]go.vet:5:1: disable example.com/m/alpha.Suite\[nonesuch2\]: suite example.com/m/alpha.Suite has no member named nonesuch2$'
+stderr 'dynamic.go:1:1: alpha$'
+
+# An invalid analyzer is reported only for the packages that enable it.
+! go test ./bad
+stderr '^bad[/\\]go.vet:1:1: enable example.com/m/bad.Analyzer: analyzer "bad" \(via bad\) is undocumented$'
+
+# Distinct analyzers with the same Name and Run function ("twins") in
+# the Requires closure of one member make it invalid.
+! go test ./twins
+stderr '^twins[/\\]go.vet:1:1: enable example.com/m/twins.Analyzer: analyzer "twin" \(via twins -> twin\) and another Analyzer conflict in both Name and Run function \(example.com/m/twins.run\)$'
+
+# But as members of different variables they are valid, and both run.
+# (They have the same cache identity, though, so a second, cached run
+# would report the diagnostics of one of them twice. This is a known
+# limitation; see planAnalysis.)
+! go test ./twinrefs
+stderr 'twinrefs.go:1:1: twin one$'
+stderr 'twinrefs.go:1:1: twin two$'
+
+# Composition: errors for bad do not affect the analysis of ok.
+! go test ./ok ./bad
+stderr 'ok.go:1:1: alpha$'
+stderr 'analyzer "bad" \(via bad\) is undocumented'
+! go test ./bad ./ok
+stdout '^FAIL\s+example.com/m/ok\s.*\[build failed\]$'
+stdout '^FAIL\s+example.com/m/bad\s.*\[build failed\]$'
+
+# The global scope (go test's default checks) is permitted only in
+# GOROOT/src/go.vet; disable does not accept it at all.
+! go test ./globalbad
+stderr 'globalbad[/\\]go.vet:1: ''global'' scope is permitted only in GOROOT/src/go.vet$'
+stderr 'globalbad[/\\]go.vet:2: disable does not accept scope "global" \(want . or ./...\)$'
+
+-- go.mod --
+module example.com/m
+
+go 1.26
+-- alpha/alpha.go --
+package alpha
+
+import "go/analysis"
+
+var Analyzer = &analysis.Analyzer{
+	Name: "alpha",
+	Doc:  "report the analyzer name",
+	Run: func(pass *analysis.Pass) (any, error) {
+		pass.Reportf(pass.Files[0].Package, "%s", pass.Analyzer.Name)
+		return nil, nil
+	},
+}
+
+var Suite = []*analysis.Analyzer{Analyzer}
+
+var NotAnalyzer = 42
+
+func Func() {}
+-- bad/bad.go --
+// Package bad defines an invalid (undocumented) analyzer.
+package bad
+
+import "go/analysis"
+
+var Analyzer = &analysis.Analyzer{
+	Name: "bad",
+	Run:  func(pass *analysis.Pass) (any, error) { return nil, nil },
+}
+-- bad/go.vet --
+enable . example.com/m/bad.Analyzer
+-- bad/bad_test.go --
+package bad
+-- twins/twins.go --
+// Package twins defines distinct analyzers with the same Name and Run
+// function.
+package twins
+
+import "go/analysis"
+
+func run(pass *analysis.Pass) (any, error) {
+	pass.Reportf(pass.Files[0].Package, "%s %s", pass.Analyzer.Name, pass.Analyzer.Doc)
+	return nil, nil
+}
+
+var One = &analysis.Analyzer{Name: "twin", Doc: "one", Run: run}
+
+var Two = &analysis.Analyzer{Name: "twin", Doc: "two", Run: run}
+
+var Analyzer = &analysis.Analyzer{
+	Name:     "twins",
+	Doc:      "requires both twins",
+	Run:      func(pass *analysis.Pass) (any, error) { return nil, nil },
+	Requires: []*analysis.Analyzer{One, Two},
+}
+-- twins/go.vet --
+enable . example.com/m/twins.Analyzer
+-- twins/twins_test.go --
+package twins
+-- twinrefs/twinrefs.go --
+package twinrefs
+-- twinrefs/twinrefs_test.go --
+package twinrefs
+-- twinrefs/go.vet --
+enable . example.com/m/twins.One
+enable . example.com/m/twins.Two
+-- ok/ok.go --
+package ok
+-- ok/ok_test.go --
+package ok
+-- ok/go.vet --
+enable . example.com/m/alpha.Analyzer
+-- cmd/main.go --
+package main
+
+import "go/analysis"
+
+var Analyzer *analysis.Analyzer
+
+func main() {}
+-- malformed/go.vet --
+enable
+enable .
+enable . example.com/m/alpha.Analyzer extra
+enable everywhere example.com/m/alpha.Analyzer
+disable importers example.com/m/alpha.Analyzer
+enable . "Analyzer"
+enable . example.com/m/alpha.analyzer
+enable . example.com/m/alpha.Suite[
+enable . example.com/m/alpha.Suite[]
+enable . example.com/m/alpha.Suite[A,,B]
+enable . example.com/m/alpha.Suite[A,A]
+enable . .Analyzer
+disable importers, example.com/m/alpha.Analyzer
+//go:analyzer . not.an.annotation
+enabler . example.com/m/alpha.Analyzer
+frobnicate (
+	. example.com/m/alpha.Analyzer
+)
+enable (
+	. example.com/m/alpha.analyzer
+)
+disable . alpha
+disable . "alpha"[A]
+-- malformed/malformed_test.go --
+package malformed
+-- constrained/constrained.go --
+package constrained
+-- constrained/constrained_test.go --
+package constrained
+-- constrained/go.vet --
+//go:build ignore
+
+enable . example.com/m/alpha.Analyzer
+-- nopkg/go.vet --
+enable ./... example.com/m/alpha.Analyzer
+-- nopkg/sub/sub.go --
+package sub
+-- resolve/resolve.go --
+package resolve
+-- resolve/resolve_test.go --
+package resolve
+-- resolve/go.vet --
+enable . example.com/m/alpha.Func
+enable . example.com/m/nonesuch.Analyzer
+enable . example.com/m/cmd.Analyzer
+enable . example.com/m/alpha.Analyzer
+-- dynamic/dynamic.go --
+package dynamic
+-- dynamic/dynamic_test.go --
+package dynamic
+-- dynamic/go.vet --
+enable . example.com/m/alpha.NotAnalyzer
+enable . example.com/m/alpha.Suite
+enable . example.com/m/alpha.Analyzer[*]
+enable . example.com/m/alpha.Suite[alpha,nonesuch]
+disable . example.com/m/alpha.Suite[nonesuch2]
+-- globalbad/go.vet --
+enable global example.com/m/alpha.Analyzer
+disable global "alpha"
+-- globalbad/globalbad.go --
+package globalbad

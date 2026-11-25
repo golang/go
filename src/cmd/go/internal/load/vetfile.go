@@ -7,10 +7,11 @@ package load
 // This file implements workspace-specified analyzers in go test:
 // directories enable analyzers with directives (enable and disable
 // declarations) in a file named go.vet, whose syntax follows that of
-// go.mod, and go test runs them over the relevant packages (with
-// GOEXPERIMENT=vetfiles; see cfg.Experiment.VetFiles). For now, only
-// the go.vet files of the standard library (GOROOT/src) are read;
-// they declare go test's vet checks.
+// go.mod, and go test runs them over the relevant packages. go test's
+// own vet checks are declared the same way, by the go.vet files of the
+// standard library (GOROOT/src), which enable analyzers of the vet
+// suite. No go.vet file is read without GOEXPERIMENT=vetfiles (see
+// cfg.Experiment.VetFiles); go test then runs cmd/vet, as before.
 //
 // This file implements the static stage of resolution for the
 // declarations: parsing them, and computing which apply to each
@@ -54,10 +55,6 @@ import (
 // [vetfile.EnclosingDirs].)
 func readVetFile(dir, dirPath string, std bool) []*VetRef {
 	return vetFileCache.Do(dir, func() []*VetRef {
-		if !std {
-			// TODO(adonovan): relax this restriction (see CL 857003).
-			return nil // only the go.vet files of std are read
-		}
 		f, err := vetfile.Read(dir, dirPath, std)
 		if err != nil {
 			if list, ok := errors.AsType[modfile.ErrorList](err); ok {

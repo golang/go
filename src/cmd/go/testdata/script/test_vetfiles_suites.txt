@@ -1,0 +1,170 @@
+# Tests of suites, selectors, and negation in annotation-driven
+# analysis in go test (GOEXPERIMENT=vetfiles).
+# Each test analyzer reports its name on the package declaration
+# of the first file.
+
+[short] skip 'builds and runs an analysis tool'
+
+env GOEXPERIMENT=vetfiles
+
+# Suite[*] enables all members; repeated elements are one member.
+! go test ./all
+stderr -count=1 'all.go:1:1: alpha$'
+stderr -count=1 'all.go:1:1: beta$'
+stderr -count=1 'all.go:1:1: gamma$'
+
+# Negating a selected member.
+! go test ./negmember
+stderr 'negmember.go:1:1: alpha$'
+! stderr 'negmember.go:1:1: beta$'
+stderr 'negmember.go:1:1: gamma$'
+
+# Negating the same analyzer (pointer) through another name.
+! go test ./negpointer
+stderr 'negpointer.go:1:1: alpha$'
+stderr 'negpointer.go:1:1: beta$'
+! stderr 'negpointer.go:1:1: gamma$'
+
+# Selecting members; an analyzer enabled by two references runs and
+# is reported once.
+! go test ./select
+stderr -count=1 'select.go:1:1: alpha$'
+stderr 'select.go:1:1: beta$'
+! stderr 'select.go:1:1: gamma$'
+
+# Negating a whole suite disables its members, however they are enabled.
+go test ./negsuite
+! stderr alpha
+
+# Negating an analyzer through another variable of the same value...
+! go test ./negalias
+stderr 'negalias.go:1:1: alpha$'
+! stderr 'negalias.go:1:1: gamma$'
+
+# ...or a suite through another suite that shares members. (Though the
+# negation is of a whole variable, it does not match textually.)
+! go test ./negsuitealias
+stderr 'negsuitealias.go:1:1: alpha$'
+! stderr 'negsuitealias.go:1:1: beta$'
+! stderr 'negsuitealias.go:1:1: gamma$'
+
+# A "." negation applies only to its own package; a negation in an
+# ancestor wins over a subdirectory's enable.
+! go test ./tree/...
+stderr 'tree[/\\]tree.go:1:1: alpha$'
+! stderr 'tree.go:1:1: beta$'
+stderr 'sub[/\\]sub.go:1:1: beta$'
+stderr 'sub[/\\]sub.go:1:1: gamma$'
+! stderr 'sub[/\\]sub.go:1:1: alpha$'
+stderr 'subsub[/\\]subsub.go:1:1: alpha$'
+stderr 'subsub[/\\]subsub.go:1:1: beta$'
+stderr 'sub2[/\\]sub2.go:1:1: beta$'
+! stderr 'sub2.go:1:1: gamma$'
+stderr 'inner[/\\]inner.go:1:1: beta$'
+! stderr 'inner.go:1:1: gamma$'
+
+# An "importers" declaration applies to the importers of its package,
+# including its external test package, but not to the package itself
+# (nor to its test variant).
+! go test ./xt
+stderr 'xt_test.go:1:1: alpha$'
+! stderr 'xt.go:1:1: alpha$'
+
+-- go.mod --
+module example.com/m
+
+go 1.26
+-- checks/checks.go --
+// Package checks defines a suite of analyzers.
+package checks
+
+import (
+	"go/analysis"
+)
+
+func mk(name string) *analysis.Analyzer {
+	return &analysis.Analyzer{
+		Name: name,
+		Doc:  "report the analyzer name",
+		Run: func(pass *analysis.Pass) (any, error) {
+			pass.Reportf(pass.Files[0].Package, "%s", pass.Analyzer.Name)
+			return nil, nil
+		},
+	}
+}
+
+var (
+	Alpha = mk("alpha")
+	Beta  = mk("beta")
+	Gamma = mk("gamma")
+
+	AlsoGamma = Gamma // another variable of the same analyzer
+)
+
+var Suite = []*analysis.Analyzer{Alpha, Beta, Gamma, Alpha}
+
+var Pair = []*analysis.Analyzer{Beta, Gamma} // another suite, sharing members
+-- all/all.go --
+package all
+-- all/go.vet --
+enable . example.com/m/checks.Suite[*]
+-- negmember/negmember.go --
+package negmember
+-- negmember/go.vet --
+enable   . example.com/m/checks.Suite[*]
+disable . example.com/m/checks.Suite[beta]
+-- negpointer/negpointer.go --
+package negpointer
+-- negpointer/go.vet --
+enable   . example.com/m/checks.Suite[*]
+disable . example.com/m/checks.Gamma
+-- select/select.go --
+package select_
+-- select/go.vet --
+enable . example.com/m/checks.Suite[alpha,beta]
+enable . example.com/m/checks.Alpha
+-- negsuite/negsuite.go --
+package negsuite
+-- negsuite/go.vet --
+enable   . example.com/m/checks.Alpha
+disable . example.com/m/checks.Suite[*]
+-- negalias/negalias.go --
+package negalias
+-- negalias/go.vet --
+enable  . example.com/m/checks.Alpha
+enable  . example.com/m/checks.AlsoGamma
+disable . example.com/m/checks.Gamma
+-- negsuitealias/negsuitealias.go --
+package negsuitealias
+-- negsuitealias/go.vet --
+enable  . example.com/m/checks.Suite[*]
+disable . example.com/m/checks.Pair[*]
+-- tree/go.vet --
+enable   ./... example.com/m/checks.Alpha
+enable   ./... example.com/m/checks.Suite[beta]
+disable .     example.com/m/checks.Suite[beta]
+-- tree/tree.go --
+package tree
+-- tree/sub/go.vet --
+disable . example.com/m/checks.Alpha
+enable   . example.com/m/checks.Gamma
+-- tree/sub/sub.go --
+package sub
+-- tree/sub/subsub/subsub.go --
+package subsub
+-- tree/sub2/go.vet --
+disable ./... example.com/m/checks.Gamma
+-- tree/sub2/sub2.go --
+package sub2
+-- tree/sub2/inner/go.vet --
+enable . example.com/m/checks.Gamma
+-- tree/sub2/inner/inner.go --
+package inner
+-- xt/go.vet --
+enable importers example.com/m/checks.Alpha
+-- xt/xt.go --
+package xt
+-- xt/xt_test.go --
+package xt_test
+
+import _ "example.com/m/xt"
