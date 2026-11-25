@@ -22,31 +22,21 @@ import (
 	"cmd/go/internal/work"
 )
 
-// vetFlagRef returns the reference of an explicit -vet flag, or nil in
-// its absence: a single reference to the selected members of the vet
-// suite, or all of them for -vet=all, which applies to every root
-// package (and replaces the declarations of the standard library; see
-// load.AnalyzersFor). Without the flag, go test's default checks are
-// declared by the go.vet files of the standard library,
-// GOROOT/src/go.vet for those that apply to every package ("global"),
-// and those of the packages whose use they check (e.g. printf for
-// "importers" of fmt) for the others.
-//
-// It is computed once, so that all root packages share a single
-// reference.
-var vetFlagRef = sync.OnceValue(func() *load.VetRef {
-	if !testVet.explicit {
-		return nil
+// vetOnly returns the Analyzer.Names selected by an explicit
+// -vet=names flag: of the analyzers enabled for each root package by
+// go.vet files (those of the standard library and GOROOT/src
+// included), only those with these names run; the flag enables
+// nothing. It returns nil for -vet=all, which is equivalent to the
+// absence of the flag.
+func vetOnly() []string {
+	var only []string
+	if testVet.explicit {
+		for _, flag := range testVet.flags {
+			only = append(only, strings.TrimPrefix(flag, "-"))
+		}
 	}
-	if testVet.flags == nil {
-		return load.VetSuiteRef(nil) // -vet=all
-	}
-	var names []string
-	for _, flag := range testVet.flags {
-		names = append(names, strings.TrimPrefix(flag, "-"))
-	}
-	return load.VetSuiteRef(names)
-})
+	return only
+}
 
 // addTestAnalysis adds an action to report the analyzers enabled for
 // root package p by go test's analysis configuration.
@@ -64,7 +54,7 @@ func addTestAnalysis(ld *modload.Loader, b *work.Builder, p *load.Package, runAc
 		// vet checks. (This differs from cmd/vet, which -c ran.)
 		return
 	}
-	refs := load.AnalyzersFor(p, vetFlagRef())
+	refs := load.AnalyzersFor(p)
 	if !slices.ContainsFunc(refs, func(ref *load.VetRef) bool { return ref.Decl.Enable }) {
 		return // no analyzers enabled
 	}
@@ -141,5 +131,5 @@ func synthesizeAnalysisTool(ld *modload.Loader, ctx context.Context, b *work.Bui
 	link := b.LinkAction(ld, work.ModeBuild, work.ModeBuild, pmain)
 	link.Target = dir + "analysistool" + cfg.ExeSuffix
 	link.CacheExecutable = true
-	b.SetAnalysisTool(link)
+	b.SetAnalysisTool(link, vetOnly())
 }

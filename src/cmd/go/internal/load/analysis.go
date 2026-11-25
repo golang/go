@@ -19,11 +19,10 @@ package load
 // suites into their members, apply the remaining negations, and
 // select the analyzers that apply to each package.
 //
-// The configuration of go test's analysis comes from its built-in
-// configuration (which the -vet flag can override) and from the
-// declarations of go.vet files (see vetfile.go), which in the standard
-// library select members of the vet suite
-// (internal/analysis/suite/vet).
+// The configuration of go test's analysis comes from the declarations
+// of go.vet files (see vetfile.go). An explicit -vet=names flag runs
+// only the enabled analyzers of those names (see
+// work.analysisState.only).
 
 import (
 	"bytes"
@@ -52,11 +51,9 @@ const analysisVetPackage = "internal/analysis/suite/vet"
 // members of a suite variable (pkg.Var[*] or pkg.Var[A,B]), or (if
 // !Decl.Enable) a negation of one, or of analyzers of a given Name.
 //
-// A reference is the declaration of a go.vet file, or (for go test's
-// built-in configuration, as with an explicit -vet flag) a synthesized
-// declaration, whose Scope and Pos are zero.
+// A reference is a declaration of a go.vet file.
 type VetRef struct {
-	Decl    *vetfile.Decl // syntactic declaration in go.vet file (or 'go test -vet' flag)
+	Decl    *vetfile.Decl // syntactic declaration in go.vet file
 	Std     bool          // declaration is in the standard library
 	matched bool          // whether this ref negated a positive ref for some root package
 
@@ -95,9 +92,6 @@ func (ref *VetRef) wholeVar() bool {
 	return !ref.ByName() && (!ref.IsSuite() || ref.AllMembers())
 }
 
-// HasPos reports whether the reference was declared in a file.
-func (ref *VetRef) HasPos() bool { return ref.Decl.File != nil }
-
 // VisibleFrom reports whether the referent of an (enabling) reference
 // is visible from package p.
 func (ref *VetRef) VisibleFrom(p *Package) bool {
@@ -105,12 +99,8 @@ func (ref *VetRef) VisibleFrom(p *Package) bool {
 }
 
 // Position returns the position of the reference as "file:line:col",
-// using the file name for display (see readVetFile), or "-vet flag"
-// for a reference of the configuration of an explicit -vet flag.
+// using the file name for display (see readVetFile).
 func (ref *VetRef) Position() string {
-	if !ref.HasPos() {
-		return "-vet flag"
-	}
 	return ref.Decl.Position()
 }
 
@@ -118,48 +108,6 @@ func (ref *VetRef) Position() string {
 // a positive reference for some root package. A negation that
 // does not resolve is accepted if it matched.
 func (ref *VetRef) Matched() bool { return ref.matched }
-
-// VetSuiteRef returns the reference denoted by an explicit -vet
-// flag of go test: the members of the vet suite with the specified
-// names, or all of them if names is nil. (Without the flag, go test's
-// default checks are declared by GOROOT/src/go.vet, and other go.vet
-// files of the standard library.)
-func VetSuiteRef(names []string) *VetRef {
-	var members []string
-	if names == nil {
-		members = []string{"*"}
-	}
-	for _, name := range names {
-		// cmd/vet accepts some legacy names (see analysisflags).
-		if legacy, ok := vetLegacyNames[name]; ok {
-			name = legacy
-		}
-		if !slices.Contains(members, name) {
-			members = append(members, name)
-		}
-	}
-	return &VetRef{
-		// fake "enable global vet.Suite[...]" decl
-		Decl: &vetfile.Decl{
-			Enable:  true,
-			Scope:   "global",
-			Var:     vetfile.Var{PkgPath: analysisVetPackage, Name: "Suite"},
-			Members: members,
-		},
-	}
-}
-
-// vetLegacyNames maps the legacy names of vet analyzers, which the
-// -vet flag of go test accepts for compatibility with cmd/vet, to
-// their names.
-//
-// TODO(adonovan): it may be time to retire these old names.
-var vetLegacyNames = map[string]string{
-	"bool":       "bools",
-	"buildtags":  "buildtag",
-	"methods":    "stdmethods",
-	"rangeloops": "loopclosure",
-}
 
 // AnalysisToolPackage returns a synthesized main package for an
 // analysis tool and the source of its sole file. The tool contains
@@ -333,9 +281,7 @@ func AnalysisToolPackage(ld *modload.Loader, ctx context.Context, opts PackageOp
 // first, so an enable if there is one), so that the compiler reports
 // a problem with the reference, such as a missing variable, at its
 // declaration in a go.vet file. (Other references to the variable go
-// unreported until the first is fixed.) The entry of a reference
-// without a position, such as that of the -vet flag, is positioned at
-// its line of the generated file itself.
+// unreported until the first is fixed.)
 //
 // If the package of a reference fails to compile, the compiler reports
 // its errors, but nothing reports the reference.
@@ -363,27 +309,21 @@ func AnalysisToolSource(vars map[vetfile.Var]*VetRef) []byte {
 	directive := func(file string, line int) {
 		fmt.Fprintf(&buf, "//line %s:%d\n", file, line)
 	}
-	// self positions the next line at its line of analysistool.go.
-	self := func() {
-		directive("analysistool.go", bytes.Count(buf.Bytes(), []byte("\n"))+2)
-	}
 	for _, v := range sorted {
-		if ref := vars[v]; ref.HasPos() {
-			// A relative file name is relative to the
-			// directory of analysistool.go, so the
-			// directive needs an absolute one.
-			file := ref.Decl.Filename()
-			if !filepath.IsAbs(file) {
-				file = filepath.Join(base.Cwd(), file)
-			}
-			directive(file, ref.Decl.Pos.Line)
-		} else {
-			self()
+		// A relative file name is relative to the
+		// directory of analysistool.go, so the
+		// directive needs an absolute one.
+		ref := vars[v]
+		file := ref.Decl.Filename()
+		if !filepath.IsAbs(file) {
+			file = filepath.Join(base.Cwd(), file)
 		}
+		directive(file, ref.Decl.Pos.Line)
 		fmt.Fprintf(&buf, "\t\t{%q, %s.%s},\n", v.String(), pkgname[v.PkgPath], v.Name)
 	}
 	if len(sorted) > 0 {
-		self()
+		// Position the rest at its lines of analysistool.go.
+		directive("analysistool.go", bytes.Count(buf.Bytes(), []byte("\n"))+2)
 	}
 	buf.WriteString("\t})\n}\n")
 	return buf.Bytes()

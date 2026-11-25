@@ -171,16 +171,11 @@ func importersRefs(p *Package) []*VetRef {
 // standard library; otherwise only those of the standard library
 // apply.
 //
-// If vetFlag is non-nil, it is the reference of an explicit -vet flag
-// (see [VetSuiteRef]), which overrides the standard library's
-// configuration of the vet checks (see [vetFlagOverrides]), and
-// applies to every root package, least specifically.
-//
 // All calls must precede [AnalysisToolPackage], which consults the
 // negations they matched (see [VetRef.Matched]).
 //
 // Not safe for concurrent use.
-func AnalyzersFor(p *Package, vetFlag *VetRef) []*VetRef {
+func AnalyzersFor(p *Package) []*VetRef {
 	var (
 		// refs, in order of specificity
 		ancestors []*VetRef // "." and "./..."
@@ -250,24 +245,5 @@ func AnalyzersFor(p *Package, vetFlag *VetRef) []*VetRef {
 		result = append(result, ref)
 	}
 
-	// The -vet=... flag disables the standard library's
-	// configuration of the vet checks and enables only the
-	// named ones.
-	if vetFlag != nil {
-		result = slices.DeleteFunc(result, vetFlagOverrides)
-		result = append(result, vetFlag)
-	}
-
 	return result
-}
-
-// vetFlagOverrides reports whether an explicit -vet flag of go test
-// overrides the reference: whether it belongs to the standard library's
-// configuration of the vet checks, that is, it is a declaration of the
-// standard library that refers to the vet suite, or that disables
-// analyzers by name (such as unsafeptr in GOROOT/src/go.vet). Other
-// declarations of the standard library, which enable analyzers outside
-// the vet suite, are unaffected by the flag.
-func vetFlagOverrides(ref *VetRef) bool {
-	return ref.Std && (ref.InVetSuite() || ref.ByName())
 }

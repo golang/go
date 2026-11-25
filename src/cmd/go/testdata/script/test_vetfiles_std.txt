@@ -32,12 +32,15 @@ stderr 'd.go:1:1: zzcheck$'
 stderr 'fmt[/\\]go.vet:2:1: \tfrom analyzer "zzcheck", enabled here$'
 stderr 'fmt[/\\]go.vet:3:1: \tfrom analyzer "zzpublic" \(fmt/zzpublic.Analyzer\), enabled here$'
 
-# An explicit -vet flag overrides only the standard library's
-# configuration of the vet checks: the analyzers that it declares
-# outside the vet suite still apply.
+# The standard library's go.vet files are not special: -vet=all
+# changes nothing, and the names of -vet=names select among the
+# analyzers they enable, whether in the vet suite or not.
 ! go test -overlay=overlay.json -vet=all ./d
 stderr 'd.go:1:1: zzpublic$'
 stderr 'd.go:1:1: zzcheck$'
+! go test -overlay=overlay.json -vet=zzpublic ./d
+stderr 'd.go:1:1: zzpublic$'
+! stderr ': zzcheck$'
 
 # The go.vet files of user packages are read too: a user package can
 # disable the internal analyzer by name.

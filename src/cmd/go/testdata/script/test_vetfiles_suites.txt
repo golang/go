@@ -72,6 +72,41 @@ stderr 'inner[/\\]inner.go:1:1: beta$'
 stderr 'xt_test.go:1:1: alpha$'
 ! stderr 'xt.go:1:1: alpha$'
 
+# An explicit -vet flag selects analyzers by name, whether those of
+# the vet suite or those declared by the user.
+! go test -vet=alpha ./all
+stderr 'all.go:1:1: alpha$'
+! stderr 'all.go:1:1: beta$'
+! stderr 'all.go:1:1: gamma$'
+go test -vet=bools ./all
+! stderr 'alpha|beta|gamma'
+! go test -vet=bools,gamma ./all
+stderr 'all.go:1:1: gamma$'
+! stderr 'all.go:1:1: alpha$'
+
+# The -vet flag only disables: a name selected by -vet does not
+# override the user's negations of it, by reference or by name...
+go test -vet=beta ./negmember
+! stderr 'beta'
+go test -vet=gamma ./negname
+! stderr 'gamma'
+
+# ...nor does it enable an analyzer of the vet suite that no go.vet
+# file enables: a name that is not that of an enabled analyzer is an
+# error.
+! go test -vet=nonesuch ./all
+stderr '-vet: not the name of any enabled analyzer: nonesuch$'
+! go test -vet=unusedresult ./all
+stderr '-vet: not the name of any enabled analyzer: unusedresult$'
+! go test -vet=nonesuch,alpha,unusedresult ./all
+stderr '-vet: not the name of any enabled analyzer: nonesuch, unusedresult$'
+
+# Without GOEXPERIMENT=vetfiles, -vet accepts only the names of vet analyzers.
+env GOEXPERIMENT=
+! go test -vet=alpha ./all
+stderr '-vet argument must be a supported analyzer or a distinguished value; found alpha'
+env GOEXPERIMENT=vetfiles
+
 # An analyzer that accesses a file that is not among its inputs (here,
 # one in the package directory) fails (its results would be cached
 # incorrectly), with a hint and the analyzer's part of the stack; an
@@ -243,6 +278,11 @@ package xt
 package xt_test
 
 import _ "example.com/m/xt"
+-- negname/negname.go --
+package negname
+-- negname/go.vet --
+enable  . example.com/m/checks.Suite[*]
+disable . "gamma"
 -- checks/strict.go --
 package checks
 

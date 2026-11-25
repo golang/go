@@ -12,6 +12,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"go/token"
 	"internal/godebug"
 	"os"
 	"path/filepath"
@@ -168,7 +169,10 @@ func (f *vetFlag) Set(value string) error {
 			}
 			continue
 		default:
-			if _, ok := passAnalyzersToVet[arg]; !ok {
+			// With GOEXPERIMENT=vetfiles, the names of
+			// user-declared analyzers are accepted too; they
+			// are checked once the analyzers are known.
+			if _, ok := passAnalyzersToVet[arg]; !ok && !(cfg.Experiment.VetFiles && token.IsIdentifier(arg)) {
 				return fmt.Errorf("-vet argument must be a supported analyzer or a distinguished value; found %s", arg)
 			}
 			f.flags = append(f.flags, "-"+arg)

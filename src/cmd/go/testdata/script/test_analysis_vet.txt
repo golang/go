@@ -28,13 +28,10 @@ stdout '^ok\s+example.com/m/bad'
 go test -vet=bools,nilfunc ./bad
 stdout '^ok\s+example.com/m/bad'
 
-# -vet=all runs every analyzer of the suite, including those not in
-# go test's default list (here, unusedresult).
+# -vet=all is equivalent to the absence of the flag: it enables no
+# analyzer that go.vet files do not (here, unusedresult).
 go test ./unused
-! go test -vet=all ./unused
-stderr 'unused.go:5:12: result of fmt.Sprint call not used'
-# Every analyzer of the vet suite passes the driver's validation.
-! stderr '\(via |suite element|suite contains'
+go test -vet=all ./unused
 
 # A package without test files is analyzed too.
 ! go test ./notests
@@ -118,8 +115,9 @@ go test -n ./good
 stderr 'analysistool(\.exe)?"? "?-describe='
 stderr 'analysistool(\.exe)? \$WORK[/\\]b\d+[/\\]analysis\.cfg # analyzers determined by -describe$'
 
-# -vet accepts the legacy analyzer names that cmd/vet accepts.
-go test -vet=bool,buildtags,methods,rangeloops ./good
+# -vet does not accept the legacy analyzer names that cmd/vet accepts.
+! go test -vet=bool ./good
+stderr '-vet: not the name of any enabled analyzer: bool$'
 
 # Analysis handles cgo packages, whose generated files live in the cgo objdir.
 [cgo] ! go test ./cgobad

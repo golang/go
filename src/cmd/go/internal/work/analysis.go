@@ -142,6 +142,8 @@ type analysisState struct {
 	refs    []*load.VetRef
 	refSeen map[*load.VetRef]bool
 
+	only []string // list of subset of Analyzer.Names to run, from -vet flag; nil => run all
+
 	// toolPath is the executable of the tool. toolID identifies
 	// the executable for caching its metadata ("" if not cacheable).
 	toolPath, toolID string
@@ -158,6 +160,8 @@ type analysisPlan struct {
 	driverID  cache.ActionID                   // dependency identity of the driver package
 	need      map[*Action][]int                // analysisvet action -> sorted analyzer indexes of needed pass files
 	reported  map[*Action]map[int]*load.VetRef // root analysisvet action -> index of analyzer whose diagnostics are reported -> most specific reference that enabled it
+
+	vetNamesFailed bool // some -vet name was not an enabled Analyzer.Name (error reported by analysismeta action)
 }
 
 // An analyzerInfo holds the metadata of one of the analysis tool's
@@ -245,12 +249,15 @@ func (b *Builder) analysisVetAction(s *modload.Loader, p *load.Package) *Action 
 	})
 }
 
-// SetAnalysisTool records the link action of the analysis tool. It
-// creates the analysismeta action, which depends on the link action,
-// and makes every analysis action depend on it.
-func (b *Builder) SetAnalysisTool(link *Action) {
+// SetAnalysisTool records the link action of the analysis tool and
+// the analyzer names selected by an explicit -vet flag, if any (see
+// analysisState.only). It creates the analysismeta action, which
+// depends on the link action, and makes every analysis action depend
+// on it.
+func (b *Builder) SetAnalysisTool(link *Action, only []string) {
 	st := &b.analysis
 	st.tool = link
+	st.only = only
 	b.setAnalysisMeta(&Action{
 		Mode:   "analysismeta",
 		Deps:   []*Action{link},
@@ -324,8 +331,7 @@ func (b *Builder) analysisMeta(ctx context.Context, a *Action) (err error) {
 		return fmt.Errorf("decoding analysis tool metadata: %v", err)
 	}
 	driverID, ids := b.analyzerIDs(md)
-	b.planAnalysis(md, driverID, ids)
-	return nil
+	return b.planAnalysis(md, driverID, ids)
 }
 
 // analysisMetadata returns the result of the tool's metadata query,
@@ -525,8 +531,9 @@ func addActionID(sum *cache.ActionID, id cache.ActionID) {
 // the analyzers reported for each root package and the set of pass
 // files needed from each analysisvet action. It sets st.plan.
 // driverID and ids are the identities of the driver package and of each
-// analyzer (see analyzerIDs).
-func (b *Builder) planAnalysis(md *protocol.Metadata, driverID cache.ActionID, ids []cache.ActionID) {
+// analyzer (see [Builder.analyzerIDs]). It returns an error if some
+// name selected by the -vet flag is not that of an enabled analyzer.
+func (b *Builder) planAnalysis(md *protocol.Metadata, driverID cache.ActionID, ids []cache.ActionID) (vetNamesErr error) {
 	st := &b.analysis
 
 	// Index the metadata. Analyzers are identified by their index
@@ -565,17 +572,36 @@ func (b *Builder) planAnalysis(md *protocol.Metadata, driverID cache.ActionID, i
 
 	// Validate each reference against the metadata, once, recording
 	// its problems, and expand it to the members it selects.
+	// Record the names of the analyzers enabled for some root package.
 	members := make(map[*load.VetRef][]*protocol.Member)
+	enabledNames := make(map[string]bool)
 	for _, ref := range st.refs {
 		if !ref.ByName() {
 			members[ref] = resolveMembers(md, ref)
+			if ref.Decl.Enable {
+				for _, m := range members[ref] {
+					enabledNames[md.Analyzers[m.Analyzer].Name] = true
+				}
+			}
 		}
 	}
 
 	// Apply selectors and negations, and compute the analyzers
 	// reported for each root package.
 	for _, a := range st.roots {
-		plan.reported[a] = resolveAnalyzers(md, st.rootRefs[a], members)
+		plan.reported[a] = resolveAnalyzers(md, st.rootRefs[a], members, st.only)
+	}
+
+	// Each -vet name must be that of an enabled analyzer.
+	var badNames []string
+	for _, name := range st.only {
+		if !enabledNames[name] {
+			badNames = append(badNames, name)
+		}
+	}
+	if badNames != nil {
+		vetNamesErr = fmt.Errorf("-vet: not the name of any enabled analyzer: %s", strings.Join(badNames, ", "))
+		plan.vetNamesFailed = true
 	}
 
 	// Compute the pass files needed from each analysisvet action:
@@ -637,16 +663,18 @@ func (b *Builder) planAnalysis(md *protocol.Metadata, driverID cache.ActionID, i
 		plan.need[a] = slices.Sorted(maps.Keys(set))
 	}
 	st.plan = plan
+	return vetNamesErr
 }
 
 // resolveAnalyzers performs the dynamic stage of resolution for one
 // root package, whose references (see load.AnalyzersFor) are refs: it
 // enables the members of each positive reference, as computed by
 // [resolveMembers], and applies negations by pointer (index), or, for a
-// disable by name, by Analyzer.Name. It returns the analyzers whose
-// diagnostics are reported, by index, each with the most specific
-// reference that enabled it.
-func resolveAnalyzers(md *protocol.Metadata, refs []*load.VetRef, members map[*load.VetRef][]*protocol.Member) map[int]*load.VetRef {
+// disable by name, by Analyzer.Name. If only is non-nil, only the
+// analyzers of those names run (see analysisState.only). It returns
+// the analyzers whose diagnostics are reported, by index, each with
+// the most specific reference that enabled it.
+func resolveAnalyzers(md *protocol.Metadata, refs []*load.VetRef, members map[*load.VetRef][]*protocol.Member, only []string) map[int]*load.VetRef {
 	// Enable the members of each positive reference. The first
 	// (most specific) enabling reference of each analyzer wins.
 	enabled := make(map[int]*load.VetRef)
@@ -680,6 +708,16 @@ func resolveAnalyzers(md *protocol.Metadata, refs []*load.VetRef, members map[*l
 		}
 		for _, m := range members[ref] {
 			delete(enabled, m.Analyzer)
+		}
+	}
+
+	// With an explicit -vet flag, only the enabled analyzers it
+	// names run.
+	if only != nil {
+		for h := range enabled {
+			if !slices.Contains(only, md.Analyzers[h].Name) {
+				delete(enabled, h)
+			}
 		}
 	}
 	return enabled
@@ -1060,6 +1098,11 @@ func (b *Builder) analysisReport(ctx context.Context, r *Action) error {
 	if plan == nil {
 		return nil // tool or metadata query failed (reported elsewhere)
 	}
+	if plan.vetNamesFailed {
+		// The -vet flag selected an unknown analyzer
+		// (reported by the analysismeta action).
+		r.Failed = b.analysis.meta
+	}
 	reported := plan.reported[a]
 
 	var buf bytes.Buffer
@@ -1094,7 +1137,7 @@ func (b *Builder) analysisReport(ctx context.Context, r *Action) error {
 				}
 				// Report the provenance (enabling reference),
 				// except for analyzers in the core vet suite.
-				if ref := reported[index]; ref.HasPos() && !ref.InVetSuite() {
+				if ref := reported[index]; !ref.InVetSuite() {
 					an := plan.analyzers[index].Analyzer
 					fmt.Fprintf(&buf, "%s: \tfrom analyzer %q", ref.Position(), an.Name)
 					// Show the symbol name only if it's accessible.
