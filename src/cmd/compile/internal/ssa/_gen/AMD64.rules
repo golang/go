@@ -1839,7 +1839,7 @@
 // vectors requires AVX2, but 256-bit integer vectors and masks require only AVX,
 // so use VXORPS unless AVX2 is known to be available.
 (EqualVec128 x y) => (SETEQ (VPTEST t:(VPXOR128 x y) t))
-(EqualVec256 x y) && v.Block.CPUfeatures.HasFeature(ssa.CPUavx2) => (SETEQ (VPTEST t:(VPXOR256 x y) t))
+(EqualVec256 x y) && hasAVX2(v) => (SETEQ (VPTEST t:(VPXOR256 x y) t))
 (EqualVec256 x y) => (SETEQ (VPTEST t:(VXORPS256 x y) t))
 (EqualVec512 x y) => (SETEQ (TESTB t:(KMOVBi <typ.UInt8> (VPCMPQ512 [4] x y)) t))
 (EqualVecFloat32x4 x y) => (SETEQ (VPTEST t:(VCMPPS128 [4] x y) t))
@@ -1897,10 +1897,10 @@
 // the mask rules below can optimize further. Otherwise, use the floating-point
 // instructions, which require only AVX and do the same thing to masks.
 // (VPANDN x y) and (VANDNPS x y) compute ^x & y.
-(AndMask256 x y) && v.Block.CPUfeatures.HasFeature(ssa.CPUavx2) => (VPAND256 x y)
-(OrMask256 x y) && v.Block.CPUfeatures.HasFeature(ssa.CPUavx2) => (VPOR256 x y)
-(XorMask256 x y) && v.Block.CPUfeatures.HasFeature(ssa.CPUavx2) => (VPXOR256 x y)
-(AndNotMask256 x y) && v.Block.CPUfeatures.HasFeature(ssa.CPUavx2) => (VPANDN256 y x)
+(AndMask256 x y) && hasAVX2(v) => (VPAND256 x y)
+(OrMask256 x y) && hasAVX2(v) => (VPOR256 x y)
+(XorMask256 x y) && hasAVX2(v) => (VPXOR256 x y)
+(AndNotMask256 x y) && hasAVX2(v) => (VPANDN256 y x)
 (AndMask256 x y) => (VANDPS256 x y)
 (OrMask256 x y) => (VORPS256 x y)
 (XorMask256 x y) => (VXORPS256 x y)
@@ -1910,10 +1910,10 @@
 // generated rules use VEXTRACTF128 and VINSERTF128. If AVX2 is available, use
 // VEXTRACTI128 and VINSERTI128 instead, which keep integer data in the integer
 // domain. These come before the generated rules, so they take precedence.
-(Lo(Int8x32|Int16x16|Int32x8|Int64x4|Uint8x32|Uint16x16|Uint32x8|Uint64x4) x) && v.Block.CPUfeatures.HasFeature(ssa.CPUavx2) => (VEXTRACTI128128 [0] x)
-(Hi(Int8x32|Int16x16|Int32x8|Int64x4|Uint8x32|Uint16x16|Uint32x8|Uint64x4) x) && v.Block.CPUfeatures.HasFeature(ssa.CPUavx2) => (VEXTRACTI128128 [1] x)
-(SetLo(Int8x32|Int16x16|Int32x8|Int64x4|Uint8x32|Uint16x16|Uint32x8|Uint64x4) x y) && v.Block.CPUfeatures.HasFeature(ssa.CPUavx2) => (VINSERTI128256 [0] x y)
-(SetHi(Int8x32|Int16x16|Int32x8|Int64x4|Uint8x32|Uint16x16|Uint32x8|Uint64x4) x y) && v.Block.CPUfeatures.HasFeature(ssa.CPUavx2) => (VINSERTI128256 [1] x y)
+(Lo(Int8x32|Int16x16|Int32x8|Int64x4|Uint8x32|Uint16x16|Uint32x8|Uint64x4) x) && hasAVX2(v) => (VEXTRACTI128128 [0] x)
+(Hi(Int8x32|Int16x16|Int32x8|Int64x4|Uint8x32|Uint16x16|Uint32x8|Uint64x4) x) && hasAVX2(v) => (VEXTRACTI128128 [1] x)
+(SetLo(Int8x32|Int16x16|Int32x8|Int64x4|Uint8x32|Uint16x16|Uint32x8|Uint64x4) x y) && hasAVX2(v) => (VINSERTI128256 [0] x y)
+(SetHi(Int8x32|Int16x16|Int32x8|Int64x4|Uint8x32|Uint16x16|Uint32x8|Uint64x4) x y) && hasAVX2(v) => (VINSERTI128256 [1] x y)
 
 (ZeroSIMD <t>) && t.Size() == 16 => (Zero128 <t>)
 (ZeroSIMD <t>) && t.Size() == 32 => (Zero256 <t>)
@@ -1940,28 +1940,28 @@
 // AVX-512 mask op works on as many bits as there are elements, at least 8.
 // Note that (VPANDN x y) computes ^x & y, while (KANDN x y) computes x & ^y,
 // so the AndNot rules swap the operands.
-(VPAND128 (VPMOVMToVec(8x16|16x8|32x4|64x2) x) (VPMOVMToVec(8x16|16x8|32x4|64x2) y)) && v.Block.CPUfeatures.HasFeature(ssa.CPUavx512) => (VPMOVMToVec(8x16|16x8|32x4|64x2) (KAND(W|B|B|B) x y))
-(VPAND256 (VPMOVMToVec(8x32|16x16|32x8|64x4) x) (VPMOVMToVec(8x32|16x16|32x8|64x4) y)) && v.Block.CPUfeatures.HasFeature(ssa.CPUavx512) => (VPMOVMToVec(8x32|16x16|32x8|64x4) (KAND(D|W|B|B) x y))
-(VPANDD512 (VPMOVMToVec(8x64|16x32|32x16|64x8) x) (VPMOVMToVec(8x64|16x32|32x16|64x8) y)) && v.Block.CPUfeatures.HasFeature(ssa.CPUavx512) => (VPMOVMToVec(8x64|16x32|32x16|64x8) (KAND(Q|D|W|B) x y))
+(VPAND128 (VPMOVMToVec(8x16|16x8|32x4|64x2) x) (VPMOVMToVec(8x16|16x8|32x4|64x2) y)) && hasAVX512(v) => (VPMOVMToVec(8x16|16x8|32x4|64x2) (KAND(W|B|B|B) x y))
+(VPAND256 (VPMOVMToVec(8x32|16x16|32x8|64x4) x) (VPMOVMToVec(8x32|16x16|32x8|64x4) y)) && hasAVX512(v) => (VPMOVMToVec(8x32|16x16|32x8|64x4) (KAND(D|W|B|B) x y))
+(VPANDD512 (VPMOVMToVec(8x64|16x32|32x16|64x8) x) (VPMOVMToVec(8x64|16x32|32x16|64x8) y)) && hasAVX512(v) => (VPMOVMToVec(8x64|16x32|32x16|64x8) (KAND(Q|D|W|B) x y))
 
-(VPANDN128 (VPMOVMToVec(8x16|16x8|32x4|64x2) x) (VPMOVMToVec(8x16|16x8|32x4|64x2) y)) && v.Block.CPUfeatures.HasFeature(ssa.CPUavx512) => (VPMOVMToVec(8x16|16x8|32x4|64x2) (KANDN(W|B|B|B) y x))
-(VPANDN256 (VPMOVMToVec(8x32|16x16|32x8|64x4) x) (VPMOVMToVec(8x32|16x16|32x8|64x4) y)) && v.Block.CPUfeatures.HasFeature(ssa.CPUavx512) => (VPMOVMToVec(8x32|16x16|32x8|64x4) (KANDN(D|W|B|B) y x))
-(VPANDND512 (VPMOVMToVec(8x64|16x32|32x16|64x8) x) (VPMOVMToVec(8x64|16x32|32x16|64x8) y)) && v.Block.CPUfeatures.HasFeature(ssa.CPUavx512) => (VPMOVMToVec(8x64|16x32|32x16|64x8) (KANDN(Q|D|W|B) y x))
+(VPANDN128 (VPMOVMToVec(8x16|16x8|32x4|64x2) x) (VPMOVMToVec(8x16|16x8|32x4|64x2) y)) && hasAVX512(v) => (VPMOVMToVec(8x16|16x8|32x4|64x2) (KANDN(W|B|B|B) y x))
+(VPANDN256 (VPMOVMToVec(8x32|16x16|32x8|64x4) x) (VPMOVMToVec(8x32|16x16|32x8|64x4) y)) && hasAVX512(v) => (VPMOVMToVec(8x32|16x16|32x8|64x4) (KANDN(D|W|B|B) y x))
+(VPANDND512 (VPMOVMToVec(8x64|16x32|32x16|64x8) x) (VPMOVMToVec(8x64|16x32|32x16|64x8) y)) && hasAVX512(v) => (VPMOVMToVec(8x64|16x32|32x16|64x8) (KANDN(Q|D|W|B) y x))
 
-(VPOR128 (VPMOVMToVec(8x16|16x8|32x4|64x2) x) (VPMOVMToVec(8x16|16x8|32x4|64x2) y)) && v.Block.CPUfeatures.HasFeature(ssa.CPUavx512) => (VPMOVMToVec(8x16|16x8|32x4|64x2) (KOR(W|B|B|B) x y))
-(VPOR256 (VPMOVMToVec(8x32|16x16|32x8|64x4) x) (VPMOVMToVec(8x32|16x16|32x8|64x4) y)) && v.Block.CPUfeatures.HasFeature(ssa.CPUavx512) => (VPMOVMToVec(8x32|16x16|32x8|64x4) (KOR(D|W|B|B) x y))
-(VPORD512 (VPMOVMToVec(8x64|16x32|32x16|64x8) x) (VPMOVMToVec(8x64|16x32|32x16|64x8) y)) && v.Block.CPUfeatures.HasFeature(ssa.CPUavx512) => (VPMOVMToVec(8x64|16x32|32x16|64x8) (KOR(Q|D|W|B) x y))
+(VPOR128 (VPMOVMToVec(8x16|16x8|32x4|64x2) x) (VPMOVMToVec(8x16|16x8|32x4|64x2) y)) && hasAVX512(v) => (VPMOVMToVec(8x16|16x8|32x4|64x2) (KOR(W|B|B|B) x y))
+(VPOR256 (VPMOVMToVec(8x32|16x16|32x8|64x4) x) (VPMOVMToVec(8x32|16x16|32x8|64x4) y)) && hasAVX512(v) => (VPMOVMToVec(8x32|16x16|32x8|64x4) (KOR(D|W|B|B) x y))
+(VPORD512 (VPMOVMToVec(8x64|16x32|32x16|64x8) x) (VPMOVMToVec(8x64|16x32|32x16|64x8) y)) && hasAVX512(v) => (VPMOVMToVec(8x64|16x32|32x16|64x8) (KOR(Q|D|W|B) x y))
 
-(VPXOR128 (VPMOVMToVec(8x16|16x8|32x4|64x2) x) (VPMOVMToVec(8x16|16x8|32x4|64x2) y)) && v.Block.CPUfeatures.HasFeature(ssa.CPUavx512) => (VPMOVMToVec(8x16|16x8|32x4|64x2) (KXOR(W|B|B|B) x y))
-(VPXOR256 (VPMOVMToVec(8x32|16x16|32x8|64x4) x) (VPMOVMToVec(8x32|16x16|32x8|64x4) y)) && v.Block.CPUfeatures.HasFeature(ssa.CPUavx512) => (VPMOVMToVec(8x32|16x16|32x8|64x4) (KXOR(D|W|B|B) x y))
-(VPXORD512 (VPMOVMToVec(8x64|16x32|32x16) x) (VPMOVMToVec(8x64|16x32|32x16) y)) && v.Block.CPUfeatures.HasFeature(ssa.CPUavx512) => (VPMOVMToVec(8x64|16x32|32x16) (KXOR(Q|D|W) x y))
+(VPXOR128 (VPMOVMToVec(8x16|16x8|32x4|64x2) x) (VPMOVMToVec(8x16|16x8|32x4|64x2) y)) && hasAVX512(v) => (VPMOVMToVec(8x16|16x8|32x4|64x2) (KXOR(W|B|B|B) x y))
+(VPXOR256 (VPMOVMToVec(8x32|16x16|32x8|64x4) x) (VPMOVMToVec(8x32|16x16|32x8|64x4) y)) && hasAVX512(v) => (VPMOVMToVec(8x32|16x16|32x8|64x4) (KXOR(D|W|B|B) x y))
+(VPXORD512 (VPMOVMToVec(8x64|16x32|32x16) x) (VPMOVMToVec(8x64|16x32|32x16) y)) && hasAVX512(v) => (VPMOVMToVec(8x64|16x32|32x16) (KXOR(Q|D|W) x y))
 // Int64x8.Xor is VPXORQ512, and Mask64x8.Not is emulated with it.
-(VPXOR(D|Q)512 (VPMOVMToVec64x8 x) (VPMOVMToVec64x8 y)) && v.Block.CPUfeatures.HasFeature(ssa.CPUavx512) => (VPMOVMToVec64x8 (KXORB x y))
+(VPXOR(D|Q)512 (VPMOVMToVec64x8 x) (VPMOVMToVec64x8 y)) && hasAVX512(v) => (VPMOVMToVec64x8 (KXORB x y))
 
 // Comparing masks for equality is XNOR. 512-bit comparisons produce AVX-512 masks.
-(VPCMPEQ(B|W|D|Q)128 (VPMOVMToVec(8x16|16x8|32x4|64x2) x) (VPMOVMToVec(8x16|16x8|32x4|64x2) y)) && v.Block.CPUfeatures.HasFeature(ssa.CPUavx512) => (VPMOVMToVec(8x16|16x8|32x4|64x2) (KXNOR(W|B|B|B) x y))
-(VPCMPEQ(B|W|D|Q)256 (VPMOVMToVec(8x32|16x16|32x8|64x4) x) (VPMOVMToVec(8x32|16x16|32x8|64x4) y)) && v.Block.CPUfeatures.HasFeature(ssa.CPUavx512) => (VPMOVMToVec(8x32|16x16|32x8|64x4) (KXNOR(D|W|B|B) x y))
-(VPCMPEQ(B|W|D|Q)512 (VPMOVMToVec(8x64|16x32|32x16|64x8) x) (VPMOVMToVec(8x64|16x32|32x16|64x8) y)) && v.Block.CPUfeatures.HasFeature(ssa.CPUavx512) => (KXNOR(Q|D|W|B) x y)
+(VPCMPEQ(B|W|D|Q)128 (VPMOVMToVec(8x16|16x8|32x4|64x2) x) (VPMOVMToVec(8x16|16x8|32x4|64x2) y)) && hasAVX512(v) => (VPMOVMToVec(8x16|16x8|32x4|64x2) (KXNOR(W|B|B|B) x y))
+(VPCMPEQ(B|W|D|Q)256 (VPMOVMToVec(8x32|16x16|32x8|64x4) x) (VPMOVMToVec(8x32|16x16|32x8|64x4) y)) && hasAVX512(v) => (VPMOVMToVec(8x32|16x16|32x8|64x4) (KXNOR(D|W|B|B) x y))
+(VPCMPEQ(B|W|D|Q)512 (VPMOVMToVec(8x64|16x32|32x16|64x8) x) (VPMOVMToVec(8x64|16x32|32x16|64x8) y)) && hasAVX512(v) => (KXNOR(Q|D|W|B) x y)
 
 (KXOR(B|W|D|Q) x (KXNOR(B|W|D|Q) y y)) => (KNOT(B|W|D|Q) x)
 (KXOR(B|W|D|Q) (KXNOR(B|W|D|Q) y y) x) => (KNOT(B|W|D|Q) x)
@@ -2004,18 +2004,18 @@
 // ops_emulated_amd64.go), since VPABSQ needs AVX-512. Where AVX-512 is known
 // to be available, use VPABSQ instead. The emulation is (x ^ m) - m with
 // m = 0 > x.
-(VPSUBQ128 (VPXOR128 x m:(VPCMPGTQ128 (Zero128) x)) m) && v.Block.CPUfeatures.HasFeature(ssa.CPUavx512) => (VPABSQ128 x)
-(VPSUBQ256 (VPXOR256 x m:(VPCMPGTQ256 (Zero256) x)) m) && v.Block.CPUfeatures.HasFeature(ssa.CPUavx512) => (VPABSQ256 x)
+(VPSUBQ128 (VPXOR128 x m:(VPCMPGTQ128 (Zero128) x)) m) && hasAVX512(v) => (VPABSQ128 x)
+(VPSUBQ256 (VPXOR256 x m:(VPCMPGTQ256 (Zero256) x)) m) && hasAVX512(v) => (VPABSQ256 x)
 
 // Int64x2 and Int64x4 ShiftAllRight are emulated with AVX and AVX2 (see
 // ops_emulated_amd64.go), since VPSRAQ needs AVX-512. Where AVX-512 is known
 // to be available, use VPSRAQ instead. The emulation is
 // (x >>u s) | (m << (64-s)) with m = 0 > x and s clamped to 63; VPSRAQ itself
 // treats counts above 63 as 63, so the clamp can go too.
-(VPOR128 (VPSRLQ128 x s) (VPSLLQ128 (VPCMPGTQ128 (Zero128) x) (NEGQ (ADDQconst [-64] s)))) && v.Block.CPUfeatures.HasFeature(ssa.CPUavx512) => (VPSRAQ128 x s)
-(VPOR256 (VPSRLQ256 x s) (VPSLLQ256 (VPCMPGTQ256 (Zero256) x) (NEGQ (ADDQconst [-64] s)))) && v.Block.CPUfeatures.HasFeature(ssa.CPUavx512) => (VPSRAQ256 x s)
-(VPOR128 (VPSRLQ128const [c] x) (VPSLLQ128const [d] (VPCMPGTQ128 (Zero128) x))) && int(c)+int(d) == 64 && v.Block.CPUfeatures.HasFeature(ssa.CPUavx512) => (VPSRAQ128const [c] x)
-(VPOR256 (VPSRLQ256const [c] x) (VPSLLQ256const [d] (VPCMPGTQ256 (Zero256) x))) && int(c)+int(d) == 64 && v.Block.CPUfeatures.HasFeature(ssa.CPUavx512) => (VPSRAQ256const [c] x)
+(VPOR128 (VPSRLQ128 x s) (VPSLLQ128 (VPCMPGTQ128 (Zero128) x) (NEGQ (ADDQconst [-64] s)))) && hasAVX512(v) => (VPSRAQ128 x s)
+(VPOR256 (VPSRLQ256 x s) (VPSLLQ256 (VPCMPGTQ256 (Zero256) x) (NEGQ (ADDQconst [-64] s)))) && hasAVX512(v) => (VPSRAQ256 x s)
+(VPOR128 (VPSRLQ128const [c] x) (VPSLLQ128const [d] (VPCMPGTQ128 (Zero128) x))) && int(c)+int(d) == 64 && hasAVX512(v) => (VPSRAQ128const [c] x)
+(VPOR256 (VPSRLQ256const [c] x) (VPSLLQ256const [d] (VPCMPGTQ256 (Zero256) x))) && int(c)+int(d) == 64 && hasAVX512(v) => (VPSRAQ256const [c] x)
 (VPSRAQ128 x (CMOVQHI s (MOVQconst [63]) (CMPQconst [63] s))) => (VPSRAQ128 x s)
 (VPSRAQ256 x (CMOVQHI s (MOVQconst [63]) (CMPQconst [63] s))) => (VPSRAQ256 x s)
 
@@ -2029,41 +2029,41 @@
 // take an extra instruction.
 //
 // VPCMP[BWDQ] predicate 0 is EQ and 6 is NLE, that is, signed GT.
-(VPBLENDVB128 x y c:(VPCMPEQ(B|W|D|Q)128 p q)) && c.Uses == 1 && v.Block.CPUfeatures.HasFeature(ssa.CPUavx512) => (VPBLENDM(B|W|D|Q)Masked128 x y (VPCMP(B|W|D|Q)128 [0] p q))
-(VPBLENDVB256 x y c:(VPCMPEQ(B|W|D|Q)256 p q)) && c.Uses == 1 && v.Block.CPUfeatures.HasFeature(ssa.CPUavx512) => (VPBLENDM(B|W|D|Q)Masked256 x y (VPCMP(B|W|D|Q)256 [0] p q))
-(VPBLENDVB128 x y c:(VPCMPGT(B|W|D|Q)128 p q)) && c.Uses == 1 && v.Block.CPUfeatures.HasFeature(ssa.CPUavx512) => (VPBLENDM(B|W|D|Q)Masked128 x y (VPCMP(B|W|D|Q)128 [6] p q))
-(VPBLENDVB256 x y c:(VPCMPGT(B|W|D|Q)256 p q)) && c.Uses == 1 && v.Block.CPUfeatures.HasFeature(ssa.CPUavx512) => (VPBLENDM(B|W|D|Q)Masked256 x y (VPCMP(B|W|D|Q)256 [6] p q))
-(VPBLENDVB128 x y c:(VCMPP(S|D)128 [pred] p q)) && c.Uses == 1 && v.Block.CPUfeatures.HasFeature(ssa.CPUavx512) => (VPBLENDM(D|Q)Masked128 x y (VCMPP(S|D)128k [pred] p q))
-(VPBLENDVB256 x y c:(VCMPP(S|D)256 [pred] p q)) && c.Uses == 1 && v.Block.CPUfeatures.HasFeature(ssa.CPUavx512) => (VPBLENDM(D|Q)Masked256 x y (VCMPP(S|D)256k [pred] p q))
+(VPBLENDVB128 x y c:(VPCMPEQ(B|W|D|Q)128 p q)) && c.Uses == 1 && hasAVX512(v) => (VPBLENDM(B|W|D|Q)Masked128 x y (VPCMP(B|W|D|Q)128 [0] p q))
+(VPBLENDVB256 x y c:(VPCMPEQ(B|W|D|Q)256 p q)) && c.Uses == 1 && hasAVX512(v) => (VPBLENDM(B|W|D|Q)Masked256 x y (VPCMP(B|W|D|Q)256 [0] p q))
+(VPBLENDVB128 x y c:(VPCMPGT(B|W|D|Q)128 p q)) && c.Uses == 1 && hasAVX512(v) => (VPBLENDM(B|W|D|Q)Masked128 x y (VPCMP(B|W|D|Q)128 [6] p q))
+(VPBLENDVB256 x y c:(VPCMPGT(B|W|D|Q)256 p q)) && c.Uses == 1 && hasAVX512(v) => (VPBLENDM(B|W|D|Q)Masked256 x y (VPCMP(B|W|D|Q)256 [6] p q))
+(VPBLENDVB128 x y c:(VCMPP(S|D)128 [pred] p q)) && c.Uses == 1 && hasAVX512(v) => (VPBLENDM(D|Q)Masked128 x y (VCMPP(S|D)128k [pred] p q))
+(VPBLENDVB256 x y c:(VCMPP(S|D)256 [pred] p q)) && c.Uses == 1 && hasAVX512(v) => (VPBLENDM(D|Q)Masked256 x y (VCMPP(S|D)256k [pred] p q))
 
-(VBLENDVP(S|D)128 x y c:(VPCMPEQ(D|Q)128 p q)) && c.Uses == 1 && v.Block.CPUfeatures.HasFeature(ssa.CPUavx512) => (VPBLENDM(D|Q)Masked128 x y (VPCMP(D|Q)128 [0] p q))
-(VBLENDVP(S|D)256 x y c:(VPCMPEQ(D|Q)256 p q)) && c.Uses == 1 && v.Block.CPUfeatures.HasFeature(ssa.CPUavx512) => (VPBLENDM(D|Q)Masked256 x y (VPCMP(D|Q)256 [0] p q))
-(VBLENDVP(S|D)128 x y c:(VPCMPGT(D|Q)128 p q)) && c.Uses == 1 && v.Block.CPUfeatures.HasFeature(ssa.CPUavx512) => (VPBLENDM(D|Q)Masked128 x y (VPCMP(D|Q)128 [6] p q))
-(VBLENDVP(S|D)256 x y c:(VPCMPGT(D|Q)256 p q)) && c.Uses == 1 && v.Block.CPUfeatures.HasFeature(ssa.CPUavx512) => (VPBLENDM(D|Q)Masked256 x y (VPCMP(D|Q)256 [6] p q))
-(VBLENDVP(S|D)128 x y c:(VCMPP(S|D)128 [pred] p q)) && c.Uses == 1 && v.Block.CPUfeatures.HasFeature(ssa.CPUavx512) => (VPBLENDM(D|Q)Masked128 x y (VCMPP(S|D)128k [pred] p q))
-(VBLENDVP(S|D)256 x y c:(VCMPP(S|D)256 [pred] p q)) && c.Uses == 1 && v.Block.CPUfeatures.HasFeature(ssa.CPUavx512) => (VPBLENDM(D|Q)Masked256 x y (VCMPP(S|D)256k [pred] p q))
+(VBLENDVP(S|D)128 x y c:(VPCMPEQ(D|Q)128 p q)) && c.Uses == 1 && hasAVX512(v) => (VPBLENDM(D|Q)Masked128 x y (VPCMP(D|Q)128 [0] p q))
+(VBLENDVP(S|D)256 x y c:(VPCMPEQ(D|Q)256 p q)) && c.Uses == 1 && hasAVX512(v) => (VPBLENDM(D|Q)Masked256 x y (VPCMP(D|Q)256 [0] p q))
+(VBLENDVP(S|D)128 x y c:(VPCMPGT(D|Q)128 p q)) && c.Uses == 1 && hasAVX512(v) => (VPBLENDM(D|Q)Masked128 x y (VPCMP(D|Q)128 [6] p q))
+(VBLENDVP(S|D)256 x y c:(VPCMPGT(D|Q)256 p q)) && c.Uses == 1 && hasAVX512(v) => (VPBLENDM(D|Q)Masked256 x y (VPCMP(D|Q)256 [6] p q))
+(VBLENDVP(S|D)128 x y c:(VCMPP(S|D)128 [pred] p q)) && c.Uses == 1 && hasAVX512(v) => (VPBLENDM(D|Q)Masked128 x y (VCMPP(S|D)128k [pred] p q))
+(VBLENDVP(S|D)256 x y c:(VCMPP(S|D)256 [pred] p q)) && c.Uses == 1 && hasAVX512(v) => (VPBLENDM(D|Q)Masked256 x y (VCMPP(S|D)256k [pred] p q))
 
-(VPAND128 x c:(VPCMPEQ(B|W|D|Q)128 p q)) && c.Uses == 1 && v.Block.CPUfeatures.HasFeature(ssa.CPUavx512) => (VPAND128 x (VPMOVMToVec(8x16|16x8|32x4|64x2) <types.TypeVec128> (VPCMP(B|W|D|Q)128 [0] p q)))
-(VPAND256 x c:(VPCMPEQ(B|W|D|Q)256 p q)) && c.Uses == 1 && v.Block.CPUfeatures.HasFeature(ssa.CPUavx512) => (VPAND256 x (VPMOVMToVec(8x32|16x16|32x8|64x4) <types.TypeVec256> (VPCMP(B|W|D|Q)256 [0] p q)))
-(VPAND128 x c:(VPCMPGT(B|W|D|Q)128 p q)) && c.Uses == 1 && v.Block.CPUfeatures.HasFeature(ssa.CPUavx512) => (VPAND128 x (VPMOVMToVec(8x16|16x8|32x4|64x2) <types.TypeVec128> (VPCMP(B|W|D|Q)128 [6] p q)))
-(VPAND256 x c:(VPCMPGT(B|W|D|Q)256 p q)) && c.Uses == 1 && v.Block.CPUfeatures.HasFeature(ssa.CPUavx512) => (VPAND256 x (VPMOVMToVec(8x32|16x16|32x8|64x4) <types.TypeVec256> (VPCMP(B|W|D|Q)256 [6] p q)))
-(VPAND128 x c:(VCMPP(S|D)128 [pred] p q)) && c.Uses == 1 && v.Block.CPUfeatures.HasFeature(ssa.CPUavx512) => (VPAND128 x (VPMOVMToVec(32x4|64x2) <types.TypeVec128> (VCMPP(S|D)128k [pred] p q)))
-(VPAND256 x c:(VCMPP(S|D)256 [pred] p q)) && c.Uses == 1 && v.Block.CPUfeatures.HasFeature(ssa.CPUavx512) => (VPAND256 x (VPMOVMToVec(32x8|64x4) <types.TypeVec256> (VCMPP(S|D)256k [pred] p q)))
+(VPAND128 x c:(VPCMPEQ(B|W|D|Q)128 p q)) && c.Uses == 1 && hasAVX512(v) => (VPAND128 x (VPMOVMToVec(8x16|16x8|32x4|64x2) <types.TypeVec128> (VPCMP(B|W|D|Q)128 [0] p q)))
+(VPAND256 x c:(VPCMPEQ(B|W|D|Q)256 p q)) && c.Uses == 1 && hasAVX512(v) => (VPAND256 x (VPMOVMToVec(8x32|16x16|32x8|64x4) <types.TypeVec256> (VPCMP(B|W|D|Q)256 [0] p q)))
+(VPAND128 x c:(VPCMPGT(B|W|D|Q)128 p q)) && c.Uses == 1 && hasAVX512(v) => (VPAND128 x (VPMOVMToVec(8x16|16x8|32x4|64x2) <types.TypeVec128> (VPCMP(B|W|D|Q)128 [6] p q)))
+(VPAND256 x c:(VPCMPGT(B|W|D|Q)256 p q)) && c.Uses == 1 && hasAVX512(v) => (VPAND256 x (VPMOVMToVec(8x32|16x16|32x8|64x4) <types.TypeVec256> (VPCMP(B|W|D|Q)256 [6] p q)))
+(VPAND128 x c:(VCMPP(S|D)128 [pred] p q)) && c.Uses == 1 && hasAVX512(v) => (VPAND128 x (VPMOVMToVec(32x4|64x2) <types.TypeVec128> (VCMPP(S|D)128k [pred] p q)))
+(VPAND256 x c:(VCMPP(S|D)256 [pred] p q)) && c.Uses == 1 && hasAVX512(v) => (VPAND256 x (VPMOVMToVec(32x8|64x4) <types.TypeVec256> (VCMPP(S|D)256k [pred] p q)))
 
-(VANDP(S|D)128 x c:(VPCMPEQ(D|Q)128 p q)) && c.Uses == 1 && v.Block.CPUfeatures.HasFeature(ssa.CPUavx512) => (VMOVDQU(32|64)Masked128 x (VPCMP(D|Q)128 [0] p q))
-(VANDP(S|D)256 x c:(VPCMPEQ(D|Q)256 p q)) && c.Uses == 1 && v.Block.CPUfeatures.HasFeature(ssa.CPUavx512) => (VMOVDQU(32|64)Masked256 x (VPCMP(D|Q)256 [0] p q))
-(VANDP(S|D)128 x c:(VPCMPGT(D|Q)128 p q)) && c.Uses == 1 && v.Block.CPUfeatures.HasFeature(ssa.CPUavx512) => (VMOVDQU(32|64)Masked128 x (VPCMP(D|Q)128 [6] p q))
-(VANDP(S|D)256 x c:(VPCMPGT(D|Q)256 p q)) && c.Uses == 1 && v.Block.CPUfeatures.HasFeature(ssa.CPUavx512) => (VMOVDQU(32|64)Masked256 x (VPCMP(D|Q)256 [6] p q))
-(VANDP(S|D)128 x c:(VCMPP(S|D)128 [pred] p q)) && c.Uses == 1 && v.Block.CPUfeatures.HasFeature(ssa.CPUavx512) => (VMOVDQU(32|64)Masked128 x (VCMPP(S|D)128k [pred] p q))
-(VANDP(S|D)256 x c:(VCMPP(S|D)256 [pred] p q)) && c.Uses == 1 && v.Block.CPUfeatures.HasFeature(ssa.CPUavx512) => (VMOVDQU(32|64)Masked256 x (VCMPP(S|D)256k [pred] p q))
+(VANDP(S|D)128 x c:(VPCMPEQ(D|Q)128 p q)) && c.Uses == 1 && hasAVX512(v) => (VMOVDQU(32|64)Masked128 x (VPCMP(D|Q)128 [0] p q))
+(VANDP(S|D)256 x c:(VPCMPEQ(D|Q)256 p q)) && c.Uses == 1 && hasAVX512(v) => (VMOVDQU(32|64)Masked256 x (VPCMP(D|Q)256 [0] p q))
+(VANDP(S|D)128 x c:(VPCMPGT(D|Q)128 p q)) && c.Uses == 1 && hasAVX512(v) => (VMOVDQU(32|64)Masked128 x (VPCMP(D|Q)128 [6] p q))
+(VANDP(S|D)256 x c:(VPCMPGT(D|Q)256 p q)) && c.Uses == 1 && hasAVX512(v) => (VMOVDQU(32|64)Masked256 x (VPCMP(D|Q)256 [6] p q))
+(VANDP(S|D)128 x c:(VCMPP(S|D)128 [pred] p q)) && c.Uses == 1 && hasAVX512(v) => (VMOVDQU(32|64)Masked128 x (VCMPP(S|D)128k [pred] p q))
+(VANDP(S|D)256 x c:(VCMPP(S|D)256 [pred] p q)) && c.Uses == 1 && hasAVX512(v) => (VMOVDQU(32|64)Masked256 x (VCMPP(S|D)256k [pred] p q))
 
 // Turn an AND with a mask converted from an AVX-512 mask into a zeroing masked
 // move, which simdAMD64.rules can fold into a zeroing masked op.
-(VPAND128 x (VPMOVMToVec(8x16|16x8|32x4|64x2) k)) && v.Block.CPUfeatures.HasFeature(ssa.CPUavx512) => (VMOVDQU(8|16|32|64)Masked128 x k)
-(VPAND256 x (VPMOVMToVec(8x32|16x16|32x8|64x4) k)) && v.Block.CPUfeatures.HasFeature(ssa.CPUavx512) => (VMOVDQU(8|16|32|64)Masked256 x k)
+(VPAND128 x (VPMOVMToVec(8x16|16x8|32x4|64x2) k)) && hasAVX512(v) => (VMOVDQU(8|16|32|64)Masked128 x k)
+(VPAND256 x (VPMOVMToVec(8x32|16x16|32x8|64x4) k)) && hasAVX512(v) => (VMOVDQU(8|16|32|64)Masked256 x k)
 
-(VANDP(S|D)128 x (VPMOVMToVec(32x4|64x2) k)) && v.Block.CPUfeatures.HasFeature(ssa.CPUavx512) => (VMOVDQU(32|64)Masked128 x k)
-(VANDP(S|D)256 x (VPMOVMToVec(32x8|64x4) k)) && v.Block.CPUfeatures.HasFeature(ssa.CPUavx512) => (VMOVDQU(32|64)Masked256 x k)
+(VANDP(S|D)128 x (VPMOVMToVec(32x4|64x2) k)) && hasAVX512(v) => (VMOVDQU(32|64)Masked128 x k)
+(VANDP(S|D)256 x (VPMOVMToVec(32x8|64x4) k)) && hasAVX512(v) => (VMOVDQU(32|64)Masked256 x k)
 
 // In AVX-512 code, mask-producing operations represent a Go Mask value in SSA
 // as (VPMOVMToVec* k), converting an AVX-512 mask k to a vector mask.
@@ -2071,11 +2071,11 @@
 // but VPMOVMToVec* does. Use the AVX-512 blend for that element size, which
 // takes the AVX-512 mask directly (and can then fold into a merging masked op
 // in simdAMD64.rules).
-(VPBLENDVB128 x y (VPMOVMToVec(8x16|16x8|32x4|64x2) k)) && v.Block.CPUfeatures.HasFeature(ssa.CPUavx512) => (VPBLENDM(B|W|D|Q)Masked128 x y k)
-(VPBLENDVB256 x y (VPMOVMToVec(8x32|16x16|32x8|64x4) k)) && v.Block.CPUfeatures.HasFeature(ssa.CPUavx512) => (VPBLENDM(B|W|D|Q)Masked256 x y k)
+(VPBLENDVB128 x y (VPMOVMToVec(8x16|16x8|32x4|64x2) k)) && hasAVX512(v) => (VPBLENDM(B|W|D|Q)Masked128 x y k)
+(VPBLENDVB256 x y (VPMOVMToVec(8x32|16x16|32x8|64x4) k)) && hasAVX512(v) => (VPBLENDM(B|W|D|Q)Masked256 x y k)
 
-(VBLENDVP(S|D)128 x y (VPMOVMToVec(32x4|64x2) k)) && v.Block.CPUfeatures.HasFeature(ssa.CPUavx512) => (VPBLENDM(D|Q)Masked128 x y k)
-(VBLENDVP(S|D)256 x y (VPMOVMToVec(32x8|64x4) k)) && v.Block.CPUfeatures.HasFeature(ssa.CPUavx512) => (VPBLENDM(D|Q)Masked256 x y k)
+(VBLENDVP(S|D)128 x y (VPMOVMToVec(32x4|64x2) k)) && hasAVX512(v) => (VPBLENDM(D|Q)Masked128 x y k)
+(VBLENDVP(S|D)256 x y (VPMOVMToVec(32x8|64x4) k)) && hasAVX512(v) => (VPBLENDM(D|Q)Masked256 x y k)
 
 // Insert to zero of 32/64 bit floats and ints to a zero is just MOVS[SD]
 (VPINSRQ128 [0] (Zero128 <t>) y) && y.Type.IsFloat() => (VMOVSDf2v <types.TypeVec128> y)
