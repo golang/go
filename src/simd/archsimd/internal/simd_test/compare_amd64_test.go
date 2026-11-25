@@ -246,6 +246,28 @@ func TestIsNaN(t *testing.T) {
 				return x.IsNaN().Or(y.IsNaN())
 			}, want64)
 	}
+
+	// Test x.IsNaN().And(y.IsNaN()).
+	wantAnd32 := mapCompare(func(x, y float32) bool { return x != x && y != y })
+	wantAnd64 := mapCompare(func(x, y float64) bool { return x != x && y != y })
+	testFloat32x4Compare(t,
+		func(x, y archsimd.Float32x4) archsimd.Mask32x4 {
+			return x.IsNaN().And(y.IsNaN())
+		}, wantAnd32)
+	testFloat64x2Compare(t,
+		func(x, y archsimd.Float64x2) archsimd.Mask64x2 {
+			return x.IsNaN().And(y.IsNaN())
+		}, wantAnd64)
+	if archsimd.X86.AVX512() {
+		testFloat32x16Compare(t,
+			func(x, y archsimd.Float32x16) archsimd.Mask32x16 {
+				return x.IsNaN().And(y.IsNaN())
+			}, wantAnd32)
+		testFloat64x8Compare(t,
+			func(x, y archsimd.Float64x8) archsimd.Mask64x8 {
+				return x.IsNaN().And(y.IsNaN())
+			}, wantAnd64)
+	}
 }
 
 //go:noinline

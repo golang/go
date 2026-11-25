@@ -291,6 +291,17 @@ func simdIsNaN512() {
 	c.ToInt64x8().Store(sinkInt64s)
 }
 
+func simdIsNaNAnd512(x, y archsimd.Float64x8) archsimd.Mask64x8 {
+	// Unlike Or, And of IsNaN masks can't be one comparison.
+	// amd64:"VCMPPD [$]3, Z0, Z0" "VCMPPD [$]3, Z1, Z1" "KANDB"
+	return x.IsNaN().And(y.IsNaN())
+}
+
+func simdIsNaNAnd512S(x, y archsimd.Float32x16) archsimd.Mask32x16 {
+	// amd64:"VCMPPS [$]3, Z0, Z0" "VCMPPS [$]3, Z1, Z1" "KANDW"
+	return x.IsNaN().And(y.IsNaN())
+}
+
 func sftImmVPSRL() archsimd.Uint32x4 {
 	var x archsimd.Uint32x4
 	// amd64:`VPSRLD \$1, .*$`
