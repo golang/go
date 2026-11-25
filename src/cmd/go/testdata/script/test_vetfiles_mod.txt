@@ -1,0 +1,163 @@
+# Tests of module loading for the analyzers declared by go.vet files
+# (GOEXPERIMENT=vetfiles). 'enable' declarations are module-loading
+# edges: "importers" declarations are treated like imports, and local
+# ("." and "./...") declarations like test imports in the main module,
+# but like imports in a dependency, since "go test B" applies B's
+# local declarations whatever the main module.
+#
+# Modules (see testdata/mod):
+#   example.com/m (main) imports dep, localdep, and localdep/group/sub.
+#   dep's go.vet says "enable importers checker.Analyzer".
+#   checker imports dep (an 'enable' edge is not an import,
+#     so this is not a cycle).
+#   localdep's go.vet says "enable . localcheck.Analyzer", and
+#     its group/go.vet (no package) says
+#     "enable ./... localcheck.Analyzer".
+
+[short] skip 'builds and runs an analysis tool'
+
+env GOEXPERIMENT=vetfiles
+
+# go mod tidy adds the analyzer modules of the "importers" declaration
+# and of the dependency's local declarations to go.mod.
+go mod tidy
+cmp go.mod go.mod.want
+grep 'example.com/vetfiles/checker v1.0.0 h1:' go.sum
+grep 'example.com/vetfiles/localcheck v1.0.0 h1:' go.sum
+
+# The edges are followed only with GOEXPERIMENT=vetfiles.
+env GOEXPERIMENT=
+cp go.mod.orig go.mod
+go mod tidy
+! grep checker go.mod
+env GOEXPERIMENT=vetfiles
+go mod tidy
+cmp go.mod go.mod.want
+
+# go mod why reports the 'enable' edge.
+go mod why example.com/vetfiles/checker
+stdout '^example.com/m/a\nexample.com/vetfiles/dep\nexample.com/vetfiles/checker$'
+
+# With -mod=readonly, go test loads the analyzer and runs it on a.
+# The dependency's local declarations do not apply to a.
+! go test -mod=readonly ./a
+stderr 'a[/\\]a.go:1:1: checker$'
+stderr 'go.vet:1:1: \tfrom analyzer "checker" \(example.com/vetfiles/checker.Analyzer\), enabled here$'
+! stderr 'localcheck'
+! stderr 'import cycle'
+
+# Testing a dependency applies its local declarations, as in its own
+# module: "." in the package's directory, and "./..." in an ancestor
+# directory that contains no package.
+! go test -mod=readonly example.com/vetfiles/localdep
+stderr 'localdep.go:1:1: localcheck$'
+stderr 'localdep@v1.0.0[/\\]go.vet:1:1: \tfrom analyzer "localcheck" \(example.com/vetfiles/localcheck.Analyzer\), enabled here$'
+! go test -mod=readonly example.com/vetfiles/localdep/group/sub
+stderr 'sub.go:1:1: localcheck$'
+stderr 'localdep@v1.0.0[/\\]group[/\\]go.vet:1:1: \tfrom analyzer "localcheck" \(example.com/vetfiles/localcheck.Analyzer\), enabled here$'
+
+# Likewise with -mod=vendor, after go mod vendor, which copies the
+# go.vet files of vendored packages and of their ancestors (up
+# to the module root), and the analyzer packages they refer to.
+go mod vendor
+exists vendor/example.com/vetfiles/checker/checker.go
+exists vendor/example.com/vetfiles/dep/go.vet
+exists vendor/example.com/vetfiles/localdep/go.vet
+exists vendor/example.com/vetfiles/localdep/group/go.vet
+exists vendor/example.com/vetfiles/localcheck/localcheck.go
+grep '^example.com/vetfiles/checker$' vendor/modules.txt
+grep '^example.com/vetfiles/localcheck$' vendor/modules.txt
+! go test -mod=vendor ./a
+stderr 'a[/\\]a.go:1:1: checker$'
+stderr 'vendor[/\\]example.com[/\\]vetfiles[/\\]dep[/\\]go.vet:1:1: \tfrom analyzer "checker" \(example.com/vetfiles/checker.Analyzer\), enabled here$'
+! stderr 'localcheck'
+! go test -mod=vendor example.com/vetfiles/localdep
+stderr 'localdep.go:1:1: localcheck$'
+stderr 'vendor[/\\]example.com[/\\]vetfiles[/\\]localdep[/\\]go.vet:1:1: \tfrom analyzer "localcheck" \(example.com/vetfiles/localcheck.Analyzer\), enabled here$'
+! go test -mod=vendor example.com/vetfiles/localdep/group/sub
+stderr 'sub.go:1:1: localcheck$'
+stderr 'vendor[/\\]example.com[/\\]vetfiles[/\\]localdep[/\\]group[/\\]go.vet:1:1: \tfrom analyzer "localcheck" \(example.com/vetfiles/localcheck.Analyzer\), enabled here$'
+rm vendor
+
+# Without GOEXPERIMENT=vetfiles, go mod vendor copies no go.vet files
+# other than those in package directories.
+env GOEXPERIMENT=
+go mod vendor
+exists vendor/example.com/vetfiles/localdep/go.vet
+! exists vendor/example.com/vetfiles/localdep/group/go.vet
+env GOEXPERIMENT=vetfiles
+rm vendor
+
+# A local declaration of the main module is treated like a test
+# import: tidy adds its module (the analyzer module localcheck).
+# The go.vet file may be in an ancestor directory that
+# contains no package: its "./..." edges are charged to each package
+# beneath it.
+cp group_go.vet.txt group/go.vet
+go mod tidy
+grep 'example.com/vetfiles/localcheck v1.0.0$' go.mod
+! go test -mod=readonly ./group/...
+stderr 'b[/\\]b.go:1:1: localcheck$'
+rm group/go.vet
+go mod tidy
+cmp go.mod go.mod.want
+
+# A "./..." declaration with no packages beneath it creates no edge.
+cp empty_go.vet.txt empty/go.vet
+go mod tidy
+cmp go.mod go.mod.want
+
+# An error caused by an 'enable' edge names the declaration.
+cp c_go.vet.txt c/go.vet
+! go mod tidy
+stderr 'example.com/m/c tested by\n\texample.com/m/c.test refers to \(by enable declaration at c[/\\]go.vet:1:1\)\n\texample.com/nonesuch: '
+rm c/go.vet
+
+-- go.mod --
+module example.com/m
+
+go 1.26
+-- go.mod.orig --
+module example.com/m
+
+go 1.26
+-- go.mod.want --
+module example.com/m
+
+go 1.26
+
+require (
+	example.com/vetfiles/dep v1.0.0
+	example.com/vetfiles/localdep v1.0.0
+)
+
+require (
+	example.com/vetfiles/checker v1.0.0 // indirect
+	example.com/vetfiles/localcheck v1.0.0 // indirect
+)
+-- a/a.go --
+package a
+
+import (
+	"example.com/vetfiles/dep"
+	"example.com/vetfiles/localdep"
+	"example.com/vetfiles/localdep/group/sub"
+)
+
+func G() { dep.F(); localdep.F(); sub.F() }
+-- a/a_test.go --
+package a
+-- group/b/b.go --
+package b
+-- group/b/b_test.go --
+package b
+-- group_go.vet.txt --
+enable ./... example.com/vetfiles/localcheck.Analyzer
+-- empty/sub/README --
+no packages here
+-- empty_go.vet.txt --
+enable ./... example.com/nonesuch.Analyzer
+-- c/c.go --
+package c
+-- c_go.vet.txt --
+enable . example.com/nonesuch.Analyzer

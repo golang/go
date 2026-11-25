@@ -1,0 +1,26 @@
+-- .mod --
+module example.com/vetfiles/localdep
+
+go 1.26
+
+require example.com/vetfiles/localcheck v1.0.0
+-- .info --
+{"Version":"v1.0.0"}
+-- go.mod --
+module example.com/vetfiles/localdep
+
+go 1.26
+
+require example.com/vetfiles/localcheck v1.0.0
+-- localdep.go --
+package localdep
+
+func F() {}
+-- go.vet --
+enable . example.com/vetfiles/localcheck.Analyzer
+-- group/go.vet --
+enable ./... example.com/vetfiles/localcheck.Analyzer
+-- group/sub/sub.go --
+package sub
+
+func F() {}

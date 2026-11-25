@@ -123,6 +123,7 @@ import (
 	"cmd/go/internal/mvs"
 	"cmd/go/internal/search"
 	"cmd/go/internal/str"
+	"cmd/go/internal/vetfile"
 	"cmd/internal/par"
 
 	"golang.org/x/mod/module"
@@ -1003,13 +1004,14 @@ type loadPkg struct {
 	flags atomicLoadPkgFlags
 
 	// Populated by (*packageLoader).load:
-	mod         module.Version // module providing package
-	dir         string         // directory containing source code
-	err         error          // error loading package
-	imports     []*loadPkg     // packages imported by this one
-	testImports []string       // test-only imports, saved for use by pkg.test.
-	inStd       bool
-	altMods     []module.Version // modules that could have contained the package but did not
+	mod            module.Version // module providing package
+	dir            string         // directory containing source code
+	err            error          // error loading package
+	imports        []*loadPkg     // packages imported by this one
+	testImports    []string       // test-only imports, saved for use by pkg.test.
+	inStd          bool
+	altMods        []module.Version         // modules that could have contained the package but did not
+	vetEnableDecls map[string]*vetfile.Decl // pkgpath -> go.vet decl (GOEXPERIMENT=vetfiles) that caused it to become a dependency
 
 	// Populated by (*packageLoader).pkgTest:
 	testOnce sync.Once
@@ -1338,6 +1340,11 @@ func loadFromRoots(ld *Loader, ctx context.Context, params loaderParams) *packag
 				sumErr.importer = importer.path
 				sumErr.importerVersion = importer.mod.Version
 				sumErr.importerIsTest = importer.testOf != nil
+				if cfg.Experiment.VetFiles {
+					if d := vetEnableDeclOf(importer, pkg.path); d != nil {
+						sumErr.vetEnablePos = d.Position()
+					}
+				}
 			}
 		}
 
@@ -1928,6 +1935,13 @@ func (pld *packageLoader) load(ld *Loader, ctx context.Context, pkg *loadPkg) {
 		}
 	}
 
+	// With GOEXPERIMENT=vetfiles, 'enable' declarations in
+	// go.vet files create module-loading edges when loading
+	// for all build tags. See addVetFileEdges.
+	if cfg.Experiment.VetFiles && pld.Tags["*"] {
+		imports, testImports = appendVetFileEdges(ld, pkg, imports, testImports)
+	}
+
 	pkg.imports = make([]*loadPkg, 0, len(imports))
 	var importFlags loadPkgFlags
 	if pkg.flags.has(pkgInAll) {
@@ -2395,6 +2409,9 @@ func (pkg *loadPkg) stackText() string {
 		if i > 0 {
 			if stack[i-1].testOf == p {
 				fmt.Fprint(&buf, " tested by\n\t")
+			} else if cfg.Experiment.VetFiles && vetEnableDeclOf(p, stack[i-1].path) != nil {
+				d := vetEnableDeclOf(p, stack[i-1].path)
+				fmt.Fprintf(&buf, " refers to (by enable declaration at %s)\n\t", base.ShortPath(d.Position()))
 			} else {
 				fmt.Fprint(&buf, " imports\n\t")
 			}

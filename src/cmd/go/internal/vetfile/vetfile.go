@@ -155,8 +155,8 @@ func formatPos(file *File, pos modfile.Position) string {
 // If the file is invalid, the error is a [modfile.ErrorList]
 // (see [Parse]), and there is no File.
 //
-// The result is cached by dir (since the file of a directory applies
-// to every package beneath it) so all callers must agree on the dirPath
+// The result is cached by dir (since files are read by both the
+// module loader and go test) so all callers must agree on the dirPath
 // and std values for a given dir.
 //
 // The file's display name is shortened by [base.ShortPath].

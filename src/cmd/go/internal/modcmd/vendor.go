@@ -26,6 +26,7 @@ import (
 	"cmd/go/internal/load"
 	"cmd/go/internal/modload"
 	"cmd/go/internal/str"
+	"cmd/go/internal/vetfile"
 
 	"golang.org/x/mod/module"
 )
@@ -424,6 +425,12 @@ var metaPrefixes = []string{
 // matchMetadata reports whether info is a metadata file.
 func matchMetadata(dir string, info fs.DirEntry) bool {
 	name := info.Name()
+
+	// go.vet file? (see [vetfile.EnclosingDirs])
+	if cfg.Experiment.VetFiles && name == vetfile.Name {
+		return true
+	}
+
 	for _, p := range metaPrefixes {
 		if strings.HasPrefix(name, p) {
 			return true

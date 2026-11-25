@@ -15,6 +15,7 @@ import (
 	"sort"
 	"strings"
 
+	"cmd/go/internal/base"
 	"cmd/go/internal/build"
 	"cmd/go/internal/cfg"
 	"cmd/go/internal/fsys"
@@ -179,11 +180,14 @@ type ImportMissingSumError struct {
 	mods                      []module.Version
 	importer, importerVersion string // optional, but used for additional context
 	importerIsTest            bool
+	vetEnablePos              string // position (if any) of go.vet enable declaration that caused importer to refer to the package
 }
 
 func (e *ImportMissingSumError) Error() string {
 	var importParen string
-	if e.importer != "" {
+	if cfg.Experiment.VetFiles && e.vetEnablePos != "" {
+		importParen = fmt.Sprintf(" (referred to by %s, by enable declaration at %s)", e.importer, base.ShortPath(e.vetEnablePos))
+	} else if e.importer != "" {
 		importParen = fmt.Sprintf(" (imported by %s)", e.importer)
 	}
 	var message string
