@@ -84,6 +84,7 @@ var bootstrapDirs = []string{
 	"cmd/go/internal/vcscmd",
 	"cmd/go/internal/version",
 	"cmd/go/internal/vet",
+	"cmd/go/internal/vetfile",
 	"cmd/go/internal/web",
 	"cmd/go/internal/work",
 	"cmd/go/internal/workcmd",
