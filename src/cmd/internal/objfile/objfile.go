@@ -53,6 +53,8 @@ type Reloc struct {
 }
 
 type RelocStringer interface {
+	// String returns a textual description of the relocation.
+	//
 	// insnOffset is the offset of the instruction containing the relocation
 	// from the start of the symbol containing the relocation.
 	String(insnOffset uint64) string

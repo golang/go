@@ -31,7 +31,7 @@ type http2Transport = http2.Transport
 // setting configuration settings on the x/net Transport:
 //
 //	tr1 := &http.Transport{}
-//	tr2 := http2.ConfigureTransports(t1)
+//	tr2 := http2.ConfigureTransports(tr1)
 //
 //	// This setting needs to affect tr1:
 //	tr2.MaxHeaderListSize = 10000

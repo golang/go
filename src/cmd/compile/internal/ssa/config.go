@@ -101,7 +101,7 @@ type Logger interface {
 	// Warnl writes compiler messages in the form expected by "errorcheck" tests
 	Warnl(pos src.XPos, fmt_ string, args ...any)
 
-	// Forwards the Debug flags from gc
+	// Debug_checknil reports whether nil-check debugging is enabled.
 	Debug_checknil() bool
 }
 
