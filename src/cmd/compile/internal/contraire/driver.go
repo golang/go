@@ -147,8 +147,8 @@ func (w *worker) newShard(trials int, cfgPath string, std bool) error {
 	args := []string{
 		"-worker",
 		"-trials", strconv.Itoa(trials),
-		"-o", w.outPath,
-		"-l", w.lockPath,
+		"-out", w.outPath,
+		"-lock", w.lockPath,
 	}
 	if cfgPath != "" {
 		args = append(args, "-cfg", cfgPath)
