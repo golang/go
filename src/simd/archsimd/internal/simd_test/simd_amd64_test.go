@@ -7,23 +7,13 @@
 package simd_test
 
 import (
-	"fmt"
 	"internal/cpu"
 	"math"
-	"os"
 	"simd/archsimd"
 	"slices"
 	"testing"
 	"unsafe"
 )
-
-func TestMain(m *testing.M) {
-	if !archsimd.X86.AVX() {
-		fmt.Fprintln(os.Stderr, "Skipping tests: AVX is not available")
-		os.Exit(0)
-	}
-	os.Exit(m.Run())
-}
 
 func TestLookupMod(t *testing.T) {
 	if !archsimd.X86.AVX512() {
