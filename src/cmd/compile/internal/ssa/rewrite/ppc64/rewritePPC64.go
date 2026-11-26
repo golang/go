@@ -4489,8 +4489,8 @@ func rewriteValue_OpPPC64AND(v *ssa.Value) bool {
 		break
 	}
 	// match: (AND (MOVDconst [m]) (ROTLWconst [r] x))
-	// cond: ssa.IsPPC64WordRotateMask(m)
-	// result: (RLWINM [ssa.EncodePPC64RotateMask(r,m,32)] x)
+	// cond: ssa.IsPPC64WordRotateMask(m&0xffffffff)
+	// result: (RLWINM [ssa.EncodePPC64RotateMask(r,m&0xffffffff,32)] x)
 	for {
 		for _i0 := 0; _i0 <= 1; _i0, v_0, v_1 = _i0+1, v_1, v_0 {
 			if v_0.Op != ssaop.OpPPC64MOVDconst {
@@ -4502,19 +4502,19 @@ func rewriteValue_OpPPC64AND(v *ssa.Value) bool {
 			}
 			r := ssa.AuxIntToInt64(v_1.AuxInt)
 			x := v_1.Args[0]
-			if !(ssa.IsPPC64WordRotateMask(m)) {
+			if !(ssa.IsPPC64WordRotateMask(m & 0xffffffff)) {
 				continue
 			}
 			v.Reset(ssaop.OpPPC64RLWINM)
-			v.AuxInt = ssa.Int64ToAuxInt(ssa.EncodePPC64RotateMask(r, m, 32))
+			v.AuxInt = ssa.Int64ToAuxInt(ssa.EncodePPC64RotateMask(r, m&0xffffffff, 32))
 			v.AddArg(x)
 			return true
 		}
 		break
 	}
 	// match: (AND (MOVDconst [m]) (ROTLW x r))
-	// cond: ssa.IsPPC64WordRotateMask(m)
-	// result: (RLWNM [ssa.EncodePPC64RotateMask(0,m,32)] x r)
+	// cond: ssa.IsPPC64WordRotateMask(m&0xffffffff)
+	// result: (RLWNM [ssa.EncodePPC64RotateMask(0,m&0xffffffff,32)] x r)
 	for {
 		for _i0 := 0; _i0 <= 1; _i0, v_0, v_1 = _i0+1, v_1, v_0 {
 			if v_0.Op != ssaop.OpPPC64MOVDconst {
@@ -4526,11 +4526,11 @@ func rewriteValue_OpPPC64AND(v *ssa.Value) bool {
 			}
 			r := v_1.Args[1]
 			x := v_1.Args[0]
-			if !(ssa.IsPPC64WordRotateMask(m)) {
+			if !(ssa.IsPPC64WordRotateMask(m & 0xffffffff)) {
 				continue
 			}
 			v.Reset(ssaop.OpPPC64RLWNM)
-			v.AuxInt = ssa.Int64ToAuxInt(ssa.EncodePPC64RotateMask(0, m, 32))
+			v.AuxInt = ssa.Int64ToAuxInt(ssa.EncodePPC64RotateMask(0, m&0xffffffff, 32))
 			v.AddArg2(x, r)
 			return true
 		}
@@ -4779,8 +4779,8 @@ func rewriteValue_OpPPC64ANDN(v *ssa.Value) bool {
 func rewriteValue_OpPPC64ANDconst(v *ssa.Value) bool {
 	v_0 := v.Args[0]
 	// match: (ANDconst [m] (ROTLWconst [r] x))
-	// cond: ssa.IsPPC64WordRotateMask(m)
-	// result: (RLWINM [ssa.EncodePPC64RotateMask(r,m,32)] x)
+	// cond: ssa.IsPPC64WordRotateMask(m&0xffffffff)
+	// result: (RLWINM [ssa.EncodePPC64RotateMask(r,m&0xffffffff,32)] x)
 	for {
 		m := ssa.AuxIntToInt64(v.AuxInt)
 		if v_0.Op != ssaop.OpPPC64ROTLWconst {
@@ -4788,17 +4788,17 @@ func rewriteValue_OpPPC64ANDconst(v *ssa.Value) bool {
 		}
 		r := ssa.AuxIntToInt64(v_0.AuxInt)
 		x := v_0.Args[0]
-		if !(ssa.IsPPC64WordRotateMask(m)) {
+		if !(ssa.IsPPC64WordRotateMask(m & 0xffffffff)) {
 			break
 		}
 		v.Reset(ssaop.OpPPC64RLWINM)
-		v.AuxInt = ssa.Int64ToAuxInt(ssa.EncodePPC64RotateMask(r, m, 32))
+		v.AuxInt = ssa.Int64ToAuxInt(ssa.EncodePPC64RotateMask(r, m&0xffffffff, 32))
 		v.AddArg(x)
 		return true
 	}
 	// match: (ANDconst [m] (ROTLW x r))
-	// cond: ssa.IsPPC64WordRotateMask(m)
-	// result: (RLWNM [ssa.EncodePPC64RotateMask(0,m,32)] x r)
+	// cond: ssa.IsPPC64WordRotateMask(m&0xffffffff)
+	// result: (RLWNM [ssa.EncodePPC64RotateMask(0,m&0xffffffff,32)] x r)
 	for {
 		m := ssa.AuxIntToInt64(v.AuxInt)
 		if v_0.Op != ssaop.OpPPC64ROTLW {
@@ -4806,11 +4806,11 @@ func rewriteValue_OpPPC64ANDconst(v *ssa.Value) bool {
 		}
 		r := v_0.Args[1]
 		x := v_0.Args[0]
-		if !(ssa.IsPPC64WordRotateMask(m)) {
+		if !(ssa.IsPPC64WordRotateMask(m & 0xffffffff)) {
 			break
 		}
 		v.Reset(ssaop.OpPPC64RLWNM)
-		v.AuxInt = ssa.Int64ToAuxInt(ssa.EncodePPC64RotateMask(0, m, 32))
+		v.AuxInt = ssa.Int64ToAuxInt(ssa.EncodePPC64RotateMask(0, m&0xffffffff, 32))
 		v.AddArg2(x, r)
 		return true
 	}

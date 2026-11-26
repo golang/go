@@ -154,10 +154,10 @@
 (XOR <t> x (MOVDconst [m])) && t.IsUnsigned() && t.Size() == 2 && m != int64(uint16(m)) => (XORconst [int64(uint16(m))] x)
 
 // Combine rotate and mask operations
-(ANDconst [m] (ROTLWconst [r] x)) && ssa.IsPPC64WordRotateMask(m) => (RLWINM [ssa.EncodePPC64RotateMask(r,m,32)] x)
-(AND (MOVDconst [m]) (ROTLWconst [r] x)) && ssa.IsPPC64WordRotateMask(m) => (RLWINM [ssa.EncodePPC64RotateMask(r,m,32)] x)
-(ANDconst [m] (ROTLW x r)) && ssa.IsPPC64WordRotateMask(m) => (RLWNM [ssa.EncodePPC64RotateMask(0,m,32)] x r)
-(AND (MOVDconst [m]) (ROTLW x r)) && ssa.IsPPC64WordRotateMask(m) => (RLWNM [ssa.EncodePPC64RotateMask(0,m,32)] x r)
+(ANDconst [m] (ROTLWconst [r] x)) && ssa.IsPPC64WordRotateMask(m&0xffffffff) => (RLWINM [ssa.EncodePPC64RotateMask(r,m&0xffffffff,32)] x)
+(AND (MOVDconst [m]) (ROTLWconst [r] x)) && ssa.IsPPC64WordRotateMask(m&0xffffffff) => (RLWINM [ssa.EncodePPC64RotateMask(r,m&0xffffffff,32)] x)
+(ANDconst [m] (ROTLW x r)) && ssa.IsPPC64WordRotateMask(m&0xffffffff) => (RLWNM [ssa.EncodePPC64RotateMask(0,m&0xffffffff,32)] x r)
+(AND (MOVDconst [m]) (ROTLW x r)) && ssa.IsPPC64WordRotateMask(m&0xffffffff) => (RLWNM [ssa.EncodePPC64RotateMask(0,m&0xffffffff,32)] x r)
 
 // Note, any rotated word bitmask is still a valid word bitmask.
 (ROTLWconst [r] (AND (MOVDconst [m]) x)) && ssa.IsPPC64WordRotateMask(m) => (RLWINM [ssa.EncodePPC64RotateMask(r,rotateLeft32(m,r),32)] x)
