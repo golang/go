@@ -140,9 +140,7 @@ func updateGitCredentialHelper(client *http.Client, req *http.Request, dir strin
 }
 
 // approveOrRejectCredential approves or rejects the provided credential using
-// 'git credential approve/reject'. Like 'git credential fill' in runGitAuth,
-// git is run in dir, not in the current directory, to prevent config-injection
-// attacks. See https://golang.org/issue/29230.
+// 'git credential approve/reject'.
 func approveOrRejectCredential(dir string, credentialOutput []byte, approve bool) {
 	action := "reject"
 	if approve {
