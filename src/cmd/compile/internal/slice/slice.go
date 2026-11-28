@@ -365,6 +365,12 @@ func analyze(fn *ir.Func) {
 				}
 				break
 			}
+		case ir.ODEFER:
+			// A deferred recover can return named results without
+			// executing an explicit ORETURN's move2heap copy.
+			for _, x := range namedRets {
+				x.Opt = nil
+			}
 		case ir.ORETURN:
 			n := n.(*ir.ReturnStmt)
 			for _, x := range n.Results {
