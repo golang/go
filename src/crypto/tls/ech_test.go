@@ -7,13 +7,17 @@ package tls
 import (
 	"bytes"
 	"crypto/ecdh"
+	"crypto/hkdf"
 	"crypto/hpke"
+	"crypto/internal/fips140/tls13"
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
 	"io"
+	"net"
 	"strings"
 	"testing"
+	"time"
 
 	"golang.org/x/crypto/cryptobyte"
 )
@@ -670,6 +674,181 @@ func TestGreaseECHInFinalServerHello(t *testing.T) {
 	}}
 	if err := hs.checkServerHelloOrHRR(); err == nil || !errors.Is(c.out.err, alertIllegalParameter) {
 		t.Fatalf("checkServerHelloOrHRR returned %v with alert %v, want illegal_parameter", err, c.out.err)
+	}
+}
+
+// TestECHHelloRetryRequestCookie verifies that a cookie from an accepted ECH
+// HelloRetryRequest is on the outer ClientHello. The inner hello only names
+// that extension, so a missing outer copy cannot be reconstructed.
+func TestECHHelloRetryRequestCookie(t *testing.T) {
+	echKey, err := ecdh.X25519().GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	configBuilder := cryptobyte.NewBuilder(nil)
+	configBuilder.AddUint16(extensionEncryptedClientHello)
+	configBuilder.AddUint16LengthPrefixed(func(builder *cryptobyte.Builder) {
+		builder.AddUint8(1)
+		builder.AddUint16(0x0020) // DHKEM(X25519, HKDF-SHA256)
+		builder.AddUint16LengthPrefixed(func(builder *cryptobyte.Builder) {
+			builder.AddBytes(echKey.PublicKey().Bytes())
+		})
+		builder.AddUint16LengthPrefixed(func(builder *cryptobyte.Builder) {
+			builder.AddUint16(0x0001) // HKDF-SHA256
+			builder.AddUint16(0x0001) // AES-128-GCM
+		})
+		builder.AddUint8(32)
+		builder.AddUint8LengthPrefixed(func(builder *cryptobyte.Builder) {
+			builder.AddBytes([]byte("public.example"))
+		})
+		builder.AddUint16(0)
+	})
+	listBuilder := cryptobyte.NewBuilder(nil)
+	listBuilder.AddUint16LengthPrefixed(func(builder *cryptobyte.Builder) {
+		builder.AddBytes(configBuilder.BytesOrPanic())
+	})
+	configs, err := parseECHConfigList(listBuilder.BytesOrPanic())
+	if err != nil {
+		t.Fatal(err)
+	}
+	config, echPK, kdf, aead := pickECHConfig(configs)
+	if config == nil {
+		t.Fatal("pickECHConfig returned no config")
+	}
+	ech := &echClientContext{config: config, kdfID: kdf.ID(), aeadID: aead.ID()}
+	info := append([]byte("tls ech\x00"), config.raw...)
+	ech.encapsulatedKey, ech.hpkeContext, err = hpke.NewSender(echPK, kdf, aead, info)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	suite := cipherSuiteTLS13ByID(TLS_AES_128_GCM_SHA256)
+	innerRandom := make([]byte, 32)
+	outerRandom := make([]byte, 32)
+	if _, err := io.ReadFull(rand.Reader, innerRandom); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.ReadFull(rand.Reader, outerRandom); err != nil {
+		t.Fatal(err)
+	}
+	inner := &clientHelloMsg{
+		vers:                 VersionTLS12,
+		random:               innerRandom,
+		sessionId:            make([]byte, 32),
+		cipherSuites:         []uint16{TLS_AES_128_GCM_SHA256},
+		compressionMethods:   []uint8{0},
+		supportedVersions:    []uint16{VersionTLS13},
+		serverName:           "secret.example",
+		encryptedClientHello: []byte{byte(innerECHExt)},
+	}
+	outer := inner.clone()
+	outer.serverName = string(config.PublicName)
+	outer.random = outerRandom
+
+	cookie := []byte("retry-cookie")
+	hrr := &serverHelloMsg{
+		vers:                 VersionTLS12,
+		random:               bytes.Clone(helloRetryRequestRandom),
+		sessionId:            outer.sessionId,
+		cipherSuite:          TLS_AES_128_GCM_SHA256,
+		supportedVersion:     VersionTLS13,
+		cookie:               cookie,
+		encryptedClientHello: make([]byte, 8),
+	}
+	raw, err := hrr.marshal()
+	if err != nil {
+		t.Fatal(err)
+	}
+	hrr.original = raw
+	transcript := suite.hash.New()
+	chHash := transcript.Sum(nil)
+	transcript.Reset()
+	transcript.Write([]byte{typeMessageHash, 0, 0, uint8(len(chHash))})
+	transcript.Write(chHash)
+	confTranscript := cloneHash(transcript, suite.hash)
+	confTranscript.Write(raw)
+	prk, err := hkdf.Extract(suite.hash.New, inner.random, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	confirm := tls13.ExpandLabel(suite.hash.New, prk, "hrr ech accept confirmation", confTranscript.Sum(nil), 8)
+	if bytes.Count(raw, confirm) != 0 {
+		t.Fatal("acceptance confirmation collides with the HelloRetryRequest")
+	}
+	copy(raw[len(raw)-8:], confirm)
+	hrr.encryptedClientHello = confirm
+
+	clientConn, serverConn := net.Pipe()
+	defer serverConn.Close()
+	defer clientConn.Close()
+	hs := &clientHandshakeStateTLS13{
+		c:           &Conn{conn: clientConn, config: &Config{ServerName: "secret.example"}},
+		hello:       outer,
+		serverHello: hrr,
+		suite:       suite,
+		transcript:  suite.hash.New(),
+		echContext:  ech,
+	}
+	ech.innerHello = inner
+	ech.innerTranscript = suite.hash.New()
+	errc := make(chan error, 1)
+	go func() {
+		errc <- hs.processHelloRetryRequest()
+	}()
+
+	serverConn.SetReadDeadline(time.Now().Add(5 * time.Second))
+	var hdr [5]byte
+	if _, err := io.ReadFull(serverConn, hdr[:]); err != nil {
+		t.Fatal(err)
+	}
+	if recordType(hdr[0]) != recordTypeHandshake {
+		t.Fatalf("record type %d, want handshake", hdr[0])
+	}
+	payload := make([]byte, int(hdr[3])<<8|int(hdr[4]))
+	if _, err := io.ReadFull(serverConn, payload); err != nil {
+		t.Fatal(err)
+	}
+	serverConn.Close()
+	if err := <-errc; err == nil {
+		t.Fatal("processHelloRetryRequest succeeded without a second ServerHello")
+	}
+
+	var wire clientHelloMsg
+	if !wire.unmarshal(payload) {
+		t.Fatal("failed to unmarshal second ClientHello")
+	}
+	if !bytes.Equal(wire.cookie, cookie) {
+		t.Fatalf("outer cookie = %q, want %q", wire.cookie, cookie)
+	}
+	_, _, _, _, encPayload, err := parseECHExt(wire.encryptedClientHello)
+	if err != nil {
+		t.Fatal(err)
+	}
+	kem, err := hpke.NewKEM(config.KemID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	priv, err := kem.NewPrivateKey(echKey.Bytes())
+	if err != nil {
+		t.Fatal(err)
+	}
+	recipient, err := hpke.NewRecipient(ech.encapsulatedKey, priv, kdf, aead, info)
+	if err != nil {
+		t.Fatal(err)
+	}
+	encoded, err := decryptECHPayload(recipient, wire.original, encPayload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	decoded, err := decodeInnerClientHello(&wire, encoded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(decoded.cookie, cookie) {
+		t.Fatalf("inner cookie = %q, want %q", decoded.cookie, cookie)
+	}
+	if decoded.serverName != "secret.example" {
+		t.Fatalf("inner server name = %q", decoded.serverName)
 	}
 }
 
