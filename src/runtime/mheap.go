@@ -515,6 +515,9 @@ type mspan struct {
 	largeType             *_type        // malloc header for large objects.
 }
 
+// nosplit because it's called from nosplit functions.
+//
+//go:nosplit
 func (s *mspan) base() uintptr {
 	return s.startAddr
 }
