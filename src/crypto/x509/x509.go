@@ -547,13 +547,16 @@ func getSignatureAlgorithmFromAI(ai pkix.AlgorithmIdentifier) SignatureAlgorithm
 			return UnknownSignatureAlgorithm
 		}
 
-	// RFC 3279, Section 2.2.3 and RFC 5758, Section 3.2
-	// > the encoding MUST omit the parameters field
+	// RFC 3279, Section 2.2.3 and RFC 5758, Section 3.2 require omitting the
+	// parameters field for ECDSA, however we allow ASN.1 NULL for compatibility
+	// with deployed hardware/firmware certificates (such as older MbedTLS
+	// firmware and Supermicro BMC platform certificates) and enterprise PKI
+	// implementations (such as Venafi CSRs). See #83468.
 	case ai.Algorithm.Equal(oidSignatureECDSAWithSHA1),
 		ai.Algorithm.Equal(oidSignatureECDSAWithSHA256),
 		ai.Algorithm.Equal(oidSignatureECDSAWithSHA384),
 		ai.Algorithm.Equal(oidSignatureECDSAWithSHA512):
-		if len(params) != 0 {
+		if len(params) != 0 && !bytes.Equal(params, asn1.NullBytes) {
 			return UnknownSignatureAlgorithm
 		}
 

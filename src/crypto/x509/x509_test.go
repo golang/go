@@ -3239,6 +3239,47 @@ func TestAcceptablePSSParametersEncodings(t *testing.T) {
 	}
 }
 
+func TestSignatureAlgorithmParameters(t *testing.T) {
+	garbage := []byte{0x02, 0x01, 0x00} // INTEGER 0
+	tests := []struct {
+		name   string
+		oid    asn1.ObjectIdentifier
+		params []byte
+		want   SignatureAlgorithm
+	}{
+		{"ECDSAWithSHA256/absent", oidSignatureECDSAWithSHA256, nil, ECDSAWithSHA256},
+		{"ECDSAWithSHA256/NULL", oidSignatureECDSAWithSHA256, asn1.NullBytes, ECDSAWithSHA256},
+		{"ECDSAWithSHA256/garbage", oidSignatureECDSAWithSHA256, garbage, UnknownSignatureAlgorithm},
+		{"ECDSAWithSHA1/absent", oidSignatureECDSAWithSHA1, nil, ECDSAWithSHA1},
+		{"ECDSAWithSHA1/NULL", oidSignatureECDSAWithSHA1, asn1.NullBytes, ECDSAWithSHA1},
+		{"ECDSAWithSHA1/garbage", oidSignatureECDSAWithSHA1, garbage, UnknownSignatureAlgorithm},
+		{"ECDSAWithSHA384/absent", oidSignatureECDSAWithSHA384, nil, ECDSAWithSHA384},
+		{"ECDSAWithSHA384/NULL", oidSignatureECDSAWithSHA384, asn1.NullBytes, ECDSAWithSHA384},
+		{"ECDSAWithSHA384/garbage", oidSignatureECDSAWithSHA384, garbage, UnknownSignatureAlgorithm},
+		{"ECDSAWithSHA512/absent", oidSignatureECDSAWithSHA512, nil, ECDSAWithSHA512},
+		{"ECDSAWithSHA512/NULL", oidSignatureECDSAWithSHA512, asn1.NullBytes, ECDSAWithSHA512},
+		{"ECDSAWithSHA512/garbage", oidSignatureECDSAWithSHA512, garbage, UnknownSignatureAlgorithm},
+		{"Ed25519/absent", oidSignatureEd25519, nil, PureEd25519},
+		{"Ed25519/NULL", oidSignatureEd25519, asn1.NullBytes, UnknownSignatureAlgorithm},
+		{"DSAWithSHA256/absent", oidSignatureDSAWithSHA256, nil, DSAWithSHA256},
+		{"DSAWithSHA256/NULL", oidSignatureDSAWithSHA256, asn1.NullBytes, UnknownSignatureAlgorithm},
+		{"SHA256WithRSA/absent", oidSignatureSHA256WithRSA, nil, SHA256WithRSA},
+		{"SHA256WithRSA/NULL", oidSignatureSHA256WithRSA, asn1.NullBytes, SHA256WithRSA},
+		{"SHA256WithRSA/garbage", oidSignatureSHA256WithRSA, garbage, UnknownSignatureAlgorithm},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ai := pkix.AlgorithmIdentifier{
+				Algorithm:  tt.oid,
+				Parameters: asn1.RawValue{FullBytes: tt.params},
+			}
+			if got := getSignatureAlgorithmFromAI(ai); got != tt.want {
+				t.Errorf("getSignatureAlgorithmFromAI(%v, %x) = %v, want %v", tt.oid, tt.params, got, tt.want)
+			}
+		})
+	}
+}
+
 func TestUnknownExtKey(t *testing.T) {
 	const errorContains = "unknown extended key usage"
 
