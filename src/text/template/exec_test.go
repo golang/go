@@ -681,6 +681,7 @@ var execTests = []execTest{
 	{"float32 arg max", "{{float32Arg 3.4028235677973366e38}}", "3.4028235e+38", tVal, true},
 	{"float32 arg int", "{{float32Arg 1152921573326323713}}", "1.1529216e+18", tVal, true},
 	{"float32 arg int47", "{{float32Arg 70983546339329}}", "7.0983545e+13", tVal, true},
+	{"float32 arg overflow", "{{float32Arg 1e39}}", "+Inf", tVal, true},
 	{"complex64 arg", "{{complexArg 1.000000059604644775390625000001+1.000000059604644775390625000001i}}", "(1.0000001+1.0000001i)", tVal, true},
 	{"complex64 arg overflow", "{{complexArg 1.000000059604644775390625000001+1e39i}}", "(1.0000001+Infi)", tVal, true},
 

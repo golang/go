@@ -7,6 +7,7 @@
 package parse
 
 import (
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -657,8 +658,11 @@ func (t *Tree) newNumber(pos Pos, text string, typ itemType) (*NumberNode, error
 			return nil, err
 		}
 		n.IsComplex = true
-		c, _ := strconv.ParseComplex(text, 64)
-		n.Complex64 = complex64(c)
+		c, err := parseComplex64(text)
+		if err != nil {
+			return nil, err
+		}
+		n.Complex64 = c
 		n.simplifyComplex()
 		return n, nil
 	}
@@ -668,8 +672,11 @@ func (t *Tree) newNumber(pos Pos, text string, typ itemType) (*NumberNode, error
 		if err == nil {
 			n.IsComplex = true
 			n.Complex128 = complex(0, f)
-			c, _ := strconv.ParseComplex(text, 64)
-			n.Complex64 = complex64(c)
+			c, err := parseComplex64(text)
+			if err != nil {
+				return nil, err
+			}
+			n.Complex64 = c
 			n.simplifyComplex()
 			return n, nil
 		}
@@ -709,8 +716,11 @@ func (t *Tree) newNumber(pos Pos, text string, typ itemType) (*NumberNode, error
 			n.IsFloat = true
 			n.Float64 = f
 			// Parse again rather than narrow f, which would round twice.
-			f32, _ := strconv.ParseFloat(text, 32)
-			n.Float32 = float32(f32)
+			f32, err := parseFloat32(text)
+			if err != nil {
+				return nil, err
+			}
+			n.Float32 = f32
 			// If a floating-point extraction succeeded, extract the int if needed.
 			if !n.IsInt && float64(int64(f)) == f {
 				n.IsInt = true
@@ -726,6 +736,26 @@ func (t *Tree) newNumber(pos Pos, text string, typ itemType) (*NumberNode, error
 		return nil, fmt.Errorf("illegal number syntax: %q", text)
 	}
 	return n, nil
+}
+
+// parseFloat32 parses text as a float32, rounding only once.
+// A value too large for float32 becomes +Inf or -Inf, not an error.
+func parseFloat32(text string) (float32, error) {
+	f, err := strconv.ParseFloat(text, 32)
+	if err != nil && !errors.Is(err, strconv.ErrRange) {
+		return 0, err
+	}
+	return float32(f), nil
+}
+
+// parseComplex64 parses text as a complex64, rounding each part only once.
+// A part too large for float32 becomes +Inf or -Inf, not an error.
+func parseComplex64(text string) (complex64, error) {
+	c, err := strconv.ParseComplex(text, 64)
+	if err != nil && !errors.Is(err, strconv.ErrRange) {
+		return 0, err
+	}
+	return complex64(c), nil
 }
 
 // simplifyComplex pulls out any other types that are represented by the complex number.
