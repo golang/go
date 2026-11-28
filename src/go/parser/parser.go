@@ -2847,6 +2847,19 @@ func (p *parser) parseDecl(sync map[token.Token]bool) ast.Decl {
 	return p.parseGenDecl(p.tok, f)
 }
 
+// commentsBefore returns comment groups that start before limit or on its source line.
+func (p *parser) commentsBefore(limit token.Pos) []*ast.CommentGroup {
+	line := p.lineFor(limit)
+	var kept []*ast.CommentGroup
+	for _, cg := range p.comments {
+		pos := cg.Pos()
+		if pos < limit || p.lineFor(pos) == line {
+			kept = append(kept, cg)
+		}
+	}
+	return kept
+}
+
 // ----------------------------------------------------------------------------
 // Source files
 
@@ -2898,6 +2911,16 @@ func (p *parser) parseFile() *ast.File {
 				decls = append(decls, p.parseDecl(declStart))
 			}
 		}
+	}
+
+	// The semicolon lookahead records comments that belong to the next
+	// declaration. PackageClauseOnly and ImportsOnly stop before it.
+	if p.mode&(PackageClauseOnly|ImportsOnly) != 0 {
+		limit := ident.End()
+		if p.mode&PackageClauseOnly == 0 && len(decls) > 0 {
+			limit = decls[len(decls)-1].End()
+		}
+		p.comments = p.commentsBefore(limit)
 	}
 
 	f := &ast.File{

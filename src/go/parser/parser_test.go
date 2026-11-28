@@ -1018,3 +1018,85 @@ const _ = ` + stringlit + ` ;
 		t.Errorf("found %d BasicLit, want 3", count)
 	}
 }
+
+// TestEarlyStopComments checks that PackageClauseOnly and ImportsOnly do not
+// keep comments that belong to a declaration after the stop point.
+// A comment on the same source line as the stop point stays.
+// See go.dev/issue/47778.
+func TestEarlyStopComments(t *testing.T) {
+	const src = `// package doc
+package main // package line
+
+// import doc
+import (
+	// inside
+	"fmt" // spec
+) // after paren
+
+// between
+
+import "os" // os line
+
+// group1
+
+// group2
+func F() {}
+
+// after func
+`
+	const grouped = `package p
+import (
+	"fmt"
+) /* after
+paren */
+
+// lead
+var x int
+`
+	for _, tc := range []struct {
+		name string
+		src  string
+		mode Mode
+		want []string
+	}{
+		{"full", src, ParseComments | SkipObjectResolution, []string{
+			"// package doc", "// package line", "// import doc", "// inside", "// spec",
+			"// after paren", "// between", "// os line", "// group1", "// group2", "// after func",
+		}},
+		{"imports", src, ImportsOnly | ParseComments | SkipObjectResolution, []string{
+			"// package doc", "// package line", "// import doc", "// inside", "// spec",
+			"// after paren", "// between", "// os line",
+		}},
+		{"package", src, PackageClauseOnly | ParseComments | SkipObjectResolution, []string{
+			"// package doc", "// package line",
+		}},
+		{"package wins", src, PackageClauseOnly | ImportsOnly | ParseComments | SkipObjectResolution, []string{
+			"// package doc", "// package line",
+		}},
+		{"grouped imports", grouped, ImportsOnly | ParseComments | SkipObjectResolution, []string{
+			"/* after\nparen */",
+		}},
+		{"grouped package", grouped, PackageClauseOnly | ParseComments | SkipObjectResolution, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, err := ParseFile(token.NewFileSet(), "x.go", tc.src, tc.mode)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got []string
+			for _, g := range f.Comments {
+				var b strings.Builder
+				for i, c := range g.List {
+					if i > 0 {
+						b.WriteByte('\n')
+					}
+					b.WriteString(c.Text)
+				}
+				got = append(got, b.String())
+			}
+			if !reflect.DeepEqual(got, tc.want) {
+				t.Fatalf("comments = %#v, want %#v", got, tc.want)
+			}
+		})
+	}
+}
