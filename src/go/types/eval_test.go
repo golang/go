@@ -303,6 +303,61 @@ func f(a int, s string) S {
 	}
 }
 
+func TestCheckExprScopeTree(t *testing.T) {
+	t.Parallel()
+	const src = `package p
+var x int
+var _ = ptr(func() int {
+	if x > 0 {
+		return x
+	}
+	return 1
+})
+func ptr[T any](x T) *T { return &x }
+`
+	fset := token.NewFileSet()
+	f := mustParse(fset, src)
+	pkg, err := new(Config).Check("p", fset, []*ast.File{f}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var call *ast.CallExpr
+	ast.Inspect(f, func(n ast.Node) bool {
+		c, ok := n.(*ast.CallExpr)
+		if ok && call == nil {
+			if id, ok := c.Fun.(*ast.Ident); ok && id.Name == "ptr" {
+				call = c
+			}
+		}
+		return true
+	})
+	if call == nil {
+		t.Fatal("call not found")
+	}
+	fileScope := pkg.Scope().Child(0)
+	before := scopeCensus(pkg.Scope())
+	info := &Info{Types: map[ast.Expr]TypeAndValue{}}
+	for range 3 {
+		if err := CheckExpr(fset, pkg, call.Pos(), call.Args[0], info); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := scopeCensus(pkg.Scope()); got != before {
+		t.Fatalf("scope tree grew from %d to %d nested scopes (file children %d)", before, got, fileScope.NumChildren())
+	}
+	if got := info.Types[call.Args[0]].Type.String(); got != "func() int" {
+		t.Fatalf("CheckExpr type = %s, want func() int", got)
+	}
+}
+
+func scopeCensus(s *Scope) int {
+	n := s.NumChildren()
+	for i := range s.NumChildren() {
+		n += scopeCensus(s.Child(i))
+	}
+	return n
+}
+
 func TestIssue65898(t *testing.T) {
 	t.Parallel()
 	const src = `

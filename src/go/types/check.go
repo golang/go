@@ -48,7 +48,8 @@ type environment struct {
 	hasCallOrRecv bool                   // set if an expression contains a function call or channel receive operation
 
 	// go/types only
-	exprPos token.Pos // if valid, identifiers are looked up as if at position pos (used by CheckExpr, Eval)
+	exprPos       token.Pos // if valid, identifiers are looked up as if at position pos (used by CheckExpr, Eval)
+	isolatedScope *Scope    // if set, this scope's child list must not grow (CheckExpr)
 }
 
 // lookupScope looks up name in the current environment and if an object

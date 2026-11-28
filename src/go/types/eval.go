@@ -48,6 +48,10 @@ func Eval(fset *token.FileSet, pkg *Package, pos token.Pos, expr string) (_ Type
 // An error is returned if pos is not within the package or
 // if the node cannot be type-checked.
 //
+// CheckExpr does not modify pkg. A function literal in expr gets a scope
+// parented at the scope containing pos, but that scope is not added to the
+// package scope tree.
+//
 // Note: [Eval] and CheckExpr should not be used instead of running Check
 // to compute types and values, but in addition to Check, as these
 // functions ignore the context in which an expression is used (e.g., an
@@ -87,6 +91,7 @@ func CheckExpr(fset *token.FileSet, pkg *Package, pos token.Pos, expr ast.Expr, 
 	check := NewChecker(nil, fset, pkg, info)
 	check.scope = scope
 	check.exprPos = pos
+	check.isolatedScope = scope
 	defer check.handleBailout(&err)
 
 	// evaluate node
