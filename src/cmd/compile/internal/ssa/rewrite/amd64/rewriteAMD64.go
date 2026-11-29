@@ -263,10 +263,6 @@ func RewriteValue(v *ssa.Value) bool {
 		return rewriteValue_OpAMD64HMULQ(v)
 	case ssaop.OpAMD64HMULQU:
 		return rewriteValue_OpAMD64HMULQU(v)
-	case ssaop.OpAMD64KANDB:
-		return rewriteValue_OpAMD64KANDB(v)
-	case ssaop.OpAMD64KANDW:
-		return rewriteValue_OpAMD64KANDW(v)
 	case ssaop.OpAMD64KMOVBk:
 		return rewriteValue_OpAMD64KMOVBk(v)
 	case ssaop.OpAMD64KMOVDk:
@@ -283,6 +279,10 @@ func RewriteValue(v *ssa.Value) bool {
 		return rewriteValue_OpAMD64KNOTQ(v)
 	case ssaop.OpAMD64KNOTW:
 		return rewriteValue_OpAMD64KNOTW(v)
+	case ssaop.OpAMD64KORB:
+		return rewriteValue_OpAMD64KORB(v)
+	case ssaop.OpAMD64KORW:
+		return rewriteValue_OpAMD64KORW(v)
 	case ssaop.OpAMD64KXORB:
 		return rewriteValue_OpAMD64KXORB(v)
 	case ssaop.OpAMD64KXORD:
@@ -24587,54 +24587,6 @@ func rewriteValue_OpAMD64HMULQU(v *ssa.Value) bool {
 	}
 	return false
 }
-func rewriteValue_OpAMD64KANDB(v *ssa.Value) bool {
-	v_1 := v.Args[1]
-	v_0 := v.Args[0]
-	// match: (KANDB (VCMPPD512 [3] x x) (VCMPPD512 [3] y y))
-	// result: (VCMPPD512 [3] x x)
-	for {
-		if v_0.Op != ssaop.OpAMD64VCMPPD512 || ssa.AuxIntToUint8(v_0.AuxInt) != 3 {
-			break
-		}
-		x := v_0.Args[1]
-		if x != v_0.Args[0] || v_1.Op != ssaop.OpAMD64VCMPPD512 || ssa.AuxIntToUint8(v_1.AuxInt) != 3 {
-			break
-		}
-		y := v_1.Args[1]
-		if y != v_1.Args[0] {
-			break
-		}
-		v.Reset(ssaop.OpAMD64VCMPPD512)
-		v.AuxInt = ssa.Uint8ToAuxInt(3)
-		v.AddArg2(x, x)
-		return true
-	}
-	return false
-}
-func rewriteValue_OpAMD64KANDW(v *ssa.Value) bool {
-	v_1 := v.Args[1]
-	v_0 := v.Args[0]
-	// match: (KANDW (VCMPPS512 [3] x x) (VCMPPS512 [3] y y))
-	// result: (VCMPPS512 [3] x y)
-	for {
-		if v_0.Op != ssaop.OpAMD64VCMPPS512 || ssa.AuxIntToUint8(v_0.AuxInt) != 3 {
-			break
-		}
-		x := v_0.Args[1]
-		if x != v_0.Args[0] || v_1.Op != ssaop.OpAMD64VCMPPS512 || ssa.AuxIntToUint8(v_1.AuxInt) != 3 {
-			break
-		}
-		y := v_1.Args[1]
-		if y != v_1.Args[0] {
-			break
-		}
-		v.Reset(ssaop.OpAMD64VCMPPS512)
-		v.AuxInt = ssa.Uint8ToAuxInt(3)
-		v.AddArg2(x, y)
-		return true
-	}
-	return false
-}
 func rewriteValue_OpAMD64KMOVBk(v *ssa.Value) bool {
 	v_0 := v.Args[0]
 	// match: (KMOVBk l:(MOVBload [off] {sym} ptr mem))
@@ -24794,6 +24746,54 @@ func rewriteValue_OpAMD64KNOTW(v *ssa.Value) bool {
 		y := v_0.Args[1]
 		x := v_0.Args[0]
 		v.Reset(ssaop.OpAMD64KXNORW)
+		v.AddArg2(x, y)
+		return true
+	}
+	return false
+}
+func rewriteValue_OpAMD64KORB(v *ssa.Value) bool {
+	v_1 := v.Args[1]
+	v_0 := v.Args[0]
+	// match: (KORB (VCMPPD512 [3] x x) (VCMPPD512 [3] y y))
+	// result: (VCMPPD512 [3] x y)
+	for {
+		if v_0.Op != ssaop.OpAMD64VCMPPD512 || ssa.AuxIntToUint8(v_0.AuxInt) != 3 {
+			break
+		}
+		x := v_0.Args[1]
+		if x != v_0.Args[0] || v_1.Op != ssaop.OpAMD64VCMPPD512 || ssa.AuxIntToUint8(v_1.AuxInt) != 3 {
+			break
+		}
+		y := v_1.Args[1]
+		if y != v_1.Args[0] {
+			break
+		}
+		v.Reset(ssaop.OpAMD64VCMPPD512)
+		v.AuxInt = ssa.Uint8ToAuxInt(3)
+		v.AddArg2(x, y)
+		return true
+	}
+	return false
+}
+func rewriteValue_OpAMD64KORW(v *ssa.Value) bool {
+	v_1 := v.Args[1]
+	v_0 := v.Args[0]
+	// match: (KORW (VCMPPS512 [3] x x) (VCMPPS512 [3] y y))
+	// result: (VCMPPS512 [3] x y)
+	for {
+		if v_0.Op != ssaop.OpAMD64VCMPPS512 || ssa.AuxIntToUint8(v_0.AuxInt) != 3 {
+			break
+		}
+		x := v_0.Args[1]
+		if x != v_0.Args[0] || v_1.Op != ssaop.OpAMD64VCMPPS512 || ssa.AuxIntToUint8(v_1.AuxInt) != 3 {
+			break
+		}
+		y := v_1.Args[1]
+		if y != v_1.Args[0] {
+			break
+		}
+		v.Reset(ssaop.OpAMD64VCMPPS512)
+		v.AuxInt = ssa.Uint8ToAuxInt(3)
 		v.AddArg2(x, y)
 		return true
 	}

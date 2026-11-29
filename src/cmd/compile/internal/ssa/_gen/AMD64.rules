@@ -1873,8 +1873,8 @@
 	(VPMOVMToVec64x8  (VCMPPD512 [3] x y))
 
 // Include these rules because you never know about rewrite order
-(KANDB (VCMPPD512 [3] x x) (VCMPPD512 [3] y y)) => (VCMPPD512 [3] x x) // 512 = 64x8 -> KANDB
-(KANDW (VCMPPS512 [3] x x) (VCMPPS512 [3] y y)) => (VCMPPS512 [3] x y) // 512 = 32x16 -> KANDW
+(KORB (VCMPPD512 [3] x x) (VCMPPD512 [3] y y)) => (VCMPPD512 [3] x y) // 512 = 64x8 -> KORB
+(KORW (VCMPPS512 [3] x x) (VCMPPS512 [3] y y)) => (VCMPPS512 [3] x y) // 512 = 32x16 -> KORW
 
 // These larger simplifying rules must come before the smaller simplifying rules that might break them).
 // Note that (VPANDN x y) computes ^x & y, while (KANDN x y) computes x & ^y,
