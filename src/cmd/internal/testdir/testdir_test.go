@@ -84,6 +84,13 @@ var (
 // Each .go file test case in GOROOT/test is registered as a subtest with
 // a full name like "Test/fixedbugs/bug000.go" ('/'-separated relative path).
 func Test(t *testing.T) {
+	if runtime.GOOS == "android" || runtime.GOOS == "ios" {
+		// cmd/dist did not run these tests on Android and iOS when it
+		// registered them itself. On android/arm64 the programs do not
+		// even link: the tests run the linker in its default build mode,
+		// and the port needs -buildmode=pie.
+		t.Skipf("skipping on %s", runtime.GOOS)
+	}
 	if testing.Short() && strings.Contains(testenv.Builder(), "plan9") && *target == "" {
 		t.Skipf("skipping test in -short mode on plan9 builder without -target flag; see go.dev/issue/83245")
 	}
