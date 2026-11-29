@@ -274,9 +274,9 @@ func (z *Float) Parse(s string, base int) (f *Float, b int, err error) {
 
 	// entire string must have been consumed
 	if ch, err2 := r.ReadByte(); err2 == nil {
-		err = fmt.Errorf("expected end of string, found %q", ch)
+		return nil, b, fmt.Errorf("expected end of string, found %q", ch)
 	} else if err2 != io.EOF {
-		err = err2
+		return nil, b, err2
 	}
 
 	return
