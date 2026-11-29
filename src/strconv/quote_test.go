@@ -39,6 +39,15 @@ func TestIsGraphic(t *testing.T) {
 	}
 }
 
+func TestIsGraphicNegative(t *testing.T) {
+	// Both negative values have the low 16 bits of U+00A0.
+	for _, r := range []rune{0x00A0 - (1 << 16), 0x00A0 - (1 << 31)} {
+		if IsGraphic(r) {
+			t.Errorf("IsGraphic(%d) = true, want false", r)
+		}
+	}
+}
+
 type quoteTest struct {
 	in      string
 	out     string
