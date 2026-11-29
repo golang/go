@@ -51,7 +51,7 @@ func sinh(x float64) float64 {
 	var temp float64
 	switch {
 	case x > 21:
-		temp = Exp(x) * 0.5
+		temp = halfExp(x)
 
 	case x > 0.5:
 		ex := Exp(x)
@@ -86,8 +86,20 @@ func Cosh(x float64) float64 {
 func cosh(x float64) float64 {
 	x = Abs(x)
 	if x > 21 {
-		return Exp(x) * 0.5
+		return halfExp(x)
 	}
 	ex := Exp(x)
 	return (ex + 1/ex) * 0.5
+}
+
+// halfExp computes exp(x)/2 for the large-argument paths of sinh and cosh.
+func halfExp(x float64) float64 {
+	y := Exp(x)
+	if IsInf(y, 1) {
+		// Halve exp(x/2) before multiplying by exp(x/2) so that
+		// only the final result can overflow near the limit.
+		w := Exp(x * 0.5)
+		return (w * 0.5) * w
+	}
+	return y * 0.5
 }
