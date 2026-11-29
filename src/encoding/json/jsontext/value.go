@@ -10,6 +10,7 @@ import (
 	"bytes"
 	"errors"
 	"io"
+	"math"
 	"slices"
 	"sync"
 
@@ -30,8 +31,20 @@ import (
 // of precision unless the recipient can know from other context
 // that the encoded number uses 32 bits of precision.
 func AppendFloat(dst []byte, src float64, bits int) []byte {
-	if bits != 32 && bits != 64 {
+	switch bits {
+	case 32:
+		src = float64(float32(src))
+	case 64:
+	default:
 		panic("illegal AppendFloat bit size")
+	}
+	switch {
+	case math.IsNaN(src):
+		return append(dst, `"NaN"`...)
+	case math.IsInf(src, 1):
+		return append(dst, `"Infinity"`...)
+	case math.IsInf(src, -1):
+		return append(dst, `"-Infinity"`...)
 	}
 	return jsonwire.AppendFloat(dst, src, bits)
 }
