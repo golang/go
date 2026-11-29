@@ -309,9 +309,9 @@ func (s *StackAllocState) computeLive(spillLive [][]ID) {
 
 	// here we group spillLive by values into flat slice
 	// as adding each block to value list  might be too expensive in large functions
-	spillStart, spillBlocks := s.groupSpillsByVal(f, spillLive)
+	groupedSpills := s.groupSpillsByVal(f, spillLive)
 	var blockByID []*Block
-	if spillStart != nil {
+	if groupedSpills.blockStarts != nil {
 		blockByID = make([]*Block, f.NumBlocks())
 		for _, b := range f.Blocks {
 			blockByID[b.ID] = b
@@ -377,11 +377,10 @@ func (s *StackAllocState) computeLive(spillLive [][]ID) {
 		}
 		seen.Clear()
 		bqueue = bqueue[:0]
-		if spillStart != nil {
-			for _, bid := range spillBlocks[spillStart[vid]:spillStart[vid+1]] {
-				push(bid, ID(vid))
-				bqueue = append(bqueue, blockByID[bid])
-			}
+
+		for _, bid := range groupedSpills.blocksForValue(ID(vid)) {
+			push(bid, ID(vid))
+			bqueue = append(bqueue, blockByID[bid])
 		}
 		for _, b := range v.useBlocks {
 			if b.liveout {
@@ -482,40 +481,57 @@ func (s *StackAllocState) buildInterferenceGraph() {
 	}
 }
 
-func (s *StackAllocState) groupSpillsByVal(f *Func, spillLive [][]ID) (spillStart []int, spillBlocks []ID) {
+// spillInfo describes spill blocks grouped by value ID.
+// block IDs are stored in a range of blocks with starts providing boundaries
+type spillInfo struct {
+	blockStarts []int
+	blockIDs    []ID
+}
+
+// groupSpillsByVal groups values in spillLive by value,
+// so that spillLive[b.ID] contains spilled values live at the end of the block
+func (s *StackAllocState) groupSpillsByVal(f *Func, spillLive [][]ID) spillInfo {
 	spillsCount := 0
 	for _, l := range spillLive {
 		spillsCount += len(l)
 	}
 
-	// small functions have no spills live at the end of any block, no need to alloc space
+	// small functions have no spills live at the end of any block, so no grouping is needed here
 	if spillsCount == 0 {
-		return
+		return spillInfo{}
 	}
 
 	nv := f.NumValues()
-	spillStart = make([]int, nv+1)
+	spillStarts := make([]int, nv+1)
 	for _, l := range spillLive {
 		for _, vid := range l {
-			spillStart[vid+1]++
+			spillStarts[vid+1]++
 		}
 	}
 
 	for i := 1; i <= nv; i++ {
-		spillStart[i] += spillStart[i-1]
+		spillStarts[i] += spillStarts[i-1]
 	}
 
-	spillBlocks = make([]ID, spillsCount)
+	spillBlocks := make([]ID, spillsCount)
 	for bid, l := range spillLive {
 		for _, vid := range l {
-			spillBlocks[spillStart[vid]] = ID(bid)
-			spillStart[vid]++
+			spillBlocks[spillStarts[vid]] = ID(bid)
+			spillStarts[vid]++
 		}
 	}
 
 	// restore the initial state
-	copy(spillStart[1:], spillStart[:nv])
-	spillStart[0] = 0
+	copy(spillStarts[1:], spillStarts[:nv])
+	spillStarts[0] = 0
 
-	return
+	return spillInfo{blockStarts: spillStarts, blockIDs: spillBlocks}
+}
+
+// blocksForValue returns spill blocks by value vid
+func (si spillInfo) blocksForValue(vid ID) []ID {
+	if si.blockStarts == nil {
+		return nil
+	}
+	return si.blockIDs[si.blockStarts[vid]:si.blockStarts[vid+1]]
 }
