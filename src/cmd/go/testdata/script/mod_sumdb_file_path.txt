@@ -15,7 +15,7 @@ env GOPATH=$WORK/gopath1
 [GOOS:windows] env GOPROXY=file:///$WORK/sumproxy,https://proxy.golang.org
 [!GOOS:windows] env GOPROXY=file://$WORK/sumproxy,https://proxy.golang.org
 ! go get golang.org/x/text@v0.3.2
-stderr '^go: golang.org/x/text@v0.3.2: verifying module: golang.org/x/text@v0.3.2: reading file://.*/sumdb/sum.golang.org/lookup/golang.org/x/text@v0.3.2: (no such file or directory|.*cannot find the path specified.*)'
+stderr '^go: golang.org/x/text@v0.3.2: verifying module: (using key .*: )?golang.org/x/text@v0.3.2: reading file://.*/sumdb/sum.golang.org/lookup/golang.org/x/text@v0.3.2: (no such file or directory|.*cannot find the path specified.*)'
 
 # If the proxy does not claim to support the database,
 # checksum verification should fall through to the next proxy,

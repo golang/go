@@ -1524,6 +1524,13 @@ func disallowInternal(loaderstate *modload.State, ctx context.Context, srcDir st
 	if str.HasPathPrefix(importerPath, "crypto") && str.HasPathPrefix(p.ImportPath, "crypto/internal/fips140") {
 		return nil // crypto can use crypto/internal/fips140
 	}
+	// Go 1.26 does not have a public crypto/mldsa package, so allow modfetch
+	// to import crypto/internal/fips140/mldsa (including in snapshot mode) to
+	// verify sum.golang.org's ML-DSA-44 signatures.
+	if importer != nil && importer.Standard && importerPath == "cmd/go/internal/modfetch" &&
+		str.HasPathPrefix(p.ImportPath, "crypto/internal/fips140") && strings.HasSuffix(p.ImportPath, "/mldsa") {
+		return nil
+	}
 	if str.HasPathPrefix(importerPath, "crypto/internal/fips140") {
 		if str.HasPathPrefix(p.ImportPath, "crypto/internal") {
 			return nil // crypto/internal/fips140 can use crypto/internal
