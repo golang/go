@@ -121,10 +121,30 @@ func isSelfAssign(dst, src ir.Node) bool {
 	}
 }
 
+// mayAffectMemoryList reports whether evaluation of any node in nodes
+// may affect the program's memory state.
+func mayAffectMemoryList(nodes []ir.Node) bool {
+	for _, n := range nodes {
+		if mayAffectMemory(n) {
+			return true
+		}
+	}
+	return false
+}
+
 // mayAffectMemory reports whether evaluation of n may affect the program's
 // memory state. If the expression can't affect memory state, then it can be
 // safely ignored by the escape analysis.
 func mayAffectMemory(n ir.Node) bool {
+	if n == nil {
+		return false
+	}
+	if len(n.Init()) > 0 {
+		// Expressions can carry side-effecting init statements before walk
+		// (for example, new(expr) lowers to an OADDR with tmp := expr in Init).
+		// This is conservative-but-correct, though the intended purpose of init nodes is side-effects.
+		return true
+	}
 	// We may want to use a list of "memory safe" ops instead of generally
 	// "side-effect free", which would include all calls and other ops that can
 	// allocate or change global state. For now, it's safer to start with the latter.
@@ -139,8 +159,13 @@ func mayAffectMemory(n ir.Node) bool {
 	case ir.ONAME, ir.OLITERAL, ir.ONIL:
 		return false
 
-	case ir.OADD, ir.OSUB, ir.OOR, ir.OXOR, ir.OMUL, ir.OLSH, ir.ORSH, ir.OAND, ir.OANDNOT, ir.ODIV, ir.OMOD:
+	case ir.OADD, ir.OSUB, ir.OOR, ir.OXOR, ir.OMUL, ir.OLSH, ir.ORSH, ir.OAND, ir.OANDNOT, ir.ODIV, ir.OMOD,
+		ir.OEQ, ir.ONE, ir.OLT, ir.OLE, ir.OGT, ir.OGE:
 		n := n.(*ir.BinaryExpr)
+		return mayAffectMemory(n.X) || mayAffectMemory(n.Y)
+
+	case ir.OANDAND, ir.OOROR:
+		n := n.(*ir.LogicalExpr)
 		return mayAffectMemory(n.X) || mayAffectMemory(n.Y)
 
 	case ir.OINDEX:
@@ -162,6 +187,34 @@ func mayAffectMemory(n ir.Node) bool {
 	case ir.ODEREF:
 		n := n.(*ir.StarExpr)
 		return mayAffectMemory(n.X)
+
+	case ir.OADDR:
+		n := n.(*ir.AddrExpr)
+		return mayAffectMemory(n.X)
+
+	case ir.OPAREN:
+		n := n.(*ir.ParenExpr)
+		return mayAffectMemory(n.X)
+
+	case ir.OSLICE, ir.OSLICE3, ir.OSLICESTR, ir.OSLICEARR, ir.OSLICE3ARR:
+		n := n.(*ir.SliceExpr)
+		return mayAffectMemory(n.X) || mayAffectMemory(n.Low) || mayAffectMemory(n.High) || mayAffectMemory(n.Max)
+
+	case ir.OMIN, ir.OMAX:
+		n := n.(*ir.CallExpr)
+		return mayAffectMemoryList(n.Args)
+
+	case ir.OSTRUCTLIT, ir.OARRAYLIT:
+		n := n.(*ir.CompLitExpr)
+		return mayAffectMemoryList(n.List)
+
+	case ir.OKEY:
+		n := n.(*ir.KeyExpr)
+		return mayAffectMemory(n.Key) || mayAffectMemory(n.Value)
+
+	case ir.OSTRUCTKEY:
+		n := n.(*ir.StructKeyExpr)
+		return mayAffectMemory(n.Value)
 
 	default:
 		return true

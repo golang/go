@@ -77,6 +77,9 @@ func (e *escape) assignHeap(src ir.Node, why string, where ir.Node) {
 // assignList evaluates the assignment dsts... = srcs....
 func (e *escape) assignList(dsts, srcs []ir.Node, why string, where ir.Node) {
 	ks := e.addrs(dsts)
+	// Lazily tracks whether any expression in a multi-value assignment
+	// may affect memory: 0 = unknown, 1 = yes, -1 = no.
+	var multiMayAffect int8
 	for i, k := range ks {
 		var src ir.Node
 		if i < len(srcs) {
@@ -92,11 +95,35 @@ func (e *escape) assignList(dsts, srcs []ir.Node, why string, where ir.Node) {
 			}
 
 			// Filter out some no-op assignments for escape analysis.
+			//
+			// In a multi-value assignment (len(dsts) > 1), only ignore a
+			// self-assignment if no expression in dsts or srcs may affect
+			// memory. Otherwise, order/walk may copy src (or a dst base)
+			// into a temporary before a side effect in another expression
+			// mutates the base pointer (issue #83504). When no expression
+			// affects memory, Go's assignment semantics (enforced by
+			// walk's ascompatee) evaluate all LHS bases and RHS values
+			// against the same pre-statement memory state before any
+			// writes take effect, even if another LHS assigns to the base
+			// or aliases it.
 			if src != nil && isSelfAssign(dst, src) {
-				if base.Flag.LowerM != 0 {
-					base.WarnfAt(where.Pos(), "%v ignoring self-assignment in %v", e.curfn, where)
+				ok := true
+				if len(dsts) > 1 {
+					if multiMayAffect == 0 {
+						if mayAffectMemoryList(dsts) || mayAffectMemoryList(srcs) {
+							multiMayAffect = 1
+						} else {
+							multiMayAffect = -1
+						}
+					}
+					ok = multiMayAffect < 0
 				}
-				k = e.discardHole()
+				if ok {
+					if base.Flag.LowerM != 0 {
+						base.WarnfAt(where.Pos(), "%v ignoring self-assignment in %v", e.curfn, where)
+					}
+					k = e.discardHole()
+				}
 			}
 		}
 
