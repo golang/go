@@ -677,7 +677,7 @@
 (SRAV x (ANDconst [63] y)) => (SRAV x y)
 
 // Avoid unnecessary zero and sign extension when right shifting.
-(SRLVconst [rc] (MOVWUreg y)) && rc >= 0 && rc <= 31 => (SRLconst [int64(rc)] y)
+(SRLVconst [rc] (MOVWUreg y)) && rc > 0 && rc <= 31 => (SRLconst [int64(rc)] y)
 (SRAVconst [rc] (MOVWreg y)) && rc >= 0 && rc <= 31 => (SRAconst [int64(rc)] y)
 
 // Replace right shifts that exceed size of signed type.
@@ -813,7 +813,7 @@
 // Avoid extending when already sufficiently shifted.
 (MOVBUreg x:(SRLconst [c] y)) && c >= 24 => x
 (MOVHUreg x:(SRLconst [c] y)) && c >= 16 => x
-(MOVWUreg x:(SRLconst [c] y)) => x
+(MOVWUreg x:(SRLconst [c] y)) && c > 0 => x
 
 // Avoid extending when already sufficiently masked.
 (MOVBreg  x:(ANDconst [c] y)) && c >= 0 && int64(int8(c)) == c => x

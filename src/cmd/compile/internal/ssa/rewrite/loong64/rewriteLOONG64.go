@@ -5295,10 +5295,15 @@ func rewriteValue_OpLOONG64MOVWUreg(v *ssa.Value) bool {
 		return true
 	}
 	// match: (MOVWUreg x:(SRLconst [c] y))
+	// cond: c > 0
 	// result: x
 	for {
 		x := v_0
 		if x.Op != ssaop.OpLOONG64SRLconst {
+			break
+		}
+		c := ssa.AuxIntToInt64(x.AuxInt)
+		if !(c > 0) {
 			break
 		}
 		v.CopyOf(x)
@@ -7338,7 +7343,7 @@ func rewriteValue_OpLOONG64SRLVconst(v *ssa.Value) bool {
 		return true
 	}
 	// match: (SRLVconst [rc] (MOVWUreg y))
-	// cond: rc >= 0 && rc <= 31
+	// cond: rc > 0 && rc <= 31
 	// result: (SRLconst [int64(rc)] y)
 	for {
 		rc := ssa.AuxIntToInt64(v.AuxInt)
@@ -7346,7 +7351,7 @@ func rewriteValue_OpLOONG64SRLVconst(v *ssa.Value) bool {
 			break
 		}
 		y := v_0.Args[0]
-		if !(rc >= 0 && rc <= 31) {
+		if !(rc > 0 && rc <= 31) {
 			break
 		}
 		v.Reset(ssaop.OpLOONG64SRLconst)

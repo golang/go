@@ -6465,10 +6465,15 @@ func rewriteValue_OpRISCV64MOVWUreg(v *ssa.Value) bool {
 		return true
 	}
 	// match: (MOVWUreg x:(SRLIW [c] y))
+	// cond: c > 0
 	// result: x
 	for {
 		x := v_0
 		if x.Op != ssaop.OpRISCV64SRLIW {
+			break
+		}
+		c := ssa.AuxIntToInt64(x.AuxInt)
+		if !(c > 0) {
 			break
 		}
 		v.CopyOf(x)
@@ -9148,7 +9153,7 @@ func rewriteValue_OpRISCV64SRL(v *ssa.Value) bool {
 func rewriteValue_OpRISCV64SRLI(v *ssa.Value) bool {
 	v_0 := v.Args[0]
 	// match: (SRLI [x] (MOVWUreg y))
-	// cond: x >= 0 && x <= 31
+	// cond: x > 0 && x <= 31
 	// result: (SRLIW [x] y)
 	for {
 		x := ssa.AuxIntToInt64(v.AuxInt)
@@ -9156,7 +9161,7 @@ func rewriteValue_OpRISCV64SRLI(v *ssa.Value) bool {
 			break
 		}
 		y := v_0.Args[0]
-		if !(x >= 0 && x <= 31) {
+		if !(x > 0 && x <= 31) {
 			break
 		}
 		v.Reset(ssaop.OpRISCV64SRLIW)
