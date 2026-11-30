@@ -17,6 +17,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -29,6 +30,7 @@ import (
 	"golang.org/x/mod/module"
 	"golang.org/x/mod/sumdb"
 	"golang.org/x/mod/sumdb/note"
+	"golang.org/x/mod/sumdb/tlog"
 )
 
 // useSumDB reports whether to use the Go checksum database for the given module.
@@ -69,23 +71,41 @@ func useSumDB(mod module.Version) bool {
 // along with the name of the database.
 func lookupSumDB(mod module.Version) (dbname string, lines []string, err error) {
 	dbOnce.Do(func() {
-		dbName, db, dbErr = dbDial()
+		dbName, dbs, dbErr = dbDial()
 	})
 	if dbErr != nil {
 		return "", nil, dbErr
 	}
-	lines, err = db.Lookup(mod.Path, mod.Version)
-	return dbName, lines, err
+	if len(dbs) == 0 {
+		return dbName, nil, fmt.Errorf("no checksum database verifiers for %s", dbName)
+	}
+	for i, db := range dbs {
+		l, err := db.Lookup(mod.Path, mod.Version)
+		if err != nil {
+			if len(dbs) > 1 {
+				return dbName, nil, fmt.Errorf("using key %s: %w", db.keyID, err)
+			}
+			return dbName, nil, err
+		}
+		if i == 0 {
+			lines = l
+			continue
+		}
+		if !slices.Equal(lines, l) {
+			return dbName, nil, fmt.Errorf("inconsistent checksum database responses for %s@%s", mod.Path, mod.Version)
+		}
+	}
+	return dbName, lines, nil
 }
 
 var (
 	dbOnce sync.Once
 	dbName string
-	db     *sumdb.Client
+	dbs    []*dbClient
 	dbErr  error
 )
 
-func dbDial() (dbName string, db *sumdb.Client, err error) {
+func dbDial() (dbName string, dbs []*dbClient, err error) {
 	// $GOSUMDB can be "key" or "key url",
 	// and the key can be a full verifier key
 	// or a host on our list of known keys.
@@ -103,19 +123,18 @@ func dbDial() (dbName string, db *sumdb.Client, err error) {
 		return "", nil, fmt.Errorf("checksum database disabled by GOSUMDB=off")
 	}
 
-	key := strings.Fields(gosumdb)
-	if len(key) >= 1 {
-		if k := knownGOSUMDB[key[0]]; k != "" {
-			key[0] = k
-		}
-	}
-	if len(key) == 0 {
+	fields := strings.Fields(gosumdb)
+	if len(fields) == 0 {
 		return "", nil, fmt.Errorf("missing GOSUMDB")
 	}
-	if len(key) > 2 {
+	if len(fields) > 2 {
 		return "", nil, fmt.Errorf("invalid GOSUMDB: too many fields")
 	}
-	vkey, err := note.NewVerifier(key[0])
+	keys, ok := knownGOSUMDB[fields[0]]
+	if !ok {
+		keys = []string{fields[0]}
+	}
+	vkey, err := note.NewVerifier(keys[len(keys)-1])
 	if err != nil {
 		return "", nil, fmt.Errorf("invalid GOSUMDB: %v", err)
 	}
@@ -129,30 +148,87 @@ func dbDial() (dbName string, db *sumdb.Client, err error) {
 
 	// Determine how to get to database.
 	var base *url.URL
-	if len(key) >= 2 {
+	if len(fields) >= 2 {
 		// Use explicit alternate URL listed in $GOSUMDB,
 		// bypassing both the default URL derivation and any proxies.
-		u, err := url.Parse(key[1])
+		u, err := url.Parse(fields[1])
 		if err != nil {
 			return "", nil, fmt.Errorf("invalid GOSUMDB URL: %v", err)
 		}
 		base = u
 	}
 
-	return name, sumdb.NewClient(&dbClient{key: key[0], name: name, direct: direct, base: base}), nil
+	dbs, err = newDBClients(&dbBase{name: name, direct: direct, base: base}, keys)
+	if err != nil {
+		return "", nil, err
+	}
+	return name, dbs, nil
 }
 
-type dbClient struct {
-	key    string
+// newDBClients returns one dbClient per key in keys, in sequential
+// verification order (newest to oldest). Clients for newer keys must run first
+// so they can potentially refresh stale cached /lookup/ responses that do not
+// include all the signatures. This avoids duplicative HTTP calls to SumDB.
+//
+// TODO: GOSUMDB env variable currently does not support specifying multiple
+// keys. Adding support for this seems reasonable.
+func newDBClients(shared *dbBase, keys []string) ([]*dbClient, error) {
+	clients := make([]*dbClient, len(keys))
+	for i, k := range keys {
+		v, err := note.NewVerifier(k)
+		if err != nil {
+			return nil, fmt.Errorf("invalid GOSUMDB: %v", err)
+		}
+		c := &dbClient{
+			dbBase:      shared,
+			key:         k,
+			keyID:       fmt.Sprintf("%s+%08x", v.Name(), v.KeyHash()),
+			verifiers:   note.VerifierList(v),
+			isOldestKey: i == len(keys)-1,
+		}
+		c.Client = sumdb.NewClient(c)
+		clients[i] = c
+	}
+	return clients, nil
+}
+
+// dbBase holds state shared across dbClients for the same database, such as
+// proxy probing (/supported) and in-memory caching of freshly fetched
+// responses between clients.
+type dbBase struct {
 	name   string
 	direct *url.URL
 
 	once    sync.Once
 	base    *url.URL
 	baseErr error
+
+	// remoteCache maps cache file names (c.name + path) to /lookup/ and /tile/
+	// responses verified by newer keys, so the oldest key can reuse them
+	// without duplicate HTTP calls and persist them to disk only after all
+	// keys have verified them.
+	remoteCache sync.Map // map[string][]byte
+}
+
+type dbClient struct {
+	*sumdb.Client
+	*dbBase
+	key       string
+	keyID     string
+	verifiers note.Verifiers
+	// isOldestKey is true for the oldest / final key in keys.
+	// The oldest key runs last, owns writing on-disk caches (/latest,
+	// /lookup/, and /tile/), and verifies /latest and /lookup/ normally.
+	// Newer keys run first, treat missing signatures in cached /latest and
+	// /lookup/ as cache misses, and pass freshly fetched responses to
+	// subsequent clients via remoteCache instead of writing to disk.
+	isOldestKey bool
 }
 
 func (c *dbClient) ReadRemote(path string) ([]byte, error) {
+	if v, ok := c.remoteCache.Load(c.name + path); ok {
+		return v.([]byte), nil
+	}
 	c.once.Do(c.initBase)
 	if c.baseErr != nil {
 		return nil, c.baseErr
@@ -173,7 +249,7 @@ func (c *dbClient) ReadRemote(path string) ([]byte, error) {
 // so this work is delayed until we need to download something from
 // the database. If everything we need is in the local cache and
 // c.ReadRemote is never called, we will never do this work.
-func (c *dbClient) initBase() {
+func (c *dbBase) initBase() {
 	if c.base != nil {
 		return
 	}
@@ -243,14 +319,28 @@ func (c *dbClient) ReadConfig(file string) (data []byte, err error) {
 		// the first time we connect to a given database.
 		return []byte{}, nil
 	}
+	if err == nil && !c.isOldestKey && c.missingTreeNoteSig(data) {
+		// A cached /latest written by an older toolchain may not contain the
+		// signature of newer keys. Therefore, for all keys that are not the
+		// oldest key that we support, treat a missing signature as empty here.
+		// The oldest key that we support is responsible for checking the
+		// cached tree consistency against the newly fetched tree from SumDB.
+		return []byte{}, nil
+	}
 	return data, err
 }
 
 // WriteConfig rewrites the latest tree head.
-func (*dbClient) WriteConfig(file string, old, new []byte) error {
+func (c *dbClient) WriteConfig(file string, old, new []byte) error {
 	if file == "key" {
 		// Should not happen.
 		return fmt.Errorf("cannot write key")
+	}
+	// The oldest key is the only one required to check the consistency of
+	// cached /latest against the newly fetched tree. It is therefore the only
+	// one that should update the cached /latest.
+	if !c.isOldestKey {
+		return nil
 	}
 	if cfg.SumdbDir == "" {
 		return fmt.Errorf("could not locate sumdb file: missing $GOPATH: %s",
@@ -285,8 +375,14 @@ func (*dbClient) WriteConfig(file string, old, new []byte) error {
 // ReadCache reads cached lookups or tiles from
 // GOPATH/pkg/mod/cache/download/sumdb,
 // which will be deleted by "go clean -modcache".
-func (*dbClient) ReadCache(file string) ([]byte, error) {
+func (c *dbClient) ReadCache(file string) ([]byte, error) {
 	targ := filepath.Join(cfg.GOMODCACHE, "cache/download/sumdb", file)
+	// A newer key fetched a fresh response into remoteCache.
+	// Treat it as a cache miss so sumdb.Client reads it via ReadRemote
+	// and so the oldest key updates the cache on-disk after verification.
+	if _, ok := c.remoteCache.Load(file); ok {
+		return nil, &fs.PathError{Op: "read", Path: targ, Err: fs.ErrNotExist}
+	}
 	data, err := lockedfile.Read(targ)
 	// lockedfile.Write does not atomically create the file with contents.
 	// There is a moment between file creation and locking the file for writing,
@@ -295,14 +391,38 @@ func (*dbClient) ReadCache(file string) ([]byte, error) {
 	if err == nil && len(data) == 0 {
 		err = &fs.PathError{Op: "read", Path: targ, Err: fs.ErrNotExist}
 	}
+	if err == nil && !c.isOldestKey && strings.HasPrefix(file, c.name+"/lookup/") {
+		// Cached /lookup response from older toolchains may only carry the
+		// oldest key's signature. For keys that are not the oldest supported
+		// key, treat a missing signature as a cache miss, so re-verification
+		// can be done against a fresh /lookup response.
+		if _, _, treeMsg, err := tlog.ParseRecord(data); err == nil && c.missingTreeNoteSig(treeMsg) {
+			return nil, &fs.PathError{Op: "read", Path: targ, Err: fs.ErrNotExist}
+		}
+	}
 	return data, err
 }
 
+// missingTreeNoteSig reports whether msg is a syntactically valid note
+// that has no signature from c.key.
+func (c *dbClient) missingTreeNoteSig(msg []byte) bool {
+	_, err := note.Open(msg, c.verifiers)
+	_, ok := errors.AsType[*note.UnverifiedNoteError](err)
+	return ok
+}
+
 // WriteCache updates cached lookups or tiles.
-func (*dbClient) WriteCache(file string, data []byte) {
+func (c *dbClient) WriteCache(file string, data []byte) {
+	if !c.isOldestKey {
+		// Hold verified responses in memory for subsequent clients instead of
+		// writing to disk before every key has verified them.
+		c.remoteCache.Store(file, data)
+		return
+	}
 	targ := filepath.Join(cfg.GOMODCACHE, "cache/download/sumdb", file)
 	os.MkdirAll(filepath.Dir(targ), 0777)
 	lockedfile.Write(targ, bytes.NewReader(data), 0666)
+	c.remoteCache.Delete(file)
 }
 
 func (*dbClient) Log(msg string) {
