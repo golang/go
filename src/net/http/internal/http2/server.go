@@ -2589,22 +2589,29 @@ func (sc *serverConn) handlerDone() {
 // Run on its own goroutine.
 func (sc *serverConn) runHandler(rw *responseWriter, req *ServerRequest, handleRequest func(*ResponseWriter, *ServerRequest) error) {
 	defer sc.sendServeMsg(handlerDoneMsg)
-	err := handleRequest(rw, req)
-	rw.rws.stream.cancelCtx()
-	if b := rw.rws.stream.reqBody; b != nil {
-		// Closing the body refunds flow control credit for any unconsumed data.
-		// (reqBody is nil for Upgrade: h2c requests, but those do not use flow
-		// control for the request body.)
-		b.Close()
+	handlerPanic := true // or runtime.Goexit
+	defer func() {
+		// handleRequest will recover panics, but do cleanup in a defer
+		// in case the handler calls runtime.Goexit.
+		rw.rws.stream.cancelCtx()
+		if b := rw.rws.stream.reqBody; b != nil {
+			// Closing the body refunds flow control credit for any unconsumed data.
+			// (reqBody is nil for Upgrade: h2c requests, but those do not use flow
+			// control for the request body.)
+			b.Close()
+		}
+		if handlerPanic {
+			sc.writeFrameFromHandler(FrameWriteRequest{
+				write:  handlerPanicRST{rw.rws.stream.id},
+				stream: rw.rws.stream,
+			})
+			return
+		}
+		rw.handlerDone()
+	}()
+	if err := handleRequest(rw, req); err == nil {
+		handlerPanic = false
 	}
-	if err != nil {
-		sc.writeFrameFromHandler(FrameWriteRequest{
-			write:  handlerPanicRST{rw.rws.stream.id},
-			stream: rw.rws.stream,
-		})
-		return
-	}
-	rw.handlerDone()
 }
 
 func handleHeaderListTooLong(w *ResponseWriter, r *ServerRequest) error {

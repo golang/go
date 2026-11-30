@@ -3169,6 +3169,12 @@ func TestHandlerPanicWithHijack(t *testing.T) {
 	}, []testMode{http1Mode})
 }
 
+func TestHandlerGoexit(t *testing.T) {
+	runNoSynctest(t, func(t *testing.T, mode testMode) {
+		testHandlerPanic(t, false, mode, nil, "goexit")
+	}, testNotParallel)
+}
+
 func testHandlerPanic(t *testing.T, withHijack bool, mode testMode, wrapper func(Handler) Handler, panicValue any) {
 	synctest.Test(t, func(t *testing.T) {
 		var handler Handler = HandlerFunc(func(w ResponseWriter, r *Request) {
@@ -3178,6 +3184,9 @@ func testHandlerPanic(t *testing.T, withHijack bool, mode testMode, wrapper func
 					t.Logf("unexpected error: %v", err)
 				}
 				defer rwc.Close()
+			}
+			if panicValue == "goexit" {
+				runtime.Goexit()
 			}
 			panic(panicValue)
 		})
@@ -3194,18 +3203,21 @@ func testHandlerPanic(t *testing.T, withHijack bool, mode testMode, wrapper func
 
 		_, err := cst.c.Get(cst.ts.URL)
 		if err == nil {
-			t.Logf("expected an error")
+			t.Errorf("expected an error")
 		}
 
 		cst.ts.Close()
 
 		synctest.Wait()
-		if panicValue == ErrAbortHandler {
+		switch panicValue {
+		case ErrAbortHandler, "goexit":
 			if got := logBuf.String(); got != "" {
 				t.Errorf("unexpected log output:\n%v", got)
 			}
-		} else if logBuf.String() == "" {
-			t.Errorf("nothing logged after panic; want something")
+		default:
+			if logBuf.String() == "" {
+				t.Errorf("nothing logged after panic; want something")
+			}
 		}
 	})
 }
