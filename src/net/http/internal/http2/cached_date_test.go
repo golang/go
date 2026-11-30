@@ -5,6 +5,7 @@
 package http2
 
 import (
+	"sync"
 	"testing"
 	"time"
 )
@@ -48,6 +49,53 @@ func TestCachedDate(t *testing.T) {
 	if !matched {
 		t.Fatalf("cachedDate() = %q; want a formatted time within 3 seconds before %q", d2, now.Format(TimeFormat))
 	}
+}
+
+func TestCachedDateSameSecond(t *testing.T) {
+	restoreGlobalDateCache(t)
+
+	// Retry if the calls straddle a second boundary.
+	for range 10 {
+		sec := time.Now().Unix()
+		d1 := cachedDate()
+		d2 := cachedDate()
+		if time.Now().Unix() != sec {
+			continue
+		}
+		if d1 != d2 {
+			t.Fatalf("cachedDate() returned %q then %q within the same second", d1, d2)
+		}
+		return
+	}
+	t.Skip("could not make two calls within the same second")
+}
+
+func TestCachedDateConcurrent(t *testing.T) {
+	restoreGlobalDateCache(t)
+	globalDateCache.Store(nil)
+
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for range 1000 {
+				before := time.Now().Unix()
+				s := cachedDate()
+				after := time.Now().Unix()
+				d, err := time.Parse(TimeFormat, s)
+				if err != nil {
+					t.Errorf("cachedDate() = %q: %v", s, err)
+					return
+				}
+				if u := d.Unix(); u < before || u > after {
+					t.Errorf("cachedDate() = %q (%d); want within [%d, %d]", s, u, before, after)
+					return
+				}
+			}
+		}()
+	}
+	wg.Wait()
 }
 
 func TestCachedDateUpdatesAfterExpiry(t *testing.T) {
@@ -102,5 +150,35 @@ func TestCachedDateInitializesWhenEmpty(t *testing.T) {
 	}
 	if c.sec == 0 {
 		t.Fatalf("expected initialized cache sec to be non-zero, got %d", c.sec)
+	}
+}
+
+var sinkDate string
+
+func BenchmarkDate(b *testing.B) {
+	impls := []struct {
+		name string
+		fn   func() string
+	}{
+		{"Format", func() string { return time.Now().UTC().Format(TimeFormat) }},
+		{"Cached", cachedDate},
+	}
+	for _, impl := range impls {
+		b.Run(impl.name, func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				sinkDate = impl.fn()
+			}
+		})
+		b.Run(impl.name+"Parallel", func(b *testing.B) {
+			b.ReportAllocs()
+			b.RunParallel(func(pb *testing.PB) {
+				var s string
+				for pb.Next() {
+					s = impl.fn()
+				}
+				_ = s
+			})
+		})
 	}
 }
