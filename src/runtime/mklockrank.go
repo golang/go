@@ -82,10 +82,10 @@ assistQueue,
 # Above SCHED are things that can call into the scheduler.
 < SCHED
 # Below SCHED is the scheduler implementation.
-< allocmR,
-  execR;
-allocmR, execR, hchan < sched;
+< allocmR;
+allocmR, hchan < sched;
 sched < allg, allp;
+allp < execR;
 
 # Channels
 NONE < notifyList;
