@@ -10,14 +10,18 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"time"
 )
 
 // With GOEXPERIMENT=trimbuildcache, GOCACHE/cache.log records each trim attempt. Sample lines:
 //
-//	<time> trim: size trigger: 9.000 GiB -> 6.000 GiB in 2.123s, removed 9 of 48 files, base=6.000 GiB next=9.000 GiB
-//	<time> trim: 24h trigger: 1.200 GiB -> 0.800 GiB in 1.52s, removed 12 of 56 files, base=0.800 GiB next=5.000 GiB
-//	<time> trim: low disk trigger: 4.100 GiB -> 1.300 GiB in 810ms, removed 30 of 90 files, base=1.000 GiB next=5.000 GiB free=0.400 GiB (consider providing more space)
+//	<time> go1.28.0: trim: size trigger: 9.000 GiB -> 6.000 GiB in 2.123s, removed 9 of 48 files, next=9.000 GiB, base=6.000 GiB, tenured=4.500 GiB
+//	<time> go1.28.0: trim: 24h trigger: 7.200 GiB -> 6.800 GiB in 1.52s, removed 12 of 56 files, next=9.000 GiB, base=6.000 GiB, tenured=5.900 GiB
+//	<time> go1.28.0: trim: low disk trigger: 4.100 GiB -> 1.300 GiB in 810ms, removed 30 of 90 files, next=5.000 GiB, base=1.300 GiB, tenured=0.800 GiB (0.400 GiB free, consider providing more space)
+//
+// next is the size trim target, base is the size.txt baseline, and tenured is kept tenured30m bytes.
 //
 // Once cache.log reaches logRollSize, it rotates through cache.1.log and cache.2.log as needed,
 // with an old cache.2.log being discarded. 'go clean -cache' does not delete the logs.
@@ -31,7 +35,8 @@ const logRollSize int64 = 128 << 10 // 128 KiB per log file (3 files max)
 // failure to roll might cause the active log to grow up to ~2x expected max size.
 func appendLogLocked(dir string, now time.Time, format string, args ...any) {
 	msg := fmt.Sprintf(format, args...)
-	line := fmt.Sprintf("%s %s\n", now.Format("2006/01/02 15:04:05"), msg)
+	goVersion, _, _ := strings.Cut(runtime.Version(), " ") // 1st field, like go1.28-devel_a1ea021
+	line := fmt.Sprintf("%s %s: %s\n", now.Format("2006/01/02 15:04:05"), goVersion, msg)
 	if len(line) > 2048 {
 		line = line[:2048] + " [truncated]\n"
 	}
@@ -87,15 +92,12 @@ func formatBytes(b int64) string {
 }
 
 // formatEstimateDelta returns a parenthetical note if est differs from actual
-// by more than 10% and 1 GiB, or "" otherwise.
+// by a material amount, or "" otherwise. Drift can happen when an older Go
+// updates the cache without updating size.txt.
 func formatEstimateDelta(est, actual int64) string {
 	delta := est - actual
 	if absDelta := max(delta, -delta); absDelta <= actual/10 || absDelta <= 1<<30 {
 		return ""
 	}
-	var pct string
-	if actual > 0 {
-		pct = fmt.Sprintf(" delta=%+.1f%%", 100*float64(delta)/float64(actual))
-	}
-	return fmt.Sprintf(" (prior estimate=%s actual=%s%s)", formatBytes(est), formatBytes(actual), pct)
+	return fmt.Sprintf(" (prior estimate=%s, actual=%s, older go is untracked)", formatBytes(est), formatBytes(actual))
 }

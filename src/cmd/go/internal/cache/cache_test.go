@@ -349,6 +349,9 @@ func payload(n, size int) []byte {
 // A total of 0 stores an empty output.
 func (c *testCache) put(n, total int) {
 	c.t.Helper()
+	if total != 0 && total < entrySize {
+		c.t.Fatalf("put(%d, %d): total must be 0 or >= entrySize (%d)", n, total, entrySize)
+	}
 	out, _, err := c.Put(dummyID(n), bytes.NewReader(payload(n, max(0, total-entrySize))))
 	c.must(err)
 	c.outs[n] = out
@@ -356,6 +359,9 @@ func (c *testCache) put(n, total int) {
 
 func (c *testCache) putExe(n, total int) {
 	c.t.Helper()
+	if total != 0 && total < entrySize {
+		c.t.Fatalf("putExe(%d, %d): total must be 0 or >= entrySize (%d)", n, total, entrySize)
+	}
 	out, _, err := c.PutExecutable(dummyID(n), "prog", bytes.NewReader(payload(n, max(0, total-entrySize))))
 	c.must(err)
 	c.outs[n] = out
@@ -548,10 +554,11 @@ func TestCacheSizeFile(t *testing.T) {
 	c := newTestCache(t, dir, 1000, 0)
 	path := filepath.Join(dir, "size.txt")
 	for _, tc := range []struct {
-		in, want string // want "" means unchanged
+		in, want string
 	}{
 		{in: "estimated 5000\ntorn", want: "base 0\nestimated 6000\n"},
-		{in: "estimated -42\nestimated abc\nestimated 99999999999999999999\nestimated 5000 extra\nestimated 999"},
+		{in: "estimated -42\nestimated abc\nestimated 99999999999999999999\nestimated 5000 extra\nestimated 999", want: "base 0\nestimated 1000\n"},
+		{in: "base 7\nestimated bad\n", want: "base 7\nestimated 1000\n"},
 		{in: "estimated abc\nestimated   7000  \nestimated 9000\nfuture 1\n", want: "base 0\nestimated 8000\n"},
 		{in: "estimated 9223372036854775807\n", want: fmt.Sprintf("base 0\nestimated %d\n", maxSizeBound)},
 		{in: "estimated 1\nbase -5\nbase 7\nbase 9\n", want: "base 7\nestimated 1001\n"},
@@ -559,18 +566,14 @@ func TestCacheSizeFile(t *testing.T) {
 		writeFile(t, dir, "size.txt", tc.in)
 		c.sampleAcc.Store(1000)
 		c.flush()
-		want := tc.want
-		if want == "" {
-			want = tc.in
-		}
-		wantFile(t, dir, "size.txt", want)
+		wantFile(t, dir, "size.txt", tc.want)
 	}
 
 	// writeSizeLocked always writes "base" then "estimated", so an untruncated
 	// shorter rewrite never resurrects old values.
-	writeSizeLocked(dir, cacheSizeState{base: 5e9, estimated: 6e9, hasEstimated: true})
+	writeSizeLocked(dir, cacheSizeState{base: 5e9, estimated: 6e9})
 	tmp := t.TempDir()
-	writeSizeLocked(tmp, cacheSizeState{estimated: 0, hasEstimated: true})
+	writeSizeLocked(tmp, cacheSizeState{base: 1, estimated: 2})
 	raw, err := os.ReadFile(filepath.Join(tmp, "size.txt"))
 	c.must(err)
 	f, err := os.OpenFile(path, os.O_WRONLY, 0o666)
@@ -578,8 +581,8 @@ func TestCacheSizeFile(t *testing.T) {
 	_, err = f.Write(raw)
 	c.must(err)
 	c.must(f.Close())
-	if st, _, ok := readSize(dir); !ok || !st.hasEstimated || st.estimated != 0 || st.base != 0 {
-		t.Errorf("torn clear: %+v, want estimated=0 base=0", st)
+	if st, _, ok := readSize(dir); !ok || st.estimated != 2 || st.base != 1 {
+		t.Errorf("torn rewrite: %+v, want estimated=2 base=1", st)
 	}
 }
 
@@ -616,7 +619,6 @@ func TestCacheTrimDuringScan(t *testing.T) {
 	c := newTestCache(t, dir, 1<<40, 0)
 	other := newTestCache(t, dir, 1000, 1000)
 	c.put(1, 500)
-	writeFile(t, dir, "size.txt", "estimated 0\n")
 	c.trimMidScan(func() {
 		other.flush()
 		c.clock = c.clock.Add(2 * time.Second)
@@ -626,6 +628,15 @@ func TestCacheTrimDuringScan(t *testing.T) {
 	if log, err := os.ReadFile(filepath.Join(dir, "cache.log")); err != nil || !strings.Contains(string(log), " in 2s, ") {
 		t.Errorf("cache.log = %q, %v; want elapsed 2s", log, err)
 	}
+	// Repeat with an existing estimate in size.txt.
+	c.clock = c.clock.Add(24 * time.Hour)
+	other.sampleAcc.Store(2000)
+	c.trimMidScan(func() { other.flush() })
+	wantFile(t, dir, "size.txt", "base 500\nestimated 2500\n")
+	// A size.txt removed during a scan is rewritten from the scan alone.
+	c.clock = c.clock.Add(24 * time.Hour)
+	c.trimMidScan(func() { c.must(os.Remove(filepath.Join(dir, "size.txt"))) })
+	wantFile(t, dir, "size.txt", "base 500\nestimated 500\n")
 
 	// (b) CleanCache during a scan discards stale scan results.
 	dir2 := t.TempDir()
@@ -691,17 +702,26 @@ func TestDefaultCacheAtExit(t *testing.T) {
 
 const logTimeFormat = "2006/01/02 15:04:05"
 
+var logVersion, _, _ = strings.Cut(runtime.Version(), " ")
+
+func logLine(t time.Time, msg string) string {
+	return t.Format(logTimeFormat) + " " + logVersion + ": " + msg + "\n"
+}
+
 func TestCacheLog(t *testing.T) {
 	skipIfLockUnsupported(t)
 	t.Parallel()
 
 	dir := t.TempDir()
 	c := newTestCache(t, dir, 1<<40, 0)
-	c.put(1, 1<<20) // 1 MiB expired so before (0.001 GiB) != after (0.000 GiB)
+	c.put(1, 2<<20) // expired young entry (removed)
+	c.clock = c.start.Add(6*24*time.Hour - 35*time.Minute)
+	c.put(2, 1<<20) // promoted to tenured30m below
 	c.clock = c.start.Add(6 * 24 * time.Hour)
-	c.put(2, 500)
+	c.use(2)
+	c.put(3, 2<<20) // kept young entry (excluded from tenured)
 	c.must(c.Trim())
-	want := c.clock.Format(logTimeFormat) + " trim: 24h trigger: 0.001 GiB -> 0.000 GiB in 0s, removed 2 of 4 files, base=0.000 GiB next=5.000 GiB\n"
+	want := logLine(c.clock, "trim: 24h trigger: 0.005 GiB -> 0.003 GiB in 0s, removed 2 of 6 files, next=5.000 GiB, base=0.003 GiB, tenured=0.001 GiB")
 	wantFile(t, dir, "cache.log", want)
 
 	// Routine sampled flushes and non-due trims are not logged.
@@ -714,11 +734,11 @@ func TestCacheLog(t *testing.T) {
 	writeFile(t, dir, "cache.1.log", "one\n")
 	CleanCache(dir)
 	wantFile(t, dir, "cache.1.log", "one\n")
-	if log, err := os.ReadFile(filepath.Join(dir, "cache.log")); err != nil || !strings.HasSuffix(string(log), " clean -cache\n") {
+	if log, err := os.ReadFile(filepath.Join(dir, "cache.log")); err != nil || !strings.HasSuffix(string(log), " "+logVersion+": clean -cache\n") {
 		t.Errorf("cache.log = %q, %v; want clean -cache", log, err)
 	}
 
-	// A trim scan whose prior estimate drifted by >10% and >1 GiB logs the delta.
+	// A trim scan whose prior estimate drifted by >10% and >1 GiB logs a drift note.
 	const GiB int64 = 1 << 30
 	driftDir := t.TempDir()
 	dc := newTestCache(t, driftDir, 1<<40, 0)
@@ -726,22 +746,22 @@ func TestCacheLog(t *testing.T) {
 	writeFile(t, driftDir, "size.txt", fmt.Sprintf("estimated %d\n", 2*GiB))
 	dc.must(dc.Trim())
 	if log, err := os.ReadFile(filepath.Join(driftDir, "cache.log")); err != nil ||
-		!strings.Contains(string(log), " (prior estimate=2.000 GiB actual=0.000 GiB delta=") {
-		t.Errorf("drifted trim cache.log = %q, %v; want prior estimate delta", log, err)
+		!strings.HasSuffix(string(log), " (prior estimate=2.000 GiB, actual=0.000 GiB, older go is untracked)\n") {
+		t.Errorf("drifted trim cache.log = %q, %v; want drift note", log, err)
 	}
 
 	// Lines up to 2048 bytes are written intact, while longer lines are truncated.
 	truncDir := t.TempDir()
-	exactMsg := strings.Repeat("x", 2048-len(logTimeFormat)-2)
+	exactMsg := strings.Repeat("x", 2048-len(logLine(c.clock, "")))
 	appendLogLocked(truncDir, c.clock, "%s", exactMsg)
-	wantExact := c.clock.Format(logTimeFormat) + " " + exactMsg + "\n"
+	wantExact := logLine(c.clock, exactMsg)
 	if len(wantExact) != 2048 {
 		t.Fatalf("len(wantExact) = %d, want 2048", len(wantExact))
 	}
 	wantFile(t, truncDir, "cache.log", wantExact)
 
 	appendLogLocked(truncDir, c.clock, "%s", exactMsg+"y")
-	wantTrunc := (c.clock.Format(logTimeFormat) + " " + exactMsg + "y\n")[:2048] + " [truncated]\n"
+	wantTrunc := logLine(c.clock, exactMsg+"y")[:2048] + " [truncated]\n"
 	wantFile(t, truncDir, "cache.log", wantExact+wantTrunc)
 
 	for _, tc := range []struct {
@@ -749,10 +769,10 @@ func TestCacheLog(t *testing.T) {
 		want        string
 	}{
 		{22 * GiB, 20 * GiB, ""},
-		{22*GiB + 1, 20 * GiB, " (prior estimate=22.000 GiB actual=20.000 GiB delta=+10.0%)"},
+		{22*GiB + 1, 20 * GiB, " (prior estimate=22.000 GiB, actual=20.000 GiB, older go is untracked)"},
 		{1 * GiB, 0, ""},
-		{1*GiB + 1, 0, " (prior estimate=1.000 GiB actual=0.000 GiB)"},
-		{8 * GiB, 10 * GiB, " (prior estimate=8.000 GiB actual=10.000 GiB delta=-20.0%)"},
+		{1*GiB + 1, 0, " (prior estimate=1.000 GiB, actual=0.000 GiB, older go is untracked)"},
+		{8 * GiB, 10 * GiB, " (prior estimate=8.000 GiB, actual=10.000 GiB, older go is untracked)"},
 	} {
 		if got := formatEstimateDelta(tc.est, tc.actual); got != tc.want {
 			t.Errorf("formatEstimateDelta(%d, %d) = %q, want %q", tc.est, tc.actual, got, tc.want)
@@ -765,7 +785,7 @@ func TestCacheLogRotation(t *testing.T) {
 
 	const roll = 128 << 10
 	now := time.Date(2026, 1, 2, 15, 4, 5, 0, time.Local)
-	line := func(msg string) string { return now.Format(logTimeFormat) + " " + msg + "\n" }
+	line := func(msg string) string { return logLine(now, msg) }
 
 	dir := t.TempDir()
 	pre := strings.Repeat("a", roll-1)
@@ -968,9 +988,9 @@ func TestCacheTrimYoungGen(t *testing.T) {
 	now := c2.clock
 	exp := now.Add(-5*24*time.Hour - time.Hour - time.Minute)
 	mtimes := []time.Time{
-		now.Add(-24 * time.Hour), // young, 1d old: kept, excluded from base
+		now.Add(-24 * time.Hour), // young, 1d old: kept
 		exp,                      // young, >5d+1h: expired
-		now.Add(-4*24*time.Hour + 16*time.Second), // plain mtime (tenured), 4d old: kept in base
+		now.Add(-4*24*time.Hour + 16*time.Second), // plain mtime (tenured), 4d old: kept
 		exp.Add(-30 * time.Second),                // tenured, >5d+1h: expired
 	}
 	for i, mt := range mtimes {
@@ -983,7 +1003,13 @@ func TestCacheTrimYoungGen(t *testing.T) {
 	c2.sampleAcc.Store(0)
 	c2.must(c2.Trim())
 	c2.wantEntries(1, 3)
-	wantFile(t, dir2, "size.txt", "base 500\nestimated 900\n")
+	wantFile(t, dir2, "size.txt", "base 100\nestimated 900\n") // daily trim does not raise base
+
+	// With base 0, a daily trim records kept bytes.
+	writeFile(t, dir2, "trim.txt", fmt.Sprint(now.Add(-24*time.Hour).Unix()))
+	writeFile(t, dir2, "size.txt", "base 0\nestimated 900\n")
+	c2.must(c2.Trim())
+	wantFile(t, dir2, "size.txt", "base 900\nestimated 900\n")
 }
 
 func TestCacheTrimSize(t *testing.T) {
@@ -1039,18 +1065,25 @@ func TestCacheTrimSize(t *testing.T) {
 	c.wantEntries(1, 4, 5, 6, 7)
 	wantFile(t, dir, "size.txt", "base 3300\nestimated 3300\n")
 
-	// Next day (28h): daily trim lowers base to tenured deps (300) without removing 4 to 7.
-	// An hour later, a small sampled put crosses targetSize(300) = 1000 and reclaims 4 to 7.
+	// Next day (28h): daily trim leaves base at 3300, so a small put at 29h
+	// stays under targetSize(3300) = 4950 and keeps 4 to 7.
 	c.clock = c.start.Add(28 * time.Hour)
 	c.must(c.Trim())
 	c.wantEntries(1, 4, 5, 6, 7)
-	wantFile(t, dir, "size.txt", "base 300\nestimated 3300\n")
+	wantFile(t, dir, "size.txt", "base 3300\nestimated 3300\n")
 
 	c.clock = c.start.Add(29 * time.Hour)
 	c.put(8, 200)
 	c.must(c.Trim())
-	c.wantEntries(1, 8)
-	wantFile(t, dir, "size.txt", "base 500\nestimated 500\n")
+	c.wantEntries(1, 4, 5, 6, 7, 8)
+	wantFile(t, dir, "size.txt", "base 3300\nestimated 3500\n")
+
+	// 31h: growth past targetSize(3300) reclaims young entries 4 to 8.
+	c.clock = c.start.Add(31 * time.Hour)
+	c.put(9, 1500)
+	c.must(c.Trim())
+	c.wantEntries(1, 9)
+	wantFile(t, dir, "size.txt", "base 1800\nestimated 1800\n")
 
 	// Base follows the cache back down: after a 5d+1h expiry, the daily trim records
 	// the smaller baseline, so the next target is sizeMinTarget again.
@@ -1065,6 +1098,22 @@ func TestCacheTrimSize(t *testing.T) {
 	c2.must(c2.Trim())
 	c2.wantEntries(2)
 	wantFile(t, dir2, "size.txt", "base 200\nestimated 200\n")
+
+	// A cache trimmed by an older Go has a fresh trim.txt but no size.txt. Sampled
+	// bytes seed size.txt and trigger a size trim without waiting for a daily trim.
+	dir3 := t.TempDir()
+	c3 := newTestCache(t, dir3, 100, 0)
+	c3.sizeMinTarget = 1000
+	c3.put(1, 300)
+	writeFile(t, dir3, "trim.txt", fmt.Sprint(c3.clock.Unix()))
+	c3.clock = c3.start.Add(2 * time.Hour)
+	c3.put(2, 700)
+	c3.must(c3.Trim())
+	c3.wantEntries(2)
+	wantFile(t, dir3, "size.txt", "base 700\nestimated 700\n")
+	if log, err := os.ReadFile(filepath.Join(dir3, "cache.log")); err != nil || !strings.Contains(string(log), " trim: size trigger: ") {
+		t.Errorf("cache.log = %q, %v; want size trigger", log, err)
+	}
 }
 
 func TestCacheCloseKeepsOwnOutput(t *testing.T) {
@@ -1088,7 +1137,7 @@ func TestCacheCloseKeepsOwnOutput(t *testing.T) {
 	c.sampleAcc.Store(100)
 	c.must(c.Close())
 	c.wantEntries(2)
-	wantFile(t, dir, "size.txt", "base 0\nestimated 800\n")
+	wantFile(t, dir, "size.txt", "base 800\nestimated 800\n")
 }
 
 func TestCacheLowDiskFree(t *testing.T) {
@@ -1141,12 +1190,12 @@ func TestCacheTrimLowDisk(t *testing.T) {
 		now.Add(-89*time.Minute - 30*time.Second), // tenured, 89m30s: kept in base
 		now.Add(-3*time.Hour + 16*time.Second),    // plain mtime (tenured), ~3h: removed
 	} {
-		c.put(i+1, 100*(i+1))
+		c.put(i+1, 200*(i+1))
 		c.must(os.Chtimes(c.fileName(dummyID(i+1), "a"), mt, mt))
 		c.must(os.Chtimes(c.fileName(c.outs[i+1], "d"), mt, mt))
 	}
 	c.sampleAcc.Store(0)
-	writeFile(t, dir, "size.txt", "base 0\nestimated 1500\n")
+	writeFile(t, dir, "size.txt", "base 100\nestimated 3000\n")
 
 	// A low disk trim waits for minTrimSpacing (with or without sampled bytes),
 	// and a disk with space left does not trim.
@@ -1165,20 +1214,20 @@ func TestCacheTrimLowDisk(t *testing.T) {
 	low = true
 	c.must(c.Trim())
 	c.wantEntries(2, 4)
-	wantFile(t, dir, "size.txt", "base 600\nestimated 600\n")
-	wantFile(t, dir, "cache.log", now.Format(logTimeFormat)+
-		" trim: low disk trigger: 0.000 GiB -> 0.000 GiB in 0s, removed 6 of 10 files,"+
-		" base=0.000 GiB next=5.000 GiB free=0.001 GiB (consider providing more space)\n")
+	wantFile(t, dir, "size.txt", "base 1200\nestimated 1200\n")
+	wantFile(t, dir, "cache.log", logLine(now,
+		"trim: low disk trigger: 0.000 GiB -> 0.000 GiB in 0s, removed 6 of 10 files,"+
+			" next=5.000 GiB, base=0.000 GiB, tenured=0.000 GiB (0.001 GiB free, consider providing more space)"))
 
 	// Later, Close measures age from openTime, so it keeps tenured entry 6
 	// (over 90m old now but not at openTime) and the new entry 7 it just wrote.
 	c.clock = now.Add(minTrimSpacing)
 	c.openTime = c.clock.Add(-30 * time.Minute)
-	c.put(6, 100)
+	c.put(6, 200)
 	mt := c.clock.Add(-100*time.Minute - 30*time.Second)
 	c.must(os.Chtimes(c.fileName(dummyID(6), "a"), mt, mt))
 	c.must(os.Chtimes(c.fileName(c.outs[6], "d"), mt, mt))
-	c.put(7, 100)
+	c.put(7, 200)
 	c.must(c.Close())
 	c.wantEntries(6, 7)
 }

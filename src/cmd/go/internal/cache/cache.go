@@ -432,11 +432,13 @@ const (
 // to size.txt and keeps the remainder. The expected increment is B, while a command adding
 // no bytes never touches size.txt and one adding 1 MiB updates it only once in 64 runs.
 //
-// Each trim scan replaces the estimate with the measured size of the entries it kept,
-// plus any bytes other go commands added during the scan, and records as the baseline
-// ("base") the kept bytes a size triggered trim could not delete at that moment
-// (tenured30m files, young generation files under 90 minutes old, and undeletable files).
-// A new or cleaned cache has base 0, so its first size triggered trim runs when the
+// Each trim scan replaces the recorded estimate with the measured size of the entries it kept,
+// and updates the baseline ("base") to kept bytes. The exception is a daily trim never raises
+// a non-zero base because it does not delete young generation files early, and raising
+// the base after a daily trim would essentially lock in daily cache growth that was
+// not already trimmed.
+//
+// When base is 0 (due to a new or cleaned cache), a size triggered trim runs when the
 // estimate reaches defaultMinTarget (5 GiB).
 //
 // Completed trim scans and 'go clean -cache' also append a line to cache.log (see log.go).
@@ -564,9 +566,8 @@ func writeTrimTimestamp(trimFile *lockedfile.File, t int64) ([]byte, error) {
 
 // cacheSizeState holds the parsed contents of size.txt ("key value\n" lines).
 type cacheSizeState struct {
-	estimated    int64 // estimated logical size of cache entries, in bytes
-	base         int64 // baseline size from the last trim scan (0 if none)
-	hasEstimated bool  // size.txt held a valid estimate
+	estimated int64 // estimated logical size of cache entries, in bytes
+	base      int64 // baseline for targetSize, see above (0 if none)
 }
 
 // readSize reads dir/size.txt. Callers that modify size.txt must hold the trim.txt lock.
@@ -584,7 +585,7 @@ func readSize(dir string) (st cacheSizeState, exists, ok bool) {
 		return cacheSizeState{}, true, false
 	}
 	rest := string(data)
-	var hasBase bool
+	var hasEstimated, hasBase bool
 	for {
 		line, after, found := strings.Cut(rest, "\n")
 		if !found {
@@ -603,8 +604,8 @@ func readSize(dir string) (st cacheSizeState, exists, ok bool) {
 				continue
 			}
 			n = min(n, maxSizeBound)
-			if key == "estimated" && !st.hasEstimated {
-				st.estimated, st.hasEstimated = n, true
+			if key == "estimated" && !hasEstimated {
+				st.estimated, hasEstimated = n, true
 			} else if key == "base" && !hasBase {
 				st.base, hasBase = n, true
 			}
@@ -630,12 +631,12 @@ func writeSizeLocked(dir string, st cacheSizeState) {
 	_ = f.Close()
 }
 
-// addSizeLocked adds delta to an existing estimate in size.txt while holding the
+// addSizeLocked adds delta to the estimate in size.txt while holding the
 // trim.txt lock, returning the updated state. If size.txt has no valid estimate,
-// it does nothing (the next trim scan records one). If unreadable, it returns ok=false.
+// it starts from 0. If unreadable, it returns ok=false.
 func (c *DiskCache) addSizeLocked(delta int64) (st cacheSizeState, ok bool) {
 	st, _, ok = readSize(c.dir)
-	if ok && st.hasEstimated && delta > 0 {
+	if ok && delta > 0 {
 		st.estimated = min(st.estimated+delta, maxSizeBound)
 		writeSizeLocked(c.dir, st)
 	}
@@ -836,7 +837,7 @@ func (c *DiskCache) trim(youngGenAsOf time.Time) error {
 		case added > 0:
 			// This command grew the cache: update size.txt and check the size trigger.
 			st, ok = c.addSizeLocked(added)
-			sizeTrim = ok && st.hasEstimated && st.estimated >= c.targetSize(st.base) &&
+			sizeTrim = ok && st.estimated >= c.targetSize(st.base) &&
 				trimDue(data, now, minTrimSpacing)
 			if !sizeTrim && !lowDisk && !trimDue(data, now, trimInterval) {
 				return
@@ -865,17 +866,26 @@ func (c *DiskCache) trim(youngGenAsOf time.Time) error {
 	// We subtract an additional mtimeInterval
 	// to account for the imprecision of our "last used" mtimes.
 	cutoff := now.Add(-trimLimit - mtimeInterval)
-	classify := func(mt time.Time) (remove, inBase bool) {
+	remove := func(mt time.Time) bool {
+		// Measure delete age from the file's mtime (last recorded use time) to when
+		// the cache was opened. This prevents a very long go command from deleting
+		// files it wrote or used itself during the run, including across forward wall clock jumps.
+		pastDeleteAge := youngGenAsOf.Sub(mt) >= youngGenDeleteAge
 		switch {
 		case mt.Before(cutoff):
-			return true, false // unused for 5 days, either generation
-		case !isYoungGen(mt):
-			// Tenured30m generation: only a low disk trim deletes it early.
-			return lowDisk && youngGenAsOf.Sub(mt) >= youngGenDeleteAge, true
+			// Unused for 5 days, always delete.
+			return true
+		case lowDisk:
+			// Low disk trim removes any generation that has reached delete age.
+			return pastDeleteAge
+		case sizeTrim:
+			// Size-triggered trim removes only young generation files that have reached delete age.
+			return isYoungGen(mt) && pastDeleteAge
+		default:
+			// Otherwise, do not delete (including daily trim does not delete
+			// based on generations).
+			return false
 		}
-		// Young generation: only a size or low disk triggered trim deletes it early,
-		// and it counts in the baseline while too young to delete as of now.
-		return (sizeTrim || lowDisk) && youngGenAsOf.Sub(mt) >= youngGenDeleteAge, now.Sub(mt) < youngGenDeleteAge
 	}
 	limit := 8 // lower cap outside Linux for small fd limits
 	if runtime.GOOS == "linux" {
@@ -889,7 +899,7 @@ func (c *DiskCache) trim(youngGenAsOf time.Time) error {
 				return
 			}
 			subdir := filepath.Join(c.dir, fmt.Sprintf("%02x", i))
-			c.trimSubdir(subdir, classify, &perDir[i])
+			c.trimSubdir(subdir, remove, &perDir[i])
 		})
 	}
 	<-q.Idle()
@@ -911,14 +921,15 @@ func (c *DiskCache) trim(youngGenAsOf time.Time) error {
 		if data, _ := io.ReadAll(trimFile); len(stamp) == 0 || !bytes.Equal(data, stamp) {
 			return
 		}
-		base := min(stats.baseBytes, maxSizeBound)
+		base := min(stats.keptBytes, maxSizeBound)
+		if !sizeTrim && !lowDisk && before.base > 0 {
+			// Daily trim does not delete young files early, so do not raise base.
+			base = min(base, before.base)
+		}
 		// Keep any bytes that other go commands added during the scan.
 		if sizeOK {
 			if st, _, ok := readSize(c.dir); ok {
-				var concAdded int64
-				if before.hasEstimated && st.hasEstimated {
-					concAdded = max(0, st.estimated-before.estimated)
-				}
+				concAdded := max(0, st.estimated-before.estimated)
 				st.estimated = min(stats.keptBytes+concAdded, maxSizeBound)
 				st.base = base
 				writeSizeLocked(c.dir, st)
@@ -934,16 +945,17 @@ func (c *DiskCache) trim(youngGenAsOf time.Time) error {
 		}
 		actual := stats.keptBytes + stats.removedBytes
 		var estNote, freeNote string
-		if before.hasEstimated {
+		if sizeOK {
 			estNote = formatEstimateDelta(before.estimated, actual)
 		}
 		if lowDisk {
-			freeNote = fmt.Sprintf(" free=%s (consider providing more space)", formatBytes(free))
+			// free was measured before the scan.
+			freeNote = fmt.Sprintf(" (%s free, consider providing more space)", formatBytes(free))
 		}
-		appendLogLocked(c.dir, end, "trim: %s trigger: %s -> %s in %s, removed %d of %d files, base=%s next=%s%s%s",
+		appendLogLocked(c.dir, end, "trim: %s trigger: %s -> %s in %s, removed %d of %d files, next=%s, base=%s, tenured=%s%s%s",
 			trigger, formatBytes(actual), formatBytes(stats.keptBytes),
 			elapsed.Round(time.Millisecond), stats.removedFiles, stats.keptFiles+stats.removedFiles,
-			formatBytes(base), formatBytes(c.targetSize(base)), estNote, freeNote)
+			formatBytes(c.targetSize(base)), formatBytes(base), formatBytes(stats.tenuredBytes), estNote, freeNote)
 	})
 }
 
@@ -991,10 +1003,10 @@ func (c *DiskCache) trimLegacy() error {
 	// We subtract an additional mtimeInterval
 	// to account for the imprecision of our "last used" mtimes.
 	cutoff := now.Add(-trimLimit - mtimeInterval)
-	classify := func(mt time.Time) (remove, inBase bool) { return mt.Before(cutoff), false }
+	remove := func(mt time.Time) bool { return mt.Before(cutoff) }
 	for i := 0; i < 256; i++ {
 		subdir := filepath.Join(c.dir, fmt.Sprintf("%02x", i))
-		c.trimSubdir(subdir, classify, nil)
+		c.trimSubdir(subdir, remove, nil)
 	}
 
 	return nil
@@ -1004,7 +1016,7 @@ func (c *DiskCache) trimLegacy() error {
 type trimStats struct {
 	keptFiles, keptBytes       int64
 	removedFiles, removedBytes int64
-	baseBytes                  int64 // kept bytes counted toward the baseline
+	tenuredBytes               int64 // kept tenured generation bytes (for cache.log)
 }
 
 func (s *trimStats) add(o trimStats) {
@@ -1012,11 +1024,11 @@ func (s *trimStats) add(o trimStats) {
 	s.keptBytes += o.keptBytes
 	s.removedFiles += o.removedFiles
 	s.removedBytes += o.removedBytes
-	s.baseBytes += o.baseBytes
+	s.tenuredBytes += o.tenuredBytes
 }
 
 // trimSubdir trims a single cache subdirectory, accumulating counts into stats if non-nil.
-func (c *DiskCache) trimSubdir(subdir string, classify func(mt time.Time) (remove, inBase bool), stats *trimStats) {
+func (c *DiskCache) trimSubdir(subdir string, remove func(mt time.Time) bool, stats *trimStats) {
 	// Read all directory entries from subdir before removing
 	// any files, in case removing files invalidates the file offset
 	// in the directory scan. Also, ignore error from f.Readdirnames,
@@ -1046,8 +1058,7 @@ func (c *DiskCache) trimSubdir(subdir string, classify func(mt time.Time) (remov
 				size = dirFilesSize(entry)
 			}
 		}
-		remove, inBase := classify(info.ModTime())
-		if remove {
+		if remove(info.ModTime()) {
 			if info.IsDir() { // executable cache entry
 				err = os.RemoveAll(entry)
 			} else {
@@ -1060,13 +1071,12 @@ func (c *DiskCache) trimSubdir(subdir string, classify func(mt time.Time) (remov
 				}
 				continue
 			}
-			inBase = true // could not be deleted
 		}
 		if stats != nil {
 			stats.keptFiles++
 			stats.keptBytes += size
-			if inBase {
-				stats.baseBytes += size
+			if !isYoungGen(info.ModTime()) {
+				stats.tenuredBytes += size
 			}
 		}
 	}
