@@ -10,6 +10,6 @@ require (
 )
 
 require (
-	golang.org/x/mod v0.43.1-0.20261112161916-2b553c8b61bf // indirect
+	golang.org/x/mod v0.43.1-0.20261203225801-dd05bf97a6a5 // indirect
 	golang.org/x/text v0.44.1-0.20261117190556-9e7a977af666 // indirect
 )

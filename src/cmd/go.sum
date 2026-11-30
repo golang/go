@@ -10,8 +10,8 @@ golang.org/x/arch v0.33.1-0.20261125042448-08f54687881f h1:E3aYC61+fmNh2qzHIkLgo
 golang.org/x/arch v0.33.1-0.20261125042448-08f54687881f/go.mod h1:yelN722/RE0EdL5KBgAqvVqP++p/dn8sL4UaLD8n8As=
 golang.org/x/build v0.0.0-20261119205413-41b438ee44b1 h1:cqZR/7vWX6cRca9yj1SCk7odm7YBfdJW3ninO/ioJ28=
 golang.org/x/build v0.0.0-20261119205413-41b438ee44b1/go.mod h1:DOKivSdemrobpP+uz+8ayH3p2t2tLE+IwRPpOfUxL+Q=
-golang.org/x/mod v0.43.1-0.20261112161916-2b553c8b61bf h1:lJCJXanKWPoCLOjHWfHVDUMFfVmQaHnt8TO1IF3YBw0=
-golang.org/x/mod v0.43.1-0.20261112161916-2b553c8b61bf/go.mod h1:4ec1JnuyBz5+FIVhg86UsA39YG8BpnrZdJYSNHmGzHY=
+golang.org/x/mod v0.43.1-0.20261203225801-dd05bf97a6a5 h1:u6LG13Y7xtpSEjTHcR10buvRpeKP4a0p1pN9pIGMJFc=
+golang.org/x/mod v0.43.1-0.20261203225801-dd05bf97a6a5/go.mod h1:4ec1JnuyBz5+FIVhg86UsA39YG8BpnrZdJYSNHmGzHY=
 golang.org/x/sync v0.25.0 h1:dJnifr0nMV8/SBnBvdo4eSGGnrc3O4FFx6IqvtLcmRs=
 golang.org/x/sync v0.25.0/go.mod h1:sUUOizhqBxiL6pEWpqNLUiaJn1ShEbZ6BBqskPbjZm0=
 golang.org/x/sys v0.50.1-0.20261120131340-d4690d67735d h1:BnUHpJIYQMlea9tRBlnq96cb2l/I3eiJNgnLVf5zm04=
