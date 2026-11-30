@@ -609,7 +609,7 @@
 (MOVWUreg x:(SRLI  [c] y)) && c >= 32 => x
 (MOVBUreg x:(SRLIW [c] y)) && c >= 24 => x
 (MOVHUreg x:(SRLIW [c] y)) && c >= 16 => x
-(MOVWUreg x:(SRLIW [c] y)) => x
+(MOVWUreg x:(SRLIW [c] y)) && c > 0 => x
 
 // Avoid sign/zero extension for consts.
 (MOVBreg  (MOVDconst [c])) => (MOVDconst [int64(int8(c))])
@@ -710,7 +710,7 @@
 
 // Avoid unnecessary zero and sign extension when right shifting.
 (SRAI [x] (MOVWreg  y)) && x >= 0 && x <= 31 => (SRAIW [x] y)
-(SRLI [x] (MOVWUreg y)) && x >= 0 && x <= 31 => (SRLIW [x] y)
+(SRLI [x] (MOVWUreg y)) && x > 0 && x <= 31 => (SRLIW [x] y)
 
 // Replace right shifts that exceed size of signed type.
 (SRAI <t> [x] (MOVBreg y)) && x >=  8 => (SRAI  [63] (SLLI <typ.Int64> [56] y))
