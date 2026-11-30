@@ -955,12 +955,14 @@ func init() {
 		// at package init to verify the hardware VL fits the fixed 256-bit model.
 		{name: "RDVL", argLength: 0, aux: "Int64", reg: gp01, asm: "RDVL", typ: "Int64"},
 
-		{name: "PWHILELTB", argLength: 2, reg: gp2pred, asm: "PWHILELT", typ: "(Mask,Flags)"},                                                         // arg0=lo, arg1=hi; predicate enabling byte (.B) lanes [lo,hi).
-		{name: "PWHILELTH", argLength: 2, reg: gp2pred, asm: "PWHILELT", typ: "(Mask,Flags)"},                                                         // as PWHILELTB but for .H (16-bit) lanes.
-		{name: "PWHILELTS", argLength: 2, reg: gp2pred, asm: "PWHILELT", typ: "(Mask,Flags)"},                                                         // as PWHILELTB but for .S (32-bit) lanes.
-		{name: "PWHILELTD", argLength: 2, reg: gp2pred, asm: "PWHILELT", typ: "(Mask,Flags)"},                                                         // as PWHILELTB but for .D (64-bit) lanes.
-		{name: "ZLD1BPredload", argLength: 3, reg: fppred07load, aux: "SymOff", asm: "ZLD1B", typ: "Vec256", faultOnNilArg0: true, symEffect: "Read"}, // predicated load from arg0+auxInt+aux governed by arg1; arg2=mem.
-		{name: "ZST1BPredstore", argLength: 4, reg: fppred07store, aux: "SymOff", asm: "ZST1B", typ: "Mem", faultOnNilArg0: true, symEffect: "Write"}, // predicated store of arg1 to arg0+auxInt+aux governed by arg2; arg3=mem.
+		{name: "PWHILELTB", argLength: 2, reg: gp2pred, asm: "PWHILELT", typ: "(Mask,Flags)"}, // arg0=lo, arg1=hi; predicate enabling byte (.B) lanes [lo,hi).
+		{name: "PWHILELTH", argLength: 2, reg: gp2pred, asm: "PWHILELT", typ: "(Mask,Flags)"}, // as PWHILELTB but for .H (16-bit) lanes.
+		{name: "PWHILELTS", argLength: 2, reg: gp2pred, asm: "PWHILELT", typ: "(Mask,Flags)"}, // as PWHILELTB but for .S (32-bit) lanes.
+		{name: "PWHILELTD", argLength: 2, reg: gp2pred, asm: "PWHILELT", typ: "(Mask,Flags)"}, // as PWHILELTB but for .D (64-bit) lanes.
+
+		// Predicated loads/stores are not faultOnNilArg0 if their mask is all false.
+		{name: "ZLD1BPredload", argLength: 3, reg: fppred07load, aux: "SymOff", asm: "ZLD1B", typ: "Vec256", symEffect: "Read"}, // predicated load from arg0+auxInt+aux governed by arg1; arg2=mem.
+		{name: "ZST1BPredstore", argLength: 4, reg: fppred07store, aux: "SymOff", asm: "ZST1B", typ: "Mem", symEffect: "Write"}, // predicated store of arg1 to arg0+auxInt+aux governed by arg2; arg3=mem.
 	}
 
 	blocks := []blockData{

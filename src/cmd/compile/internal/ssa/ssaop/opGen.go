@@ -23287,13 +23287,12 @@ var OpcodeTable = [...]OpInfo{
 		},
 	},
 	{
-		Name:           "VPMASK32load128",
-		AuxType:        AuxTypeSymOff,
-		ArgLen:         3,
-		FaultOnNilArg0: true,
-		ZeroUpperVec:   true,
-		symEffect:      SymRead,
-		asm:            x86.AVMASKMOVPS,
+		Name:         "VPMASK32load128",
+		AuxType:      AuxTypeSymOff,
+		ArgLen:       3,
+		ZeroUpperVec: true,
+		symEffect:    SymRead,
+		asm:          x86.AVMASKMOVPS,
 		Reg: RegInfo{
 			Inputs: []InputInfo{
 				{1, RegMask{V1: 2147418112, V2: 0}},        // X0 X1 X2 X3 X4 X5 X6 X7 X8 X9 X10 X11 X12 X13 X14
@@ -23305,12 +23304,11 @@ var OpcodeTable = [...]OpInfo{
 		},
 	},
 	{
-		Name:           "VPMASK32store128",
-		AuxType:        AuxTypeSymOff,
-		ArgLen:         4,
-		FaultOnNilArg0: true,
-		symEffect:      SymWrite,
-		asm:            x86.AVMASKMOVPS,
+		Name:      "VPMASK32store128",
+		AuxType:   AuxTypeSymOff,
+		ArgLen:    4,
+		symEffect: SymWrite,
+		asm:       x86.AVMASKMOVPS,
 		Reg: RegInfo{
 			Inputs: []InputInfo{
 				{1, RegMask{V1: 2147418112, V2: 0}},        // X0 X1 X2 X3 X4 X5 X6 X7 X8 X9 X10 X11 X12 X13 X14
@@ -23320,13 +23318,12 @@ var OpcodeTable = [...]OpInfo{
 		},
 	},
 	{
-		Name:           "VPMASK64load128",
-		AuxType:        AuxTypeSymOff,
-		ArgLen:         3,
-		FaultOnNilArg0: true,
-		ZeroUpperVec:   true,
-		symEffect:      SymRead,
-		asm:            x86.AVMASKMOVPD,
+		Name:         "VPMASK64load128",
+		AuxType:      AuxTypeSymOff,
+		ArgLen:       3,
+		ZeroUpperVec: true,
+		symEffect:    SymRead,
+		asm:          x86.AVMASKMOVPD,
 		Reg: RegInfo{
 			Inputs: []InputInfo{
 				{1, RegMask{V1: 2147418112, V2: 0}},        // X0 X1 X2 X3 X4 X5 X6 X7 X8 X9 X10 X11 X12 X13 X14
@@ -23338,12 +23335,11 @@ var OpcodeTable = [...]OpInfo{
 		},
 	},
 	{
-		Name:           "VPMASK64store128",
-		AuxType:        AuxTypeSymOff,
-		ArgLen:         4,
-		FaultOnNilArg0: true,
-		symEffect:      SymWrite,
-		asm:            x86.AVMASKMOVPD,
+		Name:      "VPMASK64store128",
+		AuxType:   AuxTypeSymOff,
+		ArgLen:    4,
+		symEffect: SymWrite,
+		asm:       x86.AVMASKMOVPD,
 		Reg: RegInfo{
 			Inputs: []InputInfo{
 				{1, RegMask{V1: 2147418112, V2: 0}},        // X0 X1 X2 X3 X4 X5 X6 X7 X8 X9 X10 X11 X12 X13 X14
@@ -23353,13 +23349,12 @@ var OpcodeTable = [...]OpInfo{
 		},
 	},
 	{
-		Name:           "VPMASK32load256",
-		AuxType:        AuxTypeSymOff,
-		ArgLen:         3,
-		FaultOnNilArg0: true,
-		ZeroUpperVec:   true,
-		symEffect:      SymRead,
-		asm:            x86.AVMASKMOVPS,
+		Name:         "VPMASK32load256",
+		AuxType:      AuxTypeSymOff,
+		ArgLen:       3,
+		ZeroUpperVec: true,
+		symEffect:    SymRead,
+		asm:          x86.AVMASKMOVPS,
 		Reg: RegInfo{
 			Inputs: []InputInfo{
 				{1, RegMask{V1: 2147418112, V2: 0}},        // X0 X1 X2 X3 X4 X5 X6 X7 X8 X9 X10 X11 X12 X13 X14
@@ -23371,12 +23366,11 @@ var OpcodeTable = [...]OpInfo{
 		},
 	},
 	{
-		Name:           "VPMASK32store256",
-		AuxType:        AuxTypeSymOff,
-		ArgLen:         4,
-		FaultOnNilArg0: true,
-		symEffect:      SymWrite,
-		asm:            x86.AVMASKMOVPS,
+		Name:      "VPMASK32store256",
+		AuxType:   AuxTypeSymOff,
+		ArgLen:    4,
+		symEffect: SymWrite,
+		asm:       x86.AVMASKMOVPS,
 		Reg: RegInfo{
 			Inputs: []InputInfo{
 				{1, RegMask{V1: 2147418112, V2: 0}},        // X0 X1 X2 X3 X4 X5 X6 X7 X8 X9 X10 X11 X12 X13 X14
@@ -23386,13 +23380,12 @@ var OpcodeTable = [...]OpInfo{
 		},
 	},
 	{
-		Name:           "VPMASK64load256",
-		AuxType:        AuxTypeSymOff,
-		ArgLen:         3,
-		FaultOnNilArg0: true,
-		ZeroUpperVec:   true,
-		symEffect:      SymRead,
-		asm:            x86.AVMASKMOVPD,
+		Name:         "VPMASK64load256",
+		AuxType:      AuxTypeSymOff,
+		ArgLen:       3,
+		ZeroUpperVec: true,
+		symEffect:    SymRead,
+		asm:          x86.AVMASKMOVPD,
 		Reg: RegInfo{
 			Inputs: []InputInfo{
 				{1, RegMask{V1: 2147418112, V2: 0}},        // X0 X1 X2 X3 X4 X5 X6 X7 X8 X9 X10 X11 X12 X13 X14
@@ -23404,12 +23397,11 @@ var OpcodeTable = [...]OpInfo{
 		},
 	},
 	{
-		Name:           "VPMASK64store256",
-		AuxType:        AuxTypeSymOff,
-		ArgLen:         4,
-		FaultOnNilArg0: true,
-		symEffect:      SymWrite,
-		asm:            x86.AVMASKMOVPD,
+		Name:      "VPMASK64store256",
+		AuxType:   AuxTypeSymOff,
+		ArgLen:    4,
+		symEffect: SymWrite,
+		asm:       x86.AVMASKMOVPD,
 		Reg: RegInfo{
 			Inputs: []InputInfo{
 				{1, RegMask{V1: 2147418112, V2: 0}},        // X0 X1 X2 X3 X4 X5 X6 X7 X8 X9 X10 X11 X12 X13 X14
@@ -23419,13 +23411,12 @@ var OpcodeTable = [...]OpInfo{
 		},
 	},
 	{
-		Name:           "VPMASK8load512",
-		AuxType:        AuxTypeSymOff,
-		ArgLen:         3,
-		FaultOnNilArg0: true,
-		ZeroUpperVec:   true,
-		symEffect:      SymRead,
-		asm:            x86.AVMOVDQU8,
+		Name:         "VPMASK8load512",
+		AuxType:      AuxTypeSymOff,
+		ArgLen:       3,
+		ZeroUpperVec: true,
+		symEffect:    SymRead,
+		asm:          x86.AVMOVDQU8,
 		Reg: RegInfo{
 			Inputs: []InputInfo{
 				{1, RegMask{V1: 71494644084506624, V2: 0}}, // K1 K2 K3 K4 K5 K6 K7
@@ -23437,12 +23428,11 @@ var OpcodeTable = [...]OpInfo{
 		},
 	},
 	{
-		Name:           "VPMASK8store512",
-		AuxType:        AuxTypeSymOff,
-		ArgLen:         4,
-		FaultOnNilArg0: true,
-		symEffect:      SymWrite,
-		asm:            x86.AVMOVDQU8,
+		Name:      "VPMASK8store512",
+		AuxType:   AuxTypeSymOff,
+		ArgLen:    4,
+		symEffect: SymWrite,
+		asm:       x86.AVMOVDQU8,
 		Reg: RegInfo{
 			Inputs: []InputInfo{
 				{1, RegMask{V1: 71494644084506624, V2: 0}}, // K1 K2 K3 K4 K5 K6 K7
@@ -23452,13 +23442,12 @@ var OpcodeTable = [...]OpInfo{
 		},
 	},
 	{
-		Name:           "VPMASK16load512",
-		AuxType:        AuxTypeSymOff,
-		ArgLen:         3,
-		FaultOnNilArg0: true,
-		ZeroUpperVec:   true,
-		symEffect:      SymRead,
-		asm:            x86.AVMOVDQU16,
+		Name:         "VPMASK16load512",
+		AuxType:      AuxTypeSymOff,
+		ArgLen:       3,
+		ZeroUpperVec: true,
+		symEffect:    SymRead,
+		asm:          x86.AVMOVDQU16,
 		Reg: RegInfo{
 			Inputs: []InputInfo{
 				{1, RegMask{V1: 71494644084506624, V2: 0}}, // K1 K2 K3 K4 K5 K6 K7
@@ -23470,12 +23459,11 @@ var OpcodeTable = [...]OpInfo{
 		},
 	},
 	{
-		Name:           "VPMASK16store512",
-		AuxType:        AuxTypeSymOff,
-		ArgLen:         4,
-		FaultOnNilArg0: true,
-		symEffect:      SymWrite,
-		asm:            x86.AVMOVDQU16,
+		Name:      "VPMASK16store512",
+		AuxType:   AuxTypeSymOff,
+		ArgLen:    4,
+		symEffect: SymWrite,
+		asm:       x86.AVMOVDQU16,
 		Reg: RegInfo{
 			Inputs: []InputInfo{
 				{1, RegMask{V1: 71494644084506624, V2: 0}}, // K1 K2 K3 K4 K5 K6 K7
@@ -23485,13 +23473,12 @@ var OpcodeTable = [...]OpInfo{
 		},
 	},
 	{
-		Name:           "VPMASK32load512",
-		AuxType:        AuxTypeSymOff,
-		ArgLen:         3,
-		FaultOnNilArg0: true,
-		ZeroUpperVec:   true,
-		symEffect:      SymRead,
-		asm:            x86.AVMOVDQU32,
+		Name:         "VPMASK32load512",
+		AuxType:      AuxTypeSymOff,
+		ArgLen:       3,
+		ZeroUpperVec: true,
+		symEffect:    SymRead,
+		asm:          x86.AVMOVDQU32,
 		Reg: RegInfo{
 			Inputs: []InputInfo{
 				{1, RegMask{V1: 71494644084506624, V2: 0}}, // K1 K2 K3 K4 K5 K6 K7
@@ -23503,12 +23490,11 @@ var OpcodeTable = [...]OpInfo{
 		},
 	},
 	{
-		Name:           "VPMASK32store512",
-		AuxType:        AuxTypeSymOff,
-		ArgLen:         4,
-		FaultOnNilArg0: true,
-		symEffect:      SymWrite,
-		asm:            x86.AVMOVDQU32,
+		Name:      "VPMASK32store512",
+		AuxType:   AuxTypeSymOff,
+		ArgLen:    4,
+		symEffect: SymWrite,
+		asm:       x86.AVMOVDQU32,
 		Reg: RegInfo{
 			Inputs: []InputInfo{
 				{1, RegMask{V1: 71494644084506624, V2: 0}}, // K1 K2 K3 K4 K5 K6 K7
@@ -23518,13 +23504,12 @@ var OpcodeTable = [...]OpInfo{
 		},
 	},
 	{
-		Name:           "VPMASK64load512",
-		AuxType:        AuxTypeSymOff,
-		ArgLen:         3,
-		FaultOnNilArg0: true,
-		ZeroUpperVec:   true,
-		symEffect:      SymRead,
-		asm:            x86.AVMOVDQU64,
+		Name:         "VPMASK64load512",
+		AuxType:      AuxTypeSymOff,
+		ArgLen:       3,
+		ZeroUpperVec: true,
+		symEffect:    SymRead,
+		asm:          x86.AVMOVDQU64,
 		Reg: RegInfo{
 			Inputs: []InputInfo{
 				{1, RegMask{V1: 71494644084506624, V2: 0}}, // K1 K2 K3 K4 K5 K6 K7
@@ -23536,12 +23521,11 @@ var OpcodeTable = [...]OpInfo{
 		},
 	},
 	{
-		Name:           "VPMASK64store512",
-		AuxType:        AuxTypeSymOff,
-		ArgLen:         4,
-		FaultOnNilArg0: true,
-		symEffect:      SymWrite,
-		asm:            x86.AVMOVDQU64,
+		Name:      "VPMASK64store512",
+		AuxType:   AuxTypeSymOff,
+		ArgLen:    4,
+		symEffect: SymWrite,
+		asm:       x86.AVMOVDQU64,
 		Reg: RegInfo{
 			Inputs: []InputInfo{
 				{1, RegMask{V1: 71494644084506624, V2: 0}}, // K1 K2 K3 K4 K5 K6 K7
@@ -87094,12 +87078,11 @@ var OpcodeTable = [...]OpInfo{
 		},
 	},
 	{
-		Name:           "ZLD1BPredload",
-		AuxType:        AuxTypeSymOff,
-		ArgLen:         3,
-		FaultOnNilArg0: true,
-		symEffect:      SymRead,
-		asm:            arm64.AZLD1B,
+		Name:      "ZLD1BPredload",
+		AuxType:   AuxTypeSymOff,
+		ArgLen:    3,
+		symEffect: SymRead,
+		asm:       arm64.AZLD1B,
 		Reg: RegInfo{
 			Inputs: []InputInfo{
 				{1, RegMask{V1: 9223372036854775808, V2: 127}}, // P0 P1 P2 P3 P4 P5 P6 P7
@@ -87111,12 +87094,11 @@ var OpcodeTable = [...]OpInfo{
 		},
 	},
 	{
-		Name:           "ZST1BPredstore",
-		AuxType:        AuxTypeSymOff,
-		ArgLen:         4,
-		FaultOnNilArg0: true,
-		symEffect:      SymWrite,
-		asm:            arm64.AZST1B,
+		Name:      "ZST1BPredstore",
+		AuxType:   AuxTypeSymOff,
+		ArgLen:    4,
+		symEffect: SymWrite,
+		asm:       arm64.AZST1B,
 		Reg: RegInfo{
 			Inputs: []InputInfo{
 				{2, RegMask{V1: 9223372036854775808, V2: 127}}, // P0 P1 P2 P3 P4 P5 P6 P7
