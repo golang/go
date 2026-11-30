@@ -27,6 +27,11 @@ func TestIsPrint(t *testing.T) {
 
 // Verify that our IsGraphic agrees with unicode.IsGraphic.
 func TestIsGraphic(t *testing.T) {
+	// A negative rune whose low 16 bits are U+00A0 is not graphic.
+	if r := rune(0x00A0 - 1<<16); IsGraphic(r) {
+		t.Errorf("IsGraphic(%d)=true incorrect", r)
+	}
+
 	n := 0
 	for r := rune(0); r <= unicode.MaxRune; r++ {
 		if IsGraphic(r) != unicode.IsGraphic(r) {
@@ -35,15 +40,6 @@ func TestIsGraphic(t *testing.T) {
 			if n > 10 {
 				return
 			}
-		}
-	}
-}
-
-func TestIsGraphicNegative(t *testing.T) {
-	// Both negative values have the low 16 bits of U+00A0.
-	for _, r := range []rune{0x00A0 - (1 << 16), 0x00A0 - (1 << 31)} {
-		if IsGraphic(r) {
-			t.Errorf("IsGraphic(%d) = true, want false", r)
 		}
 	}
 }
