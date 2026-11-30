@@ -28,7 +28,7 @@ func shr64Masked(x uint64, n int) uint64 { return uint64(uint32(x)) >> (zero(n) 
 func shrMasked(x uint64, n int) uint64 { return uint64(uint32(x) >> (zero(n) & 31)) }
 
 func main() {
-	const x, want = 0x1234567880000001, 0x80000001
+	const x, want uint64 = 0x1234567880000001, 0x80000001
 	if got := shr64(x, 3); got != want {
 		panic(fmt.Sprintf("shr64: got %#x, want %#x", got, want))
 	}
