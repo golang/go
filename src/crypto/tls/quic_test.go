@@ -811,3 +811,51 @@ func testQUICEarlyDataDeclined(t *testing.T, server bool) {
 		t.Errorf("server received early data read secret")
 	}
 }
+
+func TestQUICEarlyDataVerifyConnectionFailed(t *testing.T) {
+	clientConfig := &QUICConfig{TLSConfig: testConfigClient()}
+	clientConfig.TLSConfig.MinVersion = VersionTLS13
+	clientConfig.TLSConfig.ClientSessionCache = NewLRUClientSessionCache(1)
+	clientConfig.TLSConfig.NextProtos = []string{"h3"}
+
+	serverConfig := &QUICConfig{TLSConfig: testConfigServer()}
+	serverConfig.TLSConfig.MinVersion = VersionTLS13
+	serverConfig.TLSConfig.NextProtos = []string{"h3"}
+
+	cli := newTestQUICClient(t, clientConfig)
+	cli.conn.SetTransportParameters(nil)
+	srv := newTestQUICServer(t, serverConfig)
+	srv.conn.SetTransportParameters(nil)
+	srv.ticketOpts.EarlyData = true
+	if err := runTestQUICConnection(context.Background(), cli, srv, nil); err != nil {
+		t.Fatalf("error during first connection handshake: %v", err)
+	}
+	if cli.conn.ConnectionState().DidResume {
+		t.Errorf("first connection unexpectedly used session resumption")
+	}
+
+	verifyErr := errors.New("verify connection failed")
+	serverConfig.TLSConfig.VerifyConnection = func(cs ConnectionState) error {
+		return verifyErr
+	}
+
+	cli2 := newTestQUICClient(t, clientConfig)
+	cli2.conn.SetTransportParameters(nil)
+	srv2 := newTestQUICServer(t, serverConfig)
+	// Delay setting server transport parameters until QUICTransportParametersRequired,
+	// so server events are drained before VerifyConnection runs.
+	if err := runTestQUICConnection(context.Background(), cli2, srv2, nil); err != errTransportParametersRequired {
+		t.Fatalf("handshake with no server parameters: %v; want errTransportParametersRequired", err)
+	}
+	if _, srvEarlyData := srv2.readSecret[QUICEncryptionLevelEarly]; srvEarlyData {
+		t.Errorf("server received early data read secret before transport parameters were provided")
+	}
+	srv2.conn.SetTransportParameters(nil)
+	runTestQUICConnection(context.Background(), cli2, srv2, nil)
+	if !errors.Is(srv2.gotError, verifyErr) {
+		t.Errorf("server error = %v; want %v", srv2.gotError, verifyErr)
+	}
+	if _, srvEarlyData := srv2.readSecret[QUICEncryptionLevelEarly]; srvEarlyData {
+		t.Errorf("server received early data read secret despite VerifyConnection failure")
+	}
+}
