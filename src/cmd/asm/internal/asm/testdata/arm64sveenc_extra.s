@@ -41,4 +41,6 @@ TEXT asmtest(SB),DUPOK|NOSPLIT,$-8
 	ZLSR $16, Z23.H, P1.M, Z23.H       // 17860104
 	ZUSRA $64, Z7.D, Z23.D             // f7e48045
 	ZSHRNB $16, Z7.S, Z23.H            // f7103045
+	// SPLICE's predicate is P0-P7.
+	ZSPLICE Z15.B, Z0.B, P7, Z0.B      // e09d2c05
 	RET

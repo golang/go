@@ -19,4 +19,8 @@ TEXT asmtest(SB),DUPOK|NOSPLIT,$-8
 	ZSHRNB $17, Z7.S, Z23.H            // ERROR "illegal combination from SVE"
 	ZLSL $8, Z7.B, Z23.B               // ERROR "illegal combination from SVE"
 	ZLSL $64, Z23.D, P1.M, Z23.D       // ERROR "illegal combination from SVE"
+	// SPLICE's predicate is P0-P7.
+	ZSPLICE Z15.B, Z0.B, P8, Z0.B      // ERROR "illegal combination from SVE"
+	ZSPLICE [Z7.D, Z8.D], P15, Z13.D   // ERROR "illegal combination from SVE"
+	ZSPLICE Z15.B, Z0.B, PN0, Z0.B     // ERROR "illegal combination from SVE"
 	RET
