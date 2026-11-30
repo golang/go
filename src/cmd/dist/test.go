@@ -534,8 +534,17 @@ func (opts *goTest) buildArgs(t *tester) (build, run, pkgs, testFlags []string, 
 	if opts.gcflags != "" {
 		build = append(build, "-gcflags=all="+opts.gcflags)
 	}
+	var ldflags []string
 	if opts.ldflags != "" {
-		build = append(build, "-ldflags="+opts.ldflags)
+		ldflags = append(ldflags, opts.ldflags)
+	}
+	if t.compileOnly || opts.compileOnly() {
+		// Omit debug information in compileOnly mode. We don't need it and it
+		// slows down the builds.
+		ldflags = append(ldflags, "-s", "-w")
+	}
+	if len(ldflags) > 0 {
+		build = append(build, "-ldflags="+strings.Join(ldflags, " "))
 	}
 	if t.asmflags != "" {
 		build = append(build, "-asmflags="+t.asmflags)
