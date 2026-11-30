@@ -792,6 +792,11 @@ func localRedirect(w ResponseWriter, r *Request, newPath string) {
 		NotFound(w, r)
 		return
 	}
+	// newPath is built from the unescaped r.URL.Path. Escape it, so that
+	// names containing characters such as '?', '#', '%' or non-ASCII
+	// produce a valid relative reference to the same file. String also
+	// prefixes "./" when the first segment contains a colon.
+	newPath = (&url.URL{Path: newPath}).String()
 	if q := r.URL.RawQuery; q != "" {
 		newPath += "?" + q
 	}
