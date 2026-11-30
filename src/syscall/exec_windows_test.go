@@ -197,7 +197,11 @@ func TestJobHandle(t *testing.T) {
 
 	t.Run("Delete process", func(t *testing.T) {
 		jobHandle := createJobHandleToKillProcesses(t)
-		defer syscall.Close(jobHandle)
+		defer func() {
+			if jobHandle != 0 {
+				syscall.CloseHandle(jobHandle)
+			}
+		}()
 
 		// start child
 		child, output := createTestJobChildCmd(t, []syscall.Handle{jobHandle})
@@ -208,6 +212,7 @@ func TestJobHandle(t *testing.T) {
 
 		// kill child
 		err = syscall.CloseHandle(jobHandle)
+		jobHandle = 0
 		if err != nil {
 			t.Fatalf("CloseHandle failed: %v", err)
 		}
