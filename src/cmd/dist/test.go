@@ -1573,6 +1573,12 @@ func (t *tester) runPending(nextTest *distTest) {
 		pendingSpan = startSpan("runPending")
 	}
 	maxbg := runtime.GOMAXPROCS(0)
+	if t.compileOnly {
+		// go build is decently well parallelized.
+		// Avoid running too many builds which each
+		// already run GOMAXPROCS actions concurrently.
+		maxbg = min(maxbg, max(2, maxbg/4))
+	}
 	capProcs := len(worklist) > 1 && t.hasParallelism() && !isEnvSet("GOMAXPROCS") && maxbg > maxTestGOMAXPROCS
 	for i, w := range worklist {
 		if capProcs && !slices.ContainsFunc(w.cmd.Env, func(kv string) bool { return strings.HasPrefix(kv, "GOMAXPROCS=") }) {
