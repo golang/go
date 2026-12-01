@@ -103,6 +103,16 @@ func TestSlice(t *testing.T) {
 	}
 }
 
+func TestSliceIsSortedNonSlice(t *testing.T) {
+	defer func() {
+		if recover() == nil {
+			t.Error("SliceIsSorted did not panic for an array")
+		}
+	}()
+	a := [2]int{1, 2}
+	SliceIsSorted(a, func(i, j int) bool { return a[i] < a[j] })
+}
+
 func TestSortLarge_Random(t *testing.T) {
 	n := 1000000
 	if testing.Short() {
