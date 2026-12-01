@@ -376,21 +376,36 @@ func sweepone() uintptr {
 	// in the middle of sweep thus leaving the span in an inconsistent state for next GC
 	gp.m.locks++
 
-	// TODO(austin): sweepone is almost always called in a loop;
-	// lift the sweepLocker into its callers.
 	sl := sweep.active.begin()
 	if !sl.valid {
 		gp.m.locks--
 		return ^uintptr(0)
 	}
+	npages, drained := sl.sweepone()
+	sweep.active.end(sl)
+	if drained {
+		sweepDrained()
+	}
+	gp.m.locks--
+	return npages
+}
+
+// sweepone sweeps some unswept heap span and returns the number of pages
+// returned to the heap, or ^uintptr(0) if there was nothing to sweep.
+//
+// If drained is true, this call took the last of the sweep work, and the
+// caller must call sweepDrained once it has called sweep.active.end.
+//
+// The caller must be non-preemptible.
+func (l *sweepLocker) sweepone() (npages uintptr, drained bool) {
+	sl := *l
 
 	// Find a span to sweep.
-	npages := ^uintptr(0)
-	var noMoreWork bool
+	npages = ^uintptr(0)
 	for {
 		s := mheap_.nextSpanForSweep()
 		if s == nil {
-			noMoreWork = sweep.active.markDrained()
+			drained = sweep.active.markDrained()
 			break
 		}
 		if state := s.state.get(); state != mSpanInUse {
@@ -420,46 +435,45 @@ func sweepone() uintptr {
 			break
 		}
 	}
-	sweep.active.end(sl)
+	return npages, drained
+}
 
-	if noMoreWork {
-		// The sweep list is empty. There may still be
-		// concurrent sweeps running, but we're at least very
-		// close to done sweeping.
+// sweepDrained must be called by the sweeper that took the last of the
+// sweep work, after it has deregistered with sweep.active.end.
+func sweepDrained() {
+	// The sweep list is empty. There may still be
+	// concurrent sweeps running, but we're at least very
+	// close to done sweeping.
 
-		// Move the scavenge gen forward (signaling
-		// that there's new work to do) and wake the scavenger.
-		//
-		// The scavenger is signaled by the last sweeper because once
-		// sweeping is done, we will definitely have useful work for
-		// the scavenger to do, since the scavenger only runs over the
-		// heap once per GC cycle. This update is not done during sweep
-		// termination because in some cases there may be a long delay
-		// between sweep done and sweep termination (e.g. not enough
-		// allocations to trigger a GC) which would be nice to fill in
-		// with scavenging work.
-		if debug.scavtrace > 0 {
-			systemstack(func() {
-				lock(&mheap_.lock)
+	// Move the scavenge gen forward (signaling
+	// that there's new work to do) and wake the scavenger.
+	//
+	// The scavenger is signaled by the last sweeper because once
+	// sweeping is done, we will definitely have useful work for
+	// the scavenger to do, since the scavenger only runs over the
+	// heap once per GC cycle. This update is not done during sweep
+	// termination because in some cases there may be a long delay
+	// between sweep done and sweep termination (e.g. not enough
+	// allocations to trigger a GC) which would be nice to fill in
+	// with scavenging work.
+	if debug.scavtrace > 0 {
+		systemstack(func() {
+			lock(&mheap_.lock)
 
-				// Get released stats.
-				releasedBg := mheap_.pages.scav.releasedBg.Load()
-				releasedEager := mheap_.pages.scav.releasedEager.Load()
+			// Get released stats.
+			releasedBg := mheap_.pages.scav.releasedBg.Load()
+			releasedEager := mheap_.pages.scav.releasedEager.Load()
 
-				// Print the line.
-				printScavTrace(releasedBg, releasedEager, false)
+			// Print the line.
+			printScavTrace(releasedBg, releasedEager, false)
 
-				// Update the stats.
-				mheap_.pages.scav.releasedBg.Add(-releasedBg)
-				mheap_.pages.scav.releasedEager.Add(-releasedEager)
-				unlock(&mheap_.lock)
-			})
-		}
-		scavenger.ready()
+			// Update the stats.
+			mheap_.pages.scav.releasedBg.Add(-releasedBg)
+			mheap_.pages.scav.releasedEager.Add(-releasedEager)
+			unlock(&mheap_.lock)
+		})
 	}
-
-	gp.m.locks--
-	return npages
+	scavenger.ready()
 }
 
 // isSweepDone reports whether all spans are swept.
@@ -916,6 +930,44 @@ func (s *mspan) reportZombies() {
 	throw("found pointer to free object")
 }
 
+// sweepDebt sweeps spans until pagesTarget pages have been swept since
+// sweptBasis, or until there is nothing left to sweep. It reports whether
+// sweep pacing changed in the meantime, in which case the caller must
+// recompute its debt.
+func sweepDebt(pagesTarget int64, sweptBasis uint64) (repace bool) {
+	// Sweepers must not be preempted. See sweepone.
+	mp := acquirem()
+
+	// Register as a sweeper once for the whole debt, not once per span.
+	// sweep.active is a single word shared by every sweeper, and when the
+	// heap goal leaves little runway every allocating P is in here at once.
+	sl := sweep.active.begin()
+	if !sl.valid {
+		mheap_.sweepPagesPerByte = 0
+		releasem(mp)
+		return false
+	}
+	var drained bool
+	for pagesTarget > int64(mheap_.pagesSwept.Load()-sweptBasis) {
+		var npages uintptr
+		npages, drained = sl.sweepone()
+		if npages == ^uintptr(0) {
+			mheap_.sweepPagesPerByte = 0
+			break
+		}
+		if mheap_.pagesSweptBasis.Load() != sweptBasis {
+			repace = true
+			break
+		}
+	}
+	sweep.active.end(sl)
+	if drained {
+		sweepDrained()
+	}
+	releasem(mp)
+	return repace
+}
+
 // deductSweepCredit deducts sweep credit for allocating a span of
 // size spanBytes. This must be performed *before* the span is
 // allocated to ensure the system has enough credit. If necessary, it
@@ -970,12 +1022,8 @@ retry:
 		newHeapLive += uintptr(live - liveBasis)
 	}
 	pagesTarget := int64(mheap_.sweepPagesPerByte*float64(newHeapLive)) - int64(callerSweepPages)
-	for pagesTarget > int64(mheap_.pagesSwept.Load()-sweptBasis) {
-		if sweepone() == ^uintptr(0) {
-			mheap_.sweepPagesPerByte = 0
-			break
-		}
-		if mheap_.pagesSweptBasis.Load() != sweptBasis {
+	if pagesTarget > int64(mheap_.pagesSwept.Load()-sweptBasis) {
+		if repace := sweepDebt(pagesTarget, sweptBasis); repace {
 			// Sweep pacing changed. Recompute debt.
 			goto retry
 		}
