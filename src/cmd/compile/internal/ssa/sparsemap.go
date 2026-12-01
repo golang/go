@@ -74,7 +74,7 @@ func (s *genericSparseMap[K, V]) Set(k K, v V) {
 	s.sparse[k] = int32(len(s.dense)) - 1
 }
 
-func (s *genericSparseMap[K, V]) remove(k K) {
+func (s *genericSparseMap[K, V]) Remove(k K) {
 	i := s.sparse[k]
 	if i < int32(len(s.dense)) && s.dense[i].key == k {
 		y := s.dense[len(s.dense)-1]
