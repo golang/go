@@ -445,8 +445,8 @@ func descends(name string) bool {
 // whose import path is path. The parent of a top-level directory of
 // std (e.g. "fmt") is GOROOT/src, whose import path is "".
 func parentPath(path string) string {
-	if i := strings.LastIndexByte(path, '/'); i >= 0 {
-		return path[:i]
+	if before, _, ok := cutLast(path, "/"); ok {
+		return before
 	}
 	return ""
 }

@@ -12,6 +12,7 @@ env GOEXPERIMENT=vetfiles
 stderr -count=1 'all.go:1:1: alpha$'
 stderr -count=1 'all.go:1:1: beta$'
 stderr -count=1 'all.go:1:1: gamma$'
+stderr 'all[/\\]go.vet:1:1: \tfrom analyzer "alpha" \(example.com/m/checks.Suite\[alpha\]\), enabled here$'
 
 # Negating a selected member.
 ! go test ./negmember
@@ -26,11 +27,12 @@ stderr 'negpointer.go:1:1: beta$'
 ! stderr 'negpointer.go:1:1: gamma$'
 
 # Selecting members; an analyzer enabled by two references runs and
-# is reported once.
+# is reported once, attributed to the first (most specific) annotation.
 ! go test ./select
 stderr -count=1 'select.go:1:1: alpha$'
 stderr 'select.go:1:1: beta$'
 ! stderr 'select.go:1:1: gamma$'
+stderr 'select[/\\]go.vet:1:1: \tfrom analyzer "alpha" \(example.com/m/checks.Suite\[alpha\]\), enabled here$'
 
 # Negating a whole suite disables its members, however they are enabled.
 go test ./negsuite

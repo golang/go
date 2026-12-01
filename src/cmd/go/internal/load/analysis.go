@@ -98,6 +98,12 @@ func (ref *VetRef) wholeVar() bool {
 // HasPos reports whether the reference was declared in a file.
 func (ref *VetRef) HasPos() bool { return ref.Decl.File != nil }
 
+// VisibleFrom reports whether the referent of an (enabling) reference
+// is visible from package p.
+func (ref *VetRef) VisibleFrom(p *Package) bool {
+	return vetfile.Visible(dirImportPath(p), inStd(p), ref.Decl.Var.PkgPath)
+}
+
 // Position returns the position of the reference as "file:line:col",
 // using the file name for display (see readVetFile), or "-vet flag"
 // for a reference of the configuration of an explicit -vet flag.

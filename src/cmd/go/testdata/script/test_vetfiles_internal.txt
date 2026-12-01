@@ -20,6 +20,7 @@ env GOEXPERIMENT=vetfiles
 ! go test ./prov/inside
 stderr 'inside.go:1:1: chk$'
 stderr 'inside.go:1:1: pub$'
+stderr 'prov[/\\]go.vet:1:1: \tfrom analyzer "chk" \(example.com/m/prov/internal/chk.Analyzer\), enabled here$'
 
 # ...and can disable it.
 ! go test ./prov/quiet
@@ -27,9 +28,12 @@ stderr 'quiet.go:1:1: pub$'
 ! stderr ': chk$'
 
 # Importers that cannot see the internal analyzer get it too...
+# (Its provenance identifies it only by its Name.)
 ! go test ./client
 stderr 'client.go:1:1: chk$'
 stderr 'client.go:1:1: pub$'
+stderr 'prov[/\\]go.vet:1:1: \tfrom analyzer "chk", enabled here$'
+stderr 'prov[/\\]go.vet:2:1: \tfrom analyzer "pub" \(example.com/m/pub.Analyzer\), enabled here$'
 ! stderr 'not allowed'
 
 # ...and can disable it by name.

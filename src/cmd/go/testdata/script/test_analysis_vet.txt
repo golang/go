@@ -7,11 +7,14 @@
 env GOEXPERIMENT=vetfiles
 
 # The default vet checks run, via the analysis tool, not cmd/vet. As
-# with cmd/vet, the test does not run if they find problems.
+# with cmd/vet, the test does not run if they find problems. The
+# declarations that enable the vet suite are not reported as
+# provenance.
 ! go test -x ./bad
 stderr 'bad.go:5:39: fmt.Sprintf format %d has arg "x" of wrong type string'
 stdout '^FAIL\s+example.com/m/bad \[build failed\]$'
 ! stderr '[/\\]vet(\.exe)?"? .*vet\.cfg'
+! stderr 'from analyzer'
 
 # A package with no problems passes.
 go test ./good

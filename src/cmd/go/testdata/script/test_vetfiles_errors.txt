@@ -37,6 +37,7 @@ stderr 'constrained.go:1:1: alpha'
 # A go.vet file may be in a directory that contains no package.
 ! go test ./nopkg/...
 stderr 'nopkg[/\\]sub[/\\]sub.go:1:1: alpha'
+stderr 'nopkg[/\\]go.vet:1:1: \tfrom analyzer "alpha" \(example.com/m/alpha.Analyzer\), enabled here$'
 
 # References whose packages do not load are reported at their
 # annotations, and dropped; the others still run. A reference to a
@@ -57,6 +58,7 @@ stderr '^dynamic[/\\]go.vet:3:1: enable example.com/m/alpha.Analyzer\[\*\]: exam
 stderr '^dynamic[/\\]go.vet:4:1: enable example.com/m/alpha.Suite\[alpha,nonesuch\]: suite example.com/m/alpha.Suite has no member named nonesuch$'
 stderr '^dynamic[/\\]go.vet:5:1: disable example.com/m/alpha.Suite\[nonesuch2\]: suite example.com/m/alpha.Suite has no member named nonesuch2$'
 stderr 'dynamic.go:1:1: alpha$'
+stderr 'dynamic[/\\]go.vet:4:1: \tfrom analyzer "alpha" \(example.com/m/alpha.Suite\[alpha\]\), enabled here$'
 
 # An invalid analyzer is reported only for the packages that enable it.
 ! go test ./bad

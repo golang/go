@@ -15,16 +15,22 @@ replace '\\' '\\\\' overlay.json # escape Windows backslashes
 
 # A "." declaration in std applies to the std package itself.
 # (The analyzer is in an internal package of std, which fmt can see.)
+# Its diagnostics are followed by the declaration that enabled it,
+# as it is not in the vet suite.
 ! go test -overlay=overlay.json -run=^$ fmt
 stderr 'fmt[/\\]doc.go:\d+:1: zzcheck$'
+stderr 'fmt[/\\]go.vet:1:1: \tfrom analyzer "zzcheck" \(internal/zzcheck.Analyzer\), enabled here$'
 
 # An "importers" declaration in std applies to user packages that
 # import it, even if they cannot see the analyzer: both zzpublic and
-# zzcheck (internal to std) apply. The declarations of std are not
-# reported as provenance.
+# zzcheck (internal to std) apply. The declarations are reported as
+# provenance, as their analyzers are not in the vet suite; zzcheck,
+# which d cannot see, is identified only by its Name.
 ! go test -overlay=overlay.json ./d
 stderr 'd.go:1:1: zzpublic$'
 stderr 'd.go:1:1: zzcheck$'
+stderr 'fmt[/\\]go.vet:2:1: \tfrom analyzer "zzcheck", enabled here$'
+stderr 'fmt[/\\]go.vet:3:1: \tfrom analyzer "zzpublic" \(fmt/zzpublic.Analyzer\), enabled here$'
 
 # An explicit -vet flag overrides only the standard library's
 # configuration of the vet checks: the analyzers that it declares

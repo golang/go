@@ -1085,8 +1085,25 @@ func (b *Builder) analysisReport(ctx context.Context, r *Action) error {
 			if pf.Failure != nil || pf.Skipped {
 				incomplete = true
 			}
-			for _, d := range pf.Diagnostics {
-				fmt.Fprintf(&buf, "%s: %s\n", d.Posn, d.Message)
+			if len(pf.Diagnostics) > 0 {
+				for _, d := range pf.Diagnostics {
+					fmt.Fprintf(&buf, "%s: %s\n", d.Posn, d.Message)
+				}
+				// Report the provenance (enabling reference),
+				// except for analyzers in the core vet suite.
+				if ref := reported[index]; ref.HasPos() && !ref.InVetSuite() {
+					an := plan.analyzers[index].Analyzer
+					fmt.Fprintf(&buf, "%s: \tfrom analyzer %q", ref.Position(), an.Name)
+					// Show the symbol name only if it's accessible.
+					if ref.VisibleFrom(a.Package) {
+						if ref.IsSuite() {
+							fmt.Fprintf(&buf, " (%s[%s])", ref.Decl.Var, an.Name)
+						} else {
+							fmt.Fprintf(&buf, " (%s)", ref.Decl.Var)
+						}
+					}
+					buf.WriteString(", enabled here\n")
+				}
 			}
 		}
 	}

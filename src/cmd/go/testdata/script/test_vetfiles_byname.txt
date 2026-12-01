@@ -28,8 +28,10 @@ stderr 'user.go:1:1: alpha$'
 
 # An "importers" declaration applies even to importers that cannot
 # see its (internal) analyzer, and they can disable it by name.
+# Its provenance identifies it only by its Name.
 ! go test ./mixed
 stderr 'mixed.go:1:1: alpha$'
+stderr 'prov2[/\\]go.vet:1:1: \tfrom analyzer "alpha", enabled here$'
 go test ./mixedquiet
 ! stderr 'mixedquiet.go:1:1: alpha$'
 
