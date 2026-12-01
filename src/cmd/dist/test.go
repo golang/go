@@ -1034,7 +1034,7 @@ func (t *tester) registerTests() {
 		t.registerCgoTests(cgoHeading)
 	}
 
-	if goos == "wasip1" {
+	if !t.compileOnly && goos == "wasip1" {
 		t.registerTest("wasip1 host tests",
 			&goTest{
 				variant:   "host",
@@ -1068,7 +1068,7 @@ func (t *tester) registerTests() {
 
 	// These tests will be skipped as part of the initial go test std cmd invocation for
 	// js and wasip1 and need to be run on the host. Register them specially here.
-	if goos == "js" || goos == "wasip1" {
+	if !t.compileOnly && (goos == "js" || goos == "wasip1") {
 		t.registerTest("../test",
 			&goTest{
 				variant:   "host",
@@ -1224,6 +1224,9 @@ func (rtSkipFunc) isRegisterTestOpt() {}
 // heading and test.variant must be non-empty.
 func (t *tester) registerTest(heading string, test *goTest, opts ...registerTestOpt) {
 	var skipFunc func(*distTest) (string, bool)
+	if test.runOnHost && t.compileOnly {
+		panic("test registered with runOnHost in compileOnly mode")
+	}
 	for _, opt := range opts {
 		switch opt := opt.(type) {
 		case rtSkipFunc:
