@@ -1081,10 +1081,10 @@ func TestCheckLinkerObjectSections(t *testing.T) {
 		binary.LittleEndian.PutUint32(buf[32:36], 0x19)
 		binary.LittleEndian.PutUint32(buf[36:40], cmdSize)
 		copy(buf[40:56], segName)
-		binary.LittleEndian.PutUint64(buf[64:72], 4)           // vmsize
-		binary.LittleEndian.PutUint64(buf[72:80], 32+cmdSize)  // fileoff
-		binary.LittleEndian.PutUint64(buf[80:88], 4)           // filesize
-		binary.LittleEndian.PutUint32(buf[96:100], 1)          // nsects = 1
+		binary.LittleEndian.PutUint64(buf[64:72], 4)          // vmsize
+		binary.LittleEndian.PutUint64(buf[72:80], 32+cmdSize) // fileoff
+		binary.LittleEndian.PutUint64(buf[80:88], 4)          // filesize
+		binary.LittleEndian.PutUint32(buf[96:100], 1)         // nsects = 1
 		// section_64 at offset 32+72 = 104
 		copy(buf[104:120], secName)
 		copy(buf[120:136], segName)
