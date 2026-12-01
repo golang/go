@@ -148,7 +148,24 @@ retry:
 // pop removes and returns a span from buffer b, or nil if b is empty.
 // pop is safe to call concurrently with other pop and push operations.
 func (b *spanSet) pop() *mspan {
-	var head, tail uint32
+	var buf [1]*mspan
+	if b.popN(buf[:]) == 0 {
+		return nil
+	}
+	return buf[0]
+}
+
+// popN removes up to len(buf) spans from buffer b, stores them in buf,
+// and returns how many it removed, which is 0 only if b is empty.
+// popN is safe to call concurrently with other pop and push operations.
+//
+// All of the spans come from the same block of b, so popN may return
+// fewer spans than b holds.
+func (b *spanSet) popN(buf []*mspan) int {
+	if len(buf) == 0 {
+		return 0
+	}
+	var head, tail, n uint32
 	var backoff uint32
 	// TODO: tweak backoff parameters on other architectures.
 	if GOARCH == "arm64" {
@@ -160,7 +177,7 @@ claimLoop:
 		head, tail = headtail.split()
 		if head >= tail {
 			// The buf is empty, as far as we can tell.
-			return nil
+			return 0
 		}
 		// Check if the head position we want to claim is actually
 		// backed by a block.
@@ -172,14 +189,18 @@ claimLoop:
 			// Instead of spinning, let's just notify the caller that
 			// there's nothing currently here. Spinning on this is
 			// almost definitely not worth it.
-			return nil
+			return 0
 		}
-		// Try to claim the current head by CASing in an updated head.
+		// Try to claim a run of entries starting at the current head
+		// by CASing in an updated head. The run ends at the tail or at
+		// the end of head's block, which we just checked exists,
+		// whichever comes first.
 		// This may fail transiently due to a push which modifies the
 		// tail, so keep trying while the head isn't changing.
 		want := head
 		for want == head {
-			if b.index.cas(headtail, makeHeadTailIndex(want+1, tail)) {
+			n = min(uint32(len(buf)), tail-head, spanSetBlockEntries-head%spanSetBlockEntries)
+			if b.index.cas(headtail, makeHeadTailIndex(want+n, tail)) {
 				break claimLoop
 			}
 			// Use a backoff approach to reduce demand to the shared memory location
@@ -208,17 +229,20 @@ claimLoop:
 	// see a nil block here, since the length is always updated after
 	// the block is set.
 	block := blockp.Load()
-	s := block.spans[bottom].Load()
-	for s == nil {
-		// We raced with the span actually being set, but given that we
-		// know a block for this span exists, the race window here is
-		// extremely small. Try again.
-		s = block.spans[bottom].Load()
+	for i := range n {
+		s := block.spans[bottom+i].Load()
+		for s == nil {
+			// We raced with the span actually being set, but given that we
+			// know a block for this span exists, the race window here is
+			// extremely small. Try again.
+			s = block.spans[bottom+i].Load()
+		}
+		// Clear the pointer. This isn't strictly necessary, but defensively
+		// avoids accidentally re-using blocks which could lead to memory
+		// corruption. This way, we'll get a nil pointer access instead.
+		block.spans[bottom+i].StoreNoWB(nil)
+		buf[i] = s
 	}
-	// Clear the pointer. This isn't strictly necessary, but defensively
-	// avoids accidentally re-using blocks which could lead to memory
-	// corruption. This way, we'll get a nil pointer access instead.
-	block.spans[bottom].StoreNoWB(nil)
 
 	// Increase the popped count. If we are the last possible popper
 	// in the block (note that bottom need not equal spanSetBlockEntries-1
@@ -232,14 +256,14 @@ claimLoop:
 	// pushers (there can't be any). Note that we may not be the popper
 	// which claimed the last slot in the block, we're just the last one
 	// to finish popping.
-	if block.popped.Add(1) == spanSetBlockEntries {
+	if block.popped.Add(int32(n)) == spanSetBlockEntries {
 		// Clear the block's pointer.
 		blockp.StoreNoWB(nil)
 
 		// Return the block to the block pool.
 		spanSetBlockPool.free(block)
 	}
-	return s
+	return int(n)
 }
 
 // reset resets a spanSet which is empty. It will also clean up

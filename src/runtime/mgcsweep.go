@@ -94,26 +94,37 @@ func (s sweepClass) split() (spc spanClass, full bool) {
 // central sweep buffers. It returns ownership of the span to the caller.
 // Returns nil if no such span exists.
 func (h *mheap) nextSpanForSweep() *mspan {
+	var buf [1]*mspan
+	if h.nextSpansForSweep(buf[:]) == 0 {
+		return nil
+	}
+	return buf[0]
+}
+
+// nextSpansForSweep finds up to len(buf) spans to sweep, all of the same
+// sweep class, stores them in buf, and returns how many it found, which
+// is 0 only if there are no more spans to sweep.
+func (h *mheap) nextSpansForSweep(buf []*mspan) int {
 	sg := h.sweepgen
 	for sc := sweep.centralIndex.load(); sc < numSweepClasses; sc++ {
 		spc, full := sc.split()
 		c := &h.central[spc].mcentral
-		var s *mspan
+		var n int
 		if full {
-			s = c.fullUnswept(sg).pop()
+			n = c.fullUnswept(sg).popN(buf)
 		} else {
-			s = c.partialUnswept(sg).pop()
+			n = c.partialUnswept(sg).popN(buf)
 		}
-		if s != nil {
+		if n != 0 {
 			// Write down that we found something so future sweepers
 			// can start from here.
 			sweep.centralIndex.update(sc)
-			return s
+			return n
 		}
 	}
 	// Write down that we found nothing.
 	sweep.centralIndex.update(sweepClassDone)
-	return nil
+	return 0
 }
 
 const sweepDrainedMask = 1 << 31
@@ -398,44 +409,51 @@ func sweepone() uintptr {
 //
 // The caller must be non-preemptible.
 func (l *sweepLocker) sweepone() (npages uintptr, drained bool) {
-	sl := *l
-
-	// Find a span to sweep.
-	npages = ^uintptr(0)
 	for {
 		s := mheap_.nextSpanForSweep()
 		if s == nil {
-			drained = sweep.active.markDrained()
-			break
+			return ^uintptr(0), sweep.active.markDrained()
 		}
-		if state := s.state.get(); state != mSpanInUse {
-			// This can happen if direct sweeping already
-			// swept this span, but in that case the sweep
-			// generation should always be up-to-date.
-			if !(s.sweepgen == sl.sweepGen || s.sweepgen == sl.sweepGen+3) {
-				print("runtime: bad span s.state=", state, " s.sweepgen=", s.sweepgen, " sweepgen=", sl.sweepGen, "\n")
-				throw("non in-use span in unswept list")
-			}
-			continue
-		}
-		if s, ok := sl.tryAcquire(s); ok {
-			// Sweep the span we found.
-			npages = s.npages
-			if s.sweep(false) {
-				// Whole span was freed. Count it toward the
-				// page reclaimer credit since these pages can
-				// now be used for span allocation.
-				mheap_.reclaimCredit.Add(npages)
-			} else {
-				// Span is still in-use, so this returned no
-				// pages to the heap and the span needs to
-				// move to the swept in-use list.
-				npages = 0
-			}
-			break
+		if npages, ok := l.sweepSpan(s); ok {
+			return npages, false
 		}
 	}
-	return npages, drained
+}
+
+// sweepSpan sweeps s, which the caller must have just taken off an
+// unswept span set, and returns the number of pages returned to the
+// heap. ok is false if s turned out not to need sweeping.
+//
+// The caller must be non-preemptible.
+func (l *sweepLocker) sweepSpan(s *mspan) (npages uintptr, ok bool) {
+	if state := s.state.get(); state != mSpanInUse {
+		// This can happen if direct sweeping already
+		// swept this span, but in that case the sweep
+		// generation should always be up-to-date.
+		if !(s.sweepgen == l.sweepGen || s.sweepgen == l.sweepGen+3) {
+			print("runtime: bad span s.state=", state, " s.sweepgen=", s.sweepgen, " sweepgen=", l.sweepGen, "\n")
+			throw("non in-use span in unswept list")
+		}
+		return 0, false
+	}
+	ss, ok := l.tryAcquire(s)
+	if !ok {
+		return 0, false
+	}
+	// Sweep the span we found.
+	npages = ss.npages
+	if ss.sweep(false) {
+		// Whole span was freed. Count it toward the
+		// page reclaimer credit since these pages can
+		// now be used for span allocation.
+		mheap_.reclaimCredit.Add(npages)
+	} else {
+		// Span is still in-use, so this returned no
+		// pages to the heap and the span needs to
+		// move to the swept in-use list.
+		npages = 0
+	}
+	return npages, true
 }
 
 // sweepDrained must be called by the sweeper that took the last of the
@@ -930,6 +948,16 @@ func (s *mspan) reportZombies() {
 	throw("found pointer to free object")
 }
 
+// sweepDebtBatch is the most spans sweepDebt takes off an unswept span
+// set at once.
+//
+// A sweeper cannot be preempted until it has swept the spans it took,
+// so this is no larger than it needs to be. 8 is where the gain levels
+// off: on 16 Ps with the live heap at the memory limit, a batch of 4
+// does nearly as much work but the GC waits far longer for the world
+// to stop, and 16 to 64 do no better than 8. See go.dev/issue/83553.
+const sweepDebtBatch = 8
+
 // sweepDebt sweeps spans until pagesTarget pages have been swept since
 // sweptBasis, or until there is nothing left to sweep. It reports whether
 // sweep pacing changed in the meantime, in which case the caller must
@@ -948,12 +976,24 @@ func sweepDebt(pagesTarget int64, sweptBasis uint64) (repace bool) {
 		return false
 	}
 	var drained bool
-	for pagesTarget > int64(mheap_.pagesSwept.Load()-sweptBasis) {
-		var npages uintptr
-		npages, drained = sl.sweepone()
-		if npages == ^uintptr(0) {
+	var buf [sweepDebtBatch]*mspan
+	for {
+		debt := pagesTarget - int64(mheap_.pagesSwept.Load()-sweptBasis)
+		if debt <= 0 {
+			break
+		}
+		// Take as many spans as the debt needs in one go. Every sweeper
+		// takes its spans from the same span set, so with a large debt
+		// taking them one at a time costs more than sweeping them. A span
+		// is at least one page, so this never takes more than it needs.
+		n := mheap_.nextSpansForSweep(buf[:min(debt, sweepDebtBatch)])
+		if n == 0 {
+			drained = sweep.active.markDrained()
 			mheap_.sweepPagesPerByte = 0
 			break
+		}
+		for _, s := range buf[:n] {
+			sl.sweepSpan(s)
 		}
 		if mheap_.pagesSweptBasis.Load() != sweptBasis {
 			repace = true
