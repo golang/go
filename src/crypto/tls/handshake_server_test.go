@@ -265,6 +265,42 @@ func TestRenegotiationExtension(t *testing.T) {
 	}
 }
 
+func TestServerRejectsRenegotiation(t *testing.T) {
+	c, s := localPipe(t)
+	defer c.Close()
+	defer s.Close()
+
+	serverConfig := testConfigServer()
+	serverConfig.MaxVersion = VersionTLS12
+	serverConfig.Renegotiation = RenegotiateFreelyAsClient
+	server := Server(s, serverConfig)
+	serverErr := make(chan error, 1)
+	go func() {
+		_, err := server.Read(make([]byte, 1))
+		serverErr <- err
+	}()
+
+	clientConfig := testConfigClient()
+	clientConfig.MaxVersion = VersionTLS12
+	client := Client(c, clientConfig)
+	if err := client.Handshake(); err != nil {
+		t.Fatal(err)
+	}
+	hello, _, _, err := client.makeClientHello()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.writeHandshakeRecord(hello, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-serverErr; err == nil || err.Error() != "tls: server does not support renegotiation" {
+		t.Errorf("server.Read returned %v, want tls: server does not support renegotiation", err)
+	}
+	if _, err := client.Read(make([]byte, 1)); !errors.Is(err, alertUnexpectedMessage) {
+		t.Errorf("client.Read returned %v, want unexpected message alert", err)
+	}
+}
+
 func TestTLS12OnlyCipherSuites(t *testing.T) {
 	skipFIPS(t) // No TLS 1.1 in FIPS mode.
 
