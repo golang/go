@@ -111,6 +111,16 @@ var analysisUsesCmdVet = sync.OnceValue(func() bool {
 	return len(work.FindExecCmd()) > 0
 })
 
+// analysisLinksDeclaredAnalyzers reports whether go test will build an
+// analysis tool that links the analyzers declared by go.vet files, so
+// that their packages must be loaded along with the packages under
+// test (see load.PackageOpts.ModVetFileEdges). It does not under
+// -vet=off or -c (see addTestAnalysis), nor under an exec wrapper
+// (see analysisUsesCmdVet).
+func analysisLinksDeclaredAnalyzers() bool {
+	return !testVet.off && !testC && !analysisUsesCmdVet()
+}
+
 // synthesizeAnalysisTool synthesizes the main package of the analysis
 // tool, containing the variables referenced by the specified
 // references, and adds the actions to build it and query its

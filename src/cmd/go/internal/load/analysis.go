@@ -36,7 +36,6 @@ import (
 
 	"cmd/go/internal/build"
 	"cmd/go/internal/modload"
-	"cmd/go/internal/search"
 	"cmd/go/internal/vetfile"
 )
 
@@ -174,10 +173,9 @@ var vetLegacyNames = map[string]string{
 //
 // A negated variable is linked only if its package is already in the
 // import closure of the packages of the positive references, since
-// otherwise there is nothing for the negation to match. The package
-// of a negation that is not linked must still resolve against the
-// build list, unless the negation textually matched a positive
-// reference.
+// otherwise there is nothing for the negation to match. A negation
+// that is not linked has no effect: its package is neither loaded nor
+// checked, so a misspelled one goes unreported.
 //
 // A disable by name is not linked, and needs no checks.
 //
@@ -209,89 +207,6 @@ func AnalysisToolPackage(ld *modload.Loader, ctx context.Context, opts PackageOp
 	stk.Push(ImportInfo{Pkg: "analysistool"})
 	defer stk.Pop()
 
-	// Load the driver and the packages of positive references.
-	// Standard packages are loaded directly. Others are loaded as
-	// if named on the command line, so that they are added to the
-	// module loader's package graph. Either way, they are exempt
-	// from the rule for internal packages.
-	//
-	// TODO(adonovan): loading non-standard packages calls
-	// modload.LoadPackages again, which mutates state shared with
-	// the rest of the command, with observable consequences:
-	//
-	//  - It exits if errors have already been reported
-	//    (base.ExitIfErrors). So if any package under test failed
-	//    setup, or any go.vet file has an error, go test exits
-	//    here, having built and run no tests, and reports nothing
-	//    but those errors.
-	//
-	//  - It replaces the loader's package graph and requirements
-	//    with those of these packages, so a later lookup of a
-	//    package under test (or of its imports) would fail. For now,
-	//    nothing in go test loads packages after this point.
-	//
-	//  - It marks these packages as named on the command line, so
-	//    pattern-less -gcflags and -asmflags apply to them. As
-	//    Packages are shared, that changes the build of the tests
-	//    that import them, too.
-	//
-	// (So packages are loaded in batches, not one at a time.)
-	// The fix is for the module loader to load the analyzer
-	// packages along with the packages under test, or to extend its
-	// package graph without replacing it.
-	pkgs := make(map[string]*Package)
-	load := func(paths []string) {
-		var missing []string
-		for _, path := range paths {
-			if _, ok := pkgs[path]; ok {
-				continue
-			}
-			if search.IsStandardImportPath(path) {
-				pkgs[path], _ = loadImport(ld, ctx, opts, nil, path, "", nil, &stk, nil, 0)
-			} else {
-				missing = append(missing, path)
-			}
-		}
-		if len(missing) > 0 {
-			for _, p1 := range PackagesAndErrors(ld, ctx, opts, missing) {
-				pkgs[p1.ImportPath] = p1
-			}
-		}
-	}
-	var positive, negative []*VetRef
-	for _, ref := range refs {
-		if ref.Decl.Enable {
-			positive = append(positive, ref)
-		} else {
-			negative = append(negative, ref)
-		}
-	}
-	load(append([]string{AnalysisToolDriver}, refPkgPaths(positive)...))
-
-	// checkRef reports whether the package of the reference loaded
-	// without error and is importable, recording a problem if not.
-	// It does not check that the package declares the variable,
-	// which would require parsing the whole package: a missing
-	// variable makes the analysis tool fail to compile. Nor does it
-	// check the variable's type, which is checked by the analysis
-	// tool.
-	checkRef := func(ref *VetRef) bool {
-		path := ref.Decl.Var.PkgPath
-		var msg string
-		switch p := pkgs[path]; {
-		case p == nil:
-			msg = fmt.Sprintf("cannot find package %s", path)
-		case p.Error != nil:
-			msg = fmt.Sprintf("cannot load package %s: %v", path, p.Error)
-		case p.Name == "main":
-			msg = fmt.Sprintf("package %s is a program, not an importable package", path)
-		default:
-			return true
-		}
-		ref.Problems = append(ref.Problems, msg)
-		return false
-	}
-
 	// importClosure is the import closure of the packages of the
 	// linked positive references.
 	importClosure := make(map[string]bool)
@@ -307,38 +222,61 @@ func AnalysisToolPackage(ld *modload.Loader, ctx context.Context, opts PackageOp
 
 	// Pass 1: enable
 	//
-	// Check the positive references, and link the variables of the
-	// valid ones. (checkRef depends only on the package, so all
-	// references to one variable succeed or fail together.)
-	linked := make(map[vetfile.Var]bool) // set of variables to link
-	for _, ref := range positive {
-		if !checkRef(ref) {
+	// Load the package of each positive reference, exempt from the
+	// rule for internal packages. go test loads the packages under
+	// test following the module-loading edges of go.vet files (see
+	// PackageOpts.ModVetFileEdges), so the packages of the
+	// references are already in the module loader's package graph.
+	//
+	// Check that the package loaded without error and is
+	// importable, recording a problem if not, and link the
+	// variables of the valid references. (The check depends only
+	// on the package, so all references to one variable succeed or
+	// fail together.)
+	//
+	// The check does not include whether the package declares the
+	// variable, which would require parsing the whole package: a
+	// missing variable makes the analysis tool fail to compile. Nor
+	// does it check the variable's type, which is checked by the
+	// analysis tool.
+	var (
+		pkgs   = make(map[string]*Package)  // loaded packages, by path
+		linked = make(map[vetfile.Var]bool) // set of variables to link
+	)
+	for _, ref := range refs {
+		if !ref.Decl.Enable {
+			continue
+		}
+		path := ref.Decl.Var.PkgPath
+		p, ok := pkgs[path]
+		if !ok {
+			p, _ = loadImport(ld, ctx, opts, nil, path, "", nil, &stk, nil, 0)
+			pkgs[path] = p
+		}
+		var msg string
+		switch {
+		case p.Error != nil:
+			msg = fmt.Sprintf("cannot load package %s: %v", path, p.Error)
+		case p.Name == "main":
+			msg = fmt.Sprintf("package %s is a program, not an importable package", path)
+		}
+		if msg != "" {
+			ref.Problems = append(ref.Problems, msg)
 			continue
 		}
 		linked[ref.Decl.Var] = true
-		visit(pkgs[ref.Decl.Var.PkgPath])
+		visit(p)
 	}
 
 	// Pass 2: disable
 	//
-	// Link the negative references in the (now complete) import closure.
-	// The package of each other negation must resolve (against the build list),
-	// unless the negation textually matched a positive reference.
-	// (Those packages are loaded in a single batch; see load.)
-	var unlinked []*VetRef
-	for _, ref := range negative {
-		switch {
-		case ref.ByName():
-			// applied by name in the dynamic stage
-		case importClosure[ref.Decl.Var.PkgPath]:
+	// Link the negative references in the (now complete) import
+	// closure. Any other negation has nothing to match, so has no
+	// effect. (A disable by name is applied in the dynamic stage.)
+	for _, ref := range refs {
+		if !ref.Decl.Enable && !ref.ByName() && importClosure[ref.Decl.Var.PkgPath] {
 			linked[ref.Decl.Var] = true
-		case !ref.Matched():
-			unlinked = append(unlinked, ref)
 		}
-	}
-	load(refPkgPaths(unlinked))
-	for _, ref := range unlinked {
-		checkRef(ref)
 	}
 
 	// The main package imports the driver and the packages of the
@@ -376,17 +314,6 @@ func AnalysisToolPackage(ld *modload.Loader, ctx context.Context, opts PackageOp
 	}
 
 	return pmain, AnalysisToolSource(maps.Keys(linked))
-}
-
-// refPkgPaths returns the sorted package paths of the variables of
-// the specified references, without duplicates.
-func refPkgPaths(refs []*VetRef) []string {
-	var paths []string
-	for _, ref := range refs {
-		paths = append(paths, ref.Decl.Var.PkgPath)
-	}
-	slices.Sort(paths)
-	return slices.Compact(paths)
 }
 
 // AnalysisToolSource returns the source of the main package of an

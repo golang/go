@@ -724,6 +724,12 @@ func runTest(ctx context.Context, cmd *base.Command, args []string) {
 	work.VetTool = base.Tool("vet")
 
 	pkgOpts := load.PackageOpts{ModResolveTests: true}
+	if cfg.Experiment.VetFiles && analysisLinksDeclaredAnalyzers() {
+		// Load the packages of the analyzers declared by go.vet
+		// files along with the packages under test, so that the
+		// analysis tool can be built from the same package graph.
+		pkgOpts.ModVetFileEdges = true
+	}
 	pkgs = load.PackagesAndErrors(moduleLoader, ctx, pkgOpts, pkgArgs)
 	// We *don't* call load.CheckPackageErrors here because we want to report
 	// loading errors as per-package test setup errors later.

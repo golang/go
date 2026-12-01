@@ -233,6 +233,13 @@ type PackageOpts struct {
 	// patterns that did not match any packages.
 	SilenceUnmatchedWarnings bool
 
+	// VetFileEdges causes the module-loading edges of the enable
+	// declarations of go.vet files to be followed even when not loading
+	// for all build tags, so that the analyzer packages that go test
+	// links into its analysis tool are loaded along with the packages
+	// under test (GOEXPERIMENT=vetfiles; see appendVetFileEdges).
+	VetFileEdges bool
+
 	// Resolve the query against this module.
 	MainModule module.Version
 
@@ -1937,8 +1944,8 @@ func (pld *packageLoader) load(ld *Loader, ctx context.Context, pkg *loadPkg) {
 
 	// With GOEXPERIMENT=vetfiles, 'enable' declarations in
 	// go.vet files create module-loading edges when loading
-	// for all build tags. See addVetFileEdges.
-	if cfg.Experiment.VetFiles && pld.Tags["*"] {
+	// for all build tags, or for go test. See appendVetFileEdges.
+	if cfg.Experiment.VetFiles && (pld.Tags["*"] || pld.VetFileEdges) {
 		imports, testImports = appendVetFileEdges(ld, pkg, imports, testImports)
 	}
 
