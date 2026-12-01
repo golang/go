@@ -16,7 +16,11 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-const earlyExportSupported = true
+const (
+	earlyExportSupported = true
+	// exportClosedByte signals close to wait; distinct from '\n' written by cmd/compile.
+	exportClosedByte = 0
+)
 
 type exportPipe struct {
 	r, w *os.File
@@ -62,7 +66,7 @@ func (ep *exportPipe) name() string { return ep.r.Name() }
 func (ep *exportPipe) wait() error {
 	var b [1]byte
 	_, err := ep.r.Read(b[:])
-	if errors.Is(err, os.ErrClosed) {
+	if errors.Is(err, os.ErrClosed) || (err == nil && b[0] == exportClosedByte) {
 		return io.EOF
 	}
 	return err
@@ -70,6 +74,10 @@ func (ep *exportPipe) wait() error {
 
 func (ep *exportPipe) close() {
 	path := ep.r.Name()
+	// Write a sentinel byte before closing w so a concurrent Read wakes on data
+	// instead of relying on FIFO EOF. On Darwin, XNU's soreceive can miss EOF
+	// from a concurrent close of the last writer and block in read(2) forever.
+	ep.w.Write([]byte{exportClosedByte})
 	ep.w.Close()
 	ep.r.Close()
 	os.Remove(path)
