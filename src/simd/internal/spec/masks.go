@@ -137,6 +137,7 @@ func First[E MaskElt, W Width](x Vec[E, W]) (z Vec[E, W]) {
 	}
 	return z
 }
+
 // Next returns a one-hot mask with the lowest true element of x that is above
 // the highest true element of cursor, or an all-false mask if there is no such
 // element. If cursor has no true elements, it returns a one-hot mask with the

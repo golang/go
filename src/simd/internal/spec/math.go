@@ -474,6 +474,7 @@ func MulSign[E Ints, W Width](x, y Vec[E, W]) (z Vec[E, W]) {
 		return x
 	})
 }
+
 // Neg returns the elementwise negation of x.
 //
 //	z[i] = -x[i]
