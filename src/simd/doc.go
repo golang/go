@@ -95,5 +95,9 @@ See the [Int16s.ToArch] example for converting between [simd] and
 */
 package simd
 
-// BUG(reflection): Calls won't work, and there may be other bugs.
+// BUG(go.dev/issue/83549): Unless [Emulated] is true, on amd64 and arm64,
+// reflect panics when calling or creating a function that has SIMD vector or
+// mask parameters or results, for example with [reflect.Value.Call] or
+// [reflect.MakeFunc]. Calling a method through [reflect.Value.Method] works if
+// the method's only SIMD value is its receiver.
 // BUG(modified names): Modified names may appear in stack traces and debugging.

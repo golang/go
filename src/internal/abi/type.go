@@ -245,6 +245,16 @@ type UncommonType struct {
 // can have these properties.
 type UFlag uint16
 
+const (
+	// UFlagSIMD means the type is a SIMD vector or mask type: one of the
+	// vector or mask types of simd/archsimd, or a type defined in terms
+	// of one. These are all defined types, so they all have an
+	// UncommonType anyway, so using an uncommon type flag costs nothing.
+	// An array or struct type that contains a SIMD type doesn't have this
+	// flag.
+	UFlagSIMD UFlag = 1 << 0
+)
+
 func (t *UncommonType) Methods() []Method {
 	if t.Mcount == 0 {
 		return nil

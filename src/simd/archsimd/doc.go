@@ -75,4 +75,8 @@
 //     allocate it in the heap, or put it in an aggregate type.
 package archsimd
 
-// BUG(cherry): Using reflect Call to call a vector function/method may not work.
+// BUG(go.dev/issue/83549): On amd64 and arm64, reflect panics when calling or
+// creating a function that has vector or mask parameters or results, for
+// example with [reflect.Value.Call] or [reflect.MakeFunc]. Calling a method
+// through [reflect.Value.Method] works if the method's only vector is its
+// receiver.

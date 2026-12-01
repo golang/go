@@ -345,7 +345,11 @@ func dextratype(lsym *obj.LSym, off int64, t *types.Type, dataAdd int) {
 	c.Field("Mcount").WriteUint16(uint16(mcount))
 	c.Field("Xcount").WriteUint16(uint16(xcount))
 	c.Field("Moff").WriteUint32(uint32(dataAdd))
-	// Note: no UFlags are defined yet, so Flags uint16 is left zero.
+	var uflags abi.UFlag
+	if t.IsSIMD() {
+		uflags |= abi.UFlagSIMD
+	}
+	c.Field("Flags").WriteUint16(uint16(uflags))
 	// Note: there is an unused uint16 of padding here.
 
 	// Write the backing array for the []method field.
