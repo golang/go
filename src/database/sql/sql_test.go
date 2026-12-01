@@ -2967,6 +2967,102 @@ func testStats(t *testing.T, db *DB) {
 	}
 }
 
+func TestStatsInUseDuration(t *testing.T) {
+	testDatabase(t, testStatsInUseDuration)
+}
+func testStatsInUseDuration(t *testing.T, db *DB) {
+	ctx := t.Context()
+	check := func(want time.Duration) {
+		t.Helper()
+		synctest.Wait()
+		if got := db.Stats().InUseDuration; got != want {
+			t.Errorf("stats.InUseDuration = %v; want %v", got, want)
+		}
+	}
+	conn := func() *Conn {
+		t.Helper()
+		c, err := db.Conn(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	// waitConn starts waiting for a connection in the background.
+	waitConn := func() <-chan *Conn {
+		ch := make(chan *Conn, 1)
+		go func() {
+			c, err := db.Conn(ctx)
+			if err != nil {
+				t.Error(err)
+			}
+			ch <- c
+		}()
+		synctest.Wait()
+		return ch
+	}
+	check(0)
+
+	c1 := conn()
+	time.Sleep(time.Second)
+	c2 := conn()
+	time.Sleep(time.Second)
+	// Time spent by connections that are still in use is included.
+	check(3 * time.Second)
+
+	c1.Close()
+	time.Sleep(time.Second)
+	check(4 * time.Second)
+
+	c2.Close()
+	time.Sleep(time.Second)
+	check(4 * time.Second)
+
+	// A connection that has expired is discarded when it is next
+	// used, without being returned to the pool.
+	db.SetConnMaxLifetime(time.Second)
+	c3 := conn()
+	time.Sleep(time.Second)
+	c3.Close()
+	check(5 * time.Second)
+	db.SetConnMaxLifetime(0)
+
+	// A returned connection is handed directly to a waiter.
+	// Time spent waiting for a connection is not included.
+	db.SetMaxOpenConns(1)
+	c4 := conn()
+	ch5 := waitConn()
+	time.Sleep(time.Second)
+	check(6 * time.Second)
+	c4.Close()
+	c5 := <-ch5
+	time.Sleep(time.Second)
+	check(7 * time.Second)
+
+	// A bad connection is replaced by a new one, opened in the
+	// background and handed to a waiter.
+	ch6 := waitConn()
+	time.Sleep(time.Second)
+	check(8 * time.Second)
+	c5.Raw(func(any) error { return driver.ErrBadConn })
+	c6 := <-ch6
+	time.Sleep(time.Second)
+	check(9 * time.Second)
+
+	c6.Close()
+	time.Sleep(time.Second)
+	check(9 * time.Second)
+
+	if got, want := db.Stats().WaitDuration, 2*time.Second; got != want {
+		t.Errorf("stats.WaitDuration = %v; want %v", got, want)
+	}
+	db.mu.Lock()
+	numInUse := db.numInUse
+	db.mu.Unlock()
+	if numInUse != 0 {
+		t.Errorf("db.numInUse = %d; want 0", numInUse)
+	}
+}
+
 func TestConnMaxLifetime(t *testing.T) {
 	testDatabase(t, testConnMaxLifetime)
 }
