@@ -345,7 +345,8 @@ func dextratype(lsym *obj.LSym, off int64, t *types.Type, dataAdd int) {
 	c.Field("Mcount").WriteUint16(uint16(mcount))
 	c.Field("Xcount").WriteUint16(uint16(xcount))
 	c.Field("Moff").WriteUint32(uint32(dataAdd))
-	// Note: there is an unused uint32 field here.
+	// Note: no UFlags are defined yet, so Flags uint16 is left zero.
+	// Note: there is an unused uint16 of padding here.
 
 	// Write the backing array for the []method field.
 	array := rttype.NewArrayCursor(lsym, off+int64(dataAdd), rttype.Method, mcount)

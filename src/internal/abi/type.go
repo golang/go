@@ -232,8 +232,18 @@ type UncommonType struct {
 	Mcount  uint16  // number of methods
 	Xcount  uint16  // number of exported methods
 	Moff    uint32  // offset from this uncommontype to [mcount]Method
-	_       uint32  // unused
+	Flags   UFlag   // flags for rare properties of the type
+
+	// Padding: the type-dependent data that may follow an UncommonType
+	// (see cmd/compile/internal/reflectdata.writeType) can contain
+	// pointers, so the size of UncommonType must be a multiple of 8.
+	_ uint16
 }
+
+// UFlag is used by an UncommonType to record rare properties of a type, which
+// don't merit one of the scarce TFlag bits. Only a type with an UncommonType
+// can have these properties.
+type UFlag uint16
 
 func (t *UncommonType) Methods() []Method {
 	if t.Mcount == 0 {
@@ -373,6 +383,14 @@ func (t *Type) Uncommon() *UncommonType {
 		}
 		return &(*u)(unsafe.Pointer(t)).u
 	}
+}
+
+// UFlags returns the flags in t's "uncommon" data, or 0 if there is none.
+func (t *Type) UFlags() UFlag {
+	if u := t.Uncommon(); u != nil {
+		return u.Flags
+	}
+	return 0
 }
 
 // Elem returns the element type for t if t is an array, channel, map, pointer, or slice, otherwise nil.
