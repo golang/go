@@ -1155,6 +1155,10 @@ func BinaryOp(x_ Value, op token.Token, y_ Value) Value {
 		case token.QUO:
 			return makeRat(big.NewRat(a, b))
 		case token.QUO_ASSIGN: // force integer division
+			// MinInt64 / -1 is the only int64 division that overflows.
+			if a == math.MinInt64 && b == -1 {
+				return MakeUint64(-math.MinInt64)
+			}
 			c = a / b
 		case token.REM:
 			c = a % b

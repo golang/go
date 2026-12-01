@@ -220,6 +220,7 @@ var opTests = []string{
 	`1 * 0.1 = 0.1`,
 	`1 * 0.1i = 0.1i`,
 	`1i * 1i = -1`,
+	`-9223372036854775808 * -1 = 9223372036854775808`,
 	`? * 0 = ?`,
 	`0 * ? = ?`,
 	`0 * 1e+1000000000 = ?`,
@@ -231,6 +232,10 @@ var opTests = []string{
 	`? / 0 = ?`,
 	`0 / ? = ?`,
 	`0 * 1e+1000000000i = ?`,
+
+	`10 /= 3 = 3`,
+	`-10 /= 3 = -3`,
+	`-9223372036854775808 /= -1 = 9223372036854775808`, // issue #83522
 
 	`0 % 0 = "runtime_error:_integer_divide_by_zero"`, // TODO(gri) should be the same as for /
 	`10 % 3 = 1`,
@@ -536,6 +541,8 @@ var optab = map[string]token.Token{
 	"*": token.MUL,
 	"/": token.QUO,
 	"%": token.REM,
+
+	"/=": token.QUO_ASSIGN, // integer division
 
 	"<<": token.SHL,
 	">>": token.SHR,
