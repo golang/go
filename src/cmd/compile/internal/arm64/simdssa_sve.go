@@ -15,6 +15,7 @@ func ssaGenSIMDSVEValue(s *ssagen.State, v *ssa.Value) bool {
 	switch v.Op {
 	case ssaop.OpARM64ZABSB,
 		ssaop.OpARM64ZNEGB,
+		ssaop.OpARM64ZNOTB,
 		ssaop.OpARM64ZCNTB:
 		p = simdZkv(s, v, arm64.ARNG_B)
 
@@ -24,6 +25,7 @@ func ssaGenSIMDSVEValue(s *ssagen.State, v *ssa.Value) bool {
 		ssaop.OpARM64ZFRINTMD,
 		ssaop.OpARM64ZFNEGD,
 		ssaop.OpARM64ZNEGD,
+		ssaop.OpARM64ZNOTD,
 		ssaop.OpARM64ZCNTD,
 		ssaop.OpARM64ZFRINTND,
 		ssaop.OpARM64ZFSQRTD,
@@ -32,6 +34,7 @@ func ssaGenSIMDSVEValue(s *ssagen.State, v *ssa.Value) bool {
 
 	case ssaop.OpARM64ZABSH,
 		ssaop.OpARM64ZNEGH,
+		ssaop.OpARM64ZNOTH,
 		ssaop.OpARM64ZCNTH:
 		p = simdZkv(s, v, arm64.ARNG_H)
 
@@ -42,6 +45,7 @@ func ssaGenSIMDSVEValue(s *ssagen.State, v *ssa.Value) bool {
 		ssaop.OpARM64ZFRINTMS,
 		ssaop.OpARM64ZFNEGS,
 		ssaop.OpARM64ZNEGS,
+		ssaop.OpARM64ZNOTS,
 		ssaop.OpARM64ZCNTS,
 		ssaop.OpARM64ZFRINTNS,
 		ssaop.OpARM64ZFSQRTS,
@@ -118,6 +122,9 @@ func ssaGenSIMDSVEValue(s *ssagen.State, v *ssa.Value) bool {
 		ssaop.OpARM64ZUQSUBS:
 		p = simdZ21(s, v, arm64.ARNG_S)
 
+	case ssaop.OpARM64ZTBLB:
+		p = simdZ21List(s, v, arm64.ARNG_B)
+
 	case ssaop.OpARM64ZCMPEQB,
 		ssaop.OpARM64ZCMPGTB,
 		ssaop.OpARM64ZCMPHIB,
@@ -175,6 +182,12 @@ func ssaGenSIMDSVEValue(s *ssagen.State, v *ssa.Value) bool {
 		ssaop.OpARM64ZSMULHMergingB,
 		ssaop.OpARM64ZUMULHMergingB,
 		ssaop.OpARM64ZORRMergingB,
+		ssaop.OpARM64ZLSLBvec,
+		ssaop.OpARM64ZLSLMergingBvec,
+		ssaop.OpARM64ZASRBvec,
+		ssaop.OpARM64ZASRMergingBvec,
+		ssaop.OpARM64ZLSRBvec,
+		ssaop.OpARM64ZLSRMergingBvec,
 		ssaop.OpARM64ZSUBMergingB,
 		ssaop.OpARM64ZSQSUBMergingB,
 		ssaop.OpARM64ZUQSUBMergingB,
@@ -212,6 +225,10 @@ func ssaGenSIMDSVEValue(s *ssagen.State, v *ssa.Value) bool {
 		ssaop.OpARM64ZORRMergingD,
 		ssaop.OpARM64ZLSLD,
 		ssaop.OpARM64ZLSLMergingD,
+		ssaop.OpARM64ZASRD,
+		ssaop.OpARM64ZASRMergingD,
+		ssaop.OpARM64ZLSRD,
+		ssaop.OpARM64ZLSRMergingD,
 		ssaop.OpARM64ZFSUBMergingD,
 		ssaop.OpARM64ZSUBMergingD,
 		ssaop.OpARM64ZSQSUBMergingD,
@@ -236,6 +253,12 @@ func ssaGenSIMDSVEValue(s *ssagen.State, v *ssa.Value) bool {
 		ssaop.OpARM64ZSMULHMergingH,
 		ssaop.OpARM64ZUMULHMergingH,
 		ssaop.OpARM64ZORRMergingH,
+		ssaop.OpARM64ZLSLHvec,
+		ssaop.OpARM64ZLSLMergingHvec,
+		ssaop.OpARM64ZASRHvec,
+		ssaop.OpARM64ZASRMergingHvec,
+		ssaop.OpARM64ZLSRHvec,
+		ssaop.OpARM64ZLSRMergingHvec,
 		ssaop.OpARM64ZSUBMergingH,
 		ssaop.OpARM64ZSQSUBMergingH,
 		ssaop.OpARM64ZUQSUBMergingH,
@@ -271,6 +294,12 @@ func ssaGenSIMDSVEValue(s *ssagen.State, v *ssa.Value) bool {
 		ssaop.OpARM64ZSMULHMergingS,
 		ssaop.OpARM64ZUMULHMergingS,
 		ssaop.OpARM64ZORRMergingS,
+		ssaop.OpARM64ZLSLSvec,
+		ssaop.OpARM64ZLSLMergingSvec,
+		ssaop.OpARM64ZASRSvec,
+		ssaop.OpARM64ZASRMergingSvec,
+		ssaop.OpARM64ZLSRSvec,
+		ssaop.OpARM64ZLSRMergingSvec,
 		ssaop.OpARM64ZFSUBMergingS,
 		ssaop.OpARM64ZSUBMergingS,
 		ssaop.OpARM64ZSQSUBMergingS,
@@ -278,58 +307,113 @@ func ssaGenSIMDSVEValue(s *ssagen.State, v *ssa.Value) bool {
 		ssaop.OpARM64ZEORMergingS:
 		p = simdZ2kvPred(s, v, arm64.ARNG_S)
 
+	case ssaop.OpARM64ZSMAXVBB,
+		ssaop.OpARM64ZUMAXVBB,
+		ssaop.OpARM64ZSMINVBB,
+		ssaop.OpARM64ZUMINVBB,
+		ssaop.OpARM64ZUADDVDB:
+		p = simdZkfp(s, v, arm64.ARNG_B)
+
 	case ssaop.OpARM64ZFMAXVDD,
-		ssaop.OpARM64ZFADDVDD:
+		ssaop.OpARM64ZSMAXVDD,
+		ssaop.OpARM64ZUMAXVDD,
+		ssaop.OpARM64ZFMINVDD,
+		ssaop.OpARM64ZSMINVDD,
+		ssaop.OpARM64ZUMINVDD,
+		ssaop.OpARM64ZFADDVDD,
+		ssaop.OpARM64ZUADDVDD:
 		p = simdZkfp(s, v, arm64.ARNG_D)
 
+	case ssaop.OpARM64ZSMAXVHH,
+		ssaop.OpARM64ZUMAXVHH,
+		ssaop.OpARM64ZSMINVHH,
+		ssaop.OpARM64ZUMINVHH,
+		ssaop.OpARM64ZUADDVDH:
+		p = simdZkfp(s, v, arm64.ARNG_H)
+
 	case ssaop.OpARM64ZFMAXVSS,
-		ssaop.OpARM64ZFADDVSS:
+		ssaop.OpARM64ZSMAXVSS,
+		ssaop.OpARM64ZUMAXVSS,
+		ssaop.OpARM64ZFMINVSS,
+		ssaop.OpARM64ZSMINVSS,
+		ssaop.OpARM64ZUMINVSS,
+		ssaop.OpARM64ZFADDVSS,
+		ssaop.OpARM64ZUADDVDS:
 		p = simdZkfp(s, v, arm64.ARNG_S)
 
-	case ssaop.OpARM64ZLSLBconst:
+	case ssaop.OpARM64ZLSLBconst,
+		ssaop.OpARM64ZASRBconst,
+		ssaop.OpARM64ZLSRBconst:
 		p = simdZ11Imm(s, v, arm64.ARNG_B)
 
-	case ssaop.OpARM64ZLSLDconst:
+	case ssaop.OpARM64ZLSLDconst,
+		ssaop.OpARM64ZASRDconst,
+		ssaop.OpARM64ZLSRDconst:
 		p = simdZ11Imm(s, v, arm64.ARNG_D)
 
-	case ssaop.OpARM64ZLSLHconst:
+	case ssaop.OpARM64ZLSLHconst,
+		ssaop.OpARM64ZASRHconst,
+		ssaop.OpARM64ZLSRHconst:
 		p = simdZ11Imm(s, v, arm64.ARNG_H)
 
-	case ssaop.OpARM64ZLSLSconst:
+	case ssaop.OpARM64ZLSLSconst,
+		ssaop.OpARM64ZASRSconst,
+		ssaop.OpARM64ZLSRSconst:
 		p = simdZ11Imm(s, v, arm64.ARNG_S)
 
-	case ssaop.OpARM64ZLSLMergingBconst:
+	case ssaop.OpARM64ZLSLMergingBconst,
+		ssaop.OpARM64ZASRMergingBconst,
+		ssaop.OpARM64ZLSRMergingBconst:
 		p = simdZkvPredImm(s, v, arm64.ARNG_B)
 
-	case ssaop.OpARM64ZLSLMergingDconst:
+	case ssaop.OpARM64ZLSLMergingDconst,
+		ssaop.OpARM64ZASRMergingDconst,
+		ssaop.OpARM64ZLSRMergingDconst:
 		p = simdZkvPredImm(s, v, arm64.ARNG_D)
 
-	case ssaop.OpARM64ZLSLMergingHconst:
+	case ssaop.OpARM64ZLSLMergingHconst,
+		ssaop.OpARM64ZASRMergingHconst,
+		ssaop.OpARM64ZLSRMergingHconst:
 		p = simdZkvPredImm(s, v, arm64.ARNG_H)
 
-	case ssaop.OpARM64ZLSLMergingSconst:
+	case ssaop.OpARM64ZLSLMergingSconst,
+		ssaop.OpARM64ZASRMergingSconst,
+		ssaop.OpARM64ZLSRMergingSconst:
 		p = simdZkvPredImm(s, v, arm64.ARNG_S)
 
-	case ssaop.OpARM64ZLSLB:
+	case ssaop.OpARM64ZLSLB,
+		ssaop.OpARM64ZASRB,
+		ssaop.OpARM64ZLSRB:
 		p = simdZ21Wide(s, v, arm64.ARNG_B)
 
-	case ssaop.OpARM64ZLSLH:
+	case ssaop.OpARM64ZLSLH,
+		ssaop.OpARM64ZASRH,
+		ssaop.OpARM64ZLSRH:
 		p = simdZ21Wide(s, v, arm64.ARNG_H)
 
-	case ssaop.OpARM64ZLSLS:
+	case ssaop.OpARM64ZLSLS,
+		ssaop.OpARM64ZASRS,
+		ssaop.OpARM64ZLSRS:
 		p = simdZ21Wide(s, v, arm64.ARNG_S)
 
-	case ssaop.OpARM64ZLSLMergingB:
+	case ssaop.OpARM64ZLSLMergingB,
+		ssaop.OpARM64ZASRMergingB,
+		ssaop.OpARM64ZLSRMergingB:
 		p = simdZ2kvPredWide(s, v, arm64.ARNG_B)
 
-	case ssaop.OpARM64ZLSLMergingH:
+	case ssaop.OpARM64ZLSLMergingH,
+		ssaop.OpARM64ZASRMergingH,
+		ssaop.OpARM64ZLSRMergingH:
 		p = simdZ2kvPredWide(s, v, arm64.ARNG_H)
 
-	case ssaop.OpARM64ZLSLMergingS:
+	case ssaop.OpARM64ZLSLMergingS,
+		ssaop.OpARM64ZASRMergingS,
+		ssaop.OpARM64ZLSRMergingS:
 		p = simdZ2kvPredWide(s, v, arm64.ARNG_S)
 
 	case ssaop.OpARM64ZABSMergingB,
 		ssaop.OpARM64ZNEGMergingB,
+		ssaop.OpARM64ZNOTMergingB,
 		ssaop.OpARM64ZCNTMergingB:
 		p = simdZ2kvPredResultInArg0(s, v, arm64.ARNG_B)
 
@@ -339,6 +423,7 @@ func ssaGenSIMDSVEValue(s *ssagen.State, v *ssa.Value) bool {
 		ssaop.OpARM64ZFRINTMMergingD,
 		ssaop.OpARM64ZFNEGMergingD,
 		ssaop.OpARM64ZNEGMergingD,
+		ssaop.OpARM64ZNOTMergingD,
 		ssaop.OpARM64ZCNTMergingD,
 		ssaop.OpARM64ZFRINTNMergingD,
 		ssaop.OpARM64ZFSQRTMergingD,
@@ -347,6 +432,7 @@ func ssaGenSIMDSVEValue(s *ssagen.State, v *ssa.Value) bool {
 
 	case ssaop.OpARM64ZABSMergingH,
 		ssaop.OpARM64ZNEGMergingH,
+		ssaop.OpARM64ZNOTMergingH,
 		ssaop.OpARM64ZCNTMergingH:
 		p = simdZ2kvPredResultInArg0(s, v, arm64.ARNG_H)
 
@@ -357,6 +443,7 @@ func ssaGenSIMDSVEValue(s *ssagen.State, v *ssa.Value) bool {
 		ssaop.OpARM64ZFRINTMMergingS,
 		ssaop.OpARM64ZFNEGMergingS,
 		ssaop.OpARM64ZNEGMergingS,
+		ssaop.OpARM64ZNOTMergingS,
 		ssaop.OpARM64ZCNTMergingS,
 		ssaop.OpARM64ZFRINTNMergingS,
 		ssaop.OpARM64ZFSQRTMergingS,

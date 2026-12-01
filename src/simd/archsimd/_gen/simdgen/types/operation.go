@@ -95,9 +95,10 @@ type RawOperation struct {
 	Commutative     bool      // Commutativity
 	CPUFeature      string    // CPUID/Has* feature name
 	Zeroing         *bool     // nil => use asm suffix ".Z"; false => do not use asm suffix ".Z"
+	FalseDep        *bool     // true => the instruction has a false dependency on its output register
 	Documentation   *string   // Documentation will be appended to the stubs comments.
 	AddDoc          *string   // Additional doc to be appended.
-	// ConstMask is a hack to reduce the size of defs the user writes for const-immediate
+	// ConstImm is a hack to reduce the size of defs the user writes for const-immediate
 	// If present, it will be copied to [In[0].Const].
 	ConstImm *string
 	// NameAndSizeCheck is used to check [BWDQ] maps to (8|16|32|64) elemBits.
@@ -141,6 +142,7 @@ type Operand struct {
 	Base       *string // Base Go type ("int", "uint", "float")
 	EncodeBase *regexp.Regexp
 	ElemBits   *int       // Element bit width (omitted for greg)
+	RegBits    *int       // Optional register field bit width when narrower than the register file (e.g., 3 for SVE P0-P7)
 	Bits       VectorSize // Total bit width of the register, or scalable (see also [GoBits])
 	EncodeBits *VectorSize
 

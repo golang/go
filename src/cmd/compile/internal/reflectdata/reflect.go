@@ -345,7 +345,12 @@ func dextratype(lsym *obj.LSym, off int64, t *types.Type, dataAdd int) {
 	c.Field("Mcount").WriteUint16(uint16(mcount))
 	c.Field("Xcount").WriteUint16(uint16(xcount))
 	c.Field("Moff").WriteUint32(uint32(dataAdd))
-	// Note: there is an unused uint32 field here.
+	var uflags abi.UFlag
+	if t.IsSIMD() {
+		uflags |= abi.UFlagSIMD
+	}
+	c.Field("Flags").WriteUint16(uint16(uflags))
+	// Note: there is an unused uint16 of padding here.
 
 	// Write the backing array for the []method field.
 	array := rttype.NewArrayCursor(lsym, off+int64(dataAdd), rttype.Method, mcount)
@@ -1108,7 +1113,7 @@ func writeITab(lsym *obj.LSym, typ, iface *types.Type, allowNonImplement bool) {
 		var a rttype.ArrayCursor
 		a, delta = c.ModifyArray(len(entries))
 		for i, fn := range entries {
-			a.Elem(i).WritePtrWeak(fn) // method pointer for each method
+			a.Elem(i).WriteFuncPtrWeak(fn) // method pointer for each method
 		}
 	}
 	// Nothing writes static itabs, so they are read only.

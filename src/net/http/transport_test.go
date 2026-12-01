@@ -204,22 +204,38 @@ func testTransportKeepAlives(t *testing.T, mode testMode) {
 }
 
 func TestTransportConnectionCloseOnResponse(t *testing.T) {
-	runNoSynctest(t, testTransportConnectionCloseOnResponse, http3SkippedMode)
+	runSynctest(t, testTransportConnectionCloseOnResponse)
 }
 func testTransportConnectionCloseOnResponse(t *testing.T, mode testMode) {
-	ts := newClientServerTest(t, mode, hostPortHandler, optRealNet).ts
+	var mu sync.Mutex
+	openConns := map[net.Conn]bool{}
+	cst := newClientServerTest(t, mode, hostPortHandler, func(s *Server) {
+		s.ConnState = func(c net.Conn, state ConnState) {
+			mu.Lock()
+			defer mu.Unlock()
+			switch state {
+			case StateNew:
+				openConns[c] = true
+			case StateClosed:
+				delete(openConns, c)
+			}
+		}
+	})
+	var dials atomic.Int32
+	cst.setDialHook(func() error {
+		dials.Add(1)
+		return nil
+	})
 
-	connSet, testDial := makeTestDial(t)
-
-	c := ts.Client()
-	tr := c.Transport.(*Transport)
-	tr.Dial = testDial
+	c := cst.c
+	tr := cst.tr
 
 	for _, connectionClose := range []bool{false, true} {
-		fetch := func(n int) string {
+		dials.Store(0)
+		fetch := func(n int) {
 			req := new(Request)
 			var err error
-			req.URL, err = url.Parse(ts.URL + fmt.Sprintf("/?close=%v", connectionClose))
+			req.URL, err = url.Parse(cst.ts.URL + fmt.Sprintf("/?close=%v", connectionClose))
 			if err != nil {
 				t.Fatalf("URL parse error: %v", err)
 			}
@@ -233,25 +249,30 @@ func testTransportConnectionCloseOnResponse(t *testing.T, mode testMode) {
 				t.Fatalf("error in connectionClose=%v, req #%d, Do: %v", connectionClose, n, err)
 			}
 			defer res.Body.Close()
-			body, err := io.ReadAll(res.Body)
-			if err != nil {
+			if _, err := io.ReadAll(res.Body); err != nil {
 				t.Fatalf("error in connectionClose=%v, req #%d, ReadAll: %v", connectionClose, n, err)
 			}
-			return string(body)
 		}
 
-		body1 := fetch(1)
-		body2 := fetch(2)
-		bodiesDiffer := body1 != body2
-		if bodiesDiffer != connectionClose {
-			t.Errorf("error in connectionClose=%v. unexpected bodiesDiffer=%v; body1=%q; body2=%q",
-				connectionClose, bodiesDiffer, body1, body2)
+		fetch(1)
+		fetch(2)
+		wantDials := 1
+		if connectionClose {
+			wantDials++
+		}
+		if got := int(dials.Load()); got != wantDials {
+			t.Errorf("connectionClose=%v: got %d dials, want %d", connectionClose, got, wantDials)
 		}
 
 		tr.CloseIdleConnections()
+		synctest.Wait()
 	}
 
-	connSet.check(t)
+	mu.Lock()
+	defer mu.Unlock()
+	if len(openConns) != 0 {
+		t.Errorf("%d connections were not closed", len(openConns))
+	}
 }
 
 // TestTransportConnectionCloseOnRequest tests that the Transport's doesn't reuse
@@ -552,24 +573,24 @@ func testTransportNotReadToEndConnectionReuse(t *testing.T, mode testMode) {
 }
 
 func TestTransportMaxConnsPerHostIncludeDialInProgress(t *testing.T) {
-	runNoSynctest(t, testTransportMaxConnsPerHostIncludeDialInProgress, http3SkippedMode)
+	runNoSynctest(t, testTransportMaxConnsPerHostIncludeDialInProgress)
 }
 func testTransportMaxConnsPerHostIncludeDialInProgress(t *testing.T, mode testMode) {
-	ts := newClientServerTest(t, mode, HandlerFunc(func(w ResponseWriter, r *Request) {
+	cst := newClientServerTest(t, mode, HandlerFunc(func(w ResponseWriter, r *Request) {
 		_, err := w.Write([]byte("foo"))
 		if err != nil {
 			t.Fatalf("Write: %v", err)
 		}
-	}), optRealNet).ts
-	c := ts.Client()
-	tr := c.Transport.(*Transport)
+	}), optRealNet)
+	ts := cst.ts
+	tr := cst.tr
 	dialStarted := make(chan struct{})
 	stallDial := make(chan struct{})
-	tr.Dial = func(network, addr string) (net.Conn, error) {
+	cst.setDialHook(func() error {
 		dialStarted <- struct{}{}
 		<-stallDial
-		return net.Dial(network, addr)
-	}
+		return nil
+	})
 
 	tr.DisableKeepAlives = true
 	tr.MaxConnsPerHost = 1
@@ -1458,6 +1479,95 @@ func TestTransportProxy(t *testing.T) {
 	}
 }
 
+// TestTransportHTTPSProxyHTTP2PoolPoisoning validates the fix for #83349.
+// It used to be possible for us to negotiate HTTP/2 with an https:// proxy,
+// and then add that proxy into the connection pool under the address of the
+// target host (the one we're proxying *to*).
+func TestTransportHTTPSProxyHTTP2PoolPoisoning(t *testing.T) {
+	CondSkipHTTP2(t)
+	synctest.Test(t, func(t *testing.T) {
+		// We don't use the usual test infrastructure here, because we need a bit more
+		// control over the server's connections than usual.
+		protocols := new(Protocols)
+		protocols.SetHTTP1(true)
+		protocols.SetHTTP2(true)
+
+		cert, err := tls.X509KeyPair(testcert.LocalhostCert, testcert.LocalhostKey)
+		if err != nil {
+			t.Fatal(err)
+		}
+		serverTLSConf := &tls.Config{
+			Certificates: []tls.Certificate{cert},
+		}
+
+		// Proxy server, willing to accept HTTP/1 and HTTP/2.
+		var gotConnect atomic.Bool
+		li := nettest.NewListener()
+		defer li.Close()
+		proxy := &Server{
+			Handler: HandlerFunc(func(w ResponseWriter, r *Request) {
+				if r.ProtoMajor != 1 {
+					t.Errorf("proxy received ProtoMajor=%v; want 1", r.ProtoMajor)
+				}
+				if r.Method == "CONNECT" {
+					gotConnect.Store(true)
+					w.WriteHeader(StatusForbidden)
+					return
+				}
+				if r.URL.Path == "/https" {
+					t.Errorf("proxy received HTTPS request")
+				}
+			}),
+			TLSConfig: serverTLSConf,
+			Protocols: protocols,
+		}
+		go proxy.ServeTLS(li, "", "")
+		defer proxy.Close()
+
+		// Transport, configured to use the proxy and willing to use HTTP/1 and HTTP/2.
+		proxyURL := url.MustParse("https://proxy.example.tld")
+		tr := &Transport{
+			DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
+				return li.NewConn(), nil
+			},
+			TLSClientConfig: &tls.Config{
+				InsecureSkipVerify: true,
+			},
+			Protocols: protocols,
+			Proxy:     ProxyURL(proxyURL),
+		}
+		defer tr.CloseIdleConnections()
+
+		// Make a non-TLS HTTP request through the HTTPS proxy.
+		// The client must not negotiate HTTP/2 with the proxy,
+		// and definitely must not put the proxy in the connection pool
+		// for this destination (see issue #83349).
+		//
+		// (Note that while this request is a weird HTTP-to-port-443
+		// that no client would intentionally send, a malicious proxy
+		// could trigger this by redirecting a more innocent request to
+		// this destination.)
+		req1, _ := NewRequest("GET", "http://target.tld:443/http", nil)
+		resp1, err := tr.RoundTrip(req1)
+		if err != nil {
+			t.Fatalf("%v: %v", req1.URL, err)
+		}
+		resp1.Body.Close()
+
+		// Make a TLS request, which fails when our proxy refuses to create
+		// a CONNECT tunnel.
+		req2, _ := NewRequest("GET", "https://target.tld:443/https", nil)
+		resp2, err := tr.RoundTrip(req2)
+		if err == nil {
+			resp2.Body.Close()
+			t.Fatalf("%v: unexpected success (want proxy error)", req2.URL)
+		}
+		if !gotConnect.Load() {
+			t.Errorf("expected proxy to receive CONNECT; did not")
+		}
+	})
+}
+
 // Issue 74633: verify that a client will not indefinitely read a response from
 // a proxy server that writes an infinite byte of stream, rather than
 // responding with 200 OK.
@@ -1763,7 +1873,7 @@ func TestTransportDialPreservesNetOpProxyError(t *testing.T) {
 // (A bug caused dialConn to instead write the per-request Proxy-Authorization
 // header through to the shared Header instance, introducing a data race.)
 func TestTransportProxyDialDoesNotMutateProxyConnectHeader(t *testing.T) {
-	runSynctest(t, testTransportProxyDialDoesNotMutateProxyConnectHeader, http3SkippedMode)
+	runSynctest(t, testTransportProxyDialDoesNotMutateProxyConnectHeader)
 }
 func testTransportProxyDialDoesNotMutateProxyConnectHeader(t *testing.T, mode testMode) {
 	proxy := newClientServerTest(t, mode, NotFoundHandler()).ts
@@ -2091,7 +2201,7 @@ func (cc *contextCounter) Read() (live int64) {
 }
 
 func TestTransportPersistConnContextLeakMaxConnsPerHost(t *testing.T) {
-	runSynctest(t, testTransportPersistConnContextLeakMaxConnsPerHost, http3SkippedMode)
+	runSynctest(t, testTransportPersistConnContextLeakMaxConnsPerHost)
 }
 func testTransportPersistConnContextLeakMaxConnsPerHost(t *testing.T, mode testMode) {
 	ts := newClientServerTest(t, mode, HandlerFunc(func(w ResponseWriter, r *Request) {
@@ -2117,10 +2227,12 @@ func testTransportPersistConnContextLeakMaxConnsPerHost(t *testing.T, mode testM
 					t.Error(err)
 				}
 
-				_, err = c.Do(req.WithContext(ctx))
+				res, err := c.Do(req.WithContext(ctx))
 				if err != nil {
 					t.Errorf("Do failed with error: %v", err)
+					return
 				}
+				res.Body.Close()
 			}()
 		}
 		wg.Wait()
@@ -2148,7 +2260,7 @@ func testTransportPersistConnContextLeakMaxConnsPerHost(t *testing.T, mode testM
 
 // This used to crash; https://golang.org/issue/3266
 func TestTransportIdleConnCrash(t *testing.T) {
-	runSynctest(t, testTransportIdleConnCrash, http3SkippedMode)
+	runSynctest(t, testTransportIdleConnCrash)
 }
 func testTransportIdleConnCrash(t *testing.T, mode testMode) {
 	var tr *Transport
@@ -2312,7 +2424,7 @@ func testTransportConcurrency(t *testing.T, mode testMode) {
 }
 
 func TestIssue4191_InfiniteGetTimeout(t *testing.T) {
-	runSynctest(t, testIssue4191_InfiniteGetTimeout, http3SkippedMode)
+	runSynctest(t, testIssue4191_InfiniteGetTimeout, testSkipMode{http3Mode})
 }
 func testIssue4191_InfiniteGetTimeout(t *testing.T, mode testMode) {
 	mux := NewServeMux()
@@ -2884,7 +2996,7 @@ func TestTransportEmptyMethod(t *testing.T) {
 }
 
 func TestTransportSocketLateBinding(t *testing.T) {
-	runNoSynctest(t, testTransportSocketLateBinding, http3SkippedMode)
+	runNoSynctest(t, testTransportSocketLateBinding)
 }
 func testTransportSocketLateBinding(t *testing.T, mode testMode) {
 	mux := NewServeMux()
@@ -2897,23 +3009,24 @@ func testTransportSocketLateBinding(t *testing.T, mode testMode) {
 	mux.HandleFunc("/bar", func(w ResponseWriter, r *Request) {
 		w.Header().Set("bar-ipport", r.RemoteAddr)
 	})
-	ts := newClientServerTest(t, mode, mux, optRealNet).ts
+	cst := newClientServerTest(t, mode, mux, optRealNet)
+	ts := cst.ts
 
 	dialGate := make(chan bool, 1)
 	dialing := make(chan bool)
-	c := ts.Client()
-	c.Transport.(*Transport).Dial = func(n, addr string) (net.Conn, error) {
+	c := cst.c
+	cst.setDialHook(func() error {
 		for {
 			select {
 			case ok := <-dialGate:
 				if !ok {
-					return nil, errors.New("manually closed")
+					return errors.New("manually closed")
 				}
-				return net.Dial(n, addr)
+				return nil
 			case dialing <- true:
 			}
 		}
-	}
+	})
 	defer close(dialGate)
 
 	dialGate <- true // only allow one dial
@@ -2932,14 +3045,14 @@ func testTransportSocketLateBinding(t *testing.T, mode testMode) {
 		// read its header. Wait for the bar request to block in Dial, then
 		// let the foo response finish so we can use its connection for /bar.
 
-		if mode == http2Mode {
-			// In HTTP/2 mode, the second Dial won't happen because the protocol
-			// multiplexes the streams by default. Just sleep for an arbitrary time;
+		if mode == http2Mode || mode == http3Mode {
+			// In HTTP/2 and HTTP/3 modes, the second Dial won't happen because the
+			// protocol multiplexes the streams by default. Just sleep for an arbitrary time;
 			// the test should pass regardless of how far the bar request gets by this
 			// point.
 			select {
 			case <-dialing:
-				t.Errorf("unexpected second Dial in HTTP/2 mode")
+				t.Errorf("unexpected second Dial in %s mode", mode)
 			case <-time.After(10 * time.Millisecond):
 			}
 		} else {
@@ -3101,7 +3214,7 @@ func testTransportIgnore1xxResponses(t *testing.T, mode testMode) {
 }
 
 func TestTransportLimits1xxResponses(t *testing.T) {
-	runSynctest(t, testTransportLimits1xxResponses, http3SkippedMode)
+	runSynctest(t, testTransportLimits1xxResponses)
 }
 func testTransportLimits1xxResponses(t *testing.T, mode testMode) {
 	cst := newClientServerTest(t, mode, HandlerFunc(func(w ResponseWriter, r *Request) {
@@ -3119,20 +3232,22 @@ func testTransportLimits1xxResponses(t *testing.T, mode testMode) {
 		res.Body.Close()
 		t.Fatalf("RoundTrip succeeded; want error")
 	}
-	for _, want := range []string{
+	wants := []string{
 		"response headers exceeded",
 		"too many 1xx",
 		"header list too large",
-	} {
+		"headers too large",
+	}
+	for _, want := range wants {
 		if strings.Contains(err.Error(), want) {
 			return
 		}
 	}
-	t.Errorf(`got error %q; want "response headers exceeded" or "too many 1xx"`, err)
+	t.Errorf("got error %q; want one of %q", err, wants)
 }
 
 func TestTransportDoesNotLimitDelivered1xxResponses(t *testing.T) {
-	runSynctest(t, testTransportDoesNotLimitDelivered1xxResponses, http3SkippedMode)
+	runSynctest(t, testTransportDoesNotLimitDelivered1xxResponses)
 }
 func testTransportDoesNotLimitDelivered1xxResponses(t *testing.T, mode testMode) {
 	if mode == http2Mode {
@@ -3832,7 +3947,7 @@ func testTransportDialTLS(t *testing.T, mode testMode) {
 }
 
 func TestTransportDialContext(t *testing.T) {
-	runNoSynctest(t, testTransportDialContext, http3SkippedMode)
+	runNoSynctest(t, testTransportDialContext, testSkipMode{http3Mode})
 }
 func testTransportDialContext(t *testing.T, mode testMode) {
 	ctxKey := "some-key"
@@ -4028,7 +4143,7 @@ func (c *blockCloseConn) Close() error {
 }
 
 func TestTransportRemovesConnsAfterIdle(t *testing.T) {
-	runSynctest(t, testTransportRemovesConnsAfterIdle, http3SkippedMode)
+	runSynctest(t, testTransportRemovesConnsAfterIdle)
 }
 func testTransportRemovesConnsAfterIdle(t *testing.T, mode testMode) {
 	timeout := 1 * time.Second
@@ -4038,39 +4153,43 @@ func testTransportRemovesConnsAfterIdle(t *testing.T, mode testMode) {
 		tr.IdleConnTimeout = timeout
 	}
 	cst := newClientServerTest(t, mode, HandlerFunc(func(w ResponseWriter, r *Request) {
-		w.Header().Set("X-Addr", r.RemoteAddr)
+		w.WriteHeader(200)
 	}), trFunc)
 
-	// makeRequest returns the local address a request was made from
-	// (unique for each connection).
-	makeRequest := func() string {
+	var dialed atomic.Bool
+	cst.setDialHook(func() error {
+		dialed.Store(true)
+		return nil
+	})
+	requestUsesNewConn := func() bool {
+		dialed.Store(false)
 		resp, err := cst.c.Get(cst.ts.URL)
 		if err != nil {
 			t.Fatalf("got error: %s", err)
 		}
 		resp.Body.Close()
-		return resp.Header.Get("X-Addr")
+		return dialed.Load()
 	}
 
-	addr1 := makeRequest()
+	if !requestUsesNewConn() {
+		t.Fatalf("first request did not use a new conn")
+	}
 
 	time.Sleep(timeout / 2)
 	synctest.Wait()
-	addr2 := makeRequest()
-	if addr1 != addr2 {
-		t.Fatalf("two requests made within IdleConnTimeout should have used the same conn, but used %v, %v", addr1, addr2)
+	if requestUsesNewConn() {
+		t.Fatalf("two requests made within IdleConnTimeout should have used the same conn")
 	}
 
 	time.Sleep(timeout)
 	synctest.Wait()
-	addr3 := makeRequest()
-	if addr1 == addr3 {
-		t.Fatalf("two requests made more than IdleConnTimeout apart should have used different conns, but used %v, %v", addr1, addr3)
+	if !requestUsesNewConn() {
+		t.Fatalf("two requests made more than IdleConnTimeout apart should have used different conns")
 	}
 }
 
 func TestTransportRemovesConnsAfterBroken(t *testing.T) {
-	runSynctest(t, testTransportRemovesConnsAfterBroken, http3SkippedMode)
+	runSynctest(t, testTransportRemovesConnsAfterBroken)
 }
 func testTransportRemovesConnsAfterBroken(t *testing.T, mode testMode) {
 	trFunc := func(tr *Transport) {
@@ -4078,38 +4197,38 @@ func testTransportRemovesConnsAfterBroken(t *testing.T, mode testMode) {
 		tr.MaxIdleConnsPerHost = 1
 	}
 	cst := newClientServerTest(t, mode, HandlerFunc(func(w ResponseWriter, r *Request) {
-		w.Header().Set("X-Addr", r.RemoteAddr)
+		w.WriteHeader(StatusOK)
 	}), trFunc)
 
-	var conns []*nettest.Conn
-	cst.setDialNettestHook(func(c *nettest.Conn) {
-		conns = append(conns, c)
+	var dialed atomic.Bool
+	cst.setDialHook(func() error {
+		dialed.Store(true)
+		return nil
 	})
 
-	// makeRequest returns the local address a request was made from
-	// (unique for each connection).
-	makeRequest := func() string {
+	requestUsesNewConn := func() bool {
+		dialed.Store(false)
 		resp, err := cst.c.Get(cst.ts.URL)
 		if err != nil {
 			t.Fatalf("got error: %s", err)
 		}
 		resp.Body.Close()
-		return resp.Header.Get("X-Addr")
+		return dialed.Load()
 	}
 
-	addr1 := makeRequest()
-	addr2 := makeRequest()
-	if addr1 != addr2 {
-		t.Fatalf("successive requests should have used the same conn, but used %v, %v", addr1, addr2)
+	if !requestUsesNewConn() {
+		t.Fatalf("first request did not use a new conn")
+	}
+	if requestUsesNewConn() {
+		t.Fatalf("successive requests should have used the same conn")
 	}
 
 	// The connection breaks.
 	synctest.Wait()
-	conns[0].Peer().Close()
+	ExportCloseTransportConnsAbruptly(cst.tr)
 	synctest.Wait()
-	addr3 := makeRequest()
-	if addr1 == addr3 {
-		t.Fatalf("successive requests made with conn broken between should have used different conns, but used %v, %v", addr1, addr3)
+	if !requestUsesNewConn() {
+		t.Fatalf("successive requests made with conn broken between should have used different conns")
 	}
 }
 

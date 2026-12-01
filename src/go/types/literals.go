@@ -136,7 +136,7 @@ func (check *Checker) compositeLit(T *target, x *operand, e *ast.CompositeLit) {
 		typ = T.typ
 		base = typ
 		// *T implies &T{}
-		u, _ := commonUnder(base, nil)
+		u := CommonUnderlying(base)
 		if b, ok := deref(u); ok {
 			base = b
 		}
@@ -157,7 +157,7 @@ func (check *Checker) compositeLit(T *target, x *operand, e *ast.CompositeLit) {
 		return
 	}
 
-	switch u, _ := commonUnder(base, nil); utyp := u.(type) {
+	switch utyp := CommonUnderlying(base).(type) {
 	case *Struct:
 		if len(e.Elts) == 0 {
 			break
@@ -173,6 +173,7 @@ func (check *Checker) compositeLit(T *target, x *operand, e *ast.CompositeLit) {
 				kv, _ := e.(*ast.KeyValueExpr)
 				if kv == nil {
 					check.error(e, MixedStructLit, "mixture of field:value and value elements in struct literal")
+					check.use(e)
 					continue
 				}
 				key, _ := kv.Key.(*ast.Ident)
@@ -224,6 +225,7 @@ func (check *Checker) compositeLit(T *target, x *operand, e *ast.CompositeLit) {
 			for i, e := range e.Elts {
 				if kv, _ := e.(*ast.KeyValueExpr); kv != nil {
 					check.error(kv, MixedStructLit, "mixture of field:value and value elements in struct literal")
+					check.use(kv.Value)
 					continue
 				}
 				if i >= len(fields) {
@@ -288,6 +290,7 @@ func (check *Checker) compositeLit(T *target, x *operand, e *ast.CompositeLit) {
 			kv, _ := e.(*ast.KeyValueExpr)
 			if kv == nil {
 				check.error(e, MissingLitKey, "missing key in map literal")
+				check.use(e)
 				continue
 			}
 			check.genericExpr(newHint(utyp.key, "map key"), x, kv.Key)

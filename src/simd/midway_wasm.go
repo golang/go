@@ -2,12 +2,20 @@
 // Use of this source code is governed by a BSD-style
 // license that can be found in the LICENSE file.
 
-//go:build goexperiment.simd && wasm
+//go:build goexperiment.simdstable && wasm
 
 package simd
 
-const archHasHwClmul = false
+// archClmulImpl returns how archsimd implements carryless multiply on vectors
+// of the given bit size (see clmulImpl), and whether that is a single
+// instruction on the whole vector. WebAssembly has no carryless multiply
+// instruction, so archsimd implements it in software.
+func archClmulImpl(size int) (impl string, full bool) {
+	return "software", false
+}
 
-func archMaxVectorSize() (size, allFeatureSize int, arch string) {
-	return 128, 128, "wasm"
+// archMaxVectorSize returns the bit size of the largest vectors the CPU
+// supports.
+func archMaxVectorSize() (size int) {
+	return 128
 }

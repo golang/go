@@ -984,6 +984,22 @@ func (x *Nat) Mul(y *Nat, m *Modulus) *Nat {
 	}
 }
 
+// MulShort calculates x = x * y mod m.
+//
+// The length of x must be the same as the modulus, and x must already be
+// reduced modulo m.
+//
+// MulShort is much faster than [Nat.Mul] for even moduli, where Mul can't use
+// Montgomery multiplication.
+//
+//go:norace
+func (x *Nat) MulShort(y uint, m *Modulus) *Nat {
+	n := len(m.nat.limbs)
+	t := NewNat().reset(n + 1)
+	t.limbs[n] = addMulVVW(t.limbs[:n], x.limbs[:n], y)
+	return x.Mod(t, m)
+}
+
 // Exp calculates out = x^e mod m.
 //
 // The exponent e is represented in big-endian order. The output will be resized
@@ -1102,6 +1118,8 @@ func (x *Nat) GCDVarTime(a, b *Nat) (*Nat, error) {
 // u will have the size of the larger of a and m, and A will have the size of m.
 //
 // It is an error if either a or m is zero, or if they are both even.
+//
+//go:norace
 func extendedGCD(a, m *Nat) (u, A *Nat, err error) {
 	// This is the extended binary GCD algorithm described in the Handbook of
 	// Applied Cryptography, Algorithm 14.61, adapted by BoringSSL to bound

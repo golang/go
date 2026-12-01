@@ -76,7 +76,9 @@ func ssaGenSIMDValue(s *ssagen.State, v *ssa.Value, extend bool) bool {
 			// the rest of the backend expects booleans to be i64s.
 			s.Prog(wasm.AI64ExtendI32U)
 		}
-	case ssaop.OpWasmI16x8Q15MulrSatS, ssaop.OpWasmI16x8RelaxedQ15MulrS, ssaop.OpWasmF32x4Pmax,
+	case ssaop.OpWasmI16x8ExtmulHighI8x16S, ssaop.OpWasmI16x8ExtmulHighI8x16U, ssaop.OpWasmI32x4ExtmulHighI16x8S,
+		ssaop.OpWasmI16x8Q15MulrSatS, ssaop.OpWasmI16x8RelaxedQ15MulrS, ssaop.OpWasmI32x4ExtmulHighI16x8U,
+		ssaop.OpWasmI64x2ExtmulHighI32x4S, ssaop.OpWasmI64x2ExtmulHighI32x4U, ssaop.OpWasmF32x4Pmax,
 		ssaop.OpWasmF32x4Pmin, ssaop.OpWasmF32x4RelaxedMax, ssaop.OpWasmF32x4RelaxedMin,
 		ssaop.OpWasmF64x2Pmax, ssaop.OpWasmF64x2Pmin, ssaop.OpWasmF64x2RelaxedMax,
 		ssaop.OpWasmF64x2RelaxedMin, ssaop.OpWasmI8x16Add, ssaop.OpWasmI16x8Add,
@@ -84,43 +86,54 @@ func ssaGenSIMDValue(s *ssagen.State, v *ssa.Value, extend bool) bool {
 		ssaop.OpWasmF64x2Add, ssaop.OpWasmI8x16AddSatS, ssaop.OpWasmI8x16AddSatU,
 		ssaop.OpWasmI16x8AddSatS, ssaop.OpWasmI16x8AddSatU, ssaop.OpWasmV128And,
 		ssaop.OpWasmV128Andnot, ssaop.OpWasmI8x16AvgrU, ssaop.OpWasmI16x8AvgrU,
-		ssaop.OpWasmF32x4Div, ssaop.OpWasmF64x2Div, ssaop.OpWasmI8x16Eq,
-		ssaop.OpWasmI16x8Eq, ssaop.OpWasmI32x4Eq, ssaop.OpWasmF32x4Eq,
-		ssaop.OpWasmI64x2Eq, ssaop.OpWasmF64x2Eq, ssaop.OpWasmI8x16GtS,
-		ssaop.OpWasmI8x16GtU, ssaop.OpWasmI16x8GtS, ssaop.OpWasmI16x8GtU,
-		ssaop.OpWasmI32x4GtS, ssaop.OpWasmI32x4GtU, ssaop.OpWasmF32x4Gt,
-		ssaop.OpWasmI64x2GtS, ssaop.OpWasmF64x2Gt, ssaop.OpWasmI8x16GeS,
-		ssaop.OpWasmI8x16GeU, ssaop.OpWasmI16x8GeS, ssaop.OpWasmI16x8GeU,
-		ssaop.OpWasmI32x4GeS, ssaop.OpWasmI32x4GeU, ssaop.OpWasmF32x4Ge,
-		ssaop.OpWasmI64x2GeS, ssaop.OpWasmF64x2Ge, ssaop.OpWasmI8x16LtS,
-		ssaop.OpWasmI8x16LtU, ssaop.OpWasmI16x8LtS, ssaop.OpWasmI16x8LtU,
-		ssaop.OpWasmI32x4LtS, ssaop.OpWasmI32x4LtU, ssaop.OpWasmF32x4Lt,
-		ssaop.OpWasmI64x2LtS, ssaop.OpWasmF64x2Lt, ssaop.OpWasmI8x16LeS,
-		ssaop.OpWasmI8x16LeU, ssaop.OpWasmI16x8LeS, ssaop.OpWasmI16x8LeU,
-		ssaop.OpWasmI32x4LeS, ssaop.OpWasmI32x4LeU, ssaop.OpWasmF32x4Le,
-		ssaop.OpWasmI64x2LeS, ssaop.OpWasmF64x2Le, ssaop.OpWasmI8x16Swizzle,
-		ssaop.OpWasmI8x16MaxS, ssaop.OpWasmI8x16MaxU, ssaop.OpWasmI16x8MaxS,
-		ssaop.OpWasmI16x8MaxU, ssaop.OpWasmI32x4MaxS, ssaop.OpWasmI32x4MaxU,
-		ssaop.OpWasmF32x4Max, ssaop.OpWasmF64x2Max, ssaop.OpWasmI8x16MinS,
-		ssaop.OpWasmI8x16MinU, ssaop.OpWasmI16x8MinS, ssaop.OpWasmI16x8MinU,
-		ssaop.OpWasmI32x4MinS, ssaop.OpWasmI32x4MinU, ssaop.OpWasmF32x4Min,
-		ssaop.OpWasmF64x2Min, ssaop.OpWasmI16x8Mul, ssaop.OpWasmI32x4Mul,
-		ssaop.OpWasmF32x4Mul, ssaop.OpWasmI64x2Mul, ssaop.OpWasmF64x2Mul,
-		ssaop.OpWasmI16x8ExtmulHighI8x16S, ssaop.OpWasmI16x8ExtmulHighI8x16U, ssaop.OpWasmI32x4ExtmulHighI16x8S,
-		ssaop.OpWasmI32x4ExtmulHighI16x8U, ssaop.OpWasmI64x2ExtmulHighI32x4S, ssaop.OpWasmI64x2ExtmulHighI32x4U,
-		ssaop.OpWasmI16x8ExtmulLowI8x16S, ssaop.OpWasmI16x8ExtmulLowI8x16U, ssaop.OpWasmI32x4ExtmulLowI16x8S,
-		ssaop.OpWasmI32x4ExtmulLowI16x8U, ssaop.OpWasmI64x2ExtmulLowI32x4S, ssaop.OpWasmI64x2ExtmulLowI32x4U,
-		ssaop.OpWasmI8x16Ne, ssaop.OpWasmI16x8Ne, ssaop.OpWasmI32x4Ne,
-		ssaop.OpWasmF32x4Ne, ssaop.OpWasmI64x2Ne, ssaop.OpWasmF64x2Ne,
-		ssaop.OpWasmV128Or, ssaop.OpWasmI8x16Sub, ssaop.OpWasmI16x8Sub,
-		ssaop.OpWasmI32x4Sub, ssaop.OpWasmF32x4Sub, ssaop.OpWasmI64x2Sub,
-		ssaop.OpWasmF64x2Sub, ssaop.OpWasmI8x16SubSatS, ssaop.OpWasmI8x16SubSatU,
-		ssaop.OpWasmI16x8SubSatS, ssaop.OpWasmI16x8SubSatU, ssaop.OpWasmV128Xor,
-		ssaop.OpWasmI16x8NarrowI32x4S, ssaop.OpWasmI8x16NarrowI16x8S, ssaop.OpWasmI16x8NarrowI32x4U,
-		ssaop.OpWasmI8x16NarrowI16x8U:
+		ssaop.OpWasmF32x4Div, ssaop.OpWasmF64x2Div, ssaop.OpWasmI32x4DotI16x8S,
+		ssaop.OpWasmI8x16Eq, ssaop.OpWasmI16x8Eq, ssaop.OpWasmI32x4Eq,
+		ssaop.OpWasmF32x4Eq, ssaop.OpWasmI64x2Eq, ssaop.OpWasmF64x2Eq,
+		ssaop.OpWasmI8x16GtS, ssaop.OpWasmI8x16GtU, ssaop.OpWasmI16x8GtS,
+		ssaop.OpWasmI16x8GtU, ssaop.OpWasmI32x4GtS, ssaop.OpWasmI32x4GtU,
+		ssaop.OpWasmF32x4Gt, ssaop.OpWasmI64x2GtS, ssaop.OpWasmF64x2Gt,
+		ssaop.OpWasmI8x16GeS, ssaop.OpWasmI8x16GeU, ssaop.OpWasmI16x8GeS,
+		ssaop.OpWasmI16x8GeU, ssaop.OpWasmI32x4GeS, ssaop.OpWasmI32x4GeU,
+		ssaop.OpWasmF32x4Ge, ssaop.OpWasmI64x2GeS, ssaop.OpWasmF64x2Ge,
+		ssaop.OpWasmI8x16LtS, ssaop.OpWasmI8x16LtU, ssaop.OpWasmI16x8LtS,
+		ssaop.OpWasmI16x8LtU, ssaop.OpWasmI32x4LtS, ssaop.OpWasmI32x4LtU,
+		ssaop.OpWasmF32x4Lt, ssaop.OpWasmI64x2LtS, ssaop.OpWasmF64x2Lt,
+		ssaop.OpWasmI8x16LeS, ssaop.OpWasmI8x16LeU, ssaop.OpWasmI16x8LeS,
+		ssaop.OpWasmI16x8LeU, ssaop.OpWasmI32x4LeS, ssaop.OpWasmI32x4LeU,
+		ssaop.OpWasmF32x4Le, ssaop.OpWasmI64x2LeS, ssaop.OpWasmF64x2Le,
+		ssaop.OpWasmI8x16Swizzle, ssaop.OpWasmI8x16MaxS, ssaop.OpWasmI8x16MaxU,
+		ssaop.OpWasmI16x8MaxS, ssaop.OpWasmI16x8MaxU, ssaop.OpWasmI32x4MaxS,
+		ssaop.OpWasmI32x4MaxU, ssaop.OpWasmF32x4Max, ssaop.OpWasmF64x2Max,
+		ssaop.OpWasmI8x16MinS, ssaop.OpWasmI8x16MinU, ssaop.OpWasmI16x8MinS,
+		ssaop.OpWasmI16x8MinU, ssaop.OpWasmI32x4MinS, ssaop.OpWasmI32x4MinU,
+		ssaop.OpWasmF32x4Min, ssaop.OpWasmF64x2Min, ssaop.OpWasmI16x8Mul,
+		ssaop.OpWasmI32x4Mul, ssaop.OpWasmF32x4Mul, ssaop.OpWasmI64x2Mul,
+		ssaop.OpWasmF64x2Mul, ssaop.OpWasmI16x8ExtmulLowI8x16S, ssaop.OpWasmI16x8ExtmulLowI8x16U,
+		ssaop.OpWasmI32x4ExtmulLowI16x8S, ssaop.OpWasmI32x4ExtmulLowI16x8U, ssaop.OpWasmI64x2ExtmulLowI32x4S,
+		ssaop.OpWasmI64x2ExtmulLowI32x4U, ssaop.OpWasmI8x16Ne, ssaop.OpWasmI16x8Ne,
+		ssaop.OpWasmI32x4Ne, ssaop.OpWasmF32x4Ne, ssaop.OpWasmI64x2Ne,
+		ssaop.OpWasmF64x2Ne, ssaop.OpWasmV128Or, ssaop.OpWasmI8x16Sub,
+		ssaop.OpWasmI16x8Sub, ssaop.OpWasmI32x4Sub, ssaop.OpWasmF32x4Sub,
+		ssaop.OpWasmI64x2Sub, ssaop.OpWasmF64x2Sub, ssaop.OpWasmI8x16SubSatS,
+		ssaop.OpWasmI8x16SubSatU, ssaop.OpWasmI16x8SubSatS, ssaop.OpWasmI16x8SubSatU,
+		ssaop.OpWasmV128Xor, ssaop.OpWasmI16x8NarrowI32x4S, ssaop.OpWasmI8x16NarrowI16x8S,
+		ssaop.OpWasmI16x8NarrowI32x4U, ssaop.OpWasmI8x16NarrowI16x8U:
 		getValue128(s, v.Args[0])
 		getValue128(s, v.Args[1])
 		s.Prog(v.Op.Asm())
+	case ssaop.OpWasmI8x16ConcatEven, ssaop.OpWasmI16x8ConcatEven, ssaop.OpWasmI32x4ConcatEven,
+		ssaop.OpWasmI64x2ConcatEven, ssaop.OpWasmI8x16ConcatOdd, ssaop.OpWasmI16x8ConcatOdd,
+		ssaop.OpWasmI32x4ConcatOdd, ssaop.OpWasmI64x2ConcatOdd, ssaop.OpWasmI8x16InterleaveHi,
+		ssaop.OpWasmI16x8InterleaveHi, ssaop.OpWasmI32x4InterleaveHi, ssaop.OpWasmI64x2InterleaveHi,
+		ssaop.OpWasmI8x16InterleaveLo, ssaop.OpWasmI16x8InterleaveLo, ssaop.OpWasmI32x4InterleaveLo,
+		ssaop.OpWasmI64x2InterleaveLo, ssaop.OpWasmI8x16Swap16, ssaop.OpWasmI8x16Swap32,
+		ssaop.OpWasmI8x16Swap64, ssaop.OpWasmI8x16Swap8:
+		getValue128(s, v.Args[0])
+		getValue128(s, v.Args[1])
+		p := s.Prog(v.Op.Asm())
+		imm := shuffleByOp[v.Op]
+		p.From = obj.Addr{Type: obj.TYPE_CONST, Offset: imm[0]}
+		p.To = obj.Addr{Type: obj.TYPE_CONST, Offset: imm[1]}
 	case ssaop.OpWasmI8x16Shl, ssaop.OpWasmI16x8Shl, ssaop.OpWasmI32x4Shl,
 		ssaop.OpWasmI64x2Shl, ssaop.OpWasmI8x16ShrS, ssaop.OpWasmI8x16ShrU,
 		ssaop.OpWasmI16x8ShrS, ssaop.OpWasmI16x8ShrU, ssaop.OpWasmI32x4ShrS,
@@ -138,4 +151,27 @@ func ssaGenSIMDValue(s *ssagen.State, v *ssa.Value, extend bool) bool {
 		return false
 	}
 	return true
+}
+
+var shuffleByOp = map[ssaop.Op][2]int64{
+	ssaop.OpWasmI8x16ConcatEven:   {0x0e0c0a0806040200, 0x1e1c1a1816141210},
+	ssaop.OpWasmI16x8ConcatEven:   {0x0d0c090805040100, 0x1d1c191815141110},
+	ssaop.OpWasmI32x4ConcatEven:   {0x0b0a090803020100, 0x1b1a191813121110},
+	ssaop.OpWasmI64x2ConcatEven:   {0x0706050403020100, 0x1716151413121110},
+	ssaop.OpWasmI8x16ConcatOdd:    {0x0f0d0b0907050301, 0x1f1d1b1917151311},
+	ssaop.OpWasmI16x8ConcatOdd:    {0x0f0e0b0a07060302, 0x1f1e1b1a17161312},
+	ssaop.OpWasmI32x4ConcatOdd:    {0x0f0e0d0c07060504, 0x1f1e1d1c17161514},
+	ssaop.OpWasmI64x2ConcatOdd:    {0x0f0e0d0c0b0a0908, 0x1f1e1d1c1b1a1918},
+	ssaop.OpWasmI8x16InterleaveHi: {0x1b0b1a0a19091808, 0x1f0f1e0e1d0d1c0c},
+	ssaop.OpWasmI16x8InterleaveHi: {0x1b1a0b0a19180908, 0x1f1e0f0e1d1c0d0c},
+	ssaop.OpWasmI32x4InterleaveHi: {0x1b1a19180b0a0908, 0x1f1e1d1c0f0e0d0c},
+	ssaop.OpWasmI64x2InterleaveHi: {0x0f0e0d0c0b0a0908, 0x1f1e1d1c1b1a1918},
+	ssaop.OpWasmI8x16InterleaveLo: {0x1303120211011000, 0x1707160615051404},
+	ssaop.OpWasmI16x8InterleaveLo: {0x1312030211100100, 0x1716070615140504},
+	ssaop.OpWasmI32x4InterleaveLo: {0x1312111003020100, 0x1716151407060504},
+	ssaop.OpWasmI64x2InterleaveLo: {0x0706050403020100, 0x1716151413121110},
+	ssaop.OpWasmI8x16Swap16:       {0x0504070601000302, 0x0d0c0f0e09080b0a},
+	ssaop.OpWasmI8x16Swap32:       {0x0302010007060504, 0x0b0a09080f0e0d0c},
+	ssaop.OpWasmI8x16Swap64:       {0x0f0e0d0c0b0a0908, 0x0706050403020100},
+	ssaop.OpWasmI8x16Swap8:        {0x0607040502030001, 0x0e0f0c0d0a0b0809},
 }

@@ -8,6 +8,7 @@ package simd_test
 
 import (
 	"fmt"
+	"internal/cpu"
 	"math"
 	"os"
 	"simd/archsimd"
@@ -258,19 +259,19 @@ func TestBitMaskToBits(t *testing.T) {
 	if v := archsimd.LoadInt32x4(int32s[:4]).ToMask().ToBits(); v != want4 {
 		t.Errorf("want %b, got %b", want4, v)
 	}
-	if v := archsimd.LoadInt32x8(int32s[:8]).ToMask().ToBits(); v != want8 {
-		t.Errorf("want %b, got %b", want8, v)
-	}
 	if v := archsimd.LoadInt64x2(int64s[:2]).ToMask().ToBits(); v != want2 {
 		t.Errorf("want %b, got %b", want2, v)
-	}
-	if v := archsimd.LoadInt64x4(int64s[:4]).ToMask().ToBits(); v != want4 {
-		t.Errorf("want %b, got %b", want4, v)
 	}
 
 	if archsimd.X86.AVX2() {
 		if v := archsimd.LoadInt8x32(int8s[:32]).ToMask().ToBits(); v != want32 {
 			t.Errorf("want %b, got %b", want32, v)
+		}
+		if v := archsimd.LoadInt32x8(int32s[:8]).ToMask().ToBits(); v != want8 {
+			t.Errorf("want %b, got %b", want8, v)
+		}
+		if v := archsimd.LoadInt64x4(int64s[:4]).ToMask().ToBits(); v != want4 {
+			t.Errorf("want %b, got %b", want4, v)
 		}
 	}
 
@@ -447,6 +448,9 @@ func TestRotateAllConst(t *testing.T) {
 }
 
 func TestBroadcastFloat32x8(t *testing.T) {
+	if !archsimd.X86.AVX2() {
+		t.Skip("Test requires X86.AVX2, not available on this hardware")
+	}
 	s := make([]float32, 8, 8)
 	archsimd.BroadcastFloat32x8(123456789).Store(s)
 	checkSlices(t, s, []float32{123456789, 123456789, 123456789, 123456789, 123456789, 123456789, 123456789, 123456789})
@@ -827,6 +831,9 @@ func TestConcatPermuteScalarsConstGroupedUint32x16(t *testing.T) {
 }
 
 func TestConcatPermute128Scalars(t *testing.T) {
+	if !archsimd.X86.AVX2() {
+		t.Skip("Test requires X86.AVX2, not available on this hardware")
+	}
 	x := archsimd.LoadUint64x4([]uint64{0, 1, 2, 3})
 	y := archsimd.LoadUint64x4([]uint64{4, 5, 6, 7})
 
@@ -854,6 +861,9 @@ func TestConcatPermute128Scalars(t *testing.T) {
 }
 
 func TestConcatPermute128ScalarsError(t *testing.T) {
+	if !archsimd.X86.AVX2() {
+		t.Skip("Test requires X86.AVX2, not available on this hardware")
+	}
 	x := archsimd.LoadUint64x4([]uint64{0, 1, 2, 3})
 	y := archsimd.LoadUint64x4([]uint64{4, 5, 6, 7})
 
@@ -873,6 +883,9 @@ func select128FromPair(x archsimd.Uint64x4, lo, hi uint8, y archsimd.Uint64x4) a
 }
 
 func TestConcatPermute128ScalarsVar(t *testing.T) {
+	if !archsimd.X86.AVX2() {
+		t.Skip("Test requires X86.AVX2, not available on this hardware")
+	}
 	x := archsimd.LoadUint64x4([]uint64{0, 1, 2, 3})
 	y := archsimd.LoadUint64x4([]uint64{4, 5, 6, 7})
 
@@ -1056,6 +1069,58 @@ func TestMaskString(t *testing.T) {
 	}
 }
 
+// TestMaskString256 checks that String works on 256-bit masks with only AVX,
+// which is all that their types require. Without AVX2, these masks come from
+// floating-point comparisons.
+func TestMaskString256(t *testing.T) {
+	if !archsimd.X86.AVX() {
+		t.Skip("requires AVX")
+	}
+	x := archsimd.LoadFloat32x8Array(&[8]float32{0, 1, 0, 3, 4, 5, 6, 0})
+	y := archsimd.LoadFloat64x4Array(&[4]float64{1, 0, 0, 3})
+
+	if g, w := x.Equal(archsimd.Float32x8{}).String(), "{1,0,1,0,0,0,0,1}"; g != w {
+		t.Errorf("Mask32x8: got=%s wanted %s", g, w)
+	}
+	if g, w := y.Equal(archsimd.Float64x4{}).String(), "{0,1,1,0}"; g != w {
+		t.Errorf("Mask64x4: got=%s wanted %s", g, w)
+	}
+}
+
+// TestMaskLogic256 checks bitwise operations on 256-bit masks with only AVX,
+// which is all that their types require. Without AVX2, these masks come from
+// floating-point comparisons.
+func TestMaskLogic256(t *testing.T) {
+	if !archsimd.X86.AVX() {
+		t.Skip("requires AVX")
+	}
+	x := archsimd.LoadFloat32x8Array(&[8]float32{0, 0, 1, 1, 0, 0, 1, 1})
+	y := archsimd.LoadFloat32x8Array(&[8]float32{0, 1, 0, 1, 0, 1, 0, 1})
+	zero := archsimd.Float32x8{}
+	mx, my := x.NotEqual(zero), y.NotEqual(zero)
+	for _, tc := range []struct {
+		name string
+		got  archsimd.Mask32x8
+		want string
+	}{
+		{"And", mx.And(my), "{0,0,0,1,0,0,0,1}"},
+		{"Or", mx.Or(my), "{0,1,1,1,0,1,1,1}"},
+		{"Xor", mx.Xor(my), "{0,1,1,0,0,1,1,0}"},
+		{"AndNot", mx.AndNot(my), "{0,0,1,0,0,0,1,0}"},
+	} {
+		if g := tc.got.String(); g != tc.want {
+			t.Errorf("Mask32x8.%s: got=%s wanted %s", tc.name, g, tc.want)
+		}
+	}
+
+	u := archsimd.LoadFloat64x4Array(&[4]float64{0, 0, 1, 1})
+	v := archsimd.LoadFloat64x4Array(&[4]float64{0, 1, 0, 1})
+	mu, mv := u.NotEqual(archsimd.Float64x4{}), v.NotEqual(archsimd.Float64x4{})
+	if g, w := mu.AndNot(mv).Or(mu.And(mv).Xor(mv)).String(), "{0,1,1,0}"; g != w {
+		t.Errorf("Mask64x4: got=%s wanted %s", g, w)
+	}
+}
+
 // a returns an slice of 16 int32
 func a() []int32 {
 	return make([]int32, 16, 16)
@@ -1132,6 +1197,20 @@ func TestSelectTernOptInt32x16(t *testing.T) {
 		return (x ^ y ^ z) & (x ^ y ^ ^z)
 	}
 	foo(t2, applyTo3(x, y, z, ft2))
+
+	// t3 and t4 share a subexpression that has three inputs of its own.
+	xyz := x.Or(y.Or(z))
+	t3 := xyz.And(m)
+	ft3 := func(x, y, z, m int32) int32 {
+		return (x | y | z) & m
+	}
+	foo(t3, applyTo4(x, y, z, m, ft3))
+
+	t4 := xyz.Xor(w)
+	ft4 := func(x, y, z, w int32) int32 {
+		return (x | y | z) ^ w
+	}
+	foo(t4, applyTo4(x, y, z, w, ft4))
 }
 
 func TestMaskedMerge(t *testing.T) {
@@ -1241,9 +1320,6 @@ func TestPermuteScalarsLoGrouped(t *testing.T) {
 }
 
 func TestClMul(t *testing.T) {
-	if !archsimd.X86.AVXPCLMULQDQ() {
-		t.Skip("Test requires X86.AVXPCLMULQDQ, not available on this hardware")
-	}
 	var x = archsimd.LoadUint64x2([]uint64{1, 5})
 	var y = archsimd.LoadUint64x2([]uint64{3, 9})
 
@@ -1253,17 +1329,17 @@ func TestClMul(t *testing.T) {
 		checkSlices[uint64](t, r, s)
 	}
 
-	foo(x.CarrylessMultiplyEven(y), []uint64{3, 0})
-	foo(x.CarrylessMultiplyEvenOdd(y), []uint64{9, 0})
-	foo(x.CarrylessMultiplyOddEven(y), []uint64{15, 0})
-	foo(x.CarrylessMultiplyOdd(y), []uint64{45, 0})
-	foo(y.CarrylessMultiplyEven(y), []uint64{5, 0})
+	foo(x.CarrylessMulEven(y), []uint64{3, 0})
+	foo(x.CarrylessMulEvenOdd(y), []uint64{9, 0})
+	foo(x.CarrylessMulOddEven(y), []uint64{15, 0})
+	foo(x.CarrylessMulOdd(y), []uint64{45, 0})
+	foo(y.CarrylessMulEven(y), []uint64{5, 0})
 
 }
 
 func TestClMul256(t *testing.T) {
-	if !archsimd.X86.VPCLMULQDQ() {
-		t.Skip("Test requires X86.VPCLMULQDQ, not available on this hardware")
+	if !archsimd.X86.AVX2() {
+		t.Skip("Test requires X86.AVX2, not available on this hardware")
 	}
 	x := archsimd.LoadUint64x4([]uint64{1, 5, 1 << 63, 5})
 	y := archsimd.LoadUint64x4([]uint64{3, 9, 2, 9})
@@ -1274,11 +1350,122 @@ func TestClMul256(t *testing.T) {
 		v.Store(got[:])
 		checkSlices(t, got[:], want)
 	}
-	check(x.CarrylessMultiplyEven(y), []uint64{3, 0, 0, 1})
-	check(x.CarrylessMultiplyEvenOdd(y), []uint64{9, 0, 1 << 63, 4})
-	check(x.CarrylessMultiplyOddEven(y), []uint64{15, 0, 10, 0})
-	check(x.CarrylessMultiplyOdd(y), []uint64{45, 0, 45, 0})
+	check(x.CarrylessMulEven(y), []uint64{3, 0, 0, 1})
+	check(x.CarrylessMulEvenOdd(y), []uint64{9, 0, 1 << 63, 4})
+	check(x.CarrylessMulOddEven(y), []uint64{15, 0, 10, 0})
+	check(x.CarrylessMulOdd(y), []uint64{45, 0, 45, 0})
 }
+
+// forceCLMUL limits the carryless multiply CPU features that archsimd sees to
+// those of level, for the rest of the test or benchmark:
+//
+//   - "Native": the widest carryless multiply the CPU supports.
+//   - "128": only the Uint64x2 instruction (PCLMULQDQ, without VPCLMULQDQ).
+//   - "Software": no carryless multiply instruction.
+//
+// It skips the test if the CPU doesn't support level.
+func forceCLMUL(tb testing.TB, level string) {
+	old := cpu.X86
+	tb.Cleanup(func() { cpu.X86 = old })
+	switch level {
+	case "Native":
+	case "128":
+		if !cpu.X86.HasPCLMULQDQ {
+			tb.Skip("CPU does not support PCLMULQDQ")
+		}
+		cpu.X86.HasVPCLMULQDQ = false
+		cpu.X86.HasAVX512VPCLMULQDQ = false
+	case "Software":
+		cpu.X86.HasPCLMULQDQ = false
+		cpu.X86.HasVPCLMULQDQ = false
+		cpu.X86.HasAVX512VPCLMULQDQ = false
+	default:
+		tb.Fatalf("unknown carryless multiply level %q", level)
+	}
+}
+
+func TestCarrylessMul(t *testing.T) {
+	for _, level := range []string{"Native", "128", "Software"} {
+		t.Run(level, func(t *testing.T) {
+			forceCLMUL(t, level)
+			t.Run("Uint64x2", func(t *testing.T) {
+				testUint64x2Binary(t, archsimd.Uint64x2.CarrylessMulEven, clmulSlice(0, 0))
+				testUint64x2Binary(t, archsimd.Uint64x2.CarrylessMulOdd, clmulSlice(1, 1))
+				testUint64x2Binary(t, archsimd.Uint64x2.CarrylessMulEvenOdd, clmulSlice(0, 1))
+				testUint64x2Binary(t, archsimd.Uint64x2.CarrylessMulOddEven, clmulSlice(1, 0))
+			})
+			t.Run("Uint64x4", func(t *testing.T) {
+				if !archsimd.X86.AVX2() {
+					t.Skip("Test requires X86.AVX2, not available on this hardware")
+				}
+				testUint64x4Binary(t, archsimd.Uint64x4.CarrylessMulEven, clmulSlice(0, 0))
+				testUint64x4Binary(t, archsimd.Uint64x4.CarrylessMulOdd, clmulSlice(1, 1))
+				testUint64x4Binary(t, archsimd.Uint64x4.CarrylessMulEvenOdd, clmulSlice(0, 1))
+				testUint64x4Binary(t, archsimd.Uint64x4.CarrylessMulOddEven, clmulSlice(1, 0))
+			})
+			t.Run("Uint64x8", func(t *testing.T) {
+				if !archsimd.X86.AVX512() {
+					t.Skip("Test requires X86.AVX512, not available on this hardware")
+				}
+				testUint64x8Binary(t, archsimd.Uint64x8.CarrylessMulEven, clmulSlice(0, 0))
+				testUint64x8Binary(t, archsimd.Uint64x8.CarrylessMulOdd, clmulSlice(1, 1))
+				testUint64x8Binary(t, archsimd.Uint64x8.CarrylessMulEvenOdd, clmulSlice(0, 1))
+				testUint64x8Binary(t, archsimd.Uint64x8.CarrylessMulOddEven, clmulSlice(1, 0))
+			})
+		})
+	}
+}
+
+// BenchmarkCarrylessMul measures the latency of one multiply.
+//
+// It uses b.N rather than b.Loop because the compiler keeps variables assigned
+// in a b.Loop body alive on the stack, which would add a store and a load to
+// the dependency chain being measured.
+func BenchmarkCarrylessMul(b *testing.B) {
+	for _, level := range []string{"Native", "128", "Software"} {
+		b.Run(level, func(b *testing.B) {
+			b.Run("Uint64x2", func(b *testing.B) {
+				forceCLMUL(b, level)
+				x := archsimd.LoadUint64x2([]uint64{0x0123456789abcdef, 0xfedcba9876543210})
+				y := archsimd.LoadUint64x2([]uint64{0x66b32838754f59a3, 0xaeba319ab2418c50})
+				for range b.N {
+					x = x.CarrylessMulEven(y).Xor(y)
+				}
+				sinkUint64x2 = x
+			})
+			b.Run("Uint64x4", func(b *testing.B) {
+				if !archsimd.X86.AVX2() {
+					b.Skip("Benchmark requires X86.AVX2, not available on this hardware")
+				}
+				forceCLMUL(b, level)
+				x := archsimd.LoadUint64x4([]uint64{0x0123456789abcdef, 0xfedcba9876543210, 1, 2})
+				y := archsimd.LoadUint64x4([]uint64{0x66b32838754f59a3, 0xaeba319ab2418c50, 3, 4})
+				for range b.N {
+					x = x.CarrylessMulEven(y).Xor(y)
+				}
+				sinkUint64x4 = x
+			})
+			b.Run("Uint64x8", func(b *testing.B) {
+				if !archsimd.X86.AVX512() {
+					b.Skip("Benchmark requires X86.AVX512, not available on this hardware")
+				}
+				forceCLMUL(b, level)
+				x := archsimd.LoadUint64x8([]uint64{0x0123456789abcdef, 0xfedcba9876543210, 1, 2, 3, 4, 5, 6})
+				y := archsimd.LoadUint64x8([]uint64{0x66b32838754f59a3, 0xaeba319ab2418c50, 7, 8, 9, 10, 11, 12})
+				for range b.N {
+					x = x.CarrylessMulEven(y).Xor(y)
+				}
+				sinkUint64x8 = x
+			})
+		})
+	}
+}
+
+var (
+	sinkUint64x2 archsimd.Uint64x2
+	sinkUint64x4 archsimd.Uint64x4
+	sinkUint64x8 archsimd.Uint64x8
+)
 
 func concatSubPairsSlice[T number](a, b []T) []T {
 	r := make([]T, len(a))
@@ -1672,6 +1859,175 @@ func TestReduceSumAmd64AVX512(t *testing.T) {
 	testV2S(t, uint32s, archsimd.LoadUint32x16, archsimd.Uint32x16.ReduceSum, reduceSum)
 }
 
+func TestReduceMinMaxAmd64(t *testing.T) {
+	testV2S(t, int8s, archsimd.LoadInt8x16, archsimd.Int8x16.ReduceMax, func(x []int8) int8 { return reduceSlice(x, max_[int8]) })
+	testV2S(t, int8s, archsimd.LoadInt8x16, archsimd.Int8x16.ReduceMin, func(x []int8) int8 { return reduceSlice(x, min_[int8]) })
+	testV2S(t, uint8s, archsimd.LoadUint8x16, archsimd.Uint8x16.ReduceMax, func(x []uint8) uint8 { return reduceSlice(x, max_[uint8]) })
+	testV2S(t, uint8s, archsimd.LoadUint8x16, archsimd.Uint8x16.ReduceMin, func(x []uint8) uint8 { return reduceSlice(x, min_[uint8]) })
+
+	testV2S(t, int16s, archsimd.LoadInt16x8, archsimd.Int16x8.ReduceMax, func(x []int16) int16 { return reduceSlice(x, max_[int16]) })
+	testV2S(t, int16s, archsimd.LoadInt16x8, archsimd.Int16x8.ReduceMin, func(x []int16) int16 { return reduceSlice(x, min_[int16]) })
+	testV2S(t, uint16s, archsimd.LoadUint16x8, archsimd.Uint16x8.ReduceMax, func(x []uint16) uint16 { return reduceSlice(x, max_[uint16]) })
+	testV2S(t, uint16s, archsimd.LoadUint16x8, archsimd.Uint16x8.ReduceMin, func(x []uint16) uint16 { return reduceSlice(x, min_[uint16]) })
+
+	testV2S(t, int32s, archsimd.LoadInt32x4, archsimd.Int32x4.ReduceMax, func(x []int32) int32 { return reduceSlice(x, max_[int32]) })
+	testV2S(t, int32s, archsimd.LoadInt32x4, archsimd.Int32x4.ReduceMin, func(x []int32) int32 { return reduceSlice(x, min_[int32]) })
+	testV2S(t, uint32s, archsimd.LoadUint32x4, archsimd.Uint32x4.ReduceMax, func(x []uint32) uint32 { return reduceSlice(x, max_[uint32]) })
+	testV2S(t, uint32s, archsimd.LoadUint32x4, archsimd.Uint32x4.ReduceMin, func(x []uint32) uint32 { return reduceSlice(x, min_[uint32]) })
+
+	testV2S(t, int64s, archsimd.LoadInt64x2, archsimd.Int64x2.ReduceMax, func(x []int64) int64 { return reduceSlice(x, max_[int64]) })
+	testV2S(t, int64s, archsimd.LoadInt64x2, archsimd.Int64x2.ReduceMin, func(x []int64) int64 { return reduceSlice(x, min_[int64]) })
+	testV2S(t, uint64s, archsimd.LoadUint64x2, archsimd.Uint64x2.ReduceMax, func(x []uint64) uint64 { return reduceSlice(x, max_[uint64]) })
+	testV2S(t, uint64s, archsimd.LoadUint64x2, archsimd.Uint64x2.ReduceMin, func(x []uint64) uint64 { return reduceSlice(x, min_[uint64]) })
+
+	testV2S(t, float32s, archsimd.LoadFloat32x4, archsimd.Float32x4.ReduceMax, func(x []float32) float32 { return reduceSlice(x, max_[float32]) })
+	testV2S(t, float32s, archsimd.LoadFloat32x4, archsimd.Float32x4.ReduceMin, func(x []float32) float32 { return reduceSlice(x, min_[float32]) })
+	testV2S(t, float32s, archsimd.LoadFloat32x8, archsimd.Float32x8.ReduceMax, func(x []float32) float32 { return reduceSlice(x, max_[float32]) })
+	testV2S(t, float32s, archsimd.LoadFloat32x8, archsimd.Float32x8.ReduceMin, func(x []float32) float32 { return reduceSlice(x, min_[float32]) })
+	testV2S(t, float64s, archsimd.LoadFloat64x2, archsimd.Float64x2.ReduceMax, func(x []float64) float64 { return reduceSlice(x, max_[float64]) })
+	testV2S(t, float64s, archsimd.LoadFloat64x2, archsimd.Float64x2.ReduceMin, func(x []float64) float64 { return reduceSlice(x, min_[float64]) })
+	testV2S(t, float64s, archsimd.LoadFloat64x4, archsimd.Float64x4.ReduceMax, func(x []float64) float64 { return reduceSlice(x, max_[float64]) })
+	testV2S(t, float64s, archsimd.LoadFloat64x4, archsimd.Float64x4.ReduceMin, func(x []float64) float64 { return reduceSlice(x, min_[float64]) })
+}
+
+// TestReduceMinMaxFloatSpecialAmd64 checks float ReduceMin and ReduceMax on
+// combinations of NaNs, signed zeroes, and infinities. These are emulated on
+// AMD64 because VMINP[SD]/VMAXP[SD] don't follow IEEE 754-2019 for NaNs and
+// signed zeroes, so we check them exhaustively for small vectors, and on random
+// combinations for large vectors.
+func TestReduceMinMaxFloatSpecialAmd64(t *testing.T) {
+	all := []float64{math.NaN(), math.Float64frombits(0xfff8000000000001), math.Inf(-1), -1, math.Copysign(0, -1), 0, 1, math.Inf(1)}
+	few := []float64{math.NaN(), -1, math.Copysign(0, -1), 0, 1}
+	all32 := make([]float32, len(all))
+	for i, v := range all {
+		all32[i] = float32(v)
+	}
+	few32 := make([]float32, len(few))
+	for i, v := range few {
+		few32[i] = float32(v)
+	}
+
+	testReduceSpecial(t, "Float32x4", all32, 4, archsimd.LoadFloat32x4, archsimd.Float32x4.ReduceMin, archsimd.Float32x4.ReduceMax)
+	testReduceSpecial(t, "Float32x8", few32, 8, archsimd.LoadFloat32x8, archsimd.Float32x8.ReduceMin, archsimd.Float32x8.ReduceMax)
+	testReduceSpecial(t, "Float64x2", all, 2, archsimd.LoadFloat64x2, archsimd.Float64x2.ReduceMin, archsimd.Float64x2.ReduceMax)
+	testReduceSpecial(t, "Float64x4", all, 4, archsimd.LoadFloat64x4, archsimd.Float64x4.ReduceMin, archsimd.Float64x4.ReduceMax)
+	if archsimd.X86.AVX512() {
+		testReduceSpecial(t, "Float32x16", all32, 16, archsimd.LoadFloat32x16, archsimd.Float32x16.ReduceMin, archsimd.Float32x16.ReduceMax)
+		testReduceSpecial(t, "Float64x8", all, 8, archsimd.LoadFloat64x8, archsimd.Float64x8.ReduceMin, archsimd.Float64x8.ReduceMax)
+	}
+}
+
+// testReduceSpecial checks reduceMin and reduceMax against Go's min and max on
+// n-element vectors drawn from vals. If there are at most 1<<20 such vectors,
+// it checks all of them. Otherwise, it checks a deterministic pseudo-random
+// sample.
+func testReduceSpecial[F float32 | float64, V any](t *testing.T, name string, vals []F, n int, load func([]F) V, reduceMin, reduceMax func(V) F) {
+	t.Helper()
+	same := func(a, b F) bool {
+		if a != a {
+			return b != b
+		}
+		return math.Float64bits(float64(a)) == math.Float64bits(float64(b))
+	}
+	const limit = 1 << 20
+	total := 1
+	for range n {
+		total *= len(vals)
+		if total > limit {
+			total = limit
+			break
+		}
+	}
+	x := make([]F, n)
+	rnd := uint64(1)
+	failures := 0
+	for i := range total {
+		// Choose x from either the i'th combination or a pseudo-random one.
+		k := i
+		for j := range x {
+			if total == limit {
+				rnd = rnd*6364136223846793005 + 1442695040888963407
+				k = int(rnd >> 33)
+			}
+			x[j] = vals[k%len(vals)]
+			k /= len(vals)
+		}
+		v := load(x)
+		wantMin, wantMax := x[0], x[0]
+		for _, xi := range x[1:] {
+			wantMin, wantMax = min(wantMin, xi), max(wantMax, xi)
+		}
+		if got := reduceMin(v); !same(got, wantMin) {
+			t.Errorf("%s.ReduceMin(%v) = %v, want %v", name, x, got, wantMin)
+			failures++
+		}
+		if got := reduceMax(v); !same(got, wantMax) {
+			t.Errorf("%s.ReduceMax(%v) = %v, want %v", name, x, got, wantMax)
+			failures++
+		}
+		if failures >= 10 {
+			t.Fatalf("too many failures")
+		}
+	}
+}
+
+func TestReduceMinMaxAmd64AVX2(t *testing.T) {
+	if !archsimd.X86.AVX2() {
+		t.Skip("Test requires X86.AVX2, not available on this hardware")
+		return
+	}
+	testV2S(t, int8s, archsimd.LoadInt8x32, archsimd.Int8x32.ReduceMax, func(x []int8) int8 { return reduceSlice(x, max_[int8]) })
+	testV2S(t, int8s, archsimd.LoadInt8x32, archsimd.Int8x32.ReduceMin, func(x []int8) int8 { return reduceSlice(x, min_[int8]) })
+	testV2S(t, uint8s, archsimd.LoadUint8x32, archsimd.Uint8x32.ReduceMax, func(x []uint8) uint8 { return reduceSlice(x, max_[uint8]) })
+	testV2S(t, uint8s, archsimd.LoadUint8x32, archsimd.Uint8x32.ReduceMin, func(x []uint8) uint8 { return reduceSlice(x, min_[uint8]) })
+
+	testV2S(t, int16s, archsimd.LoadInt16x16, archsimd.Int16x16.ReduceMax, func(x []int16) int16 { return reduceSlice(x, max_[int16]) })
+	testV2S(t, int16s, archsimd.LoadInt16x16, archsimd.Int16x16.ReduceMin, func(x []int16) int16 { return reduceSlice(x, min_[int16]) })
+	testV2S(t, uint16s, archsimd.LoadUint16x16, archsimd.Uint16x16.ReduceMax, func(x []uint16) uint16 { return reduceSlice(x, max_[uint16]) })
+	testV2S(t, uint16s, archsimd.LoadUint16x16, archsimd.Uint16x16.ReduceMin, func(x []uint16) uint16 { return reduceSlice(x, min_[uint16]) })
+
+	testV2S(t, int32s, archsimd.LoadInt32x8, archsimd.Int32x8.ReduceMax, func(x []int32) int32 { return reduceSlice(x, max_[int32]) })
+	testV2S(t, int32s, archsimd.LoadInt32x8, archsimd.Int32x8.ReduceMin, func(x []int32) int32 { return reduceSlice(x, min_[int32]) })
+	testV2S(t, uint32s, archsimd.LoadUint32x8, archsimd.Uint32x8.ReduceMax, func(x []uint32) uint32 { return reduceSlice(x, max_[uint32]) })
+	testV2S(t, uint32s, archsimd.LoadUint32x8, archsimd.Uint32x8.ReduceMin, func(x []uint32) uint32 { return reduceSlice(x, min_[uint32]) })
+
+	testV2S(t, int64s, archsimd.LoadInt64x4, archsimd.Int64x4.ReduceMax, func(x []int64) int64 { return reduceSlice(x, max_[int64]) })
+	testV2S(t, int64s, archsimd.LoadInt64x4, archsimd.Int64x4.ReduceMin, func(x []int64) int64 { return reduceSlice(x, min_[int64]) })
+	testV2S(t, uint64s, archsimd.LoadUint64x4, archsimd.Uint64x4.ReduceMax, func(x []uint64) uint64 { return reduceSlice(x, max_[uint64]) })
+	testV2S(t, uint64s, archsimd.LoadUint64x4, archsimd.Uint64x4.ReduceMin, func(x []uint64) uint64 { return reduceSlice(x, min_[uint64]) })
+}
+
+func TestReduceMinMaxAmd64AVX512(t *testing.T) {
+	if !archsimd.X86.AVX512() {
+		t.Skip("Test requires X86.AVX512, not available on this hardware")
+		return
+	}
+	testV2S(t, int8s, archsimd.LoadInt8x64, archsimd.Int8x64.ReduceMax, func(x []int8) int8 { return reduceSlice(x, max_[int8]) })
+	testV2S(t, int8s, archsimd.LoadInt8x64, archsimd.Int8x64.ReduceMin, func(x []int8) int8 { return reduceSlice(x, min_[int8]) })
+	testV2S(t, uint8s, archsimd.LoadUint8x64, archsimd.Uint8x64.ReduceMax, func(x []uint8) uint8 { return reduceSlice(x, max_[uint8]) })
+	testV2S(t, uint8s, archsimd.LoadUint8x64, archsimd.Uint8x64.ReduceMin, func(x []uint8) uint8 { return reduceSlice(x, min_[uint8]) })
+
+	testV2S(t, int16s, archsimd.LoadInt16x32, archsimd.Int16x32.ReduceMax, func(x []int16) int16 { return reduceSlice(x, max_[int16]) })
+	testV2S(t, int16s, archsimd.LoadInt16x32, archsimd.Int16x32.ReduceMin, func(x []int16) int16 { return reduceSlice(x, min_[int16]) })
+	testV2S(t, uint16s, archsimd.LoadUint16x32, archsimd.Uint16x32.ReduceMax, func(x []uint16) uint16 { return reduceSlice(x, max_[uint16]) })
+	testV2S(t, uint16s, archsimd.LoadUint16x32, archsimd.Uint16x32.ReduceMin, func(x []uint16) uint16 { return reduceSlice(x, min_[uint16]) })
+
+	testV2S(t, int32s, archsimd.LoadInt32x16, archsimd.Int32x16.ReduceMax, func(x []int32) int32 { return reduceSlice(x, max_[int32]) })
+	testV2S(t, int32s, archsimd.LoadInt32x16, archsimd.Int32x16.ReduceMin, func(x []int32) int32 { return reduceSlice(x, min_[int32]) })
+	testV2S(t, uint32s, archsimd.LoadUint32x16, archsimd.Uint32x16.ReduceMax, func(x []uint32) uint32 { return reduceSlice(x, max_[uint32]) })
+	testV2S(t, uint32s, archsimd.LoadUint32x16, archsimd.Uint32x16.ReduceMin, func(x []uint32) uint32 { return reduceSlice(x, min_[uint32]) })
+
+	testV2S(t, int64s, archsimd.LoadInt64x8, archsimd.Int64x8.ReduceMax, func(x []int64) int64 { return reduceSlice(x, max_[int64]) })
+	testV2S(t, int64s, archsimd.LoadInt64x8, archsimd.Int64x8.ReduceMin, func(x []int64) int64 { return reduceSlice(x, min_[int64]) })
+	testV2S(t, uint64s, archsimd.LoadUint64x8, archsimd.Uint64x8.ReduceMax, func(x []uint64) uint64 { return reduceSlice(x, max_[uint64]) })
+	testV2S(t, uint64s, archsimd.LoadUint64x8, archsimd.Uint64x8.ReduceMin, func(x []uint64) uint64 { return reduceSlice(x, min_[uint64]) })
+
+	testV2S(t, float32s, archsimd.LoadFloat32x16, archsimd.Float32x16.ReduceMax, func(x []float32) float32 { return reduceSlice(x, max_[float32]) })
+	testV2S(t, float32s, archsimd.LoadFloat32x16, archsimd.Float32x16.ReduceMin, func(x []float32) float32 { return reduceSlice(x, min_[float32]) })
+	testV2S(t, float64s, archsimd.LoadFloat64x8, archsimd.Float64x8.ReduceMax, func(x []float64) float64 { return reduceSlice(x, max_[float64]) })
+	testV2S(t, float64s, archsimd.LoadFloat64x8, archsimd.Float64x8.ReduceMin, func(x []float64) float64 { return reduceSlice(x, min_[float64]) })
+}
+
 func TestMaskedZeroingResultSize(t *testing.T) {
 	if !archsimd.X86.AVX512() {
 		t.Skip("Test requires X86.AVX512, not available on this hardware")
@@ -1871,15 +2227,15 @@ func TestEnlarge(t *testing.T) {
 	{
 		var got [8]float32
 		y := archsimd.LoadFloat32x8([]float32{1, 2, 3, 4, 5, 6, 7, 8})
-		y.GetLo().Enlarge().Store(got[:])
+		y.Lo().Enlarge().Store(got[:])
 		checkSlices(t, got[:], []float32{1, 2, 3, 4, 0, 0, 0, 0})
-		y.GetHi().Enlarge().Store(got[:])
+		y.Hi().Enlarge().Store(got[:])
 		checkSlices(t, got[:], []float32{5, 6, 7, 8, 0, 0, 0, 0})
 	}
 	if archsimd.X86.AVX2() {
 		var got [8]int32
 		y := archsimd.LoadInt32x8([]int32{1, 2, 3, 4, 5, 6, 7, 8})
-		y.GetLo().Enlarge().Store(got[:])
+		y.Lo().Enlarge().Store(got[:])
 		checkSlices(t, got[:], []int32{1, 2, 3, 4, 0, 0, 0, 0})
 	}
 
@@ -1908,7 +2264,7 @@ func testEnlarge512(t *testing.T) {
 		for i := range src {
 			src[i] = uint8(i + 1)
 		}
-		archsimd.LoadUint8x64(src[:]).GetLo().Enlarge().Store(got[:])
+		archsimd.LoadUint8x64(src[:]).Lo().Enlarge().Store(got[:])
 		want := make([]uint8, 64)
 		copy(want, src[:32])
 		checkSlices(t, got[:], want)

@@ -2,12 +2,13 @@
 // Use of this source code is governed by a BSD-style
 // license that can be found in the LICENSE file.
 
-//go:build goexperiment.simd && (amd64 || wasm || arm64)
+//go:build goexperiment.simdstable && (amd64 || wasm || arm64)
 
 package bridge
 
 type _simd struct {
-	_ [0]func(*_simd) *_simd
+	// _align keeps the emulated vector types 8-byte aligned.
+	_align [0]uint64
 }
 
 // Int8s represents a 128-bit vector of 16 int8 elements.

@@ -5,6 +5,7 @@
 package main
 
 import (
+	"bytes"
 	"cmp"
 	"fmt"
 	"log"
@@ -16,6 +17,7 @@ import (
 	"unicode"
 
 	"simd/archsimd/_gen/gentools"
+	"simd/archsimd/_gen/sgutil"
 	"simd/archsimd/_gen/simdgen/types"
 	"simd/archsimd/_gen/specdoc"
 	"simd/archsimd/_gen/specgen"
@@ -46,6 +48,15 @@ type Operation struct {
 	//
 	// For masked operations, this will have the mask operand appended.
 	In []types.Operand
+
+	// CPUFeature is the CPU feature required to call the Go method.
+	//
+	// It starts as rawOperation.CPUFeature (the instruction's CPU feature)
+	// and may be adjusted where the Go API's requirements differ from the
+	// instruction's (for example, 512-bit Go types on VEX instructions, or
+	// compiler fallbacks). Use rawOperation.CPUFeature for properties of
+	// the instruction encoding itself.
+	CPUFeature string
 
 	// Sftimm, AsmRules, LowerRules, and PeepholeRules are the extra SSA
 	// rewrite rules for this operation. See [types.RawOperation].
@@ -164,6 +175,7 @@ func (o *Operation) DecodeUnified(v *unify.Value) error {
 	if !CurrentArch().isSVE() {
 		o.In = append(o.rawOperation.In, o.rawOperation.InVariant...)
 	}
+	o.CPUFeature = o.rawOperation.CPUFeature
 
 	if o.rawOperation.Sftimm != nil {
 		o.Sftimm = *o.rawOperation.Sftimm
@@ -729,6 +741,7 @@ func writeGoDefs(cl unify.Closure) error {
 	}
 	reportXEDInconsistency(deduped)
 	relabelAVXBroadcasts(deduped)
+	addOperandCPUFeatures(deduped)
 
 	// Sorting again, just in case.
 	slices.SortFunc(deduped, compareOperations)
@@ -749,27 +762,37 @@ func writeGoDefs(cl unify.Closure) error {
 	archLower := archInfo.Arch
 
 	specDir := specgen.MustFindSpecDir(genFlags.GOROOT)
-	specFuncs, err := specgen.Load(specDir, nil)
+	specIdx, err := specgen.LoadIndex(specDir, nil)
 	if err != nil {
 		return fmt.Errorf("loading spec: %w", err)
 	}
-	specIdx := specgen.NewIndex(specFuncs)
 
 	var files gentools.Files
 	files.AddPostProcessor(specdoc.Filler(specIdx, specdoc.Options{
 		AllowDocRewrite: true,
+		RejectUnknown:   true,
 	}))
 	defer files.FlushOrExit()
 
 	writeSIMDTypes(files.NewGoFile(simdPackage+"/types_"+goTypeArch+".go"), typeMap)
 	// TODO: Enable CPU feature generation for non-x86 architectures.
 	if archLower == "amd64" {
-		writeSIMDFeatures(files.NewGoFile(simdPackage+"/cpu.go"), deduped)
+		writeSIMDFeatures(map[sgutil.Phase]*bytes.Buffer{
+			sgutil.PhaseStable:     files.NewGoFile(simdPackage + "/cpu.go"),
+			sgutil.PhaseExperiment: files.NewGoFile(simdPackage + "/cpu_exp.go"),
+		}, deduped, specIdx)
+	}
+	// Experimental public ops go in their own file, except on SVE, which is
+	// entirely experimental.
+	var opsExp *bytes.Buffer
+	if !archInfo.isSVE() {
+		opsExp = files.NewGoFile(simdPackage + "/ops_exp_gen_" + goTypeArch + ".go")
 	}
 	writeSIMDStubs(
 		files.NewGoFile(simdPackage+"/ops_"+goTypeArch+".go"),
+		opsExp,
 		files.NewGoFile(simdPackage+"/ops_internal_"+goTypeArch+".go"),
-		deduped, typeMap, archLower == "amd64",
+		deduped, typeMap, specIdx,
 	)
 	writeSIMDIntrinsics(files.NewGoFile("cmd/compile/internal/ssagen/simd"+simdTag+"intrinsics.go"), deduped, typeMap)
 	writeSIMDGenericOps(files.NewGoFile("cmd/compile/internal/ssa/_gen/simd"+simdTag+"genericOps_gen.go"), deduped)
@@ -800,5 +823,42 @@ func relabelAVXBroadcasts(ops []Operation) {
 		}
 		op.CPUFeature = "AVX"
 		op.Documentation += "\n//\n// Without AVX2, the compiler implements this with an AVX shuffle."
+	}
+}
+
+// addOperandCPUFeatures raises each operation's CPUFeature to include any CPU
+// feature required by its Go vector or mask types.
+func addOperandCPUFeatures(ops []Operation) {
+	// An operation's instruction may use narrower registers than its Go
+	// types (via goBits), as when Enlarge produces a 512-bit vector with a
+	// 256-bit VEX move. On amd64, using a 512-bit vector still requires
+	// AVX512. 128- and 256-bit vectors only require AVX, even for integer
+	// element types, since VEX moves, loads, and stores work at 256 bits
+	// with AVX.
+	for i := range ops {
+		op := &ops[i]
+		if op.GOARCH != "amd64" {
+			continue
+		}
+		var extra []string
+		for _, args := range [][]types.Operand{op.In, op.Out} {
+			for _, arg := range args {
+				if (arg.Class == "vreg" || arg.Class == "mask") && !arg.GoWidth().Scalable && arg.GoWidth().N() == 512 {
+					extra = append(extra, "AVX512")
+				}
+			}
+		}
+		if len(extra) == 0 {
+			continue
+		}
+		var cur []string
+		if op.CPUFeature != "" {
+			cur = []string{op.CPUFeature}
+		}
+		feats := combineCPUFeatures(op.GOARCH, cur, extra)
+		if len(feats) != 1 {
+			panic(fmt.Errorf("operation %s requires multiple incomparable CPU features: %v", op.Go, feats))
+		}
+		op.CPUFeature = feats[0]
 	}
 }

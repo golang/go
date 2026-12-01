@@ -138,7 +138,7 @@ func peelShift(v *ssa.Value) (exp *ssa.Value, shift int64) {
 	}
 
 	if v.Op == ssaop.OpLsh64x64 || v.Op == ssaop.OpLsh32x64 || v.Op == ssaop.OpLsh16x64 {
-		if imm, ok := getConst(v.Args[1]); ok {
+		if imm, ok := getConst(v.Args[1]); ok && 0 <= imm && imm < v.Type.Size()*8 {
 			return v.Args[0], imm
 		}
 	}
@@ -153,6 +153,11 @@ func splitPtr(ptr *ssa.Value) (BaseAddress, int64) {
 	var idx Index
 	var off int64
 	for {
+		if ptr.Op == ssaop.OpCopy {
+			// We can have OpCopy left from deadcode pass
+			ptr = ptr.Args[0]
+			continue
+		}
 		if ptr.Op == ssaop.OpOffPtr {
 			off += ptr.AuxInt
 			ptr = ptr.Args[0]

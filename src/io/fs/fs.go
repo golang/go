@@ -51,8 +51,9 @@ type FS interface {
 	Open(name string) (File, error)
 }
 
-// ValidPath reports whether the given path name
-// is valid for use in a call to Open.
+// ValidPath reports whether the given path name has the syntax required by [FS.Open].
+// Individual file system implementations may impose additional restrictions,
+// such as rejecting names not supported by the host operating system.
 //
 // Note that paths are slash-separated on all systems, even Windows.
 // Paths containing other characters such as backslash and colon
@@ -144,6 +145,9 @@ type ReadDirFile interface {
 	// to the end of the directory), it returns the slice and a nil error.
 	// If it encounters an error before the end of the directory,
 	// ReadDir returns the DirEntry list read until that point and a non-nil error.
+	//
+	// The caller owns the returned slice and may modify it. Subsequent calls
+	// to ReadDir must not modify a previously returned slice.
 	ReadDir(n int) ([]DirEntry, error)
 }
 

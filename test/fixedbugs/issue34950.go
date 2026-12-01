@@ -1,6 +1,6 @@
 // run
 
-//go:build goexperiment.simd && amd64
+//go:build goexperiment.simdstable && amd64
 
 // Copyright 2026 The Go Authors. All rights reserved.
 // Use of this source code is governed by a BSD-style
@@ -17,7 +17,7 @@ func f(k bool, v archsimd.Int32x4) int32 {
 		n = 1
 	}
 	if archsimd.X86.AVX() {
-		n += v.GetElem(0)
+		n += v.Elem(0)
 	}
 	return n
 }

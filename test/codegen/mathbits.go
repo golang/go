@@ -16,70 +16,80 @@ import (
 // ----------------------- //
 
 func LeadingZeros(n uint) int {
-	// amd64/v1,amd64/v2:"BSRQ" -"CMOVQEQ"
+	// amd64/v1:"BSRQ" -"CMOVQEQ"
+	// amd64/v2:"BSRQ" -"CMOVQEQ"
 	// amd64/v3:"LZCNTQ" -"BSRQ"
 	// arm64:"CLZ"
 	// arm:"CLZ"
 	// loong64:"CLZV" -"SUB"
 	// mips:"CLZ"
 	// ppc64x:"CNTLZD"
-	// riscv64/rva22u64,riscv64/rva23u64:"CLZ " -"SUB"
+	// riscv64/rva22u64:"CLZ " -"SUB"
+	// riscv64/rva23u64:"CLZ " -"SUB"
 	// s390x:"FLOGR"
 	// wasm:"I64Clz"
 	return bits.LeadingZeros(n)
 }
 
 func LeadingZeros64(n uint64) int {
-	// amd64/v1,amd64/v2:"BSRQ" -"CMOVQEQ"
+	// amd64/v1:"BSRQ" -"CMOVQEQ"
+	// amd64/v2:"BSRQ" -"CMOVQEQ"
 	// amd64/v3:"LZCNTQ" -"BSRQ"
 	// arm:"CLZ"
 	// arm64:"CLZ"
 	// loong64:"CLZV" -"SUB"
 	// mips:"CLZ"
 	// ppc64x:"CNTLZD"
-	// riscv64/rva22u64,riscv64/rva23u64:"CLZ " -"ADDI"
+	// riscv64/rva22u64:"CLZ " -"ADDI"
+	// riscv64/rva23u64:"CLZ " -"ADDI"
 	// s390x:"FLOGR"
 	// wasm:"I64Clz"
 	return bits.LeadingZeros64(n)
 }
 
 func LeadingZeros32(n uint32) int {
-	// amd64/v1,amd64/v2:"BSRQ" "LEAQ" -"CMOVQEQ"
+	// amd64/v1:"BSRQ" "LEAQ" -"CMOVQEQ"
+	// amd64/v2:"BSRQ" "LEAQ" -"CMOVQEQ"
 	// amd64/v3: "LZCNTL" - "BSRL"
 	// arm:"CLZ"
 	// arm64:"CLZW"
 	// loong64:"CLZW" -"SUB"
 	// mips:"CLZ"
 	// ppc64x:"CNTLZW"
-	// riscv64/rva22u64,riscv64/rva23u64:"CLZW" -"ADDI"
+	// riscv64/rva22u64:"CLZW" -"ADDI"
+	// riscv64/rva23u64:"CLZW" -"ADDI"
 	// s390x:"FLOGR"
 	// wasm:"I64Clz"
 	return bits.LeadingZeros32(n)
 }
 
 func LeadingZeros16(n uint16) int {
-	// amd64/v1,amd64/v2:"BSRL" "LEAL" -"CMOVQEQ"
+	// amd64/v1:"BSRL" "LEAL" -"CMOVQEQ"
+	// amd64/v2:"BSRL" "LEAL" -"CMOVQEQ"
 	// amd64/v3: "LZCNTL" - "BSRL"
 	// arm64:"CLZ"
 	// arm:"CLZ"
 	// loong64:"CLZV"
 	// mips:"CLZ"
 	// ppc64x:"CNTLZD"
-	// riscv64/rva22u64,riscv64/rva23u64:"CLZ " "ADDI [$]-48" -"NEG"
+	// riscv64/rva22u64:"CLZ " "ADDI [$]-48" -"NEG"
+	// riscv64/rva23u64:"CLZ " "ADDI [$]-48" -"NEG"
 	// s390x:"FLOGR"
 	// wasm:"I64Clz"
 	return bits.LeadingZeros16(n)
 }
 
 func LeadingZeros8(n uint8) int {
-	// amd64/v1,amd64/v2:"BSRL" "LEAL" -"CMOVQEQ"
+	// amd64/v1:"BSRL" "LEAL" -"CMOVQEQ"
+	// amd64/v2:"BSRL" "LEAL" -"CMOVQEQ"
 	// amd64/v3: "LZCNTL" - "BSRL"
 	// arm64:"CLZ"
 	// arm:"CLZ"
 	// loong64:"CLZV"
 	// mips:"CLZ"
 	// ppc64x:"CNTLZD"
-	// riscv64/rva22u64,riscv64/rva23u64:"CLZ " "ADDI [$]-56" -"NEG"
+	// riscv64/rva22u64:"CLZ " "ADDI [$]-56" -"NEG"
+	// riscv64/rva23u64:"CLZ " "ADDI [$]-56" -"NEG"
 	// s390x:"FLOGR"
 	// wasm:"I64Clz"
 	return bits.LeadingZeros8(n)
@@ -90,47 +100,54 @@ func LeadingZeros8(n uint8) int {
 // --------------- //
 
 func Len(n uint) int {
-	// amd64/v1,amd64/v2:"MOVQ [$]-1" "BSRQ" "LEAQ 1" -"CMOVQEQ" -"XORL"
+	// amd64/v1:"MOVQ [$]-1" "BSRQ" "LEAQ 1" -"CMOVQEQ" -"XORL"
+	// amd64/v2:"MOVQ [$]-1" "BSRQ" "LEAQ 1" -"CMOVQEQ" -"XORL"
 	// amd64/v3: "LZCNTQ"
 	// arm64:"CLZ"
 	// arm:"CLZ"
 	// loong64:"CLZV"
 	// mips:"CLZ"
 	// ppc64x:"SUBC" "CNTLZD"
-	// riscv64/rva22u64,riscv64/rva23u64:"CLZ " "ADDI [$]-64"
+	// riscv64/rva22u64:"CLZ " "ADDI [$]-64"
+	// riscv64/rva23u64:"CLZ " "ADDI [$]-64"
 	// s390x:"FLOGR"
 	// wasm:"I64Clz"
 	return bits.Len(n)
 }
 
 func Len64(n uint64) int {
-	// amd64/v1,amd64/v2:"MOVQ [$]-1" "BSRQ" "LEAQ 1" -"CMOVQEQ" -"XORL"
+	// amd64/v1:"MOVQ [$]-1" "BSRQ" "LEAQ 1" -"CMOVQEQ" -"XORL"
+	// amd64/v2:"MOVQ [$]-1" "BSRQ" "LEAQ 1" -"CMOVQEQ" -"XORL"
 	// amd64/v3: "LZCNTQ"
 	// arm64:"CLZ"
 	// arm:"CLZ"
 	// loong64:"CLZV"
 	// mips:"CLZ"
 	// ppc64x:"SUBC" "CNTLZD"
-	// riscv64/rva22u64,riscv64/rva23u64:"CLZ " "ADDI [$]-64"
+	// riscv64/rva22u64:"CLZ " "ADDI [$]-64"
+	// riscv64/rva23u64:"CLZ " "ADDI [$]-64"
 	// s390x:"FLOGR"
 	// wasm:"I64Clz"
 	return bits.Len64(n)
 }
 
 func Len64NonZeroOr(n uint64) int {
-	// amd64/v1,amd64/v2:"BSRQ" -"MOVQ [$]-1" -"CMOVQEQ"
+	// amd64/v1:"BSRQ" -"MOVQ [$]-1" -"CMOVQEQ"
+	// amd64/v2:"BSRQ" -"MOVQ [$]-1" -"CMOVQEQ"
 	return bits.Len64(n | 1)
 }
 
 func Len64NonZeroBTS(n uint64) int {
-	// amd64/v1,amd64/v2:"BTSQ [$]40" "BSRQ" -"MOVQ [$]-1" -"CMOVQEQ"
+	// amd64/v1:"BTSQ [$]40" "BSRQ" -"MOVQ [$]-1" -"CMOVQEQ"
+	// amd64/v2:"BTSQ [$]40" "BSRQ" -"MOVQ [$]-1" -"CMOVQEQ"
 	return bits.Len64(n | 1<<40)
 }
 
 func SubFromLen64(n uint64) int {
 	// loong64:"CLZV" -"ADD"
 	// ppc64x:"CNTLZD" -"SUBC"
-	// riscv64/rva22u64,riscv64/rva23u64:"CLZ " -"ADDI" -"NEG"
+	// riscv64/rva22u64:"CLZ " -"ADDI" -"NEG"
+	// riscv64/rva23u64:"CLZ " -"ADDI" -"NEG"
 	return 64 - bits.Len64(n)
 }
 
@@ -140,42 +157,48 @@ func CompareWithLen64(n uint64) bool {
 }
 
 func Len32(n uint32) int {
-	// amd64/v1,amd64/v2:"BSRQ" "LEAQ" -"CMOVQEQ"
+	// amd64/v1:"BSRQ" "LEAQ" -"CMOVQEQ"
+	// amd64/v2:"BSRQ" "LEAQ" -"CMOVQEQ"
 	// amd64/v3: "LZCNTL"
 	// arm64:"CLZ"
 	// arm:"CLZ"
 	// loong64:"CLZW"
 	// mips:"CLZ"
 	// ppc64x: "CNTLZW"
-	// riscv64/rva22u64,riscv64/rva23u64:"CLZW" "ADDI [$]-32"
+	// riscv64/rva22u64:"CLZW" "ADDI [$]-32"
+	// riscv64/rva23u64:"CLZW" "ADDI [$]-32"
 	// s390x:"FLOGR"
 	// wasm:"I64Clz"
 	return bits.Len32(n)
 }
 
 func Len16(n uint16) int {
-	// amd64/v1,amd64/v2:"BSRL" "LEAL" -"CMOVQEQ"
+	// amd64/v1:"BSRL" "LEAL" -"CMOVQEQ"
+	// amd64/v2:"BSRL" "LEAL" -"CMOVQEQ"
 	// amd64/v3: "LZCNTL"
 	// arm64:"CLZ"
 	// arm:"CLZ"
 	// loong64:"CLZV"
 	// mips:"CLZ"
 	// ppc64x:"SUBC" "CNTLZD"
-	// riscv64/rva22u64,riscv64/rva23u64:"CLZ " "ADDI [$]-64"
+	// riscv64/rva22u64:"CLZ " "ADDI [$]-64"
+	// riscv64/rva23u64:"CLZ " "ADDI [$]-64"
 	// s390x:"FLOGR"
 	// wasm:"I64Clz"
 	return bits.Len16(n)
 }
 
 func Len8(n uint8) int {
-	// amd64/v1,amd64/v2:"BSRL" "LEAL" -"CMOVQEQ"
+	// amd64/v1:"BSRL" "LEAL" -"CMOVQEQ"
+	// amd64/v2:"BSRL" "LEAL" -"CMOVQEQ"
 	// amd64/v3: "LZCNTL"
 	// arm64:"CLZ"
 	// arm:"CLZ"
 	// loong64:"CLZV"
 	// mips:"CLZ"
 	// ppc64x:"SUBC" "CNTLZD"
-	// riscv64/rva22u64,riscv64/rva23u64:"CLZ " "ADDI [$]-64"
+	// riscv64/rva22u64:"CLZ " "ADDI [$]-64"
+	// riscv64/rva23u64:"CLZ " "ADDI [$]-64"
 	// s390x:"FLOGR"
 	// wasm:"I64Clz"
 	return bits.Len8(n)
@@ -236,7 +259,8 @@ func OnesCount16(n uint16) int {
 
 func OnesCount8(n uint8) int {
 	// ppc64x:"POPCNTB"
-	// riscv64/rva22u64,riscv64/rva23u64:"CPOP "
+	// riscv64/rva22u64:"CPOP "
+	// riscv64/rva23u64:"CPOP "
 	// s390x:"POPCNT"
 	// wasm:"I64Popcnt"
 	return bits.OnesCount8(n)
@@ -302,7 +326,8 @@ func ReverseBytes(n uint) uint {
 	// amd64:"BSWAPQ"
 	// arm64:"REV"
 	// loong64:"REVBV"
-	// riscv64/rva22u64,riscv64/rva23u64:"REV8"
+	// riscv64/rva22u64:"REV8"
+	// riscv64/rva23u64:"REV8"
 	// s390x:"MOVDBR"
 	return bits.ReverseBytes(n)
 }
@@ -313,7 +338,8 @@ func ReverseBytes64(n uint64) uint64 {
 	// arm64:"REV"
 	// loong64:"REVBV"
 	// ppc64x/power10: "BRD"
-	// riscv64/rva22u64,riscv64/rva23u64:"REV8"
+	// riscv64/rva22u64:"REV8"
+	// riscv64/rva23u64:"REV8"
 	// s390x:"MOVDBR"
 	return bits.ReverseBytes64(n)
 }
@@ -324,7 +350,8 @@ func ReverseBytes32(n uint32) uint32 {
 	// arm64:"REVW"
 	// loong64:"REVB2W"
 	// ppc64x/power10: "BRW"
-	// riscv64/rva22u64,riscv64/rva23u64:"REV8" "SRLI [$]32"
+	// riscv64/rva22u64:"REV8" "SRLI [$]32"
+	// riscv64/rva23u64:"REV8" "SRLI [$]32"
 	// s390x:"MOVWBR"
 	return bits.ReverseBytes32(n)
 }
@@ -337,7 +364,8 @@ func ReverseBytes16(n uint16) uint16 {
 	// arm64:"REV16W" -"UBFX" -"ORR"
 	// loong64:"REVB2H"
 	// ppc64x/power10: "BRH"
-	// riscv64/rva22u64,riscv64/rva23u64:"REV8" "SRLI [$]48"
+	// riscv64/rva22u64:"REV8" "SRLI [$]48"
+	// riscv64/rva23u64:"REV8" "SRLI [$]48"
 	return bits.ReverseBytes16(n)
 }
 
@@ -499,14 +527,16 @@ func RotateLeftVariable32(n uint32, m int) uint32 {
 
 func TrailingZeros(n uint) int {
 	// 386:"BSFL"
-	// amd64/v1,amd64/v2:"MOVL [$]64" "BSFQ" -"CMOVQEQ" -"XORL"
+	// amd64/v1:"MOVL [$]64" "BSFQ" -"CMOVQEQ" -"XORL"
+	// amd64/v2:"MOVL [$]64" "BSFQ" -"CMOVQEQ" -"XORL"
 	// amd64/v3:"TZCNTQ"
 	// arm:"CLZ"
 	// arm64:"RBIT" "CLZ"
 	// loong64:"CTZV"
 	// ppc64x/power8:"ANDN" "POPCNTD"
 	// ppc64x/power9: "CNTTZD"
-	// riscv64/rva22u64,riscv64/rva23u64: "CTZ "
+	// riscv64/rva22u64:"CTZ "
+	// riscv64/rva23u64:"CTZ "
 	// s390x:"FLOGR"
 	// wasm:"I64Ctz"
 	return bits.TrailingZeros(n)
@@ -514,13 +544,15 @@ func TrailingZeros(n uint) int {
 
 func TrailingZeros64(n uint64) int {
 	// 386:"BSFL" "JNE"
-	// amd64/v1,amd64/v2:"MOVL [$]64" "BSFQ" -"CMOVQEQ" -"XORL"
+	// amd64/v1:"MOVL [$]64" "BSFQ" -"CMOVQEQ" -"XORL"
+	// amd64/v2:"MOVL [$]64" "BSFQ" -"CMOVQEQ" -"XORL"
 	// amd64/v3:"TZCNTQ"
 	// arm64:"RBIT" "CLZ"
 	// loong64:"CTZV"
 	// ppc64x/power8:"ANDN" "POPCNTD"
 	// ppc64x/power9: "CNTTZD"
-	// riscv64/rva22u64,riscv64/rva23u64: "CTZ "
+	// riscv64/rva22u64:"CTZ "
+	// riscv64/rva23u64:"CTZ "
 	// s390x:"FLOGR"
 	// wasm:"I64Ctz"
 	return bits.TrailingZeros64(n)
@@ -534,14 +566,16 @@ func TrailingZeros64Subtract(n uint64) int {
 
 func TrailingZeros32(n uint32) int {
 	// 386:"BSFL" -"XORL"
-	// amd64/v1,amd64/v2:"BTSQ [$]32" "BSFQ"
+	// amd64/v1:"BTSQ [$]32" "BSFQ"
+	// amd64/v2:"BTSQ [$]32" "BSFQ"
 	// amd64/v3:"TZCNTL"
 	// arm:"CLZ"
 	// arm64:"RBITW" "CLZW"
 	// loong64:"CTZW"
 	// ppc64x/power8:"ANDN" "POPCNTW"
 	// ppc64x/power9: "CNTTZW"
-	// riscv64/rva22u64,riscv64/rva23u64: "CTZW"
+	// riscv64/rva22u64:"CTZW"
+	// riscv64/rva23u64:"CTZW"
 	// s390x:"FLOGR" "MOVWZ"
 	// wasm:"I64Ctz"
 	return bits.TrailingZeros32(n)
@@ -555,8 +589,8 @@ func TrailingZeros16(n uint16) int {
 	// loong64:"CTZV"
 	// ppc64x/power8:"POPCNTW" "ADD [$]-1"
 	// ppc64x/power9:"CNTTZD" "ORIS [$]1"
-	// riscv64/rva22u64: "ORI [$]65536" "CTZW"
-	// riscv64/rva23u64: "BSETI [$]16," "CTZW"
+	// riscv64/rva22u64:"ORI [$]65536" "CTZW"
+	// riscv64/rva23u64:"BSETI [$]16," "CTZW"
 	// s390x:"FLOGR" "OR [$]65536"
 	// wasm:"I64Ctz"
 	return bits.TrailingZeros16(n)
@@ -570,20 +604,23 @@ func TrailingZeros8(n uint8) int {
 	// loong64:"CTZV"
 	// ppc64x/power8:"POPCNTB" "ADD [$]-1"
 	// ppc64x/power9:"CNTTZD" "OR [$]256"
-	// riscv64/rva22u64,riscv64/rva23u64: "ORI [$]256" "CTZW"
+	// riscv64/rva22u64:"ORI [$]256" "CTZW"
+	// riscv64/rva23u64:"ORI [$]256" "CTZW"
 	// s390x:"FLOGR" "OR [$]256"
 	// wasm:"I64Ctz"
 	return bits.TrailingZeros8(n)
 }
 
 func TrailingZeros64LiveInput(n uint64) (uint64, int) {
-	// amd64/v1,amd64/v2:"MOVL [$]64" "BSFQ" -"CMOVQEQ" -"XORL"
+	// amd64/v1:"MOVL [$]64" "BSFQ" -"CMOVQEQ" -"XORL"
+	// amd64/v2:"MOVL [$]64" "BSFQ" -"CMOVQEQ" -"XORL"
 	// 386:2"XORL" 2"BSFL"
 	return n, bits.TrailingZeros64(n)
 }
 
 func TrailingZeros64RegPressure(n, a, b, c, d, e, f, g, h, i, j, k, l uint64) (uint64, uint64, uint64, uint64, uint64, uint64, uint64, uint64, uint64, uint64, uint64, uint64, int) {
-	// amd64/v1,amd64/v2:"MOVL [$]64" "BSFQ" -"CMOVQEQ" -"XORL"
+	// amd64/v1:"MOVL [$]64" "BSFQ" -"CMOVQEQ" -"XORL"
+	// amd64/v2:"MOVL [$]64" "BSFQ" -"CMOVQEQ" -"XORL"
 	return a, b, c, d, e, f, g, h, i, j, k, l, bits.TrailingZeros64(n)
 }
 
@@ -597,14 +634,16 @@ func TrailingZeros32NonZeroLiveInput(n uint32) (uint32, int) {
 	if n == 0 {
 		return 32, 32
 	}
-	// amd64/v1,amd64/v2:"XORL" "BSFL"
+	// amd64/v1:"XORL" "BSFL"
+	// amd64/v2:"XORL" "BSFL"
 	// 386:"XORL" "BSFL"
 	t := bits.TrailingZeros32(n)
 	return n + uint32(t), t
 }
 
 func Len64LiveInput(n uint64) (uint64, int) {
-	// amd64/v1,amd64/v2:"MOVQ [$]-1" "BSRQ" "INCQ" -"CMOVQEQ" -"XORL"
+	// amd64/v1:"MOVQ [$]-1" "BSRQ" "INCQ" -"CMOVQEQ" -"XORL"
+	// amd64/v2:"MOVQ [$]-1" "BSRQ" "INCQ" -"CMOVQEQ" -"XORL"
 	return n, bits.Len64(n)
 }
 
@@ -612,7 +651,8 @@ func Len16LiveInput(n uint16) (uint32, int) {
 	// The lowered BSRL scans 2*n+1. Return that same expression so CSE
 	// keeps the scan input live across the scan.
 	x := uint32(n) + uint32(n) + 1
-	// amd64/v1,amd64/v2:"XORL" "BSRL"
+	// amd64/v1:"XORL" "BSRL"
+	// amd64/v2:"XORL" "BSRL"
 	return x, bits.Len16(n)
 }
 
@@ -621,7 +661,8 @@ func Len16LiveInput(n uint16) (uint32, int) {
 func IterateBits(n uint) int {
 	i := 0
 	for n != 0 {
-		// amd64/v1,amd64/v2:"BSFQ" -"CMOVEQ"
+		// amd64/v1:"BSFQ" -"CMOVEQ"
+		// amd64/v2:"BSFQ" -"CMOVEQ"
 		// amd64/v3:"TZCNTQ"
 		i += bits.TrailingZeros(n)
 		n &= n - 1
@@ -632,9 +673,11 @@ func IterateBits(n uint) int {
 func IterateBits64(n uint64) int {
 	i := 0
 	for n != 0 {
-		// amd64/v1,amd64/v2:"BSFQ" -"CMOVEQ"
+		// amd64/v1:"BSFQ" -"CMOVEQ"
+		// amd64/v2:"BSFQ" -"CMOVEQ"
 		// amd64/v3:"TZCNTQ"
-		// riscv64/rva22u64,riscv64/rva23u64: "CTZ "
+		// riscv64/rva22u64:"CTZ "
+		// riscv64/rva23u64:"CTZ "
 		i += bits.TrailingZeros64(n)
 		n &= n - 1
 	}
@@ -644,9 +687,11 @@ func IterateBits64(n uint64) int {
 func IterateBits32(n uint32) int {
 	i := 0
 	for n != 0 {
-		// amd64/v1,amd64/v2:"BSFL" -"BTSQ"
+		// amd64/v1:"BSFL" -"BTSQ"
+		// amd64/v2:"BSFL" -"BTSQ"
 		// amd64/v3:"TZCNTL"
-		// riscv64/rva22u64,riscv64/rva23u64: "CTZ "
+		// riscv64/rva22u64:"CTZ "
+		// riscv64/rva23u64:"CTZ "
 		i += bits.TrailingZeros32(n)
 		n &= n - 1
 	}
@@ -656,10 +701,12 @@ func IterateBits32(n uint32) int {
 func IterateBits16(n uint16) int {
 	i := 0
 	for n != 0 {
-		// amd64/v1,amd64/v2:"BSFL" -"BTSL"
+		// amd64/v1:"BSFL" -"BTSL"
+		// amd64/v2:"BSFL" -"BTSL"
 		// amd64/v3:"TZCNTL"
 		// arm64:"RBITW" "CLZW" -"ORR"
-		// riscv64/rva22u64,riscv64/rva23u64: "CTZ " -"ORR"
+		// riscv64/rva22u64:"CTZ " -"ORR"
+		// riscv64/rva23u64:"CTZ " -"ORR"
 		i += bits.TrailingZeros16(n)
 		n &= n - 1
 	}
@@ -669,10 +716,12 @@ func IterateBits16(n uint16) int {
 func IterateBits8(n uint8) int {
 	i := 0
 	for n != 0 {
-		// amd64/v1,amd64/v2:"BSFL" -"BTSL"
+		// amd64/v1:"BSFL" -"BTSL"
+		// amd64/v2:"BSFL" -"BTSL"
 		// amd64/v3:"TZCNTL"
 		// arm64:"RBITW" "CLZW" -"ORR"
-		// riscv64/rva22u64,riscv64/rva23u64: "CTZ " -"ORR"
+		// riscv64/rva22u64:"CTZ " -"ORR"
+		// riscv64/rva23u64:"CTZ " -"ORR"
 		i += bits.TrailingZeros8(n)
 		n &= n - 1
 	}

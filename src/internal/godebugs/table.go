@@ -62,10 +62,13 @@ var All = []Info{
 	{Name: "randseednop", Package: "math/rand", Changed: 24, Old: "0"},
 	{Name: "rsa1024min", Package: "crypto/rsa", Changed: 24, Old: "0"},
 	{Name: "tarinsecurepath", Package: "archive/tar"},
+	{Name: "tlsechgrease", Package: "crypto/tls", Changed: 28, Old: "0"},
 	{Name: "tlsmaxrsasize", Package: "crypto/tls"},
 	{Name: "tlsmlkem", Package: "crypto/tls", Changed: 24, Old: "0", Opaque: true},
 	{Name: "tlssecpmlkem", Package: "crypto/tls", Changed: 26, Old: "0", Opaque: true},
 	{Name: "tlssha1", Package: "crypto/tls", Changed: 25, Old: "1"},
+	{Name: "tlssigalgscert", Package: "crypto/tls", Changed: 28, Old: "1"},
+	{Name: "tlsupki", Package: "crypto/tls", Changed: 28, Old: "0"},
 	// Mark tracebacklabels as Opaque so we don't generate a metric that we can't increment.
 	// IncNonDefault uses a sync.Once, which involves sync.Mutex, and is not safe from a signal handler.
 	// (Tracebacks are generated in signal-handlers.)

@@ -2,59 +2,123 @@
 // Use of this source code is governed by a BSD-style
 // license that can be found in the LICENSE file.
 
-//go:build goexperiment.cgobindings && linux && !android && (amd64 || arm64)
+//go:build goexperiment.runtimecgopurego && linux
 
 package cgo
 
-import "unsafe"
+import (
+	"internal/goarch"
+	"internal/runtime/atomic"
+	"runtime"
+	"unsafe"
+)
 
-//go:linkname _libc_mmap libc_mmap
-var _libc_mmap byte
-var libc_mmap = unsafe.Pointer(&_libc_mmap)
+const (
+	// SIG_SETMASK is 3 on MIPS Linux and 2 on all other Linux architectures.
+	_SIG_SETMASK             = 2 + (goarch.IsMips | goarch.IsMipsle | goarch.IsMips64 | goarch.IsMips64le)
+	_EAGAIN                  = 11
+	_PTHREAD_CREATE_DETACHED = 1
+)
 
-//go:linkname _libc_munmap libc_munmap
-var _libc_munmap byte
-var libc_munmap = unsafe.Pointer(&_libc_munmap)
+//go:linkname _cgo_libc_errno_location _cgo_libc_errno_location
+var _cgo_libc_errno_location byte
+var libc_errno_location = unsafe.Pointer(&_cgo_libc_errno_location)
 
-//go:linkname _libc_errno_location libc_errno_location
-var _libc_errno_location byte
-var libc_errno_location = unsafe.Pointer(&_libc_errno_location)
+//go:linkname _cgo_libc_clearenv _cgo_libc_clearenv
+var _cgo_libc_clearenv byte
+var libc_clearenv = unsafe.Pointer(&_cgo_libc_clearenv)
 
-//go:linknamestd _cgoMmapFn runtime.cgoMmapFn
-var _cgoMmapFn = cgoMmapFn
+//go:linkname _cgo_libc_setegid _cgo_libc_setegid
+//go:linkname cgo_libc_setegid syscall.cgo_libc_setegid
+var _cgo_libc_setegid byte
+var cgo_libc_setegid = unsafe.Pointer(&_cgo_libc_setegid)
+
+//go:linkname _cgo_libc_seteuid _cgo_libc_seteuid
+//go:linkname cgo_libc_seteuid syscall.cgo_libc_seteuid
+var _cgo_libc_seteuid byte
+var cgo_libc_seteuid = unsafe.Pointer(&_cgo_libc_seteuid)
+
+//go:linkname _cgo_libc_setgid _cgo_libc_setgid
+//go:linkname cgo_libc_setgid syscall.cgo_libc_setgid
+var _cgo_libc_setgid byte
+var cgo_libc_setgid = unsafe.Pointer(&_cgo_libc_setgid)
+
+//go:linkname _cgo_libc_setgroups _cgo_libc_setgroups
+//go:linkname cgo_libc_setgroups syscall.cgo_libc_setgroups
+var _cgo_libc_setgroups byte
+var cgo_libc_setgroups = unsafe.Pointer(&_cgo_libc_setgroups)
+
+//go:linkname _cgo_libc_setregid _cgo_libc_setregid
+//go:linkname cgo_libc_setregid syscall.cgo_libc_setregid
+var _cgo_libc_setregid byte
+var cgo_libc_setregid = unsafe.Pointer(&_cgo_libc_setregid)
+
+//go:linkname _cgo_libc_setresgid _cgo_libc_setresgid
+//go:linkname cgo_libc_setresgid syscall.cgo_libc_setresgid
+var _cgo_libc_setresgid byte
+var cgo_libc_setresgid = unsafe.Pointer(&_cgo_libc_setresgid)
+
+//go:linkname _cgo_libc_setresuid _cgo_libc_setresuid
+//go:linkname cgo_libc_setresuid syscall.cgo_libc_setresuid
+var _cgo_libc_setresuid byte
+var cgo_libc_setresuid = unsafe.Pointer(&_cgo_libc_setresuid)
+
+//go:linkname _cgo_libc_setreuid _cgo_libc_setreuid
+//go:linkname cgo_libc_setreuid syscall.cgo_libc_setreuid
+var _cgo_libc_setreuid byte
+var cgo_libc_setreuid = unsafe.Pointer(&_cgo_libc_setreuid)
+
+//go:linkname _cgo_libc_setuid _cgo_libc_setuid
+//go:linkname cgo_libc_setuid syscall.cgo_libc_setuid
+var _cgo_libc_setuid byte
+var cgo_libc_setuid = unsafe.Pointer(&_cgo_libc_setuid)
+
+//go:linknamestd _cgoClearenv runtime.cgoClearenv
+var _cgoClearenv = cgoClearenv
+
+//go:norace
+func cgoClearenv() {
+	if acq := atomic.LoadAcquintptr(tsanAcquireFnPtr); acq != 0 {
+		runtime.LockOSThread()
+		tsanCallSlow(acq)
+		asmcgocall(uintptr(libc_clearenv), 0, 0, 0, 0, 0, 0)
+		tsanRelease()
+		runtime.UnlockOSThread()
+		return
+	}
+	asmcgocall(uintptr(libc_clearenv), 0, 0, 0, 0, 0, 0)
+}
+
+//go:linknamestd _cgoSyscall runtime.cgoSyscall
+var _cgoSyscall = cgoSyscall
 
 //go:nosplit
 //go:norace
 //go:nocheckptr
-func cgoMmapFn(addr unsafe.Pointer, length uintptr, prot, flags, fd int32, offset uint32) uintptr {
-	tsanAcquire()
-	p := callC(uintptr(libc_mmap), uintptr(addr), length, uintptr(uint32(prot)), uintptr(uint32(flags)), uintptr(fd), uintptr(offset))
-	if int(p) == -1 {
-		errnoPtr := callC(uintptr(libc_errno_location), 0, 0, 0, 0, 0, 0)
-		errno := uintptr(*(*int32)(unsafe.Pointer(errnoPtr)))
-		tsanRelease()
-		return errno
+func cgoSyscall(fn unsafe.Pointer, a0, a1, a2 uintptr) uintptr {
+	if fn != cgo_libc_setgroups {
+		// The other functions take only uid_t or gid_t arguments.
+		a0, a1, a2 = cUint32Arg(a0), cUint32Arg(a1), cUint32Arg(a2)
 	}
-	tsanRelease()
-	return p
+	r := int32(cgocall(uintptr(fn), a0, a1, a2, 0, 0, 0))
+	if r == -1 {
+		errnoPtr := asmcgocall(uintptr(libc_errno_location), 0, 0, 0, 0, 0, 0)
+		return uintptr(*(*int32)(unsafe.Pointer(errnoPtr)))
+	}
+	return uintptr(int(r))
 }
 
-//go:linknamestd _cgoMunmapFn runtime.cgoMunmapFn
-var _cgoMunmapFn = cgoMunmapFn
-
+// cUint32Arg converts x, holding a 32-bit unsigned C argument such as a
+// uid_t, to the register representation required by the C ABI. Callers
+// pass values like uintptr(-1), which must not leak into the upper bits:
+// 64-bit RISC-V, LoongArch, and MIPS require 32-bit values to be
+// sign-extended, while the other 64-bit ABIs zero-extend them (or ignore
+// the upper bits).
+//
 //go:nosplit
-//go:norace
-func cgoMunmapFn(addr unsafe.Pointer, length uintptr) int32 {
-	tsanAcquire()
-	r := int32(callC(uintptr(libc_munmap), uintptr(addr), length, 0, 0, 0, 0))
-	tsanRelease()
-	return r
+func cUint32Arg(x uintptr) uintptr {
+	if goarch.IsRiscv64|goarch.IsLoong64|goarch.IsMips64|goarch.IsMips64le != 0 {
+		return uintptr(int32(x))
+	}
+	return uintptr(uint32(x))
 }
-
-// Specify "libc.so.6" so internal linking without C host objects emits a
-// DT_NEEDED entry for glibc's dynamic loader; external linking ignores the
-// library field, !android excludes bionic, and musl treats any "libc.so.*"
-// SONAME as libc itself.
-//go:cgo_import_dynamic libc_mmap mmap "libc.so.6"
-//go:cgo_import_dynamic libc_munmap munmap "libc.so.6"
-//go:cgo_import_dynamic libc_errno_location __errno_location "libc.so.6"

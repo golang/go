@@ -828,7 +828,7 @@ func (t dsnConnector) Driver() driver.Driver {
 //
 // OpenDB may just validate its arguments without creating a connection
 // to the database. To verify that the data source name is valid, call
-// [DB.Ping].
+// [DB.PingContext].
 //
 // The returned [DB] is safe for concurrent use by multiple goroutines
 // and maintains its own pool of idle connections. Thus, the OpenDB
@@ -859,7 +859,7 @@ func OpenDB(c driver.Connector) *DB {
 //
 // Open may just validate its arguments without creating a connection
 // to the database. To verify that the data source name is valid, call
-// [DB.Ping].
+// [DB.PingContext].
 //
 // The returned [DB] is safe for concurrent use by multiple goroutines
 // and maintains its own pool of idle connections. Thus, the Open
@@ -1739,6 +1739,7 @@ func (db *DB) execDC(ctx context.Context, dc *driverConn, release func(error), q
 
 // QueryContext executes a query that returns rows, typically a SELECT.
 // The args are for any placeholder parameters in the query.
+// The caller must call [Rows.Close] when finished with the returned rows.
 func (db *DB) QueryContext(ctx context.Context, query string, args ...any) (*Rows, error) {
 	var rows *Rows
 	var err error
@@ -1756,6 +1757,7 @@ func (db *DB) QueryContext(ctx context.Context, query string, args ...any) (*Row
 //
 // Query uses [context.Background] internally; to specify the context, use
 // [DB.QueryContext].
+// The caller must call [Rows.Close] when finished with the returned rows.
 func (db *DB) Query(query string, args ...any) (*Rows, error) {
 	return db.QueryContext(context.Background(), query, args...)
 }
@@ -1981,21 +1983,26 @@ type releaseConn func(error)
 type Conn struct {
 	db *DB
 
-	// closemu prevents the connection from closing while there
-	// is an active query. It is held for read during queries
-	// and exclusively during close.
-	closemu closingMutex
-
 	// dc is owned until close, at which point
 	// it's returned to the connection pool.
 	dc *driverConn
 
-	// done transitions from false to true exactly once, on close.
-	// Once done, all operations fail with ErrConnDone.
-	done atomic.Bool
+	// mu coordinates operations with Close and guards the fields below.
+	//
+	// grabConn checks closed and counts the operation in numRefs while
+	// holding mu, so dc remains valid until that operation is released.
+	// Once closed is set no new operation can start, and whoever leaves
+	// the Conn closed with no running operations returns dc to the pool.
+	mu      sync.Mutex
+	numRefs int  // operations using dc
+	closed  bool // no new operations may start
+	bad     bool // an operation reported driver.ErrBadConn
 
-	releaseConnOnce sync.Once
-	// releaseConnCache is a cache of c.closemuRUnlockCondReleaseConn
+	// released is closed once dc is returned to the pool.
+	// It is allocated only if Close has to wait.
+	released chan struct{}
+
+	// releaseConnCache is a cache of c.releaseOp
 	// to save allocations in a call to grabConn.
 	releaseConnCache releaseConn
 }
@@ -2003,13 +2010,15 @@ type Conn struct {
 // grabConn takes a context to implement stmtConnGrabber
 // but the context is not used.
 func (c *Conn) grabConn(context.Context) (*driverConn, releaseConn, error) {
-	if c.done.Load() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closed {
 		return nil, nil, ErrConnDone
 	}
-	c.releaseConnOnce.Do(func() {
-		c.releaseConnCache = c.closemuRUnlockCondReleaseConn
-	})
-	c.closemu.RLock()
+	c.numRefs++
+	if c.releaseConnCache == nil {
+		c.releaseConnCache = c.releaseOp
+	}
 	return c.dc, c.releaseConnCache, nil
 }
 
@@ -2034,6 +2043,7 @@ func (c *Conn) ExecContext(ctx context.Context, query string, args ...any) (Resu
 
 // QueryContext executes a query that returns rows, typically a SELECT.
 // The args are for any placeholder parameters in the query.
+// The caller must call [Rows.Close] when finished with the returned rows.
 func (c *Conn) QueryContext(ctx context.Context, query string, args ...any) (*Rows, error) {
 	dc, release, err := c.grabConn(ctx)
 	if err != nil {
@@ -2120,33 +2130,44 @@ func (c *Conn) BeginTx(ctx context.Context, opts *TxOptions) (*Tx, error) {
 	return c.db.beginDC(ctx, dc, release, opts)
 }
 
-// closemuRUnlockCondReleaseConn read unlocks closemu
-// as the sql operation is done with the dc.
-func (c *Conn) closemuRUnlockCondReleaseConn(err error) {
-	c.closemu.RUnlock()
+// releaseOp ends an operation started by grabConn.
+// An operation that reports driver.ErrBadConn closes the Conn.
+// If the Conn is closed and this was the last running operation,
+// releaseOp returns dc to the pool.
+func (c *Conn) releaseOp(err error) {
+	c.mu.Lock()
+	c.numRefs--
 	if errors.Is(err, driver.ErrBadConn) {
-		c.close(err)
+		c.closed = true
+		c.bad = true
+	}
+	last := c.closed && c.numRefs == 0
+	bad, released := c.bad, c.released
+	c.mu.Unlock()
+	if last {
+		c.releaseDC(bad, released)
+	}
+}
+
+// releaseDC returns dc to the pool, discarding it if bad, and then
+// closes released if Close is waiting. It is called exactly once, without
+// c.mu held, by whichever caller left the Conn closed with no running
+// operations.
+func (c *Conn) releaseDC(bad bool, released chan struct{}) {
+	var err error
+	if bad {
+		err = driver.ErrBadConn
+	}
+	c.dc.releaseConn(err)
+	c.dc = nil
+	c.db = nil
+	if released != nil {
+		close(released)
 	}
 }
 
 func (c *Conn) txCtx() context.Context {
 	return nil
-}
-
-func (c *Conn) close(err error) error {
-	if !c.done.CompareAndSwap(false, true) {
-		return ErrConnDone
-	}
-
-	// Lock around releasing the driver connection
-	// to ensure all queries have been stopped before doing so.
-	c.closemu.Lock()
-	defer c.closemu.Unlock()
-
-	c.dc.releaseConn(err)
-	c.dc = nil
-	c.db = nil
-	return err
 }
 
 // Close returns the connection to the connection pool.
@@ -2155,7 +2176,25 @@ func (c *Conn) close(err error) error {
 // block until all other operations finish. It may be useful to first
 // cancel any used context and then call close directly after.
 func (c *Conn) Close() error {
-	return c.close(nil)
+	c.mu.Lock()
+	if c.closed {
+		c.mu.Unlock()
+		return ErrConnDone
+	}
+	c.closed = true
+	if c.numRefs == 0 {
+		c.mu.Unlock()
+		c.releaseDC(false, nil)
+		return nil
+	}
+	// Wait for the last running operation to return dc to the pool.
+	// released is set in the same critical section as closed, so the
+	// operation that drops numRefs to zero always sees it.
+	released := make(chan struct{})
+	c.released = released
+	c.mu.Unlock()
+	<-released
+	return nil
 }
 
 // Tx is an in-progress database transaction.
@@ -2369,7 +2408,7 @@ func (tx *Tx) Rollback() error {
 // The returned statement operates within the transaction and will be closed
 // when the transaction has been committed or rolled back.
 //
-// To use an existing prepared statement on this transaction, see [Tx.Stmt].
+// To use an existing prepared statement on this transaction, see [Tx.StmtContext].
 //
 // The provided context will be used for the preparation of the context, not
 // for the execution of the returned statement. The returned statement
@@ -2531,6 +2570,7 @@ func (tx *Tx) Exec(query string, args ...any) (Result, error) {
 }
 
 // QueryContext executes a query that returns rows, typically a SELECT.
+// The caller must call [Rows.Close] when finished with the returned rows.
 func (tx *Tx) QueryContext(ctx context.Context, query string, args ...any) (*Rows, error) {
 	dc, release, err := tx.grabConn(ctx)
 	if err != nil {
@@ -2544,6 +2584,7 @@ func (tx *Tx) QueryContext(ctx context.Context, query string, args ...any) (*Row
 //
 // Query uses [context.Background] internally; to specify the context, use
 // [Tx.QueryContext].
+// The caller must call [Rows.Close] when finished with the returned rows.
 func (tx *Tx) Query(query string, args ...any) (*Rows, error) {
 	return tx.QueryContext(context.Background(), query, args...)
 }
@@ -2787,6 +2828,7 @@ func (s *Stmt) prepareOnConnLocked(ctx context.Context, dc *driverConn) (*driver
 
 // QueryContext executes a prepared query statement with the given arguments
 // and returns the query results as a [*Rows].
+// The caller must call [Rows.Close] when finished with the returned rows.
 func (s *Stmt) QueryContext(ctx context.Context, args ...any) (*Rows, error) {
 	s.closemu.RLock()
 	defer s.closemu.RUnlock()
@@ -2839,6 +2881,7 @@ func (s *Stmt) QueryContext(ctx context.Context, args ...any) (*Rows, error) {
 //
 // Query uses [context.Background] internally; to specify the context, use
 // [Stmt.QueryContext].
+// The caller must call [Rows.Close] when finished with the returned rows.
 func (s *Stmt) Query(args ...any) (*Rows, error) {
 	return s.QueryContext(context.Background(), args...)
 }
@@ -2931,6 +2974,11 @@ func (s *Stmt) finalClose() error {
 
 // Rows is the result of a query. Its cursor starts before the first row
 // of the result set. Use [Rows.Next] to advance from row to row.
+//
+// A Rows holds resources, such as a database connection, until it is
+// closed. Callers must call [Rows.Close] when finished, typically using
+// defer. Close is idempotent and safe to call even after [Rows.Next] has
+// returned false.
 type Rows struct {
 	dc          *driverConn // owned; must call releaseConn when closed to release
 	releaseConn func(error)

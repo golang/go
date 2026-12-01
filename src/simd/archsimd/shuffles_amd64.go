@@ -6,46 +6,6 @@
 
 package archsimd
 
-// These constants represent the source pattern for the four parameters
-// (a, b, c, d) passed to ConcatPermuteScalars and ConcatPermuteScalarsGrouped.
-// L means the element comes from the 'x' vector (Low), and
-// H means it comes from the 'y' vector (High).
-// The order of the letters corresponds to elements a, b, c, d.
-// The underlying integer value is a bitmask where:
-// Bit 0: Source of element 'a' (0 for x, 1 for y)
-// Bit 1: Source of element 'b' (0 for x, 1 for y)
-// Bit 2: Source of element 'c' (0 for x, 1 for y)
-// Bit 3: Source of element 'd' (0 for x, 1 for y)
-// Note that the least-significant bit is on the LEFT in this encoding.
-const (
-	_LLLL = iota // a:x, b:x, c:x, d:x
-	_HLLL        // a:y, b:x, c:x, d:x
-	_LHLL        // a:x, b:y, c:x, d:x
-	_HHLL        // a:y, b:y, c:x, d:x
-	_LLHL        // a:x, b:x, c:y, d:x
-	_HLHL        // a:y, b:x, c:y, d:x
-	_LHHL        // a:x, b:y, c:y, d:x
-	_HHHL        // a:y, b:y, c:y, d:x
-	_LLLH        // a:x, b:x, c:x, d:y
-	_HLLH        // a:y, b:x, c:x, d:y
-	_LHLH        // a:x, b:y, c:x, d:y
-	_HHLH        // a:y, b:y, c:x, d:y
-	_LLHH        // a:x, b:x, c:y, d:y
-	_HLHH        // a:y, b:x, c:y, d:y
-	_LHHH        // a:x, b:y, c:y, d:y
-	_HHHH        // a:y, b:y, c:y, d:y
-)
-
-// These constants represent the source pattern for the four parameters
-// (a, b, c, d) passed to ConcatPermuteScalars and ConcatPermuteScalarsGrouped for
-// two-element vectors.
-const (
-	_LL = iota
-	_HL
-	_LH
-	_HH
-)
-
 // ConcatPermuteScalars returns the selection of four elements from the two
 // vectors x and y, where selector values in the range 0-3 specify
 // elements from x and values in the range 4-7 specify the 0-3 elements
@@ -63,68 +23,7 @@ const (
 //
 // Asm: VSHUFPS, CPU Feature: AVX
 func (x Int32x4) ConcatPermuteScalars(a, b, c, d uint8, y Int32x4) Int32x4 {
-	// pattern gets the concatenation of "x or y?" bits
-	// (0 == x, 1 == y)
-	// This will determine operand choice/order and whether a second
-	// instruction is needed.
-	pattern := a>>2 + (b&4)>>1 + (c & 4) + (d&4)<<1
-
-	// a-d are masked down to their offsets within x or y
-	// this is not necessary for x, but this is easier on the
-	// eyes and reduces the risk of an error now or later.
-	a, b, c, d = a&3, b&3, c&3, d&3
-
-	switch pattern {
-	case _LLLL:
-		return x.concatSelectedConstant(cscimm4(a, b, c, d), x)
-	case _HHHH:
-		return y.concatSelectedConstant(cscimm4(a, b, c, d), y)
-	case _LLHH:
-		return x.concatSelectedConstant(cscimm4(a, b, c, d), y)
-	case _HHLL:
-		return y.concatSelectedConstant(cscimm4(a, b, c, d), x)
-
-	case _HLLL:
-		z := y.concatSelectedConstant(cscimm4(a, a, b, b), x)
-		return z.concatSelectedConstant(cscimm4(0, 2, c, d), x)
-	case _LHLL:
-		z := x.concatSelectedConstant(cscimm4(a, a, b, b), y)
-		return z.concatSelectedConstant(cscimm4(0, 2, c, d), x)
-
-	case _HLHH:
-		z := y.concatSelectedConstant(cscimm4(a, a, b, b), x)
-		return z.concatSelectedConstant(cscimm4(0, 2, c, d), y)
-	case _LHHH:
-		z := x.concatSelectedConstant(cscimm4(a, a, b, b), y)
-		return z.concatSelectedConstant(cscimm4(0, 2, c, d), y)
-
-	case _LLLH:
-		z := x.concatSelectedConstant(cscimm4(c, c, d, d), y)
-		return x.concatSelectedConstant(cscimm4(a, b, 0, 2), z)
-	case _LLHL:
-		z := y.concatSelectedConstant(cscimm4(c, c, d, d), x)
-		return x.concatSelectedConstant(cscimm4(a, b, 0, 2), z)
-	case _HHLH:
-		z := x.concatSelectedConstant(cscimm4(c, c, d, d), y)
-		return y.concatSelectedConstant(cscimm4(a, b, 0, 2), z)
-	case _HHHL:
-		z := y.concatSelectedConstant(cscimm4(c, c, d, d), x)
-		return y.concatSelectedConstant(cscimm4(a, b, 0, 2), z)
-
-	case _LHLH:
-		z := x.concatSelectedConstant(cscimm4(a, c, b, d), y)
-		return z.concatSelectedConstant(0b11_01_10_00 /* =cscimm4(0, 2, 1, 3) */, z)
-	case _HLHL:
-		z := x.concatSelectedConstant(cscimm4(b, d, a, c), y)
-		return z.concatSelectedConstant(0b01_11_00_10 /* =cscimm4(2, 0, 3, 1) */, z)
-	case _HLLH:
-		z := x.concatSelectedConstant(cscimm4(b, c, a, d), y)
-		return z.concatSelectedConstant(0b11_01_00_10 /* =cscimm4(2, 0, 1, 3) */, z)
-	case _LHHL:
-		z := x.concatSelectedConstant(cscimm4(a, d, b, c), y)
-		return z.concatSelectedConstant(0b01_11_10_00 /* =cscimm4(0, 2, 3, 1) */, z)
-	}
-	panic("missing case, switch should be exhaustive")
+	return x.concatPermuteScalars(a, b, c, d, y)
 }
 
 // ConcatPermuteScalars returns the selection of four elements from the two
@@ -144,61 +43,7 @@ func (x Int32x4) ConcatPermuteScalars(a, b, c, d uint8, y Int32x4) Int32x4 {
 //
 // Asm: VSHUFPS, CPU Feature: AVX
 func (x Uint32x4) ConcatPermuteScalars(a, b, c, d uint8, y Uint32x4) Uint32x4 {
-	pattern := a>>2 + (b&4)>>1 + (c & 4) + (d&4)<<1
-
-	a, b, c, d = a&3, b&3, c&3, d&3
-
-	switch pattern {
-	case _LLLL:
-		return x.concatSelectedConstant(cscimm4(a, b, c, d), x)
-	case _HHHH:
-		return y.concatSelectedConstant(cscimm4(a, b, c, d), y)
-	case _LLHH:
-		return x.concatSelectedConstant(cscimm4(a, b, c, d), y)
-	case _HHLL:
-		return y.concatSelectedConstant(cscimm4(a, b, c, d), x)
-
-	case _HLLL:
-		z := y.concatSelectedConstant(cscimm4(a, a, b, b), x)
-		return z.concatSelectedConstant(cscimm4(0, 2, c, d), x)
-	case _LHLL:
-		z := x.concatSelectedConstant(cscimm4(a, a, b, b), y)
-		return z.concatSelectedConstant(cscimm4(0, 2, c, d), x)
-
-	case _HLHH:
-		z := y.concatSelectedConstant(cscimm4(a, a, b, b), x)
-		return z.concatSelectedConstant(cscimm4(0, 2, c, d), y)
-	case _LHHH:
-		z := x.concatSelectedConstant(cscimm4(a, a, b, b), y)
-		return z.concatSelectedConstant(cscimm4(0, 2, c, d), y)
-
-	case _LLLH:
-		z := x.concatSelectedConstant(cscimm4(c, c, d, d), y)
-		return x.concatSelectedConstant(cscimm4(a, b, 0, 2), z)
-	case _LLHL:
-		z := y.concatSelectedConstant(cscimm4(c, c, d, d), x)
-		return x.concatSelectedConstant(cscimm4(a, b, 0, 2), z)
-	case _HHLH:
-		z := x.concatSelectedConstant(cscimm4(c, c, d, d), y)
-		return y.concatSelectedConstant(cscimm4(a, b, 0, 2), z)
-	case _HHHL:
-		z := y.concatSelectedConstant(cscimm4(c, c, d, d), x)
-		return y.concatSelectedConstant(cscimm4(a, b, 0, 2), z)
-
-	case _LHLH:
-		z := x.concatSelectedConstant(cscimm4(a, c, b, d), y)
-		return z.concatSelectedConstant(0b11_01_10_00 /* =cscimm4(0, 2, 1, 3) */, z)
-	case _HLHL:
-		z := x.concatSelectedConstant(cscimm4(b, d, a, c), y)
-		return z.concatSelectedConstant(0b01_11_00_10 /* =cscimm4(2, 0, 3, 1) */, z)
-	case _HLLH:
-		z := x.concatSelectedConstant(cscimm4(b, c, a, d), y)
-		return z.concatSelectedConstant(0b11_01_00_10 /* =cscimm4(2, 0, 1, 3) */, z)
-	case _LHHL:
-		z := x.concatSelectedConstant(cscimm4(a, d, b, c), y)
-		return z.concatSelectedConstant(0b01_11_10_00 /* =cscimm4(0, 2, 3, 1) */, z)
-	}
-	panic("missing case, switch should be exhaustive")
+	return x.concatPermuteScalars(a, b, c, d, y)
 }
 
 // ConcatPermuteScalars returns the selection of four elements from the two
@@ -218,61 +63,7 @@ func (x Uint32x4) ConcatPermuteScalars(a, b, c, d uint8, y Uint32x4) Uint32x4 {
 //
 // Asm: VSHUFPS, CPU Feature: AVX
 func (x Float32x4) ConcatPermuteScalars(a, b, c, d uint8, y Float32x4) Float32x4 {
-	pattern := a>>2 + (b&4)>>1 + (c & 4) + (d&4)<<1
-
-	a, b, c, d = a&3, b&3, c&3, d&3
-
-	switch pattern {
-	case _LLLL:
-		return x.concatSelectedConstant(cscimm4(a, b, c, d), x)
-	case _HHHH:
-		return y.concatSelectedConstant(cscimm4(a, b, c, d), y)
-	case _LLHH:
-		return x.concatSelectedConstant(cscimm4(a, b, c, d), y)
-	case _HHLL:
-		return y.concatSelectedConstant(cscimm4(a, b, c, d), x)
-
-	case _HLLL:
-		z := y.concatSelectedConstant(cscimm4(a, a, b, b), x)
-		return z.concatSelectedConstant(cscimm4(0, 2, c, d), x)
-	case _LHLL:
-		z := x.concatSelectedConstant(cscimm4(a, a, b, b), y)
-		return z.concatSelectedConstant(cscimm4(0, 2, c, d), x)
-
-	case _HLHH:
-		z := y.concatSelectedConstant(cscimm4(a, a, b, b), x)
-		return z.concatSelectedConstant(cscimm4(0, 2, c, d), y)
-	case _LHHH:
-		z := x.concatSelectedConstant(cscimm4(a, a, b, b), y)
-		return z.concatSelectedConstant(cscimm4(0, 2, c, d), y)
-
-	case _LLLH:
-		z := x.concatSelectedConstant(cscimm4(c, c, d, d), y)
-		return x.concatSelectedConstant(cscimm4(a, b, 0, 2), z)
-	case _LLHL:
-		z := y.concatSelectedConstant(cscimm4(c, c, d, d), x)
-		return x.concatSelectedConstant(cscimm4(a, b, 0, 2), z)
-	case _HHLH:
-		z := x.concatSelectedConstant(cscimm4(c, c, d, d), y)
-		return y.concatSelectedConstant(cscimm4(a, b, 0, 2), z)
-	case _HHHL:
-		z := y.concatSelectedConstant(cscimm4(c, c, d, d), x)
-		return y.concatSelectedConstant(cscimm4(a, b, 0, 2), z)
-
-	case _LHLH:
-		z := x.concatSelectedConstant(cscimm4(a, c, b, d), y)
-		return z.concatSelectedConstant(0b11_01_10_00 /* =cscimm4(0, 2, 1, 3) */, z)
-	case _HLHL:
-		z := x.concatSelectedConstant(cscimm4(b, d, a, c), y)
-		return z.concatSelectedConstant(0b01_11_00_10 /* =cscimm4(2, 0, 3, 1) */, z)
-	case _HLLH:
-		z := x.concatSelectedConstant(cscimm4(b, c, a, d), y)
-		return z.concatSelectedConstant(0b11_01_00_10 /* =cscimm4(2, 0, 1, 3) */, z)
-	case _LHHL:
-		z := x.concatSelectedConstant(cscimm4(a, d, b, c), y)
-		return z.concatSelectedConstant(0b01_11_10_00 /* =cscimm4(0, 2, 3, 1) */, z)
-	}
-	panic("missing case, switch should be exhaustive")
+	return x.concatPermuteScalars(a, b, c, d, y)
 }
 
 // ConcatPermuteScalarsGrouped returns, for each of the two 128-bit halves of
@@ -293,61 +84,7 @@ func (x Float32x4) ConcatPermuteScalars(a, b, c, d uint8, y Float32x4) Float32x4
 //
 // Asm: VSHUFPS, CPU Feature: AVX
 func (x Int32x8) ConcatPermuteScalarsGrouped(a, b, c, d uint8, y Int32x8) Int32x8 {
-	pattern := a>>2 + (b&4)>>1 + (c & 4) + (d&4)<<1
-
-	a, b, c, d = a&3, b&3, c&3, d&3
-
-	switch pattern {
-	case _LLLL:
-		return x.concatSelectedConstantGrouped(cscimm4(a, b, c, d), x)
-	case _HHHH:
-		return y.concatSelectedConstantGrouped(cscimm4(a, b, c, d), y)
-	case _LLHH:
-		return x.concatSelectedConstantGrouped(cscimm4(a, b, c, d), y)
-	case _HHLL:
-		return y.concatSelectedConstantGrouped(cscimm4(a, b, c, d), x)
-
-	case _HLLL:
-		z := y.concatSelectedConstantGrouped(cscimm4(a, a, b, b), x)
-		return z.concatSelectedConstantGrouped(cscimm4(0, 2, c, d), x)
-	case _LHLL:
-		z := x.concatSelectedConstantGrouped(cscimm4(a, a, b, b), y)
-		return z.concatSelectedConstantGrouped(cscimm4(0, 2, c, d), x)
-
-	case _HLHH:
-		z := y.concatSelectedConstantGrouped(cscimm4(a, a, b, b), x)
-		return z.concatSelectedConstantGrouped(cscimm4(0, 2, c, d), y)
-	case _LHHH:
-		z := x.concatSelectedConstantGrouped(cscimm4(a, a, b, b), y)
-		return z.concatSelectedConstantGrouped(cscimm4(0, 2, c, d), y)
-
-	case _LLLH:
-		z := x.concatSelectedConstantGrouped(cscimm4(c, c, d, d), y)
-		return x.concatSelectedConstantGrouped(cscimm4(a, b, 0, 2), z)
-	case _LLHL:
-		z := y.concatSelectedConstantGrouped(cscimm4(c, c, d, d), x)
-		return x.concatSelectedConstantGrouped(cscimm4(a, b, 0, 2), z)
-	case _HHLH:
-		z := x.concatSelectedConstantGrouped(cscimm4(c, c, d, d), y)
-		return y.concatSelectedConstantGrouped(cscimm4(a, b, 0, 2), z)
-	case _HHHL:
-		z := y.concatSelectedConstantGrouped(cscimm4(c, c, d, d), x)
-		return y.concatSelectedConstantGrouped(cscimm4(a, b, 0, 2), z)
-
-	case _LHLH:
-		z := x.concatSelectedConstantGrouped(cscimm4(a, c, b, d), y)
-		return z.concatSelectedConstantGrouped(0b11_01_10_00 /* =cscimm4(0, 2, 1, 3) */, z)
-	case _HLHL:
-		z := x.concatSelectedConstantGrouped(cscimm4(b, d, a, c), y)
-		return z.concatSelectedConstantGrouped(0b01_11_00_10 /* =cscimm4(2, 0, 3, 1) */, z)
-	case _HLLH:
-		z := x.concatSelectedConstantGrouped(cscimm4(b, c, a, d), y)
-		return z.concatSelectedConstantGrouped(0b11_01_00_10 /* =cscimm4(2, 0, 1, 3) */, z)
-	case _LHHL:
-		z := x.concatSelectedConstantGrouped(cscimm4(a, d, b, c), y)
-		return z.concatSelectedConstantGrouped(0b01_11_10_00 /* =cscimm4(0, 2, 3, 1) */, z)
-	}
-	panic("missing case, switch should be exhaustive")
+	return x.concatPermuteScalarsGrouped(a, b, c, d, y)
 }
 
 // ConcatPermuteScalarsGrouped returns, for each of the two 128-bit halves of
@@ -368,61 +105,7 @@ func (x Int32x8) ConcatPermuteScalarsGrouped(a, b, c, d uint8, y Int32x8) Int32x
 //
 // Asm: VSHUFPS, CPU Feature: AVX
 func (x Uint32x8) ConcatPermuteScalarsGrouped(a, b, c, d uint8, y Uint32x8) Uint32x8 {
-	pattern := a>>2 + (b&4)>>1 + (c & 4) + (d&4)<<1
-
-	a, b, c, d = a&3, b&3, c&3, d&3
-
-	switch pattern {
-	case _LLLL:
-		return x.concatSelectedConstantGrouped(cscimm4(a, b, c, d), x)
-	case _HHHH:
-		return y.concatSelectedConstantGrouped(cscimm4(a, b, c, d), y)
-	case _LLHH:
-		return x.concatSelectedConstantGrouped(cscimm4(a, b, c, d), y)
-	case _HHLL:
-		return y.concatSelectedConstantGrouped(cscimm4(a, b, c, d), x)
-
-	case _HLLL:
-		z := y.concatSelectedConstantGrouped(cscimm4(a, a, b, b), x)
-		return z.concatSelectedConstantGrouped(cscimm4(0, 2, c, d), x)
-	case _LHLL:
-		z := x.concatSelectedConstantGrouped(cscimm4(a, a, b, b), y)
-		return z.concatSelectedConstantGrouped(cscimm4(0, 2, c, d), x)
-
-	case _HLHH:
-		z := y.concatSelectedConstantGrouped(cscimm4(a, a, b, b), x)
-		return z.concatSelectedConstantGrouped(cscimm4(0, 2, c, d), y)
-	case _LHHH:
-		z := x.concatSelectedConstantGrouped(cscimm4(a, a, b, b), y)
-		return z.concatSelectedConstantGrouped(cscimm4(0, 2, c, d), y)
-
-	case _LLLH:
-		z := x.concatSelectedConstantGrouped(cscimm4(c, c, d, d), y)
-		return x.concatSelectedConstantGrouped(cscimm4(a, b, 0, 2), z)
-	case _LLHL:
-		z := y.concatSelectedConstantGrouped(cscimm4(c, c, d, d), x)
-		return x.concatSelectedConstantGrouped(cscimm4(a, b, 0, 2), z)
-	case _HHLH:
-		z := x.concatSelectedConstantGrouped(cscimm4(c, c, d, d), y)
-		return y.concatSelectedConstantGrouped(cscimm4(a, b, 0, 2), z)
-	case _HHHL:
-		z := y.concatSelectedConstantGrouped(cscimm4(c, c, d, d), x)
-		return y.concatSelectedConstantGrouped(cscimm4(a, b, 0, 2), z)
-
-	case _LHLH:
-		z := x.concatSelectedConstantGrouped(cscimm4(a, c, b, d), y)
-		return z.concatSelectedConstantGrouped(0b11_01_10_00 /* =cscimm4(0, 2, 1, 3) */, z)
-	case _HLHL:
-		z := x.concatSelectedConstantGrouped(cscimm4(b, d, a, c), y)
-		return z.concatSelectedConstantGrouped(0b01_11_00_10 /* =cscimm4(2, 0, 3, 1) */, z)
-	case _HLLH:
-		z := x.concatSelectedConstantGrouped(cscimm4(b, c, a, d), y)
-		return z.concatSelectedConstantGrouped(0b11_01_00_10 /* =cscimm4(2, 0, 1, 3) */, z)
-	case _LHHL:
-		z := x.concatSelectedConstantGrouped(cscimm4(a, d, b, c), y)
-		return z.concatSelectedConstantGrouped(0b01_11_10_00 /* =cscimm4(0, 2, 3, 1) */, z)
-	}
-	panic("missing case, switch should be exhaustive")
+	return x.concatPermuteScalarsGrouped(a, b, c, d, y)
 }
 
 // ConcatPermuteScalarsGrouped returns, for each of the two 128-bit halves of
@@ -443,61 +126,7 @@ func (x Uint32x8) ConcatPermuteScalarsGrouped(a, b, c, d uint8, y Uint32x8) Uint
 //
 // Asm: VSHUFPS, CPU Feature: AVX
 func (x Float32x8) ConcatPermuteScalarsGrouped(a, b, c, d uint8, y Float32x8) Float32x8 {
-	pattern := a>>2 + (b&4)>>1 + (c & 4) + (d&4)<<1
-
-	a, b, c, d = a&3, b&3, c&3, d&3
-
-	switch pattern {
-	case _LLLL:
-		return x.concatSelectedConstantGrouped(cscimm4(a, b, c, d), x)
-	case _HHHH:
-		return y.concatSelectedConstantGrouped(cscimm4(a, b, c, d), y)
-	case _LLHH:
-		return x.concatSelectedConstantGrouped(cscimm4(a, b, c, d), y)
-	case _HHLL:
-		return y.concatSelectedConstantGrouped(cscimm4(a, b, c, d), x)
-
-	case _HLLL:
-		z := y.concatSelectedConstantGrouped(cscimm4(a, a, b, b), x)
-		return z.concatSelectedConstantGrouped(cscimm4(0, 2, c, d), x)
-	case _LHLL:
-		z := x.concatSelectedConstantGrouped(cscimm4(a, a, b, b), y)
-		return z.concatSelectedConstantGrouped(cscimm4(0, 2, c, d), x)
-
-	case _HLHH:
-		z := y.concatSelectedConstantGrouped(cscimm4(a, a, b, b), x)
-		return z.concatSelectedConstantGrouped(cscimm4(0, 2, c, d), y)
-	case _LHHH:
-		z := x.concatSelectedConstantGrouped(cscimm4(a, a, b, b), y)
-		return z.concatSelectedConstantGrouped(cscimm4(0, 2, c, d), y)
-
-	case _LLLH:
-		z := x.concatSelectedConstantGrouped(cscimm4(c, c, d, d), y)
-		return x.concatSelectedConstantGrouped(cscimm4(a, b, 0, 2), z)
-	case _LLHL:
-		z := y.concatSelectedConstantGrouped(cscimm4(c, c, d, d), x)
-		return x.concatSelectedConstantGrouped(cscimm4(a, b, 0, 2), z)
-	case _HHLH:
-		z := x.concatSelectedConstantGrouped(cscimm4(c, c, d, d), y)
-		return y.concatSelectedConstantGrouped(cscimm4(a, b, 0, 2), z)
-	case _HHHL:
-		z := y.concatSelectedConstantGrouped(cscimm4(c, c, d, d), x)
-		return y.concatSelectedConstantGrouped(cscimm4(a, b, 0, 2), z)
-
-	case _LHLH:
-		z := x.concatSelectedConstantGrouped(cscimm4(a, c, b, d), y)
-		return z.concatSelectedConstantGrouped(0b11_01_10_00 /* =cscimm4(0, 2, 1, 3) */, z)
-	case _HLHL:
-		z := x.concatSelectedConstantGrouped(cscimm4(b, d, a, c), y)
-		return z.concatSelectedConstantGrouped(0b01_11_00_10 /* =cscimm4(2, 0, 3, 1) */, z)
-	case _HLLH:
-		z := x.concatSelectedConstantGrouped(cscimm4(b, c, a, d), y)
-		return z.concatSelectedConstantGrouped(0b11_01_00_10 /* =cscimm4(2, 0, 1, 3) */, z)
-	case _LHHL:
-		z := x.concatSelectedConstantGrouped(cscimm4(a, d, b, c), y)
-		return z.concatSelectedConstantGrouped(0b01_11_10_00 /* =cscimm4(0, 2, 3, 1) */, z)
-	}
-	panic("missing case, switch should be exhaustive")
+	return x.concatPermuteScalarsGrouped(a, b, c, d, y)
 }
 
 // ConcatPermuteScalarsGrouped returns, for each of the four 128-bit subvectors
@@ -511,61 +140,7 @@ func (x Float32x8) ConcatPermuteScalarsGrouped(a, b, c, d uint8, y Float32x8) Fl
 //
 // Asm: VSHUFPS, CPU Feature: AVX512
 func (x Int32x16) ConcatPermuteScalarsGrouped(a, b, c, d uint8, y Int32x16) Int32x16 {
-	pattern := a>>2 + (b&4)>>1 + (c & 4) + (d&4)<<1
-
-	a, b, c, d = a&3, b&3, c&3, d&3
-
-	switch pattern {
-	case _LLLL:
-		return x.concatSelectedConstantGrouped(cscimm4(a, b, c, d), x)
-	case _HHHH:
-		return y.concatSelectedConstantGrouped(cscimm4(a, b, c, d), y)
-	case _LLHH:
-		return x.concatSelectedConstantGrouped(cscimm4(a, b, c, d), y)
-	case _HHLL:
-		return y.concatSelectedConstantGrouped(cscimm4(a, b, c, d), x)
-
-	case _HLLL:
-		z := y.concatSelectedConstantGrouped(cscimm4(a, a, b, b), x)
-		return z.concatSelectedConstantGrouped(cscimm4(0, 2, c, d), x)
-	case _LHLL:
-		z := x.concatSelectedConstantGrouped(cscimm4(a, a, b, b), y)
-		return z.concatSelectedConstantGrouped(cscimm4(0, 2, c, d), x)
-
-	case _HLHH:
-		z := y.concatSelectedConstantGrouped(cscimm4(a, a, b, b), x)
-		return z.concatSelectedConstantGrouped(cscimm4(0, 2, c, d), y)
-	case _LHHH:
-		z := x.concatSelectedConstantGrouped(cscimm4(a, a, b, b), y)
-		return z.concatSelectedConstantGrouped(cscimm4(0, 2, c, d), y)
-
-	case _LLLH:
-		z := x.concatSelectedConstantGrouped(cscimm4(c, c, d, d), y)
-		return x.concatSelectedConstantGrouped(cscimm4(a, b, 0, 2), z)
-	case _LLHL:
-		z := y.concatSelectedConstantGrouped(cscimm4(c, c, d, d), x)
-		return x.concatSelectedConstantGrouped(cscimm4(a, b, 0, 2), z)
-	case _HHLH:
-		z := x.concatSelectedConstantGrouped(cscimm4(c, c, d, d), y)
-		return y.concatSelectedConstantGrouped(cscimm4(a, b, 0, 2), z)
-	case _HHHL:
-		z := y.concatSelectedConstantGrouped(cscimm4(c, c, d, d), x)
-		return y.concatSelectedConstantGrouped(cscimm4(a, b, 0, 2), z)
-
-	case _LHLH:
-		z := x.concatSelectedConstantGrouped(cscimm4(a, c, b, d), y)
-		return z.concatSelectedConstantGrouped(0b11_01_10_00 /* =cscimm4(0, 2, 1, 3) */, z)
-	case _HLHL:
-		z := x.concatSelectedConstantGrouped(cscimm4(b, d, a, c), y)
-		return z.concatSelectedConstantGrouped(0b01_11_00_10 /* =cscimm4(2, 0, 3, 1) */, z)
-	case _HLLH:
-		z := x.concatSelectedConstantGrouped(cscimm4(b, c, a, d), y)
-		return z.concatSelectedConstantGrouped(0b11_01_00_10 /* =cscimm4(2, 0, 1, 3) */, z)
-	case _LHHL:
-		z := x.concatSelectedConstantGrouped(cscimm4(a, d, b, c), y)
-		return z.concatSelectedConstantGrouped(0b01_11_10_00 /* =cscimm4(0, 2, 3, 1) */, z)
-	}
-	panic("missing case, switch should be exhaustive")
+	return x.concatPermuteScalarsGrouped(a, b, c, d, y)
 }
 
 // ConcatPermuteScalarsGrouped returns, for each of the four 128-bit subvectors
@@ -579,61 +154,7 @@ func (x Int32x16) ConcatPermuteScalarsGrouped(a, b, c, d uint8, y Int32x16) Int3
 //
 // Asm: VSHUFPS, CPU Feature: AVX512
 func (x Uint32x16) ConcatPermuteScalarsGrouped(a, b, c, d uint8, y Uint32x16) Uint32x16 {
-	pattern := a>>2 + (b&4)>>1 + (c & 4) + (d&4)<<1
-
-	a, b, c, d = a&3, b&3, c&3, d&3
-
-	switch pattern {
-	case _LLLL:
-		return x.concatSelectedConstantGrouped(cscimm4(a, b, c, d), x)
-	case _HHHH:
-		return y.concatSelectedConstantGrouped(cscimm4(a, b, c, d), y)
-	case _LLHH:
-		return x.concatSelectedConstantGrouped(cscimm4(a, b, c, d), y)
-	case _HHLL:
-		return y.concatSelectedConstantGrouped(cscimm4(a, b, c, d), x)
-
-	case _HLLL:
-		z := y.concatSelectedConstantGrouped(cscimm4(a, a, b, b), x)
-		return z.concatSelectedConstantGrouped(cscimm4(0, 2, c, d), x)
-	case _LHLL:
-		z := x.concatSelectedConstantGrouped(cscimm4(a, a, b, b), y)
-		return z.concatSelectedConstantGrouped(cscimm4(0, 2, c, d), x)
-
-	case _HLHH:
-		z := y.concatSelectedConstantGrouped(cscimm4(a, a, b, b), x)
-		return z.concatSelectedConstantGrouped(cscimm4(0, 2, c, d), y)
-	case _LHHH:
-		z := x.concatSelectedConstantGrouped(cscimm4(a, a, b, b), y)
-		return z.concatSelectedConstantGrouped(cscimm4(0, 2, c, d), y)
-
-	case _LLLH:
-		z := x.concatSelectedConstantGrouped(cscimm4(c, c, d, d), y)
-		return x.concatSelectedConstantGrouped(cscimm4(a, b, 0, 2), z)
-	case _LLHL:
-		z := y.concatSelectedConstantGrouped(cscimm4(c, c, d, d), x)
-		return x.concatSelectedConstantGrouped(cscimm4(a, b, 0, 2), z)
-	case _HHLH:
-		z := x.concatSelectedConstantGrouped(cscimm4(c, c, d, d), y)
-		return y.concatSelectedConstantGrouped(cscimm4(a, b, 0, 2), z)
-	case _HHHL:
-		z := y.concatSelectedConstantGrouped(cscimm4(c, c, d, d), x)
-		return y.concatSelectedConstantGrouped(cscimm4(a, b, 0, 2), z)
-
-	case _LHLH:
-		z := x.concatSelectedConstantGrouped(cscimm4(a, c, b, d), y)
-		return z.concatSelectedConstantGrouped(0b11_01_10_00 /* =cscimm4(0, 2, 1, 3) */, z)
-	case _HLHL:
-		z := x.concatSelectedConstantGrouped(cscimm4(b, d, a, c), y)
-		return z.concatSelectedConstantGrouped(0b01_11_00_10 /* =cscimm4(2, 0, 3, 1) */, z)
-	case _HLLH:
-		z := x.concatSelectedConstantGrouped(cscimm4(b, c, a, d), y)
-		return z.concatSelectedConstantGrouped(0b11_01_00_10 /* =cscimm4(2, 0, 1, 3) */, z)
-	case _LHHL:
-		z := x.concatSelectedConstantGrouped(cscimm4(a, d, b, c), y)
-		return z.concatSelectedConstantGrouped(0b01_11_10_00 /* =cscimm4(0, 2, 3, 1) */, z)
-	}
-	panic("missing case, switch should be exhaustive")
+	return x.concatPermuteScalarsGrouped(a, b, c, d, y)
 }
 
 // ConcatPermuteScalarsGrouped returns, for each of the four 128-bit subvectors
@@ -647,89 +168,7 @@ func (x Uint32x16) ConcatPermuteScalarsGrouped(a, b, c, d uint8, y Uint32x16) Ui
 //
 // Asm: VSHUFPS, CPU Feature: AVX512
 func (x Float32x16) ConcatPermuteScalarsGrouped(a, b, c, d uint8, y Float32x16) Float32x16 {
-	pattern := a>>2 + (b&4)>>1 + (c & 4) + (d&4)<<1
-
-	a, b, c, d = a&3, b&3, c&3, d&3
-
-	switch pattern {
-	case _LLLL:
-		return x.concatSelectedConstantGrouped(cscimm4(a, b, c, d), x)
-	case _HHHH:
-		return y.concatSelectedConstantGrouped(cscimm4(a, b, c, d), y)
-	case _LLHH:
-		return x.concatSelectedConstantGrouped(cscimm4(a, b, c, d), y)
-	case _HHLL:
-		return y.concatSelectedConstantGrouped(cscimm4(a, b, c, d), x)
-
-	case _HLLL:
-		z := y.concatSelectedConstantGrouped(cscimm4(a, a, b, b), x)
-		return z.concatSelectedConstantGrouped(cscimm4(0, 2, c, d), x)
-	case _LHLL:
-		z := x.concatSelectedConstantGrouped(cscimm4(a, a, b, b), y)
-		return z.concatSelectedConstantGrouped(cscimm4(0, 2, c, d), x)
-
-	case _HLHH:
-		z := y.concatSelectedConstantGrouped(cscimm4(a, a, b, b), x)
-		return z.concatSelectedConstantGrouped(cscimm4(0, 2, c, d), y)
-	case _LHHH:
-		z := x.concatSelectedConstantGrouped(cscimm4(a, a, b, b), y)
-		return z.concatSelectedConstantGrouped(cscimm4(0, 2, c, d), y)
-
-	case _LLLH:
-		z := x.concatSelectedConstantGrouped(cscimm4(c, c, d, d), y)
-		return x.concatSelectedConstantGrouped(cscimm4(a, b, 0, 2), z)
-	case _LLHL:
-		z := y.concatSelectedConstantGrouped(cscimm4(c, c, d, d), x)
-		return x.concatSelectedConstantGrouped(cscimm4(a, b, 0, 2), z)
-	case _HHLH:
-		z := x.concatSelectedConstantGrouped(cscimm4(c, c, d, d), y)
-		return y.concatSelectedConstantGrouped(cscimm4(a, b, 0, 2), z)
-	case _HHHL:
-		z := y.concatSelectedConstantGrouped(cscimm4(c, c, d, d), x)
-		return y.concatSelectedConstantGrouped(cscimm4(a, b, 0, 2), z)
-
-	case _LHLH:
-		z := x.concatSelectedConstantGrouped(cscimm4(a, c, b, d), y)
-		return z.concatSelectedConstantGrouped(0b11_01_10_00 /* =cscimm4(0, 2, 1, 3) */, z)
-	case _HLHL:
-		z := x.concatSelectedConstantGrouped(cscimm4(b, d, a, c), y)
-		return z.concatSelectedConstantGrouped(0b01_11_00_10 /* =cscimm4(2, 0, 3, 1) */, z)
-	case _HLLH:
-		z := x.concatSelectedConstantGrouped(cscimm4(b, c, a, d), y)
-		return z.concatSelectedConstantGrouped(0b11_01_00_10 /* =cscimm4(2, 0, 1, 3) */, z)
-	case _LHHL:
-		z := x.concatSelectedConstantGrouped(cscimm4(a, d, b, c), y)
-		return z.concatSelectedConstantGrouped(0b01_11_10_00 /* =cscimm4(0, 2, 3, 1) */, z)
-	}
-	panic("missing case, switch should be exhaustive")
-}
-
-// cscimm4 converts the 4 vector element indices into a single
-// uint8 for use as an immediate.
-func cscimm4(a, b, c, d uint8) uint8 {
-	return uint8(a + b<<2 + c<<4 + d<<6)
-}
-
-// cscimm2 converts the 2 vector element indices into a single
-// uint8 for use as an immediate.
-func cscimm2(a, b uint8) uint8 {
-	return uint8(a + b<<1)
-}
-
-// cscimm2g2 converts the 2 vector element indices into a single
-// uint8 for use as an immediate, but duplicated for VSHUFPD
-// to emulate grouped behavior of VSHUFPS
-func cscimm2g2(a, b uint8) uint8 {
-	g := cscimm2(a, b)
-	return g + g<<2
-}
-
-// cscimm2g4 converts the 2 vector element indices into a single
-// uint8 for use as an immediate, but with four copies for VSHUFPD
-// to emulate grouped behavior of VSHUFPS
-func cscimm2g4(a, b uint8) uint8 {
-	g := cscimm2g2(a, b)
-	return g + g<<4
+	return x.concatPermuteScalarsGrouped(a, b, c, d, y)
 }
 
 // ConcatPermuteScalars returns the selection of two elements from the two
@@ -743,21 +182,7 @@ func cscimm2g4(a, b uint8) uint8 {
 //
 // Asm: VSHUFPD, CPU Feature: AVX
 func (x Uint64x2) ConcatPermuteScalars(a, b uint8, y Uint64x2) Uint64x2 {
-	pattern := (a&2)>>1 + (b & 2)
-
-	a, b = a&1, b&1
-
-	switch pattern {
-	case _LL:
-		return x.concatSelectedConstant(cscimm2(a, b), x)
-	case _HH:
-		return y.concatSelectedConstant(cscimm2(a, b), y)
-	case _LH:
-		return x.concatSelectedConstant(cscimm2(a, b), y)
-	case _HL:
-		return y.concatSelectedConstant(cscimm2(a, b), x)
-	}
-	panic("missing case, switch should be exhaustive")
+	return x.concatPermuteScalars(a, b, y)
 }
 
 // ConcatPermuteScalarsGrouped returns, for each of the two 128-bit halves of
@@ -772,21 +197,7 @@ func (x Uint64x2) ConcatPermuteScalars(a, b uint8, y Uint64x2) Uint64x2 {
 //
 // Asm: VSHUFPD, CPU Feature: AVX
 func (x Uint64x4) ConcatPermuteScalarsGrouped(a, b uint8, y Uint64x4) Uint64x4 {
-	pattern := (a&2)>>1 + (b & 2)
-
-	a, b = a&1, b&1
-
-	switch pattern {
-	case _LL:
-		return x.concatSelectedConstantGrouped(cscimm2g2(a, b), x)
-	case _HH:
-		return y.concatSelectedConstantGrouped(cscimm2g2(a, b), y)
-	case _LH:
-		return x.concatSelectedConstantGrouped(cscimm2g2(a, b), y)
-	case _HL:
-		return y.concatSelectedConstantGrouped(cscimm2g2(a, b), x)
-	}
-	panic("missing case, switch should be exhaustive")
+	return x.concatPermuteScalarsGrouped(a, b, y)
 }
 
 // ConcatPermuteScalarsGrouped returns, for each of the four 128-bit subvectors
@@ -801,21 +212,7 @@ func (x Uint64x4) ConcatPermuteScalarsGrouped(a, b uint8, y Uint64x4) Uint64x4 {
 //
 // Asm: VSHUFPD, CPU Feature: AVX512
 func (x Uint64x8) ConcatPermuteScalarsGrouped(a, b uint8, y Uint64x8) Uint64x8 {
-	pattern := (a&2)>>1 + (b & 2)
-
-	a, b = a&1, b&1
-
-	switch pattern {
-	case _LL:
-		return x.concatSelectedConstantGrouped(cscimm2g4(a, b), x)
-	case _HH:
-		return y.concatSelectedConstantGrouped(cscimm2g4(a, b), y)
-	case _LH:
-		return x.concatSelectedConstantGrouped(cscimm2g4(a, b), y)
-	case _HL:
-		return y.concatSelectedConstantGrouped(cscimm2g4(a, b), x)
-	}
-	panic("missing case, switch should be exhaustive")
+	return x.concatPermuteScalarsGrouped(a, b, y)
 }
 
 // ConcatPermuteScalars returns the selection of two elements from the two
@@ -829,21 +226,7 @@ func (x Uint64x8) ConcatPermuteScalarsGrouped(a, b uint8, y Uint64x8) Uint64x8 {
 //
 // Asm: VSHUFPD, CPU Feature: AVX
 func (x Float64x2) ConcatPermuteScalars(a, b uint8, y Float64x2) Float64x2 {
-	pattern := (a&2)>>1 + (b & 2)
-
-	a, b = a&1, b&1
-
-	switch pattern {
-	case _LL:
-		return x.concatSelectedConstant(cscimm2(a, b), x)
-	case _HH:
-		return y.concatSelectedConstant(cscimm2(a, b), y)
-	case _LH:
-		return x.concatSelectedConstant(cscimm2(a, b), y)
-	case _HL:
-		return y.concatSelectedConstant(cscimm2(a, b), x)
-	}
-	panic("missing case, switch should be exhaustive")
+	return x.concatPermuteScalars(a, b, y)
 }
 
 // ConcatPermuteScalarsGrouped returns, for each of the two 128-bit halves of
@@ -858,21 +241,7 @@ func (x Float64x2) ConcatPermuteScalars(a, b uint8, y Float64x2) Float64x2 {
 //
 // Asm: VSHUFPD, CPU Feature: AVX
 func (x Float64x4) ConcatPermuteScalarsGrouped(a, b uint8, y Float64x4) Float64x4 {
-	pattern := (a&2)>>1 + (b & 2)
-
-	a, b = a&1, b&1
-
-	switch pattern {
-	case _LL:
-		return x.concatSelectedConstantGrouped(cscimm2g2(a, b), x)
-	case _HH:
-		return y.concatSelectedConstantGrouped(cscimm2g2(a, b), y)
-	case _LH:
-		return x.concatSelectedConstantGrouped(cscimm2g2(a, b), y)
-	case _HL:
-		return y.concatSelectedConstantGrouped(cscimm2g2(a, b), x)
-	}
-	panic("missing case, switch should be exhaustive")
+	return x.concatPermuteScalarsGrouped(a, b, y)
 }
 
 // ConcatPermuteScalarsGrouped returns, for each of the four 128-bit subvectors
@@ -887,21 +256,7 @@ func (x Float64x4) ConcatPermuteScalarsGrouped(a, b uint8, y Float64x4) Float64x
 //
 // Asm: VSHUFPD, CPU Feature: AVX512
 func (x Float64x8) ConcatPermuteScalarsGrouped(a, b uint8, y Float64x8) Float64x8 {
-	pattern := (a&2)>>1 + (b & 2)
-
-	a, b = a&1, b&1
-
-	switch pattern {
-	case _LL:
-		return x.concatSelectedConstantGrouped(cscimm2g4(a, b), x)
-	case _HH:
-		return y.concatSelectedConstantGrouped(cscimm2g4(a, b), y)
-	case _LH:
-		return x.concatSelectedConstantGrouped(cscimm2g4(a, b), y)
-	case _HL:
-		return y.concatSelectedConstantGrouped(cscimm2g4(a, b), x)
-	}
-	panic("missing case, switch should be exhaustive")
+	return x.concatPermuteScalarsGrouped(a, b, y)
 }
 
 // ConcatPermuteScalars returns the selection of two elements from the two
@@ -915,21 +270,7 @@ func (x Float64x8) ConcatPermuteScalarsGrouped(a, b uint8, y Float64x8) Float64x
 //
 // Asm: VSHUFPD, CPU Feature: AVX
 func (x Int64x2) ConcatPermuteScalars(a, b uint8, y Int64x2) Int64x2 {
-	pattern := (a&2)>>1 + (b & 2)
-
-	a, b = a&1, b&1
-
-	switch pattern {
-	case _LL:
-		return x.concatSelectedConstant(cscimm2(a, b), x)
-	case _HH:
-		return y.concatSelectedConstant(cscimm2(a, b), y)
-	case _LH:
-		return x.concatSelectedConstant(cscimm2(a, b), y)
-	case _HL:
-		return y.concatSelectedConstant(cscimm2(a, b), x)
-	}
-	panic("missing case, switch should be exhaustive")
+	return x.concatPermuteScalars(a, b, y)
 }
 
 // ConcatPermuteScalarsGrouped returns, for each of the two 128-bit halves of
@@ -944,21 +285,7 @@ func (x Int64x2) ConcatPermuteScalars(a, b uint8, y Int64x2) Int64x2 {
 //
 // Asm: VSHUFPD, CPU Feature: AVX
 func (x Int64x4) ConcatPermuteScalarsGrouped(a, b uint8, y Int64x4) Int64x4 {
-	pattern := (a&2)>>1 + (b & 2)
-
-	a, b = a&1, b&1
-
-	switch pattern {
-	case _LL:
-		return x.concatSelectedConstantGrouped(cscimm2g2(a, b), x)
-	case _HH:
-		return y.concatSelectedConstantGrouped(cscimm2g2(a, b), y)
-	case _LH:
-		return x.concatSelectedConstantGrouped(cscimm2g2(a, b), y)
-	case _HL:
-		return y.concatSelectedConstantGrouped(cscimm2g2(a, b), x)
-	}
-	panic("missing case, switch should be exhaustive")
+	return x.concatPermuteScalarsGrouped(a, b, y)
 }
 
 // ConcatPermuteScalarsGrouped returns, for each of the four 128-bit subvectors
@@ -973,21 +300,7 @@ func (x Int64x4) ConcatPermuteScalarsGrouped(a, b uint8, y Int64x4) Int64x4 {
 //
 // Asm: VSHUFPD, CPU Feature: AVX512
 func (x Int64x8) ConcatPermuteScalarsGrouped(a, b uint8, y Int64x8) Int64x8 {
-	pattern := (a&2)>>1 + (b & 2)
-
-	a, b = a&1, b&1
-
-	switch pattern {
-	case _LL:
-		return x.concatSelectedConstantGrouped(cscimm2g4(a, b), x)
-	case _HH:
-		return y.concatSelectedConstantGrouped(cscimm2g4(a, b), y)
-	case _LH:
-		return x.concatSelectedConstantGrouped(cscimm2g4(a, b), y)
-	case _HL:
-		return y.concatSelectedConstantGrouped(cscimm2g4(a, b), x)
-	}
-	panic("missing case, switch should be exhaustive")
+	return x.concatPermuteScalarsGrouped(a, b, y)
 }
 
 /* PermuteScalars */
@@ -1195,7 +508,7 @@ func (x Uint16x32) PermuteScalarsHiGrouped(a, b, c, d uint8) Uint16x32 {
 // Performance: If a through d are constants, then an instruction will be
 // inlined, otherwise a jump table is generated.
 //
-// Asm: VPSHUFLW, CPU Feature: AVX512
+// Asm: VPSHUFLW, CPU Feature: AVX
 func (x Int16x8) PermuteScalarsLo(a, b, c, d uint8) Int16x8 {
 	return x.permuteScalarsLo(a&3 | (b&3)<<2 | (c&3)<<4 | d<<6)
 }
@@ -1209,7 +522,7 @@ func (x Int16x8) PermuteScalarsLo(a, b, c, d uint8) Int16x8 {
 // Performance: If a through d are constants, then an instruction will be
 // inlined, otherwise a jump table is generated.
 //
-// Asm: VPSHUFLW, CPU Feature: AVX512
+// Asm: VPSHUFLW, CPU Feature: AVX
 func (x Uint16x8) PermuteScalarsLo(a, b, c, d uint8) Uint16x8 {
 	return x.permuteScalarsLo(a&3 | (b&3)<<2 | (c&3)<<4 | d<<6)
 }
@@ -1285,230 +598,230 @@ func (x Uint16x32) PermuteScalarsLoGrouped(a, b, c, d uint8) Uint16x32 {
 	return x.permuteScalarsLoGrouped(a&3 | (b&3)<<2 | (c&3)<<4 | d<<6)
 }
 
-// CarrylessMultiplyEven computes the elementwise carryless multiplication of
-// even-indexed elements of x and y. The result of each carryless multiply is
-// twice the width of the input elements. The high bits are stored in elements
-// z[2*i+1] and the low bits are stored in elements z[2*i].
+/* InterleaveHiGrouped */
+
+// InterleaveHiGrouped interleaves the elements of the high half of each 128-bit subvector of x and y.
 //
-//	concat(z[2*i+1], z[2*i]) = clmul(x[2*i], y[2*i])
-//
-// A carryless multiplication uses bitwise XOR instead of add-with-carry.
-// For example, to compute the carryless multiply of 0b1110 and 0b1011:
-//
-//	     1110
-//	   ⊗ 1011
-//	  ───────
-//	     1110
-//	    1110
-//	   0000
-//	⊕ 1110
-//	  ───────
-//	  1100010
-//
-// Carryless multiply can also be viewed as multiplying polynomials with
-// coefficients from GF(2). For example, the above example can be represented as
-//
-//	  (x^3 + x^2 + x^1) * (x^3 + x^1 + x^0)
-//	= (x^6 + x^5 + (1^1)x^4 + (1^1)x^3 + (1^1)x^2 + x^1)
-//	= (x^6 + x^5 + x^1)
-//
-// Asm: VPCLMULQDQ, CPU Feature: AVXPCLMULQDQ
-func (x Uint64x2) CarrylessMultiplyEven(y Uint64x2) (z Uint64x2) {
-	return x.carrylessMultiply(0, y)
+// Asm: VPUNPCKHBW, CPU Feature: AVX2
+func (x Int8x32) InterleaveHiGrouped(y Int8x32) Int8x32 {
+	return x.interleaveHiGrouped(y)
 }
 
-// CarrylessMultiplyOdd computes the elementwise carryless multiplication of
-// odd-indexed elements of x and y. The result of each carryless multiply is
-// twice the width of the input elements. The high bits are stored in elements
-// z[2*i+1] and the low bits are stored in elements z[2*i].
+// InterleaveHiGrouped interleaves the elements of the high half of each 128-bit subvector of x and y.
 //
-//	concat(z[2*i+1], z[2*i]) = clmul(x[2*i+1], y[2*i+1])
-//
-// See [CarrylessMultiplyEven] for details about carryless multiply.
-//
-// Asm: VPCLMULQDQ, CPU Feature: AVXPCLMULQDQ
-func (x Uint64x2) CarrylessMultiplyOdd(y Uint64x2) (z Uint64x2) {
-	return x.carrylessMultiply(0b10001, y)
+// Asm: VPUNPCKHBW, CPU Feature: AVX512
+func (x Int8x64) InterleaveHiGrouped(y Int8x64) Int8x64 {
+	return x.interleaveHiGrouped(y)
 }
 
-// CarrylessMultiplyOddEven computes the elementwise carryless multiplication of
-// odd-indexed elements of x and even-indexed elements of y. The result of each
-// carryless multiply is twice the width of the input elements. The high bits
-// are stored in elements z[2*i+1] and the low bits are stored in elements
-// z[2*i].
+// InterleaveHiGrouped interleaves the elements of the high half of each 128-bit subvector of x and y.
 //
-//	concat(z[2*i+1], z[2*i]) = clmul(x[2*i+1], y[2*i])
-//
-// See [CarrylessMultiplyEven] for details about carryless multiply.
-//
-// Asm: VPCLMULQDQ, CPU Feature: AVXPCLMULQDQ
-func (x Uint64x2) CarrylessMultiplyOddEven(y Uint64x2) (z Uint64x2) {
-	return x.carrylessMultiply(0b1, y)
+// Asm: VPUNPCKHWD, CPU Feature: AVX2
+func (x Int16x16) InterleaveHiGrouped(y Int16x16) Int16x16 {
+	return x.interleaveHiGrouped(y)
 }
 
-// CarrylessMultiplyEvenOdd computes the elementwise carryless multiplication of
-// even-indexed elements of x and odd-indexed elements of y. The result of each
-// carryless multiply is twice the width of the input elements. The high bits
-// are stored in elements z[2*i+1] and the low bits are stored in elements
-// z[2*i].
+// InterleaveHiGrouped interleaves the elements of the high half of each 128-bit subvector of x and y.
 //
-//	concat(z[2*i+1], z[2*i]) = clmul(x[2*i], y[2*i+1])
-//
-// See [CarrylessMultiplyEven] for details about carryless multiply.
-//
-// Asm: VPCLMULQDQ, CPU Feature: AVXPCLMULQDQ
-func (x Uint64x2) CarrylessMultiplyEvenOdd(y Uint64x2) (z Uint64x2) {
-	return x.carrylessMultiply(0b10000, y)
+// Asm: VPUNPCKHWD, CPU Feature: AVX512
+func (x Int16x32) InterleaveHiGrouped(y Int16x32) Int16x32 {
+	return x.interleaveHiGrouped(y)
 }
 
-// CarrylessMultiplyEven computes the elementwise carryless multiplication of
-// even-indexed elements of x and y. The result of each carryless multiply is
-// twice the width of the input elements. The high bits are stored in elements
-// z[2*i+1] and the low bits are stored in elements z[2*i].
+// InterleaveHiGrouped interleaves the elements of the high half of each 128-bit subvector of x and y.
 //
-//	concat(z[2*i+1], z[2*i]) = clmul(x[2*i], y[2*i])
-//
-// A carryless multiplication uses bitwise XOR instead of add-with-carry.
-// For example, to compute the carryless multiply of 0b1110 and 0b1011:
-//
-//	     1110
-//	   ⊗ 1011
-//	  ───────
-//	     1110
-//	    1110
-//	   0000
-//	⊕ 1110
-//	  ───────
-//	  1100010
-//
-// Carryless multiply can also be viewed as multiplying polynomials with
-// coefficients from GF(2). For example, the above example can be represented as
-//
-//	  (x^3 + x^2 + x^1) * (x^3 + x^1 + x^0)
-//	= (x^6 + x^5 + (1^1)x^4 + (1^1)x^3 + (1^1)x^2 + x^1)
-//	= (x^6 + x^5 + x^1)
-//
-// Asm: VPCLMULQDQ, CPU Feature: VPCLMULQDQ
-func (x Uint64x4) CarrylessMultiplyEven(y Uint64x4) (z Uint64x4) {
-	return x.carrylessMultiply(0, y)
+// Asm: VPUNPCKHDQ, CPU Feature: AVX2
+func (x Int32x8) InterleaveHiGrouped(y Int32x8) Int32x8 {
+	return x.interleaveHiGrouped(y)
 }
 
-// CarrylessMultiplyOdd computes the elementwise carryless multiplication of
-// odd-indexed elements of x and y. The result of each carryless multiply is
-// twice the width of the input elements. The high bits are stored in elements
-// z[2*i+1] and the low bits are stored in elements z[2*i].
+// InterleaveHiGrouped interleaves the elements of the high half of each 128-bit subvector of x and y.
 //
-//	concat(z[2*i+1], z[2*i]) = clmul(x[2*i+1], y[2*i+1])
-//
-// See [CarrylessMultiplyEven] for details about carryless multiply.
-//
-// Asm: VPCLMULQDQ, CPU Feature: VPCLMULQDQ
-func (x Uint64x4) CarrylessMultiplyOdd(y Uint64x4) (z Uint64x4) {
-	return x.carrylessMultiply(0b10001, y)
+// Asm: VPUNPCKHDQ, CPU Feature: AVX512
+func (x Int32x16) InterleaveHiGrouped(y Int32x16) Int32x16 {
+	return x.interleaveHiGrouped(y)
 }
 
-// CarrylessMultiplyOddEven computes the elementwise carryless multiplication of
-// odd-indexed elements of x and even-indexed elements of y. The result of each
-// carryless multiply is twice the width of the input elements. The high bits
-// are stored in elements z[2*i+1] and the low bits are stored in elements
-// z[2*i].
+// InterleaveHiGrouped interleaves the elements of the high half of each 128-bit subvector of x and y.
 //
-//	concat(z[2*i+1], z[2*i]) = clmul(x[2*i+1], y[2*i])
-//
-// See [CarrylessMultiplyEven] for details about carryless multiply.
-//
-// Asm: VPCLMULQDQ, CPU Feature: VPCLMULQDQ
-func (x Uint64x4) CarrylessMultiplyOddEven(y Uint64x4) (z Uint64x4) {
-	return x.carrylessMultiply(0b1, y)
+// Asm: VPUNPCKHQDQ, CPU Feature: AVX2
+func (x Int64x4) InterleaveHiGrouped(y Int64x4) Int64x4 {
+	return x.interleaveHiGrouped(y)
 }
 
-// CarrylessMultiplyEvenOdd computes the elementwise carryless multiplication of
-// even-indexed elements of x and odd-indexed elements of y. The result of each
-// carryless multiply is twice the width of the input elements. The high bits
-// are stored in elements z[2*i+1] and the low bits are stored in elements
-// z[2*i].
+// InterleaveHiGrouped interleaves the elements of the high half of each 128-bit subvector of x and y.
 //
-//	concat(z[2*i+1], z[2*i]) = clmul(x[2*i], y[2*i+1])
-//
-// See [CarrylessMultiplyEven] for details about carryless multiply.
-//
-// Asm: VPCLMULQDQ, CPU Feature: VPCLMULQDQ
-func (x Uint64x4) CarrylessMultiplyEvenOdd(y Uint64x4) (z Uint64x4) {
-	return x.carrylessMultiply(0b10000, y)
+// Asm: VPUNPCKHQDQ, CPU Feature: AVX512
+func (x Int64x8) InterleaveHiGrouped(y Int64x8) Int64x8 {
+	return x.interleaveHiGrouped(y)
 }
 
-// CarrylessMultiplyEven computes the elementwise carryless multiplication of
-// even-indexed elements of x and y. The result of each carryless multiply is
-// twice the width of the input elements. The high bits are stored in elements
-// z[2*i+1] and the low bits are stored in elements z[2*i].
+// InterleaveHiGrouped interleaves the elements of the high half of each 128-bit subvector of x and y.
 //
-//	concat(z[2*i+1], z[2*i]) = clmul(x[2*i], y[2*i])
-//
-// A carryless multiplication uses bitwise XOR instead of add-with-carry.
-// For example, to compute the carryless multiply of 0b1110 and 0b1011:
-//
-//	     1110
-//	   ⊗ 1011
-//	  ───────
-//	     1110
-//	    1110
-//	   0000
-//	⊕ 1110
-//	  ───────
-//	  1100010
-//
-// Carryless multiply can also be viewed as multiplying polynomials with
-// coefficients from GF(2). For example, the above example can be represented as
-//
-//	  (x^3 + x^2 + x^1) * (x^3 + x^1 + x^0)
-//	= (x^6 + x^5 + (1^1)x^4 + (1^1)x^3 + (1^1)x^2 + x^1)
-//	= (x^6 + x^5 + x^1)
-//
-// Asm: VPCLMULQDQ, CPU Feature: AVX512VPCLMULQDQ
-func (x Uint64x8) CarrylessMultiplyEven(y Uint64x8) (z Uint64x8) {
-	return x.carrylessMultiply(0, y)
+// Asm: VPUNPCKHBW, CPU Feature: AVX2
+func (x Uint8x32) InterleaveHiGrouped(y Uint8x32) Uint8x32 {
+	return x.interleaveHiGrouped(y)
 }
 
-// CarrylessMultiplyOdd computes the elementwise carryless multiplication of
-// odd-indexed elements of x and y. The result of each carryless multiply is
-// twice the width of the input elements. The high bits are stored in elements
-// z[2*i+1] and the low bits are stored in elements z[2*i].
+// InterleaveHiGrouped interleaves the elements of the high half of each 128-bit subvector of x and y.
 //
-//	concat(z[2*i+1], z[2*i]) = clmul(x[2*i+1], y[2*i+1])
-//
-// See [CarrylessMultiplyEven] for details about carryless multiply.
-//
-// Asm: VPCLMULQDQ, CPU Feature: AVX512VPCLMULQDQ
-func (x Uint64x8) CarrylessMultiplyOdd(y Uint64x8) (z Uint64x8) {
-	return x.carrylessMultiply(0b10001, y)
+// Asm: VPUNPCKHBW, CPU Feature: AVX512
+func (x Uint8x64) InterleaveHiGrouped(y Uint8x64) Uint8x64 {
+	return x.interleaveHiGrouped(y)
 }
 
-// CarrylessMultiplyOddEven computes the elementwise carryless multiplication of
-// odd-indexed elements of x and even-indexed elements of y. The result of each
-// carryless multiply is twice the width of the input elements. The high bits
-// are stored in elements z[2*i+1] and the low bits are stored in elements
-// z[2*i].
+// InterleaveHiGrouped interleaves the elements of the high half of each 128-bit subvector of x and y.
 //
-//	concat(z[2*i+1], z[2*i]) = clmul(x[2*i+1], y[2*i])
-//
-// See [CarrylessMultiplyEven] for details about carryless multiply.
-//
-// Asm: VPCLMULQDQ, CPU Feature: AVX512VPCLMULQDQ
-func (x Uint64x8) CarrylessMultiplyOddEven(y Uint64x8) (z Uint64x8) {
-	return x.carrylessMultiply(0b1, y)
+// Asm: VPUNPCKHWD, CPU Feature: AVX2
+func (x Uint16x16) InterleaveHiGrouped(y Uint16x16) Uint16x16 {
+	return x.interleaveHiGrouped(y)
 }
 
-// CarrylessMultiplyEvenOdd computes the elementwise carryless multiplication of
-// even-indexed elements of x and odd-indexed elements of y. The result of each
-// carryless multiply is twice the width of the input elements. The high bits
-// are stored in elements z[2*i+1] and the low bits are stored in elements
-// z[2*i].
+// InterleaveHiGrouped interleaves the elements of the high half of each 128-bit subvector of x and y.
 //
-//	concat(z[2*i+1], z[2*i]) = clmul(x[2*i], y[2*i+1])
+// Asm: VPUNPCKHWD, CPU Feature: AVX512
+func (x Uint16x32) InterleaveHiGrouped(y Uint16x32) Uint16x32 {
+	return x.interleaveHiGrouped(y)
+}
+
+// InterleaveHiGrouped interleaves the elements of the high half of each 128-bit subvector of x and y.
 //
-// See [CarrylessMultiplyEven] for details about carryless multiply.
+// Asm: VPUNPCKHDQ, CPU Feature: AVX2
+func (x Uint32x8) InterleaveHiGrouped(y Uint32x8) Uint32x8 {
+	return x.interleaveHiGrouped(y)
+}
+
+// InterleaveHiGrouped interleaves the elements of the high half of each 128-bit subvector of x and y.
 //
-// Asm: VPCLMULQDQ, CPU Feature: AVX512VPCLMULQDQ
-func (x Uint64x8) CarrylessMultiplyEvenOdd(y Uint64x8) (z Uint64x8) {
-	return x.carrylessMultiply(0b10000, y)
+// Asm: VPUNPCKHDQ, CPU Feature: AVX512
+func (x Uint32x16) InterleaveHiGrouped(y Uint32x16) Uint32x16 {
+	return x.interleaveHiGrouped(y)
+}
+
+// InterleaveHiGrouped interleaves the elements of the high half of each 128-bit subvector of x and y.
+//
+// Asm: VPUNPCKHQDQ, CPU Feature: AVX2
+func (x Uint64x4) InterleaveHiGrouped(y Uint64x4) Uint64x4 {
+	return x.interleaveHiGrouped(y)
+}
+
+// InterleaveHiGrouped interleaves the elements of the high half of each 128-bit subvector of x and y.
+//
+// Asm: VPUNPCKHQDQ, CPU Feature: AVX512
+func (x Uint64x8) InterleaveHiGrouped(y Uint64x8) Uint64x8 {
+	return x.interleaveHiGrouped(y)
+}
+
+/* InterleaveLoGrouped */
+
+// InterleaveLoGrouped interleaves the elements of the low half of each 128-bit subvector of x and y.
+//
+// Asm: VPUNPCKLBW, CPU Feature: AVX2
+func (x Int8x32) InterleaveLoGrouped(y Int8x32) Int8x32 {
+	return x.interleaveLoGrouped(y)
+}
+
+// InterleaveLoGrouped interleaves the elements of the low half of each 128-bit subvector of x and y.
+//
+// Asm: VPUNPCKLBW, CPU Feature: AVX512
+func (x Int8x64) InterleaveLoGrouped(y Int8x64) Int8x64 {
+	return x.interleaveLoGrouped(y)
+}
+
+// InterleaveLoGrouped interleaves the elements of the low half of each 128-bit subvector of x and y.
+//
+// Asm: VPUNPCKLWD, CPU Feature: AVX2
+func (x Int16x16) InterleaveLoGrouped(y Int16x16) Int16x16 {
+	return x.interleaveLoGrouped(y)
+}
+
+// InterleaveLoGrouped interleaves the elements of the low half of each 128-bit subvector of x and y.
+//
+// Asm: VPUNPCKLWD, CPU Feature: AVX512
+func (x Int16x32) InterleaveLoGrouped(y Int16x32) Int16x32 {
+	return x.interleaveLoGrouped(y)
+}
+
+// InterleaveLoGrouped interleaves the elements of the low half of each 128-bit subvector of x and y.
+//
+// Asm: VPUNPCKLDQ, CPU Feature: AVX2
+func (x Int32x8) InterleaveLoGrouped(y Int32x8) Int32x8 {
+	return x.interleaveLoGrouped(y)
+}
+
+// InterleaveLoGrouped interleaves the elements of the low half of each 128-bit subvector of x and y.
+//
+// Asm: VPUNPCKLDQ, CPU Feature: AVX512
+func (x Int32x16) InterleaveLoGrouped(y Int32x16) Int32x16 {
+	return x.interleaveLoGrouped(y)
+}
+
+// InterleaveLoGrouped interleaves the elements of the low half of each 128-bit subvector of x and y.
+//
+// Asm: VPUNPCKLQDQ, CPU Feature: AVX2
+func (x Int64x4) InterleaveLoGrouped(y Int64x4) Int64x4 {
+	return x.interleaveLoGrouped(y)
+}
+
+// InterleaveLoGrouped interleaves the elements of the low half of each 128-bit subvector of x and y.
+//
+// Asm: VPUNPCKLQDQ, CPU Feature: AVX512
+func (x Int64x8) InterleaveLoGrouped(y Int64x8) Int64x8 {
+	return x.interleaveLoGrouped(y)
+}
+
+// InterleaveLoGrouped interleaves the elements of the low half of each 128-bit subvector of x and y.
+//
+// Asm: VPUNPCKLBW, CPU Feature: AVX2
+func (x Uint8x32) InterleaveLoGrouped(y Uint8x32) Uint8x32 {
+	return x.interleaveLoGrouped(y)
+}
+
+// InterleaveLoGrouped interleaves the elements of the low half of each 128-bit subvector of x and y.
+//
+// Asm: VPUNPCKLBW, CPU Feature: AVX512
+func (x Uint8x64) InterleaveLoGrouped(y Uint8x64) Uint8x64 {
+	return x.interleaveLoGrouped(y)
+}
+
+// InterleaveLoGrouped interleaves the elements of the low half of each 128-bit subvector of x and y.
+//
+// Asm: VPUNPCKLWD, CPU Feature: AVX2
+func (x Uint16x16) InterleaveLoGrouped(y Uint16x16) Uint16x16 {
+	return x.interleaveLoGrouped(y)
+}
+
+// InterleaveLoGrouped interleaves the elements of the low half of each 128-bit subvector of x and y.
+//
+// Asm: VPUNPCKLWD, CPU Feature: AVX512
+func (x Uint16x32) InterleaveLoGrouped(y Uint16x32) Uint16x32 {
+	return x.interleaveLoGrouped(y)
+}
+
+// InterleaveLoGrouped interleaves the elements of the low half of each 128-bit subvector of x and y.
+//
+// Asm: VPUNPCKLDQ, CPU Feature: AVX2
+func (x Uint32x8) InterleaveLoGrouped(y Uint32x8) Uint32x8 {
+	return x.interleaveLoGrouped(y)
+}
+
+// InterleaveLoGrouped interleaves the elements of the low half of each 128-bit subvector of x and y.
+//
+// Asm: VPUNPCKLDQ, CPU Feature: AVX512
+func (x Uint32x16) InterleaveLoGrouped(y Uint32x16) Uint32x16 {
+	return x.interleaveLoGrouped(y)
+}
+
+// InterleaveLoGrouped interleaves the elements of the low half of each 128-bit subvector of x and y.
+//
+// Asm: VPUNPCKLQDQ, CPU Feature: AVX2
+func (x Uint64x4) InterleaveLoGrouped(y Uint64x4) Uint64x4 {
+	return x.interleaveLoGrouped(y)
+}
+
+// InterleaveLoGrouped interleaves the elements of the low half of each 128-bit subvector of x and y.
+//
+// Asm: VPUNPCKLQDQ, CPU Feature: AVX512
+func (x Uint64x8) InterleaveLoGrouped(y Uint64x8) Uint64x8 {
+	return x.interleaveLoGrouped(y)
 }

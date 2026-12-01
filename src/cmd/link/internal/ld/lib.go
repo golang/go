@@ -503,6 +503,9 @@ func (ctxt *Link) extld() []string {
 // findLibPathCmd uses cmd command to find gcc library libname.
 // It returns library full path if found, or "none" if not found.
 func (ctxt *Link) findLibPathCmd(cmd, libname string) string {
+	if restrictedBuild() {
+		return "none"
+	}
 	extld := ctxt.extld()
 	name, args := extld[0], extld[1:]
 	args = append(args, hostlinkArchArgs(ctxt.Arch)...)
@@ -1196,6 +1199,7 @@ var internalpkg = []string{
 	"crypto/internal/boring",
 	"crypto/internal/boring/syso",
 	"crypto/x509",
+	"internal/runtime/cgobench", // for cmd/go tests
 	"net",
 	"os/user",
 	"runtime/cgo",
@@ -1257,6 +1261,7 @@ func hostobjs(ctxt *Link) {
 		f.MustSeek(h.off, 0)
 		if h.ld == nil {
 			Errorf("%s: unrecognized object file format", h.pn)
+			f.Close()
 			continue
 		}
 		h.ld(ctxt, f, h.pkg, h.length, h.pn)
@@ -1394,6 +1399,9 @@ func (ctxt *Link) archive() {
 	if ctxt.BuildMode != BuildModeCArchive {
 		return
 	}
+	if restrictedBuild() {
+		Exitf("c-archive build mode is not allowed when GORESTRICTEDBUILD=1")
+	}
 
 	exitIfErrors()
 
@@ -1451,6 +1459,9 @@ func (ctxt *Link) archive() {
 func (ctxt *Link) hostlink() {
 	if ctxt.LinkMode != LinkExternal || nerrors > 0 {
 		return
+	}
+	if restrictedBuild() {
+		Exitf("external linking is not allowed when GORESTRICTEDBUILD=1")
 	}
 	if ctxt.BuildMode == BuildModeCArchive {
 		return
@@ -1912,6 +1923,9 @@ func (ctxt *Link) hostlink() {
 			args := append(args, "-maix64", "--print-file-name="+file)
 			out, err := exec.Command(name, args...).CombinedOutput()
 			if err != nil {
+				if buildcfg.Experiment.RuntimeCgoPurego && iscgo && len(hostobj) == 0 {
+					Exitf("cgo on %s/%s requires an external linker (C toolchain); set CC or use CGO_ENABLED=0: running %s failed: %v\n%s", buildcfg.GOOS, buildcfg.GOARCH, name, err, out)
+				}
 				log.Fatalf("running %s failed: %v\n%s", extld, err, out)
 			}
 			return strings.Trim(string(out), "\n")
@@ -2045,6 +2059,9 @@ func (ctxt *Link) hostlink() {
 	cmd := exec.Command(argv[0], argv[1:]...)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
+		if buildcfg.Experiment.RuntimeCgoPurego && iscgo && len(hostobj) == 0 && (platform.MustLinkExternalWithoutHostObj(buildcfg.GOOS, buildcfg.GOARCH) || buildcfg.GOOS == "ios") {
+			Exitf("cgo on %s/%s requires an external linker (C toolchain); set CC or use CGO_ENABLED=0: running %s failed: %v\n%s\n%s", buildcfg.GOOS, buildcfg.GOARCH, argv[0], err, cmd, out)
+		}
 		Exitf("running %s failed: %v\n%s\n%s", argv[0], err, cmd, out)
 	}
 
@@ -2260,6 +2277,9 @@ var createTrivialCOnce sync.Once
 // linkerFlagSupported reports whether the external linker command linker
 // (an argv slice, as returned by [Link.extld]) accepts the flag flag.
 func linkerFlagSupported(arch *sys.Arch, linker []string, altLinker, flag string) bool {
+	if restrictedBuild() {
+		Exitf("external linker invocation is not allowed when GORESTRICTEDBUILD=1")
+	}
 	createTrivialCOnce.Do(func() {
 		src := filepath.Join(*flagTmpdir, "trivial.c")
 		if err := os.WriteFile(src, []byte("int main() { return 0; }"), 0666); err != nil {
@@ -2297,6 +2317,9 @@ func linkerFlagSupported(arch *sys.Arch, linker []string, altLinker, flag string
 // GNU ld gained this support in binutils 2.45. MSVC link.exe and
 // LLVM lld-link have always supported it.
 func peHasLoadConfigDirectorySupport(arch *sys.Arch, linker []string) bool {
+	if restrictedBuild() {
+		return false
+	}
 	src := filepath.Join(*flagTmpdir, "loadcfg_test.c")
 	if err := os.WriteFile(src, []byte(`
 #ifdef _WIN64
@@ -3172,6 +3195,35 @@ func AddGotSym(target *Target, ldr *loader.Loader, syms *ArchSyms, s loader.Sym,
 	}
 }
 
+// ElfAddDynAddrReloc emits an 8-byte ELF dynamic data relocation in .rela for r
+// at s+r.Off(): absReloc against targ when targ is SDYNIMPORT, or relReloc
+// (base-relative) otherwise.
+//
+// Symbol addresses have not been assigned yet when this is called (from
+// adddynrel during dodata), so the r_offset and, for relReloc, r_addend
+// fields are written with AddAddrPlus, which creates new R_ADDR relocations
+// that are resolved in the 'reloc' phase. For a relReloc, r is not marked
+// done, so it is still applied statically and the file contents hold the
+// right offset to the relocation target (e.g. for go version).
+func ElfAddDynAddrReloc(target *Target, ldr *loader.Loader, syms *ArchSyms, s loader.Sym, r loader.Reloc, rIdx int, absReloc, relReloc uint32) {
+	targ := r.Sym()
+	rela := ldr.MakeSymbolUpdater(syms.Rela)
+	rela.AddAddrPlus(target.Arch, s, int64(r.Off()))
+	if r.Siz() != 8 {
+		ldr.Errorf(s, "unexpected relocation for dynamic symbol %s", ldr.SymName(targ))
+	}
+	if ldr.SymType(targ) == sym.SDYNIMPORT {
+		Adddynsym(ldr, target, syms, targ)
+		rela.AddUint64(target.Arch, elf.R_INFO(uint32(ldr.SymDynid(targ)), absReloc))
+		rela.AddUint64(target.Arch, uint64(r.Add()))
+		su := ldr.MakeSymbolUpdater(s)
+		su.SetRelocType(rIdx, objabi.ElfRelocOffset)
+		return
+	}
+	rela.AddUint64(target.Arch, elf.R_INFO(0, relReloc))
+	rela.AddAddrPlus(target.Arch, targ, r.Add())
+}
+
 var hostobjcounter int
 
 // captureHostObj writes out the content of a host object (pulled from
@@ -3220,6 +3272,9 @@ func captureHostObj(h *Hostobj) {
 // passing the name of the tool we're interested in, such as "strip",
 // "ar", or "dsymutil", and returns the path passed back from the command.
 func (ctxt *Link) findExtLinkTool(toolname string) string {
+	if restrictedBuild() {
+		Exitf("external linker tool %s is not allowed when GORESTRICTEDBUILD=1", toolname)
+	}
 	var cc []string
 	cc = append(cc, ctxt.extld()...)
 	cc = append(cc, hostlinkArchArgs(ctxt.Arch)...)
@@ -3235,6 +3290,9 @@ func (ctxt *Link) findExtLinkTool(toolname string) string {
 // isMSVC reports whether the C toolchain is clang with a -msvc target,
 // e.g. the clang bundled in MSVC.
 func (ctxt *Link) isMSVC() bool {
+	if restrictedBuild() {
+		return false
+	}
 	extld := ctxt.extld()
 	name, args := extld[0], extld[1:]
 	args = append(args, trimLinkerArgv(flagExtldflags)...)
@@ -3250,6 +3308,9 @@ func (ctxt *Link) isMSVC() bool {
 
 // isLLD reports whether the C toolchain is using LLD as the linker.
 func (ctxt *Link) isLLD() bool {
+	if restrictedBuild() {
+		return false
+	}
 	extld := ctxt.extld()
 	name, args := extld[0], extld[1:]
 	args = append(args, trimLinkerArgv(flagExtldflags)...)

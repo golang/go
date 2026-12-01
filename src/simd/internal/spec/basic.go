@@ -11,15 +11,38 @@ import (
 	"strings"
 )
 
+// API types
+//
+// The following generic types describe the vector and mask types of the API.
+// specgen instantiates each over its type parameters, producing one API type
+// per instantiation, and uses the doc comment as that type's documentation.
+// The right-hand side Vec is bound to the template variable T, so docs can
+// refer to T, TE, TB, TN, TL, and TW (see the package documentation).
+
+// Vector is a {{if scalable .T}}scalable SIMD vector of {{.TE}}s{{else}}{{.TW}}-bit SIMD vector of {{.TL}} {{.TE}}s{{end}}.
+//
+// Values of type {{.T}} are comparable. a == b if a[i] == b[i] for all elements.
+// {{if eq .TB "float"}}Like {{.TE}} scalars, NaN != NaN, and +0 == -0.{{end}}
+//
+//specgen:name {{.T}}
+type Vector[E Elt, W Width] Vec[E, W]
+
+// Mask is a mask for a {{if scalable .T}}scalable SIMD vector of {{.TN}}-bit elements{{else}}SIMD vector of {{.TL}} {{.TN}}-bit elements{{end}}.
+//
+// Values of type {{.T}} are comparable.
+//
+//specgen:name {{.T}}
+type Mask[E MaskElt, W Width] Vec[E, W]
+
 // Len returns the number of elements in x.
 func Len[E EltOrMask, W Width](x Vec[E, W]) int {
 	return x.len()
 }
 
-// GetElem returns the i'th element x. If i >= {{lanes .x "x"}}, it panics.
+// Elem returns the i'th element x. If i >= {{lanes .x "x"}}, it panics.
 //
 //	z = x[i]
-func GetElem[E Elt, W Width](x Vec[E, W], i uint8) (z E) {
+func Elem[E Elt, W Width](x Vec[E, W], i uint8) (z E) {
 	return x[i]
 }
 
@@ -34,7 +57,7 @@ func SetElem[E Elt, W Width](x Vec[E, W], i uint8, y E) (z Vec[E, W]) {
 	return z
 }
 
-// GetLo returns the lower half of x.
+// Lo returns the lower half of x.
 //
 // {{if eq .xL 4}}
 //
@@ -49,13 +72,13 @@ func SetElem[E Elt, W Width](x Vec[E, W], i uint8, y E) (z Vec[E, W]) {
 // See also [Enlarge].
 //
 //specgen:require z={xB}{xN}x{xL/2}
-func GetLo[E Elt, W SplittableWidth, zW Width](x Vec[E, W]) (z Vec[E, zW]) {
+func Lo[E Elt, W SplittableWidth, zW Width](x Vec[E, W]) (z Vec[E, zW]) {
 	z = makeVec[E, zW]()
 	copy(z, x[:x.len()/2])
 	return z
 }
 
-// GetHi returns the upper half of x.
+// Hi returns the upper half of x.
 //
 // {{if eq .xL 4}}
 //
@@ -68,7 +91,7 @@ func GetLo[E Elt, W SplittableWidth, zW Width](x Vec[E, W]) (z Vec[E, zW]) {
 // {{end}}
 //
 //specgen:require z={xB}{xN}x{xL/2}
-func GetHi[E Elt, W SplittableWidth, zW Width](x Vec[E, W]) (z Vec[E, zW]) {
+func Hi[E Elt, W SplittableWidth, zW Width](x Vec[E, W]) (z Vec[E, zW]) {
 	z = makeVec[E, zW]()
 	copy(z, x[x.len()/2:])
 	return z
@@ -117,7 +140,7 @@ func SetHi[E Elt, W SplittableWidth, yW Width](x Vec[E, W], y Vec[E, yW]) (z Vec
 }
 
 // Enlarge returns x with twice as many elements, with the upper half zeroed.
-// [GetLo] reverses this: x.Enlarge().GetLo() returns x.
+// [Lo] reverses this: x.Enlarge().Lo() returns x.
 //
 // {{if eq .xL 2}}
 //
@@ -136,7 +159,8 @@ func Enlarge[E Elt, W DoublableWidth, zW Width](x Vec[E, W]) (z Vec[E, zW]) {
 	return z
 }
 
-// String returns x in the form "{x[0],x[1],...}".
+// String returns x in the form "{x[0],x[1],...}". Each element is formatted
+// like the %v format specifier.
 func String[E Nums, W Width](x Vec[E, W]) string {
 	var buf strings.Builder
 	buf.WriteByte('{')

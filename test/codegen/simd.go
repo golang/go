@@ -6,7 +6,7 @@
 
 // These tests check code generation of simd peephole optimizations.
 
-//go:build goexperiment.simd && amd64
+//go:build goexperiment.simdstable && amd64
 
 package codegen
 
@@ -68,17 +68,17 @@ func simdFeatureGuardedMaskOpt() archsimd.Int16x16 {
 		return x.Add(y).Masked(mask) // amd64:`VPADDW.Z .*$`
 	}
 	mask := archsimd.Mask16x16FromBits(5)
-	return x.Add(y).Masked(mask) // amd64:`VPAND .*$`
+	return x.Add(y).Masked(mask) // amd64/v1:`VPAND .*$` amd64/v3:`VPAND .*$`
 }
 
 func simdMaskedMerge() archsimd.Int16x16 {
 	var x, y archsimd.Int16x16
 	if archsimd.X86.AVX512() {
 		mask := archsimd.Mask16x16FromBits(5)
-		return x.Add(y).Merge(x, mask) // amd64:-`VPBLENDVB .*$`
+		return x.Add(y).IfElse(mask, x) // amd64:-`VPBLENDVB .*$`
 	}
 	mask := archsimd.Mask16x16FromBits(5)
-	return x.Add(y).Merge(x, mask) // amd64:`VPBLENDVB .*$`
+	return x.Add(y).IfElse(mask, x) // amd64/v1:`VPBLENDVB .*$` amd64/v3:`VPBLENDVB .*$`
 }
 
 func simdIfElseVPBLENDM(x, y archsimd.Int32x4, bits uint8) archsimd.Int32x4 {
@@ -87,7 +87,7 @@ func simdIfElseVPBLENDM(x, y archsimd.Int32x4, bits uint8) archsimd.Int32x4 {
 		// amd64:`KMOVB` `VPBLENDMD X[0-9]+, X[0-9]+, K[1-7], X[0-9]+` -`VPMOVM2D` -`VPBLENDVB`
 		return x.IfElse(archsimd.Mask32x4FromBits(bits), y)
 	}
-	// amd64:`VPBLENDVB`
+	// amd64/v1:`VPBLENDVB` amd64/v3:`VPBLENDVB`
 	return x.IfElse(archsimd.Mask32x4FromBits(bits), y)
 }
 
@@ -100,7 +100,7 @@ func simdFloat32x8Masked(x, y archsimd.Float32x8) archsimd.Float32x8 {
 	}
 	// Check that we produce the AVX1 floating-point AND, not the AVX2 integer AND.
 	mask := x.Less(y)
-	// amd64:`VANDPS .*$` -`VPAND`
+	// amd64/v1:`VANDPS .*$` -`VPAND` amd64/v3:`VANDPS .*$` -`VPAND`
 	return x.Add(y).Masked(mask)
 }
 
@@ -113,7 +113,7 @@ func simdFloat64x4Masked(x, y archsimd.Float64x4) archsimd.Float64x4 {
 	}
 	// Check that we produce the AVX1 floating-point AND, not the AVX2 integer AND.
 	mask := x.Less(y)
-	// amd64:`VANDPD .*$` -`VPAND`
+	// amd64/v1:`VANDPD .*$` -`VPAND` amd64/v3:`VANDPD .*$` -`VPAND`
 	return x.Add(y).Masked(mask)
 }
 
@@ -126,7 +126,7 @@ func simdFloat32x8IfElse(x, y archsimd.Float32x8) archsimd.Float32x8 {
 	}
 	// Check that we produce the AVX1 floating-point blend, not the AVX2 integer blend.
 	mask := x.Less(y)
-	// amd64:`VBLENDVPS .*$` -`VPBLENDVB`
+	// amd64/v1:`VBLENDVPS .*$` -`VPBLENDVB` amd64/v3:`VBLENDVPS .*$` -`VPBLENDVB`
 	return x.Add(y).IfElse(mask, x)
 }
 
@@ -139,7 +139,7 @@ func simdFloat64x4IfElse(x, y archsimd.Float64x4) archsimd.Float64x4 {
 	}
 	// Check that we produce the AVX1 floating-point blend, not the AVX2 integer blend.
 	mask := x.Less(y)
-	// amd64:`VBLENDVPD .*$` -`VPBLENDVB`
+	// amd64/v1:`VBLENDVPD .*$` -`VPBLENDVB` amd64/v3:`VBLENDVPD .*$` -`VPBLENDVB`
 	return x.Add(y).IfElse(mask, x)
 }
 
@@ -150,7 +150,53 @@ func simdCompareToKMaskMerge(x, y, dst, a, b archsimd.Int32x8) archsimd.Int32x8 
 	// Check that a 256-bit comparison used as a merge mask compares into a K-mask
 	// and folds into a merging AVX-512 op.
 	// amd64:`VPCMPD \$6, Y[0-9]+, Y[0-9]+, K[1-7]` `VPADDD Y[0-9]+, Y[0-9]+, K[1-7], Y[0-9]+` -`VPCMPGTD` -`VPBLEND`
-	return x.Add(y).Merge(dst, a.Less(b))
+	return x.Add(y).IfElse(a.Less(b), dst)
+}
+
+func simdMaskLogic256(a, b, c, d archsimd.Float32x8) archsimd.Mask32x8 {
+	x, y := a.Less(b), c.Equal(d)
+	if archsimd.X86.AVX2() {
+		// Check that with AVX2, 256-bit mask logic uses the integer
+		// instructions, which the mask optimizations understand.
+		// amd64:`VPANDN` `VPAND Y` `VPOR` `VPXOR` -`VANDNPS` -`VANDPS` -`VORPS` -`VXORPS`
+		return x.AndNot(y).Or(x.And(y).Xor(y))
+	}
+	// Check that without AVX2, 256-bit mask logic uses the AVX1 floating-point
+	// instructions, not the AVX2 integer ones.
+	// amd64/v1:`VANDNPS` `VANDPS` `VORPS` `VXORPS` -`VPAND` -`VPOR` -`VPXOR`
+	return x.AndNot(y).Or(x.And(y).Xor(y))
+}
+
+func simdHiInt32x8(x archsimd.Int32x8) archsimd.Int32x4 {
+	if archsimd.X86.AVX2() {
+		// Check that with AVX2, Hi on a 256-bit integer vector uses the
+		// integer extract.
+		// amd64:`VEXTRACTI128` -`VEXTRACTF128`
+		return x.Hi()
+	}
+	// Check that without AVX2, it uses the AVX1 floating-point extract.
+	// amd64/v1:`VEXTRACTF128` -`VEXTRACTI128`
+	return x.Hi()
+}
+
+func simdSetHiInt32x8(x archsimd.Int32x8, y archsimd.Int32x4) archsimd.Int32x8 {
+	if archsimd.X86.AVX2() {
+		// Check that with AVX2, SetHi on a 256-bit integer vector uses the
+		// integer insert.
+		// amd64:`VINSERTI128` -`VINSERTF128`
+		return x.SetHi(y)
+	}
+	// Check that without AVX2, it uses the AVX1 floating-point insert.
+	// amd64/v1:`VINSERTF128` -`VINSERTI128`
+	return x.SetHi(y)
+}
+
+func simdKMaskLogic512(x, y, a, b, c, d, e, f archsimd.Int32x16) archsimd.Int32x16 {
+	// Check that logic on three 512-bit comparison masks stays in K registers,
+	// rather than moving them to vectors for a ternary logic operation and
+	// back.
+	// amd64:`KANDW` `KORW` `VPBLENDMD` -`VPTERNLOGD` -`VPMOVM2D` -`VPMOVD2M`
+	return x.IfElse(a.Less(b).And(c.Less(d)).Or(e.Less(f)), y)
 }
 
 func simdCompareToKMaskAndIfElse(x, y, a, b, c, d archsimd.Float64x4) archsimd.Float64x4 {
@@ -169,7 +215,7 @@ func simdAbsInt64x2(x archsimd.Int64x2) archsimd.Uint64x2 {
 		// amd64:`VPABSQ X[0-9]+, X[0-9]+` -`VPCMPGTQ`
 		return x.Abs()
 	}
-	// amd64:`VPCMPGTQ` -`VPABSQ`
+	// amd64/v1:`VPCMPGTQ` -`VPABSQ` amd64/v3:`VPCMPGTQ` -`VPABSQ`
 	return x.Abs()
 }
 
@@ -179,7 +225,7 @@ func simdAbsInt64x4(x archsimd.Int64x4) archsimd.Uint64x4 {
 		// amd64:`VPABSQ Y[0-9]+, Y[0-9]+` -`VPCMPGTQ`
 		return x.Abs()
 	}
-	// amd64:`VPCMPGTQ` -`VPABSQ`
+	// amd64/v1:`VPCMPGTQ` -`VPABSQ` amd64/v3:`VPCMPGTQ` -`VPABSQ`
 	return x.Abs()
 }
 
@@ -189,7 +235,7 @@ func simdShiftAllRightInt64x2(x archsimd.Int64x2, s uint64) archsimd.Int64x2 {
 		// amd64:`VPSRAQ X[0-9]+, X[0-9]+, X[0-9]+` -`VPCMPGTQ` -`VPSRLQ` -`CMOVQHI`
 		return x.ShiftAllRight(s)
 	}
-	// amd64:`VPCMPGTQ` `VPSRLQ` -`VPSRAQ`
+	// amd64/v1:`VPCMPGTQ` `VPSRLQ` -`VPSRAQ` amd64/v3:`VPCMPGTQ` `VPSRLQ` -`VPSRAQ`
 	return x.ShiftAllRight(s)
 }
 
@@ -199,7 +245,7 @@ func simdShiftAllRightInt64x4(x archsimd.Int64x4, s uint64) archsimd.Int64x4 {
 		// amd64:`VPSRAQ X[0-9]+, Y[0-9]+, Y[0-9]+` -`VPCMPGTQ` -`VPSRLQ` -`CMOVQHI`
 		return x.ShiftAllRight(s)
 	}
-	// amd64:`VPCMPGTQ` `VPSRLQ` -`VPSRAQ`
+	// amd64/v1:`VPCMPGTQ` `VPSRLQ` -`VPSRAQ` amd64/v3:`VPCMPGTQ` `VPSRLQ` -`VPSRAQ`
 	return x.ShiftAllRight(s)
 }
 
@@ -208,7 +254,7 @@ func simdShiftAllRightConstInt64x2(x archsimd.Int64x2) archsimd.Int64x2 {
 		// amd64:`VPSRAQ \$5, X[0-9]+, X[0-9]+` -`VPCMPGTQ` -`VPSRLQ`
 		return x.ShiftAllRight(5)
 	}
-	// amd64:`VPCMPGTQ` `VPSRLQ \$5` -`VPSRAQ`
+	// amd64/v1:`VPCMPGTQ` `VPSRLQ \$5` -`VPSRAQ` amd64/v3:`VPCMPGTQ` `VPSRLQ \$5` -`VPSRAQ`
 	return x.ShiftAllRight(5)
 }
 
@@ -217,7 +263,7 @@ func simdShiftAllRightConstInt64x4(x archsimd.Int64x4) archsimd.Int64x4 {
 		// amd64:`VPSRAQ \$63, Y[0-9]+, Y[0-9]+` -`VPCMPGTQ` -`VPSRLQ`
 		return x.ShiftAllRight(63)
 	}
-	// amd64:`VPCMPGTQ` `VPSRLQ \$63` -`VPSRAQ`
+	// amd64/v1:`VPCMPGTQ` `VPSRLQ \$63` -`VPSRAQ` amd64/v3:`VPCMPGTQ` `VPSRLQ \$63` -`VPSRAQ`
 	return x.ShiftAllRight(63)
 }
 
@@ -230,7 +276,7 @@ func simdIsNaN() {
 	y := archsimd.LoadFloat64x4(floats64s[4:])
 	a := x.IsNaN()
 	b := y.IsNaN()
-	// amd64:"VCMPPD [$]3," -"VPOR"
+	// amd64:"VCMPPD [$]3," -"VPOR" -"VORPS"
 	c := a.Or(b)
 	c.ToInt64x4().Store(sinkInt64s)
 }
@@ -263,6 +309,11 @@ func sftImmZeroMerge(x, dst archsimd.Int16x32, bits uint32) archsimd.Int16x32 {
 	mask := archsimd.Mask16x32FromBits(bits)
 	// amd64:`VPBLENDMW` -`VPSLLW`
 	return x.ShiftAllLeft(0).IfElse(mask, dst)
+}
+
+func sftImmMerge(x, y archsimd.Uint64x8, m archsimd.Mask64x8) archsimd.Uint64x8 {
+	// amd64:`VPSLLQ \$2, Z[0-9]+, K[1-7], Z[0-9]+` -`VPBLENDMQ`
+	return x.ShiftAllLeft(2).IfElse(m, y)
 }
 
 func aLtbLtc8_avx512(a, b, c archsimd.Int8x64) archsimd.Mask8x64 {
@@ -441,4 +492,211 @@ func broadcast128AVX2Checked(x int32) archsimd.Int32x4 {
 func broadcast128MulToShift(x archsimd.Int32x4) archsimd.Int32x4 {
 	// amd64:`VPSLLD \$3,` -`VPMULLD`
 	return x.Mul(archsimd.BroadcastInt32x4(8))
+}
+
+// == and != on 256- and 512-bit vectors and masks. VPXOR on 256-bit vectors
+// requires AVX2, so without it, == uses the AVX1 floating-point XOR instead.
+// GOAMD64=v3 guarantees AVX2.
+
+func eqInt16x16(x, y archsimd.Int16x16) bool {
+	// amd64:`VPTEST` `SETEQ` -`CALL`
+	// amd64/v1:`VXORPS Y` -`VPXOR`
+	// amd64/v2:`VXORPS Y` -`VPXOR`
+	// amd64/v3:`VPXOR Y` -`VXORPS`
+	// amd64/v4:`VPXOR Y` -`VXORPS`
+	return x == y
+}
+
+func eqInt16x16AVX2(x, y archsimd.Int16x16) bool {
+	if archsimd.X86.AVX2() {
+		// amd64:`VPXOR Y` `VPTEST` `SETEQ` -`VXORPS` -`CALL`
+		return x == y
+	}
+	return false
+}
+
+func eqMask32x8(a, b, c, d archsimd.Float32x8) bool {
+	// amd64:`VPTEST` `SETEQ` -`CALL`
+	// amd64/v1:`VXORPS Y` -`VPXOR`
+	// amd64/v2:`VXORPS Y` -`VPXOR`
+	// amd64/v3:`VPXOR Y` -`VXORPS`
+	// amd64/v4:`VPXOR Y` -`VXORPS`
+	return a.Less(b) == c.Equal(d)
+}
+
+func eqFloat32x8(x, y archsimd.Float32x8) bool {
+	// amd64:`VCMPPS` `VPTEST` `SETEQ` -`CALL`
+	return x == y
+}
+
+func eqInt64x8(x, y archsimd.Int64x8) bool {
+	// amd64:`VPCMPQ` `KMOVB` `TESTB` `SETEQ` -`CALL`
+	return x == y
+}
+
+func neFloat64x8(x, y archsimd.Float64x8) bool {
+	// amd64:`VCMPPD` `KMOVB` `TESTB` `SETNE` -`CALL`
+	return x != y
+}
+
+func eqMask8x64(x, y archsimd.Mask8x64) bool {
+	// amd64:`VPCMPQ` `KMOVB` `TESTB` `SETEQ` -`CALL`
+	return x == y
+}
+
+// A zero vector is in X15, which ops can read directly, even as their first
+// input.
+
+func zeroFirstInput(y archsimd.Int32x8) archsimd.Int32x8 {
+	// amd64:`VPSUBD Y[0-9]+, Y15, Y[0-9]+` -`VMOVDQU`
+	return archsimd.Int32x8{}.Sub(y)
+}
+
+func zeroFirstInput512(y archsimd.Int32x16) archsimd.Int32x16 {
+	// amd64:`VPSUBD Z[0-9]+, Z15, Z[0-9]+` -`VMOVDQU`
+	return archsimd.Int32x16{}.Sub(y)
+}
+
+// Merged memory operands for VPTERNLOGD/VPTERNLOGQ (issue #82745).
+
+var (
+	ternD128A, ternD128B, ternD128C [4]int32
+	ternD256A, ternD256B, ternD256C [8]int32
+	ternD512A, ternD512B, ternD512C [16]int32
+	ternQ128A, ternQ128B, ternQ128C [2]int64
+	ternQ256A, ternQ256B, ternQ256C [4]int64
+	ternQ512A, ternQ512B, ternQ512C [8]int64
+)
+
+func ternlogD128Load() {
+	if archsimd.X86.AVX512() {
+		a, b, c := archsimd.LoadInt32x4Array(&ternD128A), archsimd.LoadInt32x4Array(&ternD128B), archsimd.LoadInt32x4Array(&ternD128C)
+		// amd64:`VPTERNLOGD \$150, .*\(SB\), X[0-9]+, X[0-9]+`
+		a.Xor(b).Xor(c).StoreArray(&ternD128A)
+	}
+}
+
+func ternlogD256Load() {
+	if archsimd.X86.AVX512() {
+		a, b, c := archsimd.LoadInt32x8Array(&ternD256A), archsimd.LoadInt32x8Array(&ternD256B), archsimd.LoadInt32x8Array(&ternD256C)
+		// amd64:`VPTERNLOGD \$150, .*\(SB\), Y[0-9]+, Y[0-9]+`
+		a.Xor(b).Xor(c).StoreArray(&ternD256A)
+	}
+}
+
+func ternlogD512Load() {
+	a, b, c := archsimd.LoadInt32x16Array(&ternD512A), archsimd.LoadInt32x16Array(&ternD512B), archsimd.LoadInt32x16Array(&ternD512C)
+	// amd64:`VPTERNLOGD \$150, .*\(SB\), Z[0-9]+, Z[0-9]+`
+	a.Xor(b).Xor(c).StoreArray(&ternD512A)
+}
+
+func ternlogD512LoadPtr(x, y, z *[16]int32) archsimd.Int32x16 {
+	a, b, c := archsimd.LoadInt32x16Array(x), archsimd.LoadInt32x16Array(y), archsimd.LoadInt32x16Array(z)
+	// amd64:`VPTERNLOGD \$[0-9]+, \([A-Z0-9]+\), Z[0-9]+, Z[0-9]+`
+	return a.AndNot(b).Xor(c)
+}
+
+func ternlogQ128Load() {
+	if archsimd.X86.AVX512() {
+		a, b, c := archsimd.LoadInt64x2Array(&ternQ128A), archsimd.LoadInt64x2Array(&ternQ128B), archsimd.LoadInt64x2Array(&ternQ128C)
+		// amd64:`VPTERNLOGQ \$150, .*\(SB\), X[0-9]+, X[0-9]+`
+		a.Xor(b).Xor(c).StoreArray(&ternQ128A)
+	}
+}
+
+func ternlogQ256Load() {
+	if archsimd.X86.AVX512() {
+		a, b, c := archsimd.LoadInt64x4Array(&ternQ256A), archsimd.LoadInt64x4Array(&ternQ256B), archsimd.LoadInt64x4Array(&ternQ256C)
+		// amd64:`VPTERNLOGQ \$150, .*\(SB\), Y[0-9]+, Y[0-9]+`
+		a.Xor(b).Xor(c).StoreArray(&ternQ256A)
+	}
+}
+
+func ternlogQ512Load() {
+	a, b, c := archsimd.LoadInt64x8Array(&ternQ512A), archsimd.LoadInt64x8Array(&ternQ512B), archsimd.LoadInt64x8Array(&ternQ512C)
+	// amd64:`VPTERNLOGQ \$150, .*\(SB\), Z[0-9]+, Z[0-9]+`
+	a.Xor(b).Xor(c).StoreArray(&ternQ512A)
+}
+
+func simdBreakFalseDep(a archsimd.Int8x64, m archsimd.Mask8x64) archsimd.Int8x64 {
+	// amd64:`VPXORD X\d, X\d`
+	// amd64:`VPEXPANDB\.Z Z\d, K\d, Z\d`
+	return a.Expand(m).Add(a)
+}
+
+// GOAMD64=v4 guarantees AVX-512 and GOAMD64=v3 guarantees AVX2, so checks for
+// them fold away, whether or not the code branches on them.
+
+func simdHasAVX512() bool {
+	// amd64/v4:`MOVL \$1, AX` -`.*internal/cpu.X86`
+	// amd64/v3:`MOVBLZX internal/cpu.X86`
+	return archsimd.X86.AVX512()
+}
+
+func simdHasAVX2() bool {
+	// amd64/v3:`MOVL \$1, AX` -`.*internal/cpu.X86`
+	// amd64/v2:`MOVBLZX internal/cpu.X86`
+	return archsimd.X86.AVX2()
+}
+
+func simdIfAVX2() int {
+	// amd64/v3:-`.*internal/cpu.X86` amd64/v2:`CMPB internal/cpu.X86`
+	if archsimd.X86.AVX2() {
+		return 1
+	}
+	return 2
+}
+
+func simdIfNotAVX2() int {
+	// amd64/v3:-`.*internal/cpu.X86` amd64/v2:`CMPB internal/cpu.X86`
+	if !archsimd.X86.AVX2() {
+		return 1
+	}
+	return 2
+}
+
+//go:noinline
+func simdSlow() int { return 4 }
+
+func simdIfAVX512() int {
+	// amd64/v4:-`.*internal/cpu.X86` -`CALL` amd64/v3:`CMPB internal/cpu.X86`
+	if archsimd.X86.AVX512() {
+		return 3
+	}
+	return simdSlow()
+}
+
+func reduceMinUint16x8(x archsimd.Uint16x8) uint16 {
+	// amd64:`VPHMINPOSUW`
+	return x.ReduceMin()
+}
+
+func reduceMaxUint16x8(x archsimd.Uint16x8) uint16 {
+	// amd64:`VPHMINPOSUW`
+	return x.ReduceMax()
+}
+
+func reduceMinUint8x16(x archsimd.Uint8x16) uint8 {
+	// amd64:`VPSRLW \$8,` `VPMINUB` `VPHMINPOSUW`
+	return x.ReduceMin()
+}
+
+func reduceMaxUint8x16(x archsimd.Uint8x16) uint8 {
+	// amd64:`VPSRLW \$8,` `VPMINUB` `VPHMINPOSUW`
+	return x.ReduceMax()
+}
+
+func reduceMinFloat32x8(x archsimd.Float32x8) float32 {
+	// amd64:`VMINPS` `VCMPPS \$3,` -`CALL`
+	return x.ReduceMin()
+}
+
+func reduceMaxFloat64x4(x archsimd.Float64x4) float64 {
+	// amd64:`VMAXPD` `VCMPPD \$3,` `VPMAXSD` -`CALL`
+	return x.ReduceMax()
+}
+
+func reduceMinFloat64x2(x archsimd.Float64x2) float64 {
+	// amd64:`VMINPD` `VPOR` -`VCMPPD` -`CALL`
+	return x.ReduceMin()
 }

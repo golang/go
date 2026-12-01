@@ -179,7 +179,10 @@ func (f *File) Sync() error {
 // If there is an error, it will be of type [*PathError].
 func Chtimes(name string, atime time.Time, mtime time.Time) error {
 	utimes := chtimesUtimes(atime, mtime)
-	if e := syscall.UtimesNano(fixLongPath(name), utimes[0:]); e != nil {
+	e := ignoringEINTR(func() error {
+		return syscall.UtimesNano(fixLongPath(name), utimes[0:])
+	})
+	if e != nil {
 		return &PathError{Op: "chtimes", Path: name, Err: e}
 	}
 	return nil

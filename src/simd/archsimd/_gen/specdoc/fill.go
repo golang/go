@@ -12,6 +12,10 @@
 // parameter names, and allows shared documentation to be maintained in a single
 // place.
 //
+// Fill handles exported functions, methods, and vector and mask type
+// declarations. Type declarations have no signature to check; Fill only fills
+// their doc comments, following the same conventions as functions.
+//
 // # Doc-Ownership Convention
 //
 // Doc comments follow a three-part structural convention:
@@ -56,19 +60,46 @@ import (
 	"slices"
 	"strings"
 
+	"simd/archsimd/_gen/sgutil"
 	"simd/archsimd/_gen/specgen"
 )
 
 // Options configures the behavior of [Fill].
 type Options struct {
-	// RejectUnknown controls whether an exported declaration with no matching
-	// spec entry is reported as an error.
+	// RejectUnknown controls whether exported declarations that aren't known
+	// to belong in the file are reported as errors. It's meant for generators
+	// and tools whose output should consist of APIs covered by spec, so that
+	// new APIs can't escape spec coverage, and so that generally available
+	// and experimental APIs end up in files of the right phase.
 	//
 	// When false, un-specced declarations are tolerated and omitted from
-	// signature and doc checks, and passed through the rewrite verbatim. When
-	// true, any exported declaration lacking a spec definition causes
-	// generation to fail, preventing new API operations from escaping spec
-	// coverage.
+	// signature and doc checks, and passed through the rewrite verbatim.
+	//
+	// When true, a declaration is known if spec describes it, or if it's one
+	// of the few APIs that spec doesn't describe but that may be generally
+	// available, listed by [sgutil.NonSpecAPI]. What else is required depends
+	// on the file's phase, as given by its //go:build constraint (see
+	// [sgutil.ParseBuildConstraints]):
+	//
+	//   - A file with no phase builds regardless of GOEXPERIMENT, so it must
+	//     not export anything: in the SIMD packages, that would be API that
+	//     exists even without GOEXPERIMENT=simdstable. Unknown declarations
+	//     are recorded in [Report.UnknownDecls], and the others in
+	//     [Report.PhaseViolations].
+	//   - A generally available file (goexperiment.simdstable) must declare
+	//     only generally available APIs. Every exported declaration must be
+	//     known, and nothing from spec may be marked //specgen:experiment. In
+	//     archsimd, APIs from spec must use only fixed-width vectors, and
+	//     the file must only be for architectures whose archsimd API can be
+	//     generally available. Unknown declarations are recorded in
+	//     [Report.UnknownDecls], and the others in [Report.PhaseViolations].
+	//   - An experimental file (goexperiment.simd) must not declare any
+	//     generally available API from spec. Experimental APIs needn't be in
+	//     spec, so unknown declarations are allowed. Violations are recorded
+	//     in [Report.PhaseViolations].
+	//
+	// The APIs listed by [sgutil.NonSpecAPI] are allowed in files of either
+	// phase. Test files aren't checked.
 	RejectUnknown bool
 
 	// AllowDocRewrite controls whether an exported declaration containing
@@ -146,111 +177,57 @@ func Fill(src []byte, spec *specgen.Index, opts Options) ([]byte, error) {
 		return src, fmt.Errorf("parsing %s: %w", filename, err)
 	}
 
-	var report Report
-	var edits []textEdit
-
+	f := &filler{fset: fset, src: src, spec: spec, opts: opts, pkg: file.Name.Name}
+	f.test = strings.HasSuffix(filename, "_test.go")
+	if opts.RejectUnknown && !f.test {
+		c, err := sgutil.ParseBuildConstraints(fset, file)
+		if err != nil {
+			return src, fmt.Errorf("%s: %w", filename, err)
+		}
+		f.phase, f.stableArchOnly = c.Phase(), c.StableArchOnly()
+	}
 	for _, d := range file.Decls {
-		fd, ok := d.(*ast.FuncDecl)
-		if !ok || !fd.Name.IsExported() {
-			continue
-		}
-
-		decl := Decl{
-			Pos:  fset.Position(fd.Pos()),
-			Recv: recvTypeName(fd.Recv),
-			Name: fd.Name.Name,
-		}
-
-		// Find the spec function
-		specFn := spec.Lookup(decl.Recv, decl.Name)
-		if specFn == nil {
-			if opts.RejectUnknown {
-				report.UnknownDecls = append(report.UnknownDecls, UnknownDecl{decl})
-			}
-			continue
-		}
-
-		// Now we know this is a spec API function and not some other one-off
-		// that might not even be representable in spec.
-		//
-		// Parse the API declaration into a specgen.Func.
-
-		doc := parseCommentGroup(fd.Doc)
-		if !opts.AllowDocRewrite {
-			for _, p := range doc {
-				if p.Kind == specgen.SpecOwned {
-					report.UnexpectedDocs = append(report.UnexpectedDocs, UnexpectedDoc{decl})
-					break
-				}
-			}
-		}
-
-		var recv specgen.Arg
-		if fd.Recv != nil && len(fd.Recv.List) == 1 {
-			recvs, err := fieldListArgs(fd.Recv)
+		switch d := d.(type) {
+		case *ast.FuncDecl:
+			decl, specFn, err := f.fillFunc(d)
 			if err != nil {
-				return src, fmt.Errorf("%s: %s receiver: %w", decl.Pos, decl.Name, err)
+				return src, err
 			}
-			recv = recvs[0]
-		}
-
-		in, err := fieldListArgs(fd.Type.Params)
-		if err != nil {
-			return src, fmt.Errorf("%s: %s params: %w", decl.Pos, decl.Name, err)
-		}
-		out, err := fieldListArgs(fd.Type.Results)
-		if err != nil {
-			return src, fmt.Errorf("%s: %s results: %w", decl.Pos, decl.Name, err)
-		}
-
-		// Create a skeleton Func for the actual declaration
-		declFn := &specgen.Func{Doc: doc, Recv: recv, Name: decl.Name, In: in, Out: out}
-
-		// Check comment section ordering
-		var orderErr error
-		if len(declFn.Doc) > 0 {
-			if _, err := specgen.FormatComment(doc); err != nil {
-				orderErr = err
-				report.DocOrderViolations = append(report.DocOrderViolations, DocOrderViolation{
-					D:   decl,
-					Err: orderErr,
-				})
+			// Unexported functions, and methods of unexported types, aren't
+			// API.
+			if decl.Name == "" || decl.Recv != "" && !ast.IsExported(decl.Recv) {
+				break
 			}
-		}
-
-		// Compare function signatures
-		nameDetails, typeDetails := compareFuncs(declFn, specFn, opts.NoFillNames)
-		if len(nameDetails) > 0 && !opts.AllowNameMismatches {
-			report.NameMismatches = append(report.NameMismatches, NameMismatch{
-				D:       decl,
-				DeclSig: declFn.Signature(),
-				SpecSig: specFn.Signature(),
-				Details: nameDetails,
-			})
-		}
-		if len(typeDetails) > 0 {
-			report.TypeMismatches = append(report.TypeMismatches, TypeMismatch{
-				D:       decl,
-				DeclSig: declFn.Signature(),
-				SpecSig: specFn.Signature(),
-				Details: typeDetails,
-			})
-		}
-
-		// Compose replacement comment and record text edits
-		if !opts.NoFillDoc && orderErr == nil {
-			if edit, ok := rewriteDoc(fset, src, fd, doc, specFn.Doc); ok {
-				edits = append(edits, edit)
-			}
-		}
-
-		// Rewrite parameter and result names
-		if !opts.NoFillNames && len(nameDetails) == 0 && len(typeDetails) == 0 {
-			if edit, ok := rewriteSignature(fset, src, fd, declFn, specFn); ok {
-				edits = append(edits, edit)
+			f.detectUnknown(decl, specFn, nil)
+		case *ast.GenDecl:
+			switch d.Tok {
+			case token.IMPORT:
+			case token.TYPE:
+				for _, spec := range d.Specs {
+					decl, specType := f.fillType(d, spec.(*ast.TypeSpec))
+					if decl.Name == "" {
+						continue
+					}
+					f.detectUnknown(decl, nil, specType)
+				}
+			case token.VAR, token.CONST:
+				// Spec doesn't describe any variables or constants, but
+				// detectUnknown still checks that they belong in the file.
+				for _, spec := range d.Specs {
+					for _, name := range spec.(*ast.ValueSpec).Names {
+						if !name.IsExported() {
+							continue
+						}
+						decl := Decl{Pos: f.fset.Position(name.Pos()), Name: name.Name}
+						f.detectUnknown(decl, nil, nil)
+					}
+				}
+			default:
+				panic(fmt.Sprintf("unexpected declaration %s", d.Tok))
 			}
 		}
 	}
+	report, edits := f.report, f.edits
 
 	var repErr error
 	if !report.Empty() {
@@ -270,6 +247,99 @@ func Fill(src []byte, spec *specgen.Index, opts Options) ([]byte, error) {
 		return rewritten, fmt.Errorf("formatting source: %w", err)
 	}
 	return formatted, repErr
+}
+
+// filler holds the state of [Fill] on a single file.
+type filler struct {
+	fset *token.FileSet
+	src  []byte
+	spec *specgen.Index
+	opts Options
+
+	pkg            string       // package name
+	test           bool         // whether this is a test file
+	phase          sgutil.Phase // file phase, if RejectUnknown is set
+	stableArchOnly bool         // whether the file is only for stable archsimd architectures
+
+	report Report
+	edits  []textEdit
+}
+
+// fillFunc checks the function or method declaration fd against spec and
+// records the edits to fill it in. It returns fd's Decl and the matching spec
+// function, if any. If fd isn't exported, it does nothing and returns the
+// zero Decl.
+func (f *filler) fillFunc(fd *ast.FuncDecl) (decl Decl, specFn *specgen.Func, err error) {
+	if !fd.Name.IsExported() {
+		return Decl{}, nil, nil
+	}
+
+	decl = Decl{
+		Pos:  f.fset.Position(fd.Pos()),
+		Recv: recvTypeName(fd.Recv),
+		Name: fd.Name.Name,
+	}
+
+	// Find the spec function
+	specFn = f.spec.Lookup(decl.Recv, decl.Name)
+	if specFn == nil {
+		return decl, nil, nil
+	}
+
+	// Now we know this is a spec API function and not some other one-off
+	// that might not even be representable in spec.
+
+	// Check and fill the doc comment
+	f.fillDoc(decl, fd.Doc, specFn.Doc)
+
+	// Parse the API declaration into a specgen.Func.
+	var recv specgen.Arg
+	if fd.Recv != nil && len(fd.Recv.List) == 1 {
+		recvs, err := fieldListArgs(fd.Recv)
+		if err != nil {
+			return decl, specFn, fmt.Errorf("%s: %s receiver: %w", decl.Pos, decl.Name, err)
+		}
+		recv = recvs[0]
+	}
+
+	in, err := fieldListArgs(fd.Type.Params)
+	if err != nil {
+		return decl, specFn, fmt.Errorf("%s: %s params: %w", decl.Pos, decl.Name, err)
+	}
+	out, err := fieldListArgs(fd.Type.Results)
+	if err != nil {
+		return decl, specFn, fmt.Errorf("%s: %s results: %w", decl.Pos, decl.Name, err)
+	}
+
+	// Create a skeleton Func for the actual declaration
+	declFn := &specgen.Func{Recv: recv, Name: decl.Name, In: in, Out: out}
+
+	// Compare function signatures
+	nameDetails, typeDetails := compareFuncs(declFn, specFn, f.opts.NoFillNames)
+	if len(nameDetails) > 0 && !f.opts.AllowNameMismatches {
+		f.report.NameMismatches = append(f.report.NameMismatches, NameMismatch{
+			D:       decl,
+			DeclSig: declFn.Signature(),
+			SpecSig: specFn.Signature(),
+			Details: nameDetails,
+		})
+	}
+	if len(typeDetails) > 0 {
+		f.report.TypeMismatches = append(f.report.TypeMismatches, TypeMismatch{
+			D:       decl,
+			DeclSig: declFn.Signature(),
+			SpecSig: specFn.Signature(),
+			Details: typeDetails,
+		})
+	}
+
+	// Rewrite parameter and result names
+	if !f.opts.NoFillNames && len(nameDetails) == 0 && len(typeDetails) == 0 {
+		if edit, ok := rewriteSignature(f.fset, f.src, fd, declFn, specFn); ok {
+			f.edits = append(f.edits, edit)
+		}
+	}
+	return decl, specFn, nil
 }
 
 func namedArg(arg specgen.Arg) bool {
@@ -352,12 +422,68 @@ func recvTypeName(fl *ast.FieldList) string {
 	}
 }
 
-// rewriteDoc computes the textEdit to replace fd's doc comment with
-// the formatted combination of spec-owned doc paragraphs and existing
-// implementation notes and directives.
-func rewriteDoc(fset *token.FileSet, src []byte, fd *ast.FuncDecl, declDoc, specDoc []specgen.Paragraph) (textEdit, bool) {
+// fillType checks and fills the doc comment of the type spec ts in declaration
+// gd, if it is an API vector or mask type. It returns ts's Decl and the
+// matching spec type, if any. If ts isn't exported, it does nothing and
+// returns the zero Decl.
+func (f *filler) fillType(gd *ast.GenDecl, ts *ast.TypeSpec) (decl Decl, specType *specgen.TypeDecl) {
+	if !ts.Name.IsExported() {
+		return Decl{}, nil
+	}
+
+	// The doc comment of an ungrouped type declaration is attached to the
+	// GenDecl. In that case, the declaration starts at the "type" keyword, so
+	// a missing doc comment is inserted there.
+	docGroup, pos := ts.Doc, ts.Pos()
+	if !gd.Lparen.IsValid() {
+		docGroup, pos = gd.Doc, gd.Pos()
+	}
+	decl = Decl{
+		Pos:  f.fset.Position(pos),
+		Name: ts.Name.Name,
+	}
+
+	specType = f.spec.LookupType(decl.Name)
+	if specType != nil {
+		f.fillDoc(decl, docGroup, specType.Doc)
+	}
+	return decl, specType
+}
+
+// fillDoc checks the doc comment docGroup of decl, recording any findings.
+// Unless opts.NoFillDoc is set, it then records an edit that replaces
+// docGroup's spec-owned paragraphs with specDoc, keeping existing
+// implementation notes and directives. If docGroup is nil, the new comment is
+// inserted at decl.Pos.
+func (f *filler) fillDoc(decl Decl, docGroup *ast.CommentGroup, specDoc []specgen.Paragraph) {
+	doc := parseCommentGroup(docGroup)
+	if !f.opts.AllowDocRewrite {
+		for _, p := range doc {
+			if p.Kind == specgen.SpecOwned {
+				f.report.UnexpectedDocs = append(f.report.UnexpectedDocs, UnexpectedDoc{decl})
+				break
+			}
+		}
+	}
+
+	// Check comment section ordering
+	if len(doc) > 0 {
+		if _, err := specgen.FormatComment(doc); err != nil {
+			f.report.DocOrderViolations = append(f.report.DocOrderViolations, DocOrderViolation{
+				D:   decl,
+				Err: err,
+			})
+			return
+		}
+	}
+
+	if f.opts.NoFillDoc {
+		return
+	}
+
+	// Compose replacement comment
 	newParas := append([]specgen.Paragraph(nil), specDoc...)
-	for _, p := range declDoc {
+	for _, p := range doc {
 		if p.Kind == specgen.ImplementationNote || p.Kind == specgen.DirectiveComment {
 			newParas = append(newParas, p)
 		}
@@ -365,23 +491,21 @@ func rewriteDoc(fset *token.FileSet, src []byte, fd *ast.FuncDecl, declDoc, spec
 
 	replacementComment, err := specgen.FormatComment(newParas)
 	if err != nil {
-		return textEdit{}, false
+		return
 	}
 
-	if fd.Doc != nil {
+	if docGroup != nil {
 		// Replace existing doc.
-		start := fset.Position(fd.Doc.Pos()).Offset
-		end := fset.Position(fd.Doc.End()).Offset + 1 // Include final \n
-		if string(src[start:end]) != replacementComment {
-			return textEdit{start: start, end: end, text: replacementComment}, true
+		start := f.fset.Position(docGroup.Pos()).Offset
+		end := f.fset.Position(docGroup.End()).Offset + 1 // Include final \n
+		if string(f.src[start:end]) != replacementComment {
+			f.edits = append(f.edits, textEdit{start: start, end: end, text: replacementComment})
 		}
 	} else if replacementComment != "" {
 		// Pure insertion.
-		start := fset.Position(fd.Pos()).Offset
-		return textEdit{start: start, end: start, text: replacementComment}, true
+		start := decl.Pos.Offset
+		f.edits = append(f.edits, textEdit{start: start, end: start, text: replacementComment})
 	}
-
-	return textEdit{}, false
 }
 
 // rewriteSignature computes the textEdit to fill unnamed parameter and result

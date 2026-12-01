@@ -385,6 +385,17 @@ func dumpPtrBitMap(b abi.IntArgRegBitmap) {
 }
 
 func newAbiDesc(t *funcType, rcvr *abi.Type) abiDesc {
+	// For ABIs that pass arguments in floating-point registers, the
+	// compiler also passes SIMD values in vector registers, but reflect
+	// doesn't support this yet (see checkNoSIMD). ABIs that pass arguments
+	// in memory (for example, wasm) pass SIMD values in memory, too, so
+	// they work. This checks the constant rather than floatArgRegs because
+	// what matters is how the compiler passes arguments, which tests that
+	// change floatArgRegs don't change.
+	if abi.FloatArgRegs > 0 {
+		checkNoSIMD(t)
+	}
+
 	// We need to add space for this argument to
 	// the frame so that it can spill args into it.
 	//
@@ -465,6 +476,57 @@ func newAbiDesc(t *funcType, rcvr *abi.Type) abiDesc {
 	// is accurate.
 	out.stackBytes -= retOffset
 	return abiDesc{in, out, stackCallArgsSize, retOffset, spill, stackPtrs, inRegPtrs, outRegPtrs}
+}
+
+// checkNoSIMD panics if any parameter or result of t is, or contains, a SIMD
+// vector or mask type.
+//
+// The compiler passes each SIMD value in a single vector register, but the
+// register assignment algorithm in this file doesn't model that, and
+// abi.RegArgs can't hold a whole vector register. For now, just panic if we
+// see this.
+//
+// A method receiver is not checked: it is always passed as a single
+// pointer-shaped word (see addRcvr), so methods such as String that take only
+// a SIMD receiver can still be called.
+//
+// TODO(go.dev/issue/83549): Support SIMD values in reflect calls.
+func checkNoSIMD(t *funcType) {
+	for _, arg := range t.InSlice() {
+		if containsSIMD(arg) {
+			panicSIMD(t)
+		}
+	}
+	for _, res := range t.OutSlice() {
+		if containsSIMD(res) {
+			panicSIMD(t)
+		}
+	}
+}
+
+func panicSIMD(t *funcType) {
+	panic("reflect: function type " + stringFor(&t.Type) +
+		" has SIMD vector parameters or results, which reflect does not support")
+}
+
+// containsSIMD reports whether t is a SIMD vector or mask type, or an array or
+// struct that contains one.
+func containsSIMD(t *abi.Type) bool {
+	if t.UFlags()&abi.UFlagSIMD != 0 {
+		return true
+	}
+	switch t.Kind() {
+	case abi.Array:
+		return containsSIMD(t.Elem())
+	case abi.Struct:
+		st := (*structType)(unsafe.Pointer(t))
+		for i := range st.Fields {
+			if containsSIMD(st.Fields[i].Typ) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // intFromReg loads an argSize sized integer from reg and places it at to.

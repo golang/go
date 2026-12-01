@@ -580,8 +580,8 @@ func IsGraphic(r rune) bool {
 // from IsGraphic allows quoteWith to avoid two calls to IsPrint.
 // Should be called only if IsPrint fails.
 func isInGraphicList(r rune) bool {
-	// We know r must fit in 16 bits - see makeisprint.go.
-	if r > 0xFFFF {
+	// The graphic list contains only 16-bit code points (see makeisprint.go).
+	if uint32(r) > 0xFFFF {
 		return false
 	}
 	_, found := bsearch(isGraphic, uint16(r))

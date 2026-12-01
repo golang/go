@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"flag"
 	"fmt"
+	"go/token"
 	"log"
 	"os"
 	"slices"
@@ -24,6 +25,7 @@ import (
 var (
 	genTypesFile      = flag.String("types", "simd/archsimd/types_wasm.go", "output file for simd types (e.g. types_wasm.go)")
 	genOpsFile        = flag.String("ops", "simd/archsimd/ops_wasm.go", "output file for simd ops (e.g. ops_wasm.go)")
+	genOpsExpFile     = flag.String("opsexp", "simd/archsimd/ops_exp_gen_wasm.go", "output file for experimental simd ops (e.g. ops_exp_gen_wasm.go)")
 	genSSAOpsFile     = flag.String("ssaops", "cmd/compile/internal/ssa/_gen/simdWasmops.go", "output file for ssa ops (e.g. simdWasmops.go)")
 	genGenOpsFile     = flag.String("genops", "cmd/compile/internal/ssa/_gen/simdWasmgenericOps_gen.go", "output file for generic ssa ops (e.g. simdWasmgenericOps_gen.go)")
 	genSSARulesFile   = flag.String("ssarules", "cmd/compile/internal/ssa/_gen/simdWasm.rules", "output file for ssa rules (e.g. simdWasm.rules)")
@@ -210,6 +212,9 @@ const (
 	NameHasFormat //
 	NonSigned     // Same bitwise operation whether signed or unsigned.  E.g. 2's complement addition.
 	EmulatedRule  // Emulation occurs at rule expansion.
+	// Fixed permutation synthesized from i8x16.shuffle. Can take 1 or 2 args.
+	// If 1 arg, the arg is duplicated to both inputs.
+	IsSynthShuffle
 )
 
 func (o OpFlags) OneString() string {
@@ -242,6 +247,8 @@ func (o OpFlags) OneString() string {
 		return "NonSigned"
 	case EmulatedRule:
 		return "RmulatedRule"
+	case IsSynthShuffle:
+		return "IsSynthShuffle"
 	}
 	return fmt.Sprintf("0x%x", o)
 }
@@ -261,6 +268,7 @@ var allFlags = []OpFlags{
 	NameHasFormat,
 	NonSigned,
 	EmulatedRule,
+	IsSynthShuffle,
 }
 
 func (o OpFlags) String() string {
@@ -291,6 +299,8 @@ type wasmOp struct {
 	arg1Name string // The 1st (non-immediate) arg name. Arg1Name() defaults to "y"
 	arg2Name string // The 2nd (non-immediate) arg name. Arg2Name() defaults to "z"
 	arg2Type string // The 2nd (non-immediate) arg type. Arg2Type() defaults to t.Name
+
+	name string // The Go method name, if not the default. See Method().
 }
 
 func (o *wasmOp) String() string {
@@ -372,6 +382,9 @@ func (o *wasmOp) T() *simdType {
 // Sub, AddSaturated
 // this appears in the Go API declaration files and in the intrinsic registration files.
 func (o *wasmOp) Method() string {
+	if o.name != "" {
+		return o.name
+	}
 	goname := gonames[o.op]
 	if len(goname) == 1 {
 		// it's something like "-" or "?" or "!"
@@ -408,6 +421,11 @@ func (o *wasmOp) SsaResultType() string {
 func (o *wasmOp) RegInfo() string {
 	if o.argType == "" || (o.argType[0] >= 'A' && o.argType[0] <= 'Z') {
 		if o.resultType == "" || (o.resultType[0] >= 'A' && o.resultType[0] <= 'Z') {
+			if o.Flag(IsSynthShuffle) && o.argCount == 1 {
+				// i8x16.shuffle always takes two v128 operands on the wasm stack;
+				// unary synth shuffles duplicate their single argument in the SSA rule.
+				return "v21"
+			}
 			switch o.argCount {
 			case 1:
 				return "v11"
@@ -611,8 +629,60 @@ func (o *wasmOp) ArgType() string {
 
 // I8x16Sub -- no need to prefix the "A", that is handled by the SSA rules generator
 func (o *wasmOp) AsmOp() string {
+	if o.Flag(IsSynthShuffle) {
+		return "I8x16Shuffle16"
+	}
 	r := o.SsaWasmOp()
 	return r
+}
+
+// ShuffleImm computes the two 64-bit little-endian lane index immediates
+// (From, To) for an IsSynthShuffle operation implemented by i8x16.shuffle.
+func (o *wasmOp) ShuffleImm() (from, to uint64) {
+	elemBytes := o.T().ElemSize / 8
+	count := o.T().Count
+	half := count / 2
+	for k := range count {
+		var srcVec, srcElem int
+		switch o.Method() {
+		case "InterleaveLo":
+			srcVec = k % 2
+			srcElem = k / 2
+		case "InterleaveHi":
+			srcVec = k % 2
+			srcElem = half + k/2
+		case "ConcatEven":
+			srcVec = k / half
+			srcElem = 2 * (k % half)
+		case "ConcatOdd":
+			srcVec = k / half
+			srcElem = 2*(k%half) + 1
+		case "swap64":
+			srcVec = 0
+			srcElem = k ^ 8
+		case "swap32":
+			srcVec = 0
+			srcElem = k ^ 4
+		case "swap16":
+			srcVec = 0
+			srcElem = k ^ 2
+		case "swap8":
+			srcVec = 0
+			srcElem = k ^ 1
+		default:
+			panic("unexpected shuffle op: " + o.String())
+		}
+		for b := range elemBytes {
+			outByte := k*elemBytes + b
+			inByte := uint64(srcVec*16 + srcElem*elemBytes + b)
+			if outByte < 8 {
+				from |= inByte << (outByte * 8)
+			} else {
+				to |= inByte << ((outByte - 8) * 8)
+			}
+		}
+	}
+	return from, to
 }
 
 var (
@@ -722,7 +792,9 @@ var (
 	// has an immediate operand, and an element type operand
 	n_x = []string{"replace_lane"}
 
-	rotates = []string{"RotateAllLeft", "RotateAllRight"}
+	rotates      = []string{"RotateAllLeft", "RotateAllRight"}
+	shuffles     = []string{"InterleaveLo", "InterleaveHi", "ConcatEven", "ConcatOdd"}
+	swapShuffles = []string{"swap64", "swap32", "swap16", "swap8"}
 
 	// N1xM1.narrow_N2xM2_{s,u}
 	// N1xM1 is the result type.  There are two N2xM2 inputs, where N1 = N2/2 and M1 = M2*2
@@ -763,9 +835,9 @@ var (
 		"relaxed_madd": "-",
 		"shl":          "ShiftAllLeft",
 
-		"extract_lane":   "GetElem",
-		"extract_lane_s": "GetElem",
-		"extract_lane_u": "GetElem",
+		"extract_lane":   "Elem",
+		"extract_lane_s": "Elem",
+		"extract_lane_u": "Elem",
 
 		"replace_lane": "SetElem",
 
@@ -795,12 +867,14 @@ var (
 		// need to verify semantics
 		"extadd_pairwise_s": "?",
 		"extadd_pairwise_u": "?",
-		"extmul_low_s":      "MulWidenLo",
-		"extmul_low_u":      "MulWidenLo",
-		"extmul_high_s":     "MulWidenHi",
-		"extmul_high_u":     "MulWidenHi",
-		"dot_s":             "?",
-		"relaxed_dot_s":     "?",
+		"extmul_low_s":      "MulWiden",
+		"extmul_low_u":      "MulWiden",
+		// extmul_high has no API. It's used only by the rules that fold
+		// x.HiToLo().MulWiden(y.HiToLo()) into it.
+		"extmul_high_s": "-",
+		"extmul_high_u": "-",
+		"dot_s":         "DotProductPairs",
+		"relaxed_dot_s": "?",
 
 		// widen integer types
 		"extend_low_s": "ExtendTo%s",
@@ -834,6 +908,12 @@ var (
 
 		"swizzle": "LookupOrZero",
 		"splat":   "Broadcast",
+
+		// Internal 1-argument butterfly-swap shuffles used by reductions.
+		"swap64": "swap64",
+		"swap32": "swap32",
+		"swap16": "swap16",
+		"swap8":  "swap8",
 	}
 )
 
@@ -907,6 +987,16 @@ func initWasmOps() {
 	addWasmOps(ints, iv_1, 1, isBitwise)  // because reasons, not floats
 	addWasmOps(ints, iv_2, 2, binBitwise) // because reasons, not floats
 	addWasmOpsDetail(ints, v_3, 3, bitSelect)
+	// bitSelect is an unexported duplicate of BitSelect, which isn't
+	// generally available, for use in generally available methods such as
+	// IfElse. It can be removed once the generally available methods that
+	// use it have moved to exported generally available APIs. It isn't in
+	// t.Methods, which is keyed by op, since it has the same op as BitSelect.
+	for _, t := range ints {
+		op := &wasmOp{t: t, op: "bitSelect", argCount: 3, name: "bitSelect"}
+		bitSelect(op)
+		wasmOps = append(wasmOps, op)
+	}
 	addWasmOps(allTypes, v_t, 1, isTest)
 	addWasmOps(signed, s_1, 1, unShape)
 	addWasmOpsDetail(signed, su_1, 1, func(op *wasmOp) {
@@ -939,7 +1029,7 @@ func initWasmOps() {
 
 	// Shuffle is a mess, it takes a 8x16 vector in and SIXTEEN immediates specifying the indices.
 	// addWasmOps([]*simdType{vi8}, i8_shuf, 1, nil)
-	addWasmOpsDetail([]*simdType{vi8}, i8_swiz, 2, func(op *wasmOp) {
+	addWasmOpsDetail([]*simdType{vi8, vu8}, i8_swiz, 2, func(op *wasmOp) {
 		op.arg1Name = "indices"
 		op.argType = op.t.UintFor().Name
 	})
@@ -1054,8 +1144,22 @@ func initWasmOps() {
 
 	addWasmOpsDetail(sle32, s_q2, 2, mulHalf)
 	addWasmOpsDetail(ule32, u_q2, 2, mulHalf)
+	// i32x4.dot_i16x8_s has the same shape as extmul: two i16x8 inputs and a
+	// commutative i32x4 result.
+	addWasmOpsDetail([]*simdType{vi16}, s16_q2, 2, mulHalf)
 
 	addWasmOpsDetail(unsigned, rotates, 2, rotate)
+
+	synthShuffle := func(s string, t *simdType) OpFlags {
+		if t.IntShaped != nil {
+			return IsSynthShuffle | NonSigned
+		}
+		return IsSynthShuffle
+	}
+	addWasmOps(ints, shuffles, 2, synthShuffle)
+	addWasmOps([]*simdType{vu8}, swapShuffles, 1, func(string, *simdType) OpFlags {
+		return IsSynthShuffle
+	})
 
 	slices.SortFunc(wasmOps, compareWasmOps)
 
@@ -1127,21 +1231,21 @@ func main() {
 	}
 
 	specDir := specgen.MustFindSpecDir(genFlags.GOROOT)
-	specFuncs, err := specgen.Load(specDir, nil)
+	specIdx, err := specgen.LoadIndex(specDir, nil)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "loading spec: %v\n", err)
 		os.Exit(1)
 	}
-	specIdx := specgen.NewIndex(specFuncs)
 
 	var files gentools.Files
 	files.AddPostProcessor(specdoc.Filler(specIdx, specdoc.Options{
 		AllowDocRewrite: true,
+		RejectUnknown:   true,
 	}))
 	defer files.FlushOrExit()
 
 	genTypes(files.NewGoFile(*genTypesFile))
-	genOps(files.NewGoFile(*genOpsFile))
+	genOps(files.NewGoFile(*genOpsFile), files.NewGoFile(*genOpsExpFile), specIdx)
 	genSSAOps(files.NewGoFile(*genSSAOpsFile))
 	genWasmSSA(files.NewGoFile(*genWasmSSAFile))
 	genIntrinsics(files.NewGoFile(*genIntrinsicsFile))
@@ -1183,7 +1287,6 @@ func Broadcast{{.Name}}(x {{.Elem}}) {{.Name}}
 `)
 
 var typeDecl = templateOf("type decl", `
-// {{.Name}} is a 128-bit SIMD vector of {{.Count}} {{.Elem}}s.
 type {{.Name}} struct {
 	{{.Elem}}x{{.Count}} v128
 	vals      [{{.Count}}]{{.Elem}}
@@ -1191,7 +1294,6 @@ type {{.Name}} struct {
 `)
 
 var maskTypeDecl = templateOf("type decl", `
-// {{.Name}} is a 128-bit SIMD mask of {{.Count}} {{.Elem}}s.
 type {{.Name}} struct {
 	mask{{slice .Elem 3}}x{{.Count}} v128
 	vals      [{{.Count}}]{{.Elem}}
@@ -1206,13 +1308,17 @@ func (x {{.Name}}) Len() int { return {{.Count}} }
 func genTypes(f *bytes.Buffer) {
 	fmt.Fprintln(f, "// Code generated by 'wasmgen'; DO NOT EDIT.")
 	fmt.Fprintln(f)
-	fmt.Fprintln(f, "//go:build goexperiment.simd && wasm")
+	fmt.Fprintln(f, "//go:build goexperiment.simdstable && wasm")
 	fmt.Fprintln(f)
 	fmt.Fprintln(f, "package archsimd")
 	fmt.Fprintln(f)
 	fmt.Fprintln(f, "// v128 is a tag type that tells the compiler that this is really 128-bit SIMD")
 	fmt.Fprintln(f, "type v128 struct {")
-	fmt.Fprintln(f, "\t_128 [0]func() // uncomparable")
+	fmt.Fprintln(f, "\t// _align gives the tag, and so the vector types that start with it,")
+	fmt.Fprintln(f, "\t// the 8-byte alignment that the compiler gives SIMD types. Unlike")
+	fmt.Fprintln(f, "\t// the compiler, go/types and types2 compute the alignment from the")
+	fmt.Fprintln(f, "\t// fields.")
+	fmt.Fprintln(f, "\t_align [0]uint64")
 	fmt.Fprintln(f, "}")
 
 	for _, t := range allTypes {
@@ -1228,37 +1334,41 @@ func genTypes(f *bytes.Buffer) {
 }
 
 var docForOp map[string]string = map[string]string{
-	"Add":              " returns the result of adding x and y, elementwise.",
-	"Sub":              " returns the result of subtracting y from x, elementwise.",
-	"Mul":              " returns the result of multiplying x and y, elementwise.",
-	"Div":              " returns the result of dividing x by y, elementwise.",
-	"Neg":              " returns the elementwise negation of x.",
-	"Abs":              " returns the elementwise absolute value of x.",
-	"Sqrt":             " returns the elementwise square root of x.",
-	"Not":              " returns the bitwise NOT of x.",
-	"And":              " returns the bitwise AND of x and y.",
-	"Or":               " returns the bitwise OR of x and y.",
-	"Xor":              " returns the bitwise XOR of x and y.",
-	"AndNot":           " returns the bitwise AND NOT of x and y (x & ^y).",
-	"Min":              " returns the elementwise minimum of x and y.",
-	"Max":              " returns the elementwise maximum of x and y.",
-	"Round":            " returns the elementwise nearest integer, rounding ties to even.",
-	"OnesCount":        " returns the elementwise population count (number of bits set).",
-	"Average":          " returns the elementwise average of unsigned integers in x and y.",
-	"Equal":            " returns true if x equals y, elementwise.",
-	"NotEqual":         " returns true if x does not equal y, elementwise.",
-	"Less":             " returns true if x is less than y, elementwise.",
-	"Greater":          " returns true if x is greater than y, elementwise.",
-	"LessEqual":        " returns true if x is less than or equal to y, elementwise.",
-	"GreaterEqual":     " returns true if x is greater than or equal to y, elementwise.",
-	"MulAdd":           " returns the elementwise multiply-add of x, y, and z.",
-	"ShiftAllLeft":     " returns the elementwise left shift of x by shift bits.",
-	"ShiftAllRight":    " returns the elementwise right shift of x by shift bits.",
-	"Ceil":             " returns the elementwise ceiling of x.",
-	"Floor":            " returns the elementwise floor of x.",
-	"Trunc":            " returns the elementwise truncation of x.",
-	"BitSelect":        " returns the bitwise selection if mask[i] then x[i] else y[i]",
-	"GetElem":          " gets the lane value at the given index.",
+	"Add":           " returns the result of adding x and y, elementwise.",
+	"Sub":           " returns the result of subtracting y from x, elementwise.",
+	"Mul":           " returns the result of multiplying x and y, elementwise.",
+	"Div":           " returns the result of dividing x by y, elementwise.",
+	"Neg":           " returns the elementwise negation of x.",
+	"Abs":           " returns the elementwise absolute value of x.",
+	"Sqrt":          " returns the elementwise square root of x.",
+	"Not":           " returns the bitwise NOT of x.",
+	"And":           " returns the bitwise AND of x and y.",
+	"Or":            " returns the bitwise OR of x and y.",
+	"Xor":           " returns the bitwise XOR of x and y.",
+	"AndNot":        " returns the bitwise AND NOT of x and y (x & ^y).",
+	"Min":           " returns the elementwise minimum of x and y.",
+	"Max":           " returns the elementwise maximum of x and y.",
+	"Round":         " returns the elementwise nearest integer, rounding ties to even.",
+	"OnesCount":     " returns the elementwise population count (number of bits set).",
+	"Average":       " returns the elementwise average of unsigned integers in x and y.",
+	"Equal":         " returns true if x equals y, elementwise.",
+	"NotEqual":      " returns true if x does not equal y, elementwise.",
+	"Less":          " returns true if x is less than y, elementwise.",
+	"Greater":       " returns true if x is greater than y, elementwise.",
+	"LessEqual":     " returns true if x is less than or equal to y, elementwise.",
+	"GreaterEqual":  " returns true if x is greater than or equal to y, elementwise.",
+	"MulAdd":        " returns the elementwise multiply-add of x, y, and z.",
+	"ShiftAllLeft":  " returns the elementwise left shift of x by shift bits.",
+	"ShiftAllRight": " returns the elementwise right shift of x by shift bits.",
+	"Ceil":          " returns the elementwise ceiling of x.",
+	"Floor":         " returns the elementwise floor of x.",
+	"Trunc":         " returns the elementwise truncation of x.",
+	"BitSelect":     " returns the bitwise selection if mask[i] then x[i] else y[i]",
+	"bitSelect": ` is an unexported duplicate of BitSelect, which isn't
+// generally available, for use in generally available methods such as IfElse.
+// It can be removed once the generally available methods that use it have
+// moved to exported generally available APIs.`,
+	"Elem":             " gets the lane value at the given index.",
 	"SetElem":          " sets the lane at the given index to y.",
 	"TruncSatS":        " returns the elementwise saturating signed conversion to integer.",
 	"TruncSatU":        " returns the elementwise saturating unsigned conversion to integer.",
@@ -1276,10 +1386,7 @@ var docForOp map[string]string = map[string]string{
 // saturation and packs them into the low and high halves of the result.`,
 	"concatSaturateToUint16": ` converts the signed elements of x and y to uint16 with
 // saturation and packs them into the low and high halves of the result.`,
-	"MulWidenHi": ` returns the doubled-width product of respective elements of the upper halves of x and y.
-//
-//	Result[i] = x[i+{{.Type.HalfCount}}] * y[i+{{.Type.HalfCount}}], for 0 <= i < {{.Type.HalfCount}} == |x|/2.`,
-	"MulWidenLo": ` returns the doubled-width product of respective elements of the lower halves of x and y.
+	"MulWiden": ` returns the doubled-width product of respective elements of the lower halves of x and y.
 //
 //	Result[i] = x[i] * y[i], for 0 <= i < {{.Type.HalfCount}} == |x|/2.`,
 	// Size-specific extend operations
@@ -1295,6 +1402,10 @@ var docForOp map[string]string = map[string]string{
 //	}`,
 	"RelaxedSwizzle":    "",
 	"RelaxedLaneselect": "",
+	"swap64":            " swaps the two 64-bit halves of x.",
+	"swap32":            " swaps adjacent 32-bit lanes within each 64-bit half of x.",
+	"swap16":            " swaps adjacent 16-bit lanes within each 32-bit group of x.",
+	"swap8":             " swaps adjacent 8-bit lanes within each 16-bit group of x.",
 }
 
 func (w *wasmOp) DocRest() string {
@@ -1368,7 +1479,7 @@ func (x {{.Name}}) Masked(mask Mask{{.ElemSize}}x{{.Count}}) {{.Name}} {
 // IfElse returns x but with elements set to y where mask is false.
 func (x {{.Name}}) IfElse(mask Mask{{.ElemSize}}x{{.Count}}, y {{.Name}}) {{.Name}} {
 	im := mask.ToInt{{.ElemSize}}x{{.Count}}().ToBits()
-	return x.BitSelect(y, im)
+	return x.bitSelect(y, im)
 }
 `)
 
@@ -1384,7 +1495,7 @@ func (x {{.Name}}) IfElse(mask Mask{{.ElemSize}}x{{.Count}}, y {{.Name}}) {{.Nam
 	im := mask.ToInt{{.ElemSize}}x{{.Count}}().ToBits()
 	ix := x.ToBits()
 	iy := y.ToBits()
-	return ix.BitSelect(iy, im).BitsToFloat{{.ElemSize}}()
+	return ix.bitSelect(iy, im).BitsToFloat{{.ElemSize}}()
 }
 `)
 
@@ -1398,7 +1509,7 @@ func (x {{.Name}}) Masked(mask Mask{{.ElemSize}}x{{.Count}}) {{.Name}} {
 // IfElse returns x but with elements set to y where mask is false.
 func (x {{.Name}}) IfElse(mask Mask{{.ElemSize}}x{{.Count}}, y {{.Name}}) {{.Name}} {
 	im := mask.ToInt{{.ElemSize}}x{{.Count}}().ToBits()
-	return x.BitSelect(y, im)
+	return x.bitSelect(y, im)
 }
 `)
 
@@ -1423,17 +1534,6 @@ func (x Mask{{.ElemSize}}x{{.Count}}) String() string {
 type asConversion struct {
 	From, To *simdType
 	Article  string
-}
-
-func forAllAsConversions(f func(from, to *simdType)) {
-	for _, from := range allTypes {
-		for _, to := range allTypes {
-			if from == to {
-				continue
-			}
-			f(from, to)
-		}
-	}
 }
 
 func fromUnsignedToFloats(f func(from, to *simdType)) {
@@ -1461,13 +1561,21 @@ func forAllReshape(f func(from, to *simdType)) {
 	}
 }
 
-func genOps(f *bytes.Buffer) {
-	fmt.Fprintln(f, "// Code generated by 'wasmgen'; DO NOT EDIT.")
-	fmt.Fprintln(f)
-	fmt.Fprintln(f, "//go:build goexperiment.simd && wasm")
-	fmt.Fprintln(f)
-	fmt.Fprintln(f, "package archsimd")
-	fmt.Fprintln(f)
+// genOps generates the declarations of the wasm methods. Methods that spec
+// says are experimental go to expF, and the rest go to f.
+func genOps(f, expF *bytes.Buffer, specIdx *specgen.Index) {
+	for _, w := range []*bytes.Buffer{f, expF} {
+		experiment := "simdstable"
+		if w == expF {
+			experiment = "simd"
+		}
+		fmt.Fprintln(w, "// Code generated by 'wasmgen'; DO NOT EDIT.")
+		fmt.Fprintln(w)
+		fmt.Fprintf(w, "//go:build goexperiment.%s && wasm\n", experiment)
+		fmt.Fprintln(w)
+		fmt.Fprintln(w, "package archsimd")
+		fmt.Fprintln(w)
+	}
 	fmt.Fprintln(f, `import "simd/internal/simdfmt"`)
 	fmt.Fprintln(f)
 
@@ -1479,6 +1587,13 @@ func genOps(f *bytes.Buffer) {
 
 		if op.Method() == "" {
 			continue
+		}
+
+		// Unexported methods are never experimental, since they may
+		// implement generally available methods.
+		f := f
+		if token.IsExported(op.Method()) && specIdx.IsExperiment(op.RcvrType(), op.Method()) {
+			f = expF
 		}
 
 		if op.ImmRange() > 0 {
@@ -1570,14 +1685,19 @@ func genSSAOps(f *bytes.Buffer) {
 		}
 		var toPrint string
 		ssaWasmOp := op.SsaWasmOp()
+		argLen := op.ArgCount()
+		if op.Flag(IsSynthShuffle) {
+			// The SSA op always takes two arguments. The lowering rule dups 1-argument uses.
+			argLen = 2
+		}
 		// TODO also incorporate immediate operands.
 		if op.ImmRange() > 0 {
 			// These are currently not commutative
-			toPrint = fmt.Sprintf("\t\t{name: \"%s\", argLength: %d, reg: %s, asm: \"%s\", aux: \"UInt8\", typ: \"%s\"},\n", ssaWasmOp, op.ArgCount(), op.RegInfo(), op.AsmOp(), op.SsaResultType())
+			toPrint = fmt.Sprintf("\t\t{name: \"%s\", argLength: %d, reg: %s, asm: \"%s\", aux: \"UInt8\", typ: \"%s\"},\n", ssaWasmOp, argLen, op.RegInfo(), op.AsmOp(), op.SsaResultType())
 		} else if op.Flag(IsCommutative) {
-			toPrint = fmt.Sprintf("\t\t{name: \"%s\", argLength: %d, reg: %s, asm: \"%s\", commutative: true, typ: \"%s\"},\n", ssaWasmOp, op.ArgCount(), op.RegInfo(), op.AsmOp(), op.SsaResultType())
+			toPrint = fmt.Sprintf("\t\t{name: \"%s\", argLength: %d, reg: %s, asm: \"%s\", commutative: true, typ: \"%s\"},\n", ssaWasmOp, argLen, op.RegInfo(), op.AsmOp(), op.SsaResultType())
 		} else {
-			toPrint = fmt.Sprintf("\t\t{name: \"%s\", argLength: %d, reg: %s, asm: \"%s\", typ: \"%s\"},\n", ssaWasmOp, op.ArgCount(), op.RegInfo(), op.AsmOp(), op.SsaResultType())
+			toPrint = fmt.Sprintf("\t\t{name: \"%s\", argLength: %d, reg: %s, asm: \"%s\", typ: \"%s\"},\n", ssaWasmOp, argLen, op.RegInfo(), op.AsmOp(), op.SsaResultType())
 		}
 		if old := done[ssaWasmOp]; old != "" {
 			if old != toPrint {
@@ -1647,6 +1767,10 @@ func genSSARules(f *bytes.Buffer) {
 				// hop over to the non-signed version of the type and use that method.
 				wasmOp = op.T().IntShaped.Methods[op.op].SsaWasmOp()
 			}
+			if op.Flag(IsSynthShuffle) && op.ArgCount() == 1 {
+				fmt.Fprintf(f, "(%s x) => (%s x x)\n", g, wasmOp)
+				continue
+			}
 			fmt.Fprintf(f, "(%s ...) => (%s ...)\n", g, wasmOp)
 			continue
 		default:
@@ -1667,6 +1791,18 @@ func genSSARules(f *bytes.Buffer) {
 		}
 		hi := op.T().Methods[strings.Replace(op.op, "low", "high", 1)]
 		fmt.Fprintf(f, "(%s (F64x2ReplaceLane [0] _ (F64x2ExtractLane [1] x))) => (%s x)\n", op.SsaWasmOp(), hi.SsaWasmOp())
+	}
+
+	// Likewise, fold x.HiToLo().MulWiden(y.HiToLo()) into extmul_high.
+	// extmul_low reads only the low 64 bits of each operand.
+	fmt.Fprintln(f)
+	fmt.Fprintln(f, "// x.HiToLo().MulWiden(y.HiToLo()) => extmul_high")
+	for _, op := range wasmOps {
+		if !strings.HasPrefix(op.op, "extmul_low") {
+			continue
+		}
+		hi := op.T().Methods[strings.Replace(op.op, "low", "high", 1)]
+		fmt.Fprintf(f, "(%s (F64x2ReplaceLane [0] _ (F64x2ExtractLane [1] x)) (F64x2ReplaceLane [0] _ (F64x2ExtractLane [1] y))) => (%s x y)\n", op.SsaWasmOp(), hi.SsaWasmOp())
 	}
 }
 
@@ -1706,6 +1842,7 @@ func genWasmSSA(f *bytes.Buffer) {
 
 		V
 		VV
+		SHUFFLE
 		V32
 		VVV
 		OP
@@ -1744,6 +1881,9 @@ func genWasmSSA(f *bytes.Buffer) {
 		} else {
 			switch op.ArgCount() {
 			case 1:
+				if op.Flag(IsSynthShuffle) {
+					return SHUFFLE
+				}
 				if op.Flag(IsSplat) {
 					switch op.ArgType() {
 					case "int8", "int16", "int32":
@@ -1760,6 +1900,9 @@ func genWasmSSA(f *bytes.Buffer) {
 				}
 				return V
 			case 2:
+				if op.Flag(IsSynthShuffle) {
+					return SHUFFLE
+				}
 				if c := op.ArgType()[0]; c == 'i' || c == 'u' {
 					return V32
 				} else {
@@ -1879,6 +2022,15 @@ func genWasmSSA(f *bytes.Buffer) {
 		getValue128(s, v.Args[1])
 		s.Prog(v.Op.Asm())
 `)
+			case SHUFFLE:
+				fmt.Fprintf(f,
+					`		getValue128(s, v.Args[0])
+		getValue128(s, v.Args[1])
+		p := s.Prog(v.Op.Asm())
+		imm := shuffleByOp[v.Op]
+		p.From = obj.Addr{Type: obj.TYPE_CONST, Offset: imm[0]}
+		p.To = obj.Addr{Type: obj.TYPE_CONST, Offset: imm[1]}
+`)
 			case V32:
 				// shifts, 32-bit operand
 				fmt.Fprintf(f,
@@ -1905,6 +2057,16 @@ func genWasmSSA(f *bytes.Buffer) {
 	}
 	return true
 }`)
+				fmt.Fprintln(f)
+				fmt.Fprintln(f, "var shuffleByOp = map[ssaop.Op][2]int64{")
+				for _, cop := range ssagenWasmOps {
+					if cop.class != SHUFFLE {
+						continue
+					}
+					from, to := cop.op.ShuffleImm()
+					fmt.Fprintf(f, "\tssaop.OpWasm%s: {0x%016x, 0x%016x},\n", cop.op.SsaWasmOp(), from, to)
+				}
+				fmt.Fprintln(f, "}")
 				return
 			}
 			// Otherwise begin the next case
@@ -2091,12 +2253,6 @@ func initWasmSIMD() {
 		fmt.Fprintf(f, "\taddWasmSIMD(\"%s\", \"%s\", simdBroadcast(ssaop.OpBroadcast%s))\n", pkg, "Broadcast"+t.Name, u.Name)
 		fmt.Fprintf(f, "\taddWasmSIMD(\"%s\", \"%s\", simdStore())\n", pkg, t.Name+".StoreArray")
 	}
-
-	// As conversions
-	forAllAsConversions(func(from, to *simdType) {
-		fullname := from.Name + ".As" + to.Name
-		fmt.Fprintf(f, "\taddWasmSIMD(\"%s\", \"%s\",makeAsOp())\n", pkg, fullname)
-	})
 
 	var WasmTypeDotMethodIntrinsic = templateOf("wasm bit pun intrinsic", `addWasmSIMD("`+pkg+`", "{{.TypeDotMethod}}", makeAsOp())
 	`)

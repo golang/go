@@ -99,6 +99,28 @@ func testMaskToMask[M sveMask](t *testing.T, name string, laneBytes int, op func
 	}
 }
 
+// testMaskPairToMask checks a binary mask operation against want, applied
+// lane by lane, over every pair of patterns. The result must have only lane
+// bits set.
+func testMaskPairToMask[M sveMask](t *testing.T, name string, laneBytes int, op func(M, M) M, want func(x, y bool) bool) {
+	t.Helper()
+	n := archsimd.Int8s{}.Len() / laneBytes
+	pats := maskPatterns(laneBytes, n)
+	for _, xb := range pats {
+		for _, yb := range pats {
+			got := maskBits(op(maskFromBits[M](xb), maskFromBits[M](yb)))
+			x, y := lanesOf(xb, laneBytes, n), lanesOf(yb, laneBytes, n)
+			lanes := make([]bool, n)
+			for i := range lanes {
+				lanes[i] = want(x[i], y[i])
+			}
+			if w := bitsOf(lanes, laneBytes); got != w {
+				t.Errorf("%s(%#x, %#x) = %#x, want %#x", name, xb, yb, got, w)
+			}
+		}
+	}
+}
+
 // testMaskToBool checks a mask-to-bool accessor against want.
 func testMaskToBool[M sveMask](t *testing.T, name string, laneBytes int, op func(M) bool, want func([]bool) bool) {
 	t.Helper()
@@ -106,6 +128,17 @@ func testMaskToBool[M sveMask](t *testing.T, name string, laneBytes int, op func
 	for _, bits := range maskPatterns(laneBytes, n) {
 		if got, w := op(maskFromBits[M](bits)), want(lanesOf(bits, laneBytes, n)); got != w {
 			t.Errorf("%s(%#x) = %v, want %v", name, bits, got, w)
+		}
+	}
+}
+
+// testMaskToInt checks a mask-to-int accessor against want.
+func testMaskToInt[M sveMask](t *testing.T, name string, laneBytes int, op func(M) int, want func([]bool) int) {
+	t.Helper()
+	n := archsimd.Int8s{}.Len() / laneBytes
+	for _, bits := range maskPatterns(laneBytes, n) {
+		if got, w := op(maskFromBits[M](bits)), want(lanesOf(bits, laneBytes, n)); got != w {
+			t.Errorf("%s(%#x) = %d, want %d", name, bits, got, w)
 		}
 	}
 }
@@ -131,28 +164,60 @@ func TestMaskFirstSVE(t *testing.T) {
 	testMaskToMask(t, "Mask64s.First", 8, archsimd.Mask64s.First, firstWant)
 }
 
-func nextWant(lanes []bool) []bool {
+func nextWant(lanes, cursor []bool) []bool {
 	last := -1
-	for i, l := range lanes {
+	for i, l := range cursor {
 		if l {
 			last = i
 		}
 	}
 	out := make([]bool, len(lanes))
-	if last+1 < len(lanes) {
-		out[last+1] = true
+	for i := last + 1; i < len(lanes); i++ {
+		if lanes[i] {
+			out[i] = true
+			break
+		}
 	}
 	return out
+}
+
+func testMaskNext[M sveMask](t *testing.T, name string, laneBytes int, op func(M, M) M) {
+	t.Helper()
+	n := archsimd.Int8s{}.Len() / laneBytes
+	pats := maskPatterns(laneBytes, n)
+	for _, pBits := range pats {
+		p := maskFromBits[M](pBits)
+		pLanes := lanesOf(pBits, laneBytes, n)
+		for _, cBits := range pats {
+			got := maskBits(op(p, maskFromBits[M](cBits)))
+			if w := bitsOf(nextWant(pLanes, lanesOf(cBits, laneBytes, n)), laneBytes); got != w {
+				t.Errorf("%s(%#x, %#x) = %#x, want %#x", name, pBits, cBits, got, w)
+			}
+		}
+	}
 }
 
 func TestMaskNextSVE(t *testing.T) {
 	if !archsimd.ARM64.SVE() {
 		t.Skip("no SVE")
 	}
-	testMaskToMask(t, "Mask8s.Next", 1, archsimd.Mask8s.Next, nextWant)
-	testMaskToMask(t, "Mask16s.Next", 2, archsimd.Mask16s.Next, nextWant)
-	testMaskToMask(t, "Mask32s.Next", 4, archsimd.Mask32s.Next, nextWant)
-	testMaskToMask(t, "Mask64s.Next", 8, archsimd.Mask64s.Next, nextWant)
+	testMaskNext(t, "Mask8s.Next", 1, archsimd.Mask8s.Next)
+	testMaskNext(t, "Mask16s.Next", 2, archsimd.Mask16s.Next)
+	testMaskNext(t, "Mask32s.Next", 4, archsimd.Mask32s.Next)
+	testMaskNext(t, "Mask64s.Next", 8, archsimd.Mask64s.Next)
+
+	// Verify the First/Any/Next iteration idiom.
+	n := archsimd.Int8s{}.Len()
+	for _, pBits := range maskPatterns(1, n) {
+		p := maskFromBits[archsimd.Mask8s](pBits)
+		var visited uint64
+		for c := p.First(); c.Any(); c = p.Next(c) {
+			visited |= maskBits(c)
+		}
+		if visited != pBits {
+			t.Errorf("First/Next loop(%#x) visited %#x, want %#x", pBits, visited, pBits)
+		}
+	}
 }
 
 func allWant(lanes []bool) bool {
@@ -203,6 +268,67 @@ func TestMaskAnySVE(t *testing.T) {
 	testMaskToBool(t, "Mask16s.Any", 2, archsimd.Mask16s.Any, anyWant)
 	testMaskToBool(t, "Mask32s.Any", 4, archsimd.Mask32s.Any, anyWant)
 	testMaskToBool(t, "Mask64s.Any", 8, archsimd.Mask64s.Any, anyWant)
+}
+
+func TestMaskAndSVE(t *testing.T) {
+	if !archsimd.ARM64.SVE() {
+		t.Skip("no SVE")
+	}
+	and := func(x, y bool) bool { return x && y }
+	testMaskPairToMask(t, "Mask8s.And", 1, archsimd.Mask8s.And, and)
+	testMaskPairToMask(t, "Mask16s.And", 2, archsimd.Mask16s.And, and)
+	testMaskPairToMask(t, "Mask32s.And", 4, archsimd.Mask32s.And, and)
+	testMaskPairToMask(t, "Mask64s.And", 8, archsimd.Mask64s.And, and)
+}
+
+func TestMaskAndNotSVE(t *testing.T) {
+	if !archsimd.ARM64.SVE() {
+		t.Skip("no SVE")
+	}
+	andnot := func(x, y bool) bool { return x && !y }
+	testMaskPairToMask(t, "Mask8s.AndNot", 1, archsimd.Mask8s.AndNot, andnot)
+	testMaskPairToMask(t, "Mask16s.AndNot", 2, archsimd.Mask16s.AndNot, andnot)
+	testMaskPairToMask(t, "Mask32s.AndNot", 4, archsimd.Mask32s.AndNot, andnot)
+	testMaskPairToMask(t, "Mask64s.AndNot", 8, archsimd.Mask64s.AndNot, andnot)
+}
+
+func TestMaskOrSVE(t *testing.T) {
+	if !archsimd.ARM64.SVE() {
+		t.Skip("no SVE")
+	}
+	or := func(x, y bool) bool { return x || y }
+	testMaskPairToMask(t, "Mask8s.Or", 1, archsimd.Mask8s.Or, or)
+	testMaskPairToMask(t, "Mask16s.Or", 2, archsimd.Mask16s.Or, or)
+	testMaskPairToMask(t, "Mask32s.Or", 4, archsimd.Mask32s.Or, or)
+	testMaskPairToMask(t, "Mask64s.Or", 8, archsimd.Mask64s.Or, or)
+}
+
+func TestMaskXorSVE(t *testing.T) {
+	if !archsimd.ARM64.SVE() {
+		t.Skip("no SVE")
+	}
+	xor := func(x, y bool) bool { return x != y }
+	testMaskPairToMask(t, "Mask8s.Xor", 1, archsimd.Mask8s.Xor, xor)
+	testMaskPairToMask(t, "Mask16s.Xor", 2, archsimd.Mask16s.Xor, xor)
+	testMaskPairToMask(t, "Mask32s.Xor", 4, archsimd.Mask32s.Xor, xor)
+	testMaskPairToMask(t, "Mask64s.Xor", 8, archsimd.Mask64s.Xor, xor)
+}
+
+func TestMaskNotSVE(t *testing.T) {
+	if !archsimd.ARM64.SVE() {
+		t.Skip("no SVE")
+	}
+	not := func(lanes []bool) []bool {
+		out := make([]bool, len(lanes))
+		for i, l := range lanes {
+			out[i] = !l
+		}
+		return out
+	}
+	testMaskToMask(t, "Mask8s.Not", 1, archsimd.Mask8s.Not, not)
+	testMaskToMask(t, "Mask16s.Not", 2, archsimd.Mask16s.Not, not)
+	testMaskToMask(t, "Mask32s.Not", 4, archsimd.Mask32s.Not, not)
+	testMaskToMask(t, "Mask64s.Not", 8, archsimd.Mask64s.Not, not)
 }
 
 func testMaskToIntAndBack[M sveMask, T signed, V any](t *testing.T, name string, laneBytes int,
@@ -274,4 +400,23 @@ func TestMaskFromCountSVE(t *testing.T) {
 	testMaskFromCount(t, "Mask16sFromCount", 2, archsimd.Int16s{}.Len(), archsimd.Mask16sFromCount)
 	testMaskFromCount(t, "Mask32sFromCount", 4, archsimd.Int32s{}.Len(), archsimd.Mask32sFromCount)
 	testMaskFromCount(t, "Mask64sFromCount", 8, archsimd.Int64s{}.Len(), archsimd.Mask64sFromCount)
+}
+
+func trailingZerosWant(lanes []bool) int {
+	for i, l := range lanes {
+		if l {
+			return i
+		}
+	}
+	return len(lanes)
+}
+
+func TestMaskTrailingZerosSVE(t *testing.T) {
+	if !archsimd.ARM64.SVE() {
+		t.Skip("no SVE")
+	}
+	testMaskToInt(t, "Mask8s.TrailingZeros", 1, archsimd.Mask8s.TrailingZeros, trailingZerosWant)
+	testMaskToInt(t, "Mask16s.TrailingZeros", 2, archsimd.Mask16s.TrailingZeros, trailingZerosWant)
+	testMaskToInt(t, "Mask32s.TrailingZeros", 4, archsimd.Mask32s.TrailingZeros, trailingZerosWant)
+	testMaskToInt(t, "Mask64s.TrailingZeros", 8, archsimd.Mask64s.TrailingZeros, trailingZerosWant)
 }

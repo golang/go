@@ -4,7 +4,7 @@
 // Use of this source code is governed by a BSD-style
 // license that can be found in the LICENSE file.
 
-//go:build goexperiment.simd && (amd64 || wasm || arm64)
+//go:build goexperiment.simdstable && (amd64 || wasm || arm64)
 
 package bridge
 
@@ -14,25 +14,15 @@ import (
 	"simd/internal/simdfmt"
 )
 
-// VectorBitSize returns the bit length of the emulated vector (fixed to 128).
-func VectorBitSize() int {
-	return 128
-}
-
-// Emulated returns whether simd is emulated.
-func Emulated() bool {
-	return true
-}
-
-// HasHardwareCarrylessMultiply returns whether this platform
-// has a hardware-implemented version of carryless multiply.
-// With default GODEBUG=simd settings, if this is false,
-// it is emulated and merely slow, but with non-default settings
-// this can indicate the possibility of a missing instruction
-// that will fail ("SIGILL") if it is executed.
-func HasHardwareCarrylessMultiply() bool {
-	return false
-}
+// State reported by VectorBits, Emulated, and HasHardwareCarrylessMultiply
+// (see config.go). On GOARCHes without SIMD hardware support, operations are
+// always emulated.
+const (
+	maxVectorSize = 128
+	emulated      = true
+	hwClmul       = false
+	clmulImpl     = "software"
+)
 
 // LoadInt8s loads a slice into a vector. If len(s) < z.Len(), it panics.
 func LoadInt8s(s []int8) (z Int8s) {
@@ -120,7 +110,33 @@ func (x Int8s) AndNot(y Int8s) (z Int8s) {
 	return z
 }
 
+// ConcatEven concatenates the even-indexed elements of x and y.
+//
+//	z = {x[0], x[2], ..., x[n-2], y[0], y[2], ..., y[n-2]}, where n = x.Len()
+func (x Int8s) ConcatEven(y Int8s) (z Int8s) {
+	half := len(z.v) / 2
+	for i := range half {
+		z.v[i] = x.v[2*i]
+		z.v[half+i] = y.v[2*i]
+	}
+	return z
+}
+
+// ConcatOdd concatenates the odd-indexed elements of x and y.
+//
+//	z = {x[1], x[3], ..., x[n-1], y[1], y[3], ..., y[n-1]}, where n = x.Len()
+func (x Int8s) ConcatOdd(y Int8s) (z Int8s) {
+	half := len(z.v) / 2
+	for i := range half {
+		z.v[i] = x.v[2*i+1]
+		z.v[half+i] = y.v[2*i+1]
+	}
+	return z
+}
+
 // Equal returns a mask indicating which elements of x and y are equal.
+//
+//	z[i] = x[i] == y[i]
 func (x Int8s) Equal(y Int8s) (z Mask8s) {
 	var res Mask8s
 	for i := 0; i < 16; i++ {
@@ -167,6 +183,29 @@ func (x Int8s) HiToLo() (z Int8s) {
 	return z
 }
 
+// InterleaveHi interleaves the elements of the high halves of x and y.
+//
+//	z = {x[n/2], y[n/2], x[n/2+1], y[n/2+1], ..., x[n-1], y[n-1]}, where n = x.Len()
+func (x Int8s) InterleaveHi(y Int8s) (z Int8s) {
+	half := len(z.v) / 2
+	for i := range half {
+		z.v[2*i] = x.v[half+i]
+		z.v[2*i+1] = y.v[half+i]
+	}
+	return z
+}
+
+// InterleaveLo interleaves the elements of the low halves of x and y.
+//
+//	z = {x[0], y[0], x[1], y[1], ..., x[n/2-1], y[n/2-1]}, where n = x.Len()
+func (x Int8s) InterleaveLo(y Int8s) (z Int8s) {
+	for i := range len(z.v) / 2 {
+		z.v[2*i] = x.v[i]
+		z.v[2*i+1] = y.v[i]
+	}
+	return z
+}
+
 // Less returns a mask indicating which elements of x are less than y.
 //
 //	z[i] = x[i] < y[i]
@@ -195,6 +234,8 @@ func (x Int8s) LessEqual(y Int8s) (z Mask8s) {
 }
 
 // NotEqual returns a mask indicating which elements of x and y are not equal.
+//
+//	z[i] = x[i] != y[i]
 func (x Int8s) NotEqual(y Int8s) (z Mask8s) {
 	var res Mask8s
 	for i := 0; i < 16; i++ {
@@ -219,6 +260,24 @@ func (x Int8s) Len() int {
 //	}
 func (x Int8s) LookupOrZero(indices Uint8s) (z Int8s) {
 	var res Int8s
+	for i := 0; i < 16; i++ {
+		idx := indices.get(i)
+		if idx < 16 {
+			res.set(i, x.get(int(idx)))
+		}
+	}
+	return res
+}
+
+// LookupOrZero permutes x, returning 0 for out-of-range indices.
+//
+//	if indices[i] < x.Len() {
+//	    z[i] = x[indices[i]]
+//	} else {
+//	    z[i] = 0
+//	}
+func (x Uint8s) LookupOrZero(indices Uint8s) (z Uint8s) {
+	var res Uint8s
 	for i := 0; i < 16; i++ {
 		idx := indices.get(i)
 		if idx < 16 {
@@ -354,7 +413,8 @@ func (x Int8s) StorePart(s []int8) (n int) {
 	return copy(s, x.v[:])
 }
 
-// String returns x in the form "{x[0],x[1],...}".
+// String returns x in the form "{x[0],x[1],...}". Each element is formatted
+// like the %v format specifier.
 func (x Int8s) String() string {
 	var parts [16]int8
 	for i := 0; i < 16; i++ {
@@ -521,7 +581,50 @@ func (x Int16s) AndNot(y Int16s) (z Int16s) {
 	return z
 }
 
+// DotProductPairs multiplies corresponding elements of x and y, and sums
+// adjacent pairs, returning a vector of half as many elements, each with twice
+// the input element size.
+//
+//	w[i] = x[i] * y[i]        // Double width
+//	z[j] = w[2*j] + w[2*j+1]
+//
+// While the products can never overflow, the sum wraps on overflow.
+//
+// This happens in exactly one situation: if all four input elements are MinInt16.
+func (x Int16s) DotProductPairs(y Int16s) (z Int32s) {
+	for i := range z.v {
+		z.v[i] = int32(x.v[2*i])*int32(y.v[2*i]) + int32(x.v[2*i+1])*int32(y.v[2*i+1])
+	}
+	return z
+}
+
+// ConcatEven concatenates the even-indexed elements of x and y.
+//
+//	z = {x[0], x[2], ..., x[n-2], y[0], y[2], ..., y[n-2]}, where n = x.Len()
+func (x Int16s) ConcatEven(y Int16s) (z Int16s) {
+	half := len(z.v) / 2
+	for i := range half {
+		z.v[i] = x.v[2*i]
+		z.v[half+i] = y.v[2*i]
+	}
+	return z
+}
+
+// ConcatOdd concatenates the odd-indexed elements of x and y.
+//
+//	z = {x[1], x[3], ..., x[n-1], y[1], y[3], ..., y[n-1]}, where n = x.Len()
+func (x Int16s) ConcatOdd(y Int16s) (z Int16s) {
+	half := len(z.v) / 2
+	for i := range half {
+		z.v[i] = x.v[2*i+1]
+		z.v[half+i] = y.v[2*i+1]
+	}
+	return z
+}
+
 // Equal returns a mask indicating which elements of x and y are equal.
+//
+//	z[i] = x[i] == y[i]
 func (x Int16s) Equal(y Int16s) (z Mask16s) {
 	var res Mask16s
 	for i := 0; i < 8; i++ {
@@ -568,6 +671,29 @@ func (x Int16s) HiToLo() (z Int16s) {
 	return z
 }
 
+// InterleaveHi interleaves the elements of the high halves of x and y.
+//
+//	z = {x[n/2], y[n/2], x[n/2+1], y[n/2+1], ..., x[n-1], y[n-1]}, where n = x.Len()
+func (x Int16s) InterleaveHi(y Int16s) (z Int16s) {
+	half := len(z.v) / 2
+	for i := range half {
+		z.v[2*i] = x.v[half+i]
+		z.v[2*i+1] = y.v[half+i]
+	}
+	return z
+}
+
+// InterleaveLo interleaves the elements of the low halves of x and y.
+//
+//	z = {x[0], y[0], x[1], y[1], ..., x[n/2-1], y[n/2-1]}, where n = x.Len()
+func (x Int16s) InterleaveLo(y Int16s) (z Int16s) {
+	for i := range len(z.v) / 2 {
+		z.v[2*i] = x.v[i]
+		z.v[2*i+1] = y.v[i]
+	}
+	return z
+}
+
 // Less returns a mask indicating which elements of x are less than y.
 //
 //	z[i] = x[i] < y[i]
@@ -596,6 +722,8 @@ func (x Int16s) LessEqual(y Int16s) (z Mask16s) {
 }
 
 // NotEqual returns a mask indicating which elements of x and y are not equal.
+//
+//	z[i] = x[i] != y[i]
 func (x Int16s) NotEqual(y Int16s) (z Mask16s) {
 	var res Mask16s
 	for i := 0; i < 8; i++ {
@@ -716,7 +844,8 @@ func (x Int16s) Or(y Int16s) (z Int16s) {
 }
 
 // ShiftAllLeft shifts each element of x left by shift bits.
-// If shift is greater than the element width, the result is 0.
+// As in Go, if shift is greater than or equal to the element width, the
+// result is 0.
 //
 //	z[i] = x[i] << shift
 func (x Int16s) ShiftAllLeft(shift uint64) (z Int16s) {
@@ -728,7 +857,8 @@ func (x Int16s) ShiftAllLeft(shift uint64) (z Int16s) {
 }
 
 // ShiftAllRight arithmetically shifts each element of x right by shift bits.
-// If shift is greater than the element width, the result is 0 or -1.
+// As in Go, if shift is greater than or equal to the element width, the
+// result is 0 or -1, depending on the sign of the element.
 //
 //	z[i] = x[i] >> shift
 func (x Int16s) ShiftAllRight(shift uint64) (z Int16s) {
@@ -761,7 +891,8 @@ func (x Int16s) StorePart(s []int16) (n int) {
 	return copy(s, x.v[:])
 }
 
-// String returns x in the form "{x[0],x[1],...}".
+// String returns x in the form "{x[0],x[1],...}". Each element is formatted
+// like the %v format specifier.
 func (x Int16s) String() string {
 	var parts [8]int16
 	for i := 0; i < 8; i++ {
@@ -910,6 +1041,30 @@ func (x Int32s) AndNot(y Int32s) (z Int32s) {
 	return z
 }
 
+// ConcatEven concatenates the even-indexed elements of x and y.
+//
+//	z = {x[0], x[2], ..., x[n-2], y[0], y[2], ..., y[n-2]}, where n = x.Len()
+func (x Int32s) ConcatEven(y Int32s) (z Int32s) {
+	half := len(z.v) / 2
+	for i := range half {
+		z.v[i] = x.v[2*i]
+		z.v[half+i] = y.v[2*i]
+	}
+	return z
+}
+
+// ConcatOdd concatenates the odd-indexed elements of x and y.
+//
+//	z = {x[1], x[3], ..., x[n-1], y[1], y[3], ..., y[n-1]}, where n = x.Len()
+func (x Int32s) ConcatOdd(y Int32s) (z Int32s) {
+	half := len(z.v) / 2
+	for i := range half {
+		z.v[i] = x.v[2*i+1]
+		z.v[half+i] = y.v[2*i+1]
+	}
+	return z
+}
+
 // ConvertToFloat32 converts each element of x to float32.
 //
 //	z[i] = float32(x[i])
@@ -922,6 +1077,8 @@ func (x Int32s) ConvertToFloat32() (z Float32s) {
 }
 
 // Equal returns a mask indicating which elements of x and y are equal.
+//
+//	z[i] = x[i] == y[i]
 func (x Int32s) Equal(y Int32s) (z Mask32s) {
 	var res Mask32s
 	for i := 0; i < 4; i++ {
@@ -968,6 +1125,29 @@ func (x Int32s) HiToLo() (z Int32s) {
 	return z
 }
 
+// InterleaveHi interleaves the elements of the high halves of x and y.
+//
+//	z = {x[n/2], y[n/2], x[n/2+1], y[n/2+1], ..., x[n-1], y[n-1]}, where n = x.Len()
+func (x Int32s) InterleaveHi(y Int32s) (z Int32s) {
+	half := len(z.v) / 2
+	for i := range half {
+		z.v[2*i] = x.v[half+i]
+		z.v[2*i+1] = y.v[half+i]
+	}
+	return z
+}
+
+// InterleaveLo interleaves the elements of the low halves of x and y.
+//
+//	z = {x[0], y[0], x[1], y[1], ..., x[n/2-1], y[n/2-1]}, where n = x.Len()
+func (x Int32s) InterleaveLo(y Int32s) (z Int32s) {
+	for i := range len(z.v) / 2 {
+		z.v[2*i] = x.v[i]
+		z.v[2*i+1] = y.v[i]
+	}
+	return z
+}
+
 // Less returns a mask indicating which elements of x are less than y.
 //
 //	z[i] = x[i] < y[i]
@@ -996,6 +1176,8 @@ func (x Int32s) LessEqual(y Int32s) (z Mask32s) {
 }
 
 // NotEqual returns a mask indicating which elements of x and y are not equal.
+//
+//	z[i] = x[i] != y[i]
 func (x Int32s) NotEqual(y Int32s) (z Mask32s) {
 	var res Mask32s
 	for i := 0; i < 4; i++ {
@@ -1116,7 +1298,8 @@ func (x Int32s) Or(y Int32s) (z Int32s) {
 }
 
 // ShiftAllLeft shifts each element of x left by shift bits.
-// If shift is greater than the element width, the result is 0.
+// As in Go, if shift is greater than or equal to the element width, the
+// result is 0.
 //
 //	z[i] = x[i] << shift
 func (x Int32s) ShiftAllLeft(shift uint64) (z Int32s) {
@@ -1128,7 +1311,8 @@ func (x Int32s) ShiftAllLeft(shift uint64) (z Int32s) {
 }
 
 // ShiftAllRight arithmetically shifts each element of x right by shift bits.
-// If shift is greater than the element width, the result is 0 or -1.
+// As in Go, if shift is greater than or equal to the element width, the
+// result is 0 or -1, depending on the sign of the element.
 //
 //	z[i] = x[i] >> shift
 func (x Int32s) ShiftAllRight(shift uint64) (z Int32s) {
@@ -1161,7 +1345,8 @@ func (x Int32s) StorePart(s []int32) (n int) {
 	return copy(s, x.v[:])
 }
 
-// String returns x in the form "{x[0],x[1],...}".
+// String returns x in the form "{x[0],x[1],...}". Each element is formatted
+// like the %v format specifier.
 func (x Int32s) String() string {
 	var parts [4]int32
 	for i := 0; i < 4; i++ {
@@ -1291,7 +1476,33 @@ func (x Int64s) AndNot(y Int64s) (z Int64s) {
 	return z
 }
 
+// ConcatEven concatenates the even-indexed elements of x and y.
+//
+//	z = {x[0], x[2], ..., x[n-2], y[0], y[2], ..., y[n-2]}, where n = x.Len()
+func (x Int64s) ConcatEven(y Int64s) (z Int64s) {
+	half := len(z.v) / 2
+	for i := range half {
+		z.v[i] = x.v[2*i]
+		z.v[half+i] = y.v[2*i]
+	}
+	return z
+}
+
+// ConcatOdd concatenates the odd-indexed elements of x and y.
+//
+//	z = {x[1], x[3], ..., x[n-1], y[1], y[3], ..., y[n-1]}, where n = x.Len()
+func (x Int64s) ConcatOdd(y Int64s) (z Int64s) {
+	half := len(z.v) / 2
+	for i := range half {
+		z.v[i] = x.v[2*i+1]
+		z.v[half+i] = y.v[2*i+1]
+	}
+	return z
+}
+
 // Equal returns a mask indicating which elements of x and y are equal.
+//
+//	z[i] = x[i] == y[i]
 func (x Int64s) Equal(y Int64s) (z Mask64s) {
 	for i := range x.v {
 		z.set(i, x.v[i] == y.v[i])
@@ -1329,6 +1540,29 @@ func (x Int64s) HiToLo() (z Int64s) {
 	return z
 }
 
+// InterleaveHi interleaves the elements of the high halves of x and y.
+//
+//	z = {x[n/2], y[n/2], x[n/2+1], y[n/2+1], ..., x[n-1], y[n-1]}, where n = x.Len()
+func (x Int64s) InterleaveHi(y Int64s) (z Int64s) {
+	half := len(z.v) / 2
+	for i := range half {
+		z.v[2*i] = x.v[half+i]
+		z.v[2*i+1] = y.v[half+i]
+	}
+	return z
+}
+
+// InterleaveLo interleaves the elements of the low halves of x and y.
+//
+//	z = {x[0], y[0], x[1], y[1], ..., x[n/2-1], y[n/2-1]}, where n = x.Len()
+func (x Int64s) InterleaveLo(y Int64s) (z Int64s) {
+	for i := range len(z.v) / 2 {
+		z.v[2*i] = x.v[i]
+		z.v[2*i+1] = y.v[i]
+	}
+	return z
+}
+
 // Less returns a mask indicating which elements of x are less than y.
 //
 //	z[i] = x[i] < y[i]
@@ -1351,6 +1585,8 @@ func (x Int64s) LessEqual(y Int64s) (z Mask64s) {
 }
 
 // NotEqual returns a mask indicating which elements of x and y are not equal.
+//
+//	z[i] = x[i] != y[i]
 func (x Int64s) NotEqual(y Int64s) (z Mask64s) {
 	for i := range x.v {
 		z.set(i, x.v[i] != y.v[i])
@@ -1422,7 +1658,8 @@ func (x Int64s) Or(y Int64s) (z Int64s) {
 }
 
 // ShiftAllLeft shifts each element of x left by shift bits.
-// If shift is greater than the element width, the result is 0.
+// As in Go, if shift is greater than or equal to the element width, the
+// result is 0.
 //
 //	z[i] = x[i] << shift
 func (x Int64s) ShiftAllLeft(shift uint64) (z Int64s) {
@@ -1433,7 +1670,8 @@ func (x Int64s) ShiftAllLeft(shift uint64) (z Int64s) {
 }
 
 // ShiftAllRight arithmetically shifts each element of x right by shift bits.
-// If shift is greater than the element width, the result is 0 or -1.
+// As in Go, if shift is greater than or equal to the element width, the
+// result is 0 or -1, depending on the sign of the element.
 //
 //	z[i] = x[i] >> shift
 func (x Int64s) ShiftAllRight(shift uint64) (z Int64s) {
@@ -1455,7 +1693,8 @@ func (x Int64s) StorePart(s []int64) (n int) {
 	return copy(s, x.v[:])
 }
 
-// String returns x in the form "{x[0],x[1],...}".
+// String returns x in the form "{x[0],x[1],...}". Each element is formatted
+// like the %v format specifier.
 func (x Int64s) String() string {
 	return simdfmt.SliceToString(x.v[:])
 }
@@ -1580,6 +1819,30 @@ func (x Uint8s) AndNot(y Uint8s) (z Uint8s) {
 	return z
 }
 
+// ConcatEven concatenates the even-indexed elements of x and y.
+//
+//	z = {x[0], x[2], ..., x[n-2], y[0], y[2], ..., y[n-2]}, where n = x.Len()
+func (x Uint8s) ConcatEven(y Uint8s) (z Uint8s) {
+	half := len(z.v) / 2
+	for i := range half {
+		z.v[i] = x.v[2*i]
+		z.v[half+i] = y.v[2*i]
+	}
+	return z
+}
+
+// ConcatOdd concatenates the odd-indexed elements of x and y.
+//
+//	z = {x[1], x[3], ..., x[n-1], y[1], y[3], ..., y[n-1]}, where n = x.Len()
+func (x Uint8s) ConcatOdd(y Uint8s) (z Uint8s) {
+	half := len(z.v) / 2
+	for i := range half {
+		z.v[i] = x.v[2*i+1]
+		z.v[half+i] = y.v[2*i+1]
+	}
+	return z
+}
+
 // Average returns the elementwise average of x and y, rounded toward +∞.
 //
 //	z[i] = (x[i] + y[i] + 1) / 2
@@ -1592,6 +1855,8 @@ func (x Uint8s) Average(y Uint8s) (z Uint8s) {
 }
 
 // Equal returns a mask indicating which elements of x and y are equal.
+//
+//	z[i] = x[i] == y[i]
 func (x Uint8s) Equal(y Uint8s) (z Mask8s) {
 	var res Mask8s
 	for i := 0; i < 16; i++ {
@@ -1638,6 +1903,29 @@ func (x Uint8s) HiToLo() (z Uint8s) {
 	return z
 }
 
+// InterleaveHi interleaves the elements of the high halves of x and y.
+//
+//	z = {x[n/2], y[n/2], x[n/2+1], y[n/2+1], ..., x[n-1], y[n-1]}, where n = x.Len()
+func (x Uint8s) InterleaveHi(y Uint8s) (z Uint8s) {
+	half := len(z.v) / 2
+	for i := range half {
+		z.v[2*i] = x.v[half+i]
+		z.v[2*i+1] = y.v[half+i]
+	}
+	return z
+}
+
+// InterleaveLo interleaves the elements of the low halves of x and y.
+//
+//	z = {x[0], y[0], x[1], y[1], ..., x[n/2-1], y[n/2-1]}, where n = x.Len()
+func (x Uint8s) InterleaveLo(y Uint8s) (z Uint8s) {
+	for i := range len(z.v) / 2 {
+		z.v[2*i] = x.v[i]
+		z.v[2*i+1] = y.v[i]
+	}
+	return z
+}
+
 // Less returns a mask indicating which elements of x are less than y.
 //
 //	z[i] = x[i] < y[i]
@@ -1666,6 +1954,8 @@ func (x Uint8s) LessEqual(y Uint8s) (z Mask8s) {
 }
 
 // NotEqual returns a mask indicating which elements of x and y are not equal.
+//
+//	z[i] = x[i] != y[i]
 func (x Uint8s) NotEqual(y Uint8s) (z Mask8s) {
 	var res Mask8s
 	for i := 0; i < 16; i++ {
@@ -1796,7 +2086,8 @@ func (x Uint8s) StorePart(s []uint8) (n int) {
 	return copy(s, x.v[:])
 }
 
-// String returns x in the form "{x[0],x[1],...}".
+// String returns x in the form "{x[0],x[1],...}". Each element is formatted
+// like the %v format specifier.
 func (x Uint8s) String() string {
 	var parts [16]uint8
 	for i := 0; i < 16; i++ {
@@ -1975,6 +2266,30 @@ func (x Uint16s) AndNot(y Uint16s) (z Uint16s) {
 	return z
 }
 
+// ConcatEven concatenates the even-indexed elements of x and y.
+//
+//	z = {x[0], x[2], ..., x[n-2], y[0], y[2], ..., y[n-2]}, where n = x.Len()
+func (x Uint16s) ConcatEven(y Uint16s) (z Uint16s) {
+	half := len(z.v) / 2
+	for i := range half {
+		z.v[i] = x.v[2*i]
+		z.v[half+i] = y.v[2*i]
+	}
+	return z
+}
+
+// ConcatOdd concatenates the odd-indexed elements of x and y.
+//
+//	z = {x[1], x[3], ..., x[n-1], y[1], y[3], ..., y[n-1]}, where n = x.Len()
+func (x Uint16s) ConcatOdd(y Uint16s) (z Uint16s) {
+	half := len(z.v) / 2
+	for i := range half {
+		z.v[i] = x.v[2*i+1]
+		z.v[half+i] = y.v[2*i+1]
+	}
+	return z
+}
+
 // Average returns the elementwise average of x and y, rounded toward +∞.
 //
 //	z[i] = (x[i] + y[i] + 1) / 2
@@ -1987,6 +2302,8 @@ func (x Uint16s) Average(y Uint16s) (z Uint16s) {
 }
 
 // Equal returns a mask indicating which elements of x and y are equal.
+//
+//	z[i] = x[i] == y[i]
 func (x Uint16s) Equal(y Uint16s) (z Mask16s) {
 	var res Mask16s
 	for i := 0; i < 8; i++ {
@@ -2033,6 +2350,29 @@ func (x Uint16s) HiToLo() (z Uint16s) {
 	return z
 }
 
+// InterleaveHi interleaves the elements of the high halves of x and y.
+//
+//	z = {x[n/2], y[n/2], x[n/2+1], y[n/2+1], ..., x[n-1], y[n-1]}, where n = x.Len()
+func (x Uint16s) InterleaveHi(y Uint16s) (z Uint16s) {
+	half := len(z.v) / 2
+	for i := range half {
+		z.v[2*i] = x.v[half+i]
+		z.v[2*i+1] = y.v[half+i]
+	}
+	return z
+}
+
+// InterleaveLo interleaves the elements of the low halves of x and y.
+//
+//	z = {x[0], y[0], x[1], y[1], ..., x[n/2-1], y[n/2-1]}, where n = x.Len()
+func (x Uint16s) InterleaveLo(y Uint16s) (z Uint16s) {
+	for i := range len(z.v) / 2 {
+		z.v[2*i] = x.v[i]
+		z.v[2*i+1] = y.v[i]
+	}
+	return z
+}
+
 // Less returns a mask indicating which elements of x are less than y.
 //
 //	z[i] = x[i] < y[i]
@@ -2061,6 +2401,8 @@ func (x Uint16s) LessEqual(y Uint16s) (z Mask16s) {
 }
 
 // NotEqual returns a mask indicating which elements of x and y are not equal.
+//
+//	z[i] = x[i] != y[i]
 func (x Uint16s) NotEqual(y Uint16s) (z Mask16s) {
 	var res Mask16s
 	for i := 0; i < 8; i++ {
@@ -2170,7 +2512,8 @@ func (x Uint16s) Or(y Uint16s) (z Uint16s) {
 }
 
 // ShiftAllLeft shifts each element of x left by shift bits.
-// If shift is greater than the element width, the result is 0.
+// As in Go, if shift is greater than or equal to the element width, the
+// result is 0.
 //
 //	z[i] = x[i] << shift
 func (x Uint16s) ShiftAllLeft(shift uint64) (z Uint16s) {
@@ -2182,7 +2525,8 @@ func (x Uint16s) ShiftAllLeft(shift uint64) (z Uint16s) {
 }
 
 // ShiftAllRight logically shifts each element of x right by shift bits.
-// If shift is greater than the element width, the result is 0.
+// As in Go, if shift is greater than or equal to the element width, the
+// result is 0.
 //
 //	z[i] = x[i] >> shift
 func (x Uint16s) ShiftAllRight(shift uint64) (z Uint16s) {
@@ -2243,7 +2587,8 @@ func (x Uint16s) StorePart(s []uint16) (n int) {
 	return copy(s, x.v[:])
 }
 
-// String returns x in the form "{x[0],x[1],...}".
+// String returns x in the form "{x[0],x[1],...}". Each element is formatted
+// like the %v format specifier.
 func (x Uint16s) String() string {
 	var parts [8]uint16
 	for i := 0; i < 8; i++ {
@@ -2406,7 +2751,33 @@ func (x Uint32s) AndNot(y Uint32s) (z Uint32s) {
 	return z
 }
 
+// ConcatEven concatenates the even-indexed elements of x and y.
+//
+//	z = {x[0], x[2], ..., x[n-2], y[0], y[2], ..., y[n-2]}, where n = x.Len()
+func (x Uint32s) ConcatEven(y Uint32s) (z Uint32s) {
+	half := len(z.v) / 2
+	for i := range half {
+		z.v[i] = x.v[2*i]
+		z.v[half+i] = y.v[2*i]
+	}
+	return z
+}
+
+// ConcatOdd concatenates the odd-indexed elements of x and y.
+//
+//	z = {x[1], x[3], ..., x[n-1], y[1], y[3], ..., y[n-1]}, where n = x.Len()
+func (x Uint32s) ConcatOdd(y Uint32s) (z Uint32s) {
+	half := len(z.v) / 2
+	for i := range half {
+		z.v[i] = x.v[2*i+1]
+		z.v[half+i] = y.v[2*i+1]
+	}
+	return z
+}
+
 // Equal returns a mask indicating which elements of x and y are equal.
+//
+//	z[i] = x[i] == y[i]
 func (x Uint32s) Equal(y Uint32s) (z Mask32s) {
 	var res Mask32s
 	for i := 0; i < 4; i++ {
@@ -2453,6 +2824,29 @@ func (x Uint32s) HiToLo() (z Uint32s) {
 	return z
 }
 
+// InterleaveHi interleaves the elements of the high halves of x and y.
+//
+//	z = {x[n/2], y[n/2], x[n/2+1], y[n/2+1], ..., x[n-1], y[n-1]}, where n = x.Len()
+func (x Uint32s) InterleaveHi(y Uint32s) (z Uint32s) {
+	half := len(z.v) / 2
+	for i := range half {
+		z.v[2*i] = x.v[half+i]
+		z.v[2*i+1] = y.v[half+i]
+	}
+	return z
+}
+
+// InterleaveLo interleaves the elements of the low halves of x and y.
+//
+//	z = {x[0], y[0], x[1], y[1], ..., x[n/2-1], y[n/2-1]}, where n = x.Len()
+func (x Uint32s) InterleaveLo(y Uint32s) (z Uint32s) {
+	for i := range len(z.v) / 2 {
+		z.v[2*i] = x.v[i]
+		z.v[2*i+1] = y.v[i]
+	}
+	return z
+}
+
 // Less returns a mask indicating which elements of x are less than y.
 //
 //	z[i] = x[i] < y[i]
@@ -2481,6 +2875,8 @@ func (x Uint32s) LessEqual(y Uint32s) (z Mask32s) {
 }
 
 // NotEqual returns a mask indicating which elements of x and y are not equal.
+//
+//	z[i] = x[i] != y[i]
 func (x Uint32s) NotEqual(y Uint32s) (z Mask32s) {
 	var res Mask32s
 	for i := 0; i < 4; i++ {
@@ -2590,7 +2986,8 @@ func (x Uint32s) Or(y Uint32s) (z Uint32s) {
 }
 
 // ShiftAllLeft shifts each element of x left by shift bits.
-// If shift is greater than the element width, the result is 0.
+// As in Go, if shift is greater than or equal to the element width, the
+// result is 0.
 //
 //	z[i] = x[i] << shift
 func (x Uint32s) ShiftAllLeft(shift uint64) (z Uint32s) {
@@ -2602,7 +2999,8 @@ func (x Uint32s) ShiftAllLeft(shift uint64) (z Uint32s) {
 }
 
 // ShiftAllRight logically shifts each element of x right by shift bits.
-// If shift is greater than the element width, the result is 0.
+// As in Go, if shift is greater than or equal to the element width, the
+// result is 0.
 //
 //	z[i] = x[i] >> shift
 func (x Uint32s) ShiftAllRight(shift uint64) (z Uint32s) {
@@ -2663,7 +3061,8 @@ func (x Uint32s) StorePart(s []uint32) (n int) {
 	return copy(s, x.v[:])
 }
 
-// String returns x in the form "{x[0],x[1],...}".
+// String returns x in the form "{x[0],x[1],...}". Each element is formatted
+// like the %v format specifier.
 func (x Uint32s) String() string {
 	var parts [4]uint32
 	for i := 0; i < 4; i++ {
@@ -2816,7 +3215,33 @@ func (x Uint64s) AndNot(y Uint64s) (z Uint64s) {
 	return z
 }
 
+// ConcatEven concatenates the even-indexed elements of x and y.
+//
+//	z = {x[0], x[2], ..., x[n-2], y[0], y[2], ..., y[n-2]}, where n = x.Len()
+func (x Uint64s) ConcatEven(y Uint64s) (z Uint64s) {
+	half := len(z.v) / 2
+	for i := range half {
+		z.v[i] = x.v[2*i]
+		z.v[half+i] = y.v[2*i]
+	}
+	return z
+}
+
+// ConcatOdd concatenates the odd-indexed elements of x and y.
+//
+//	z = {x[1], x[3], ..., x[n-1], y[1], y[3], ..., y[n-1]}, where n = x.Len()
+func (x Uint64s) ConcatOdd(y Uint64s) (z Uint64s) {
+	half := len(z.v) / 2
+	for i := range half {
+		z.v[i] = x.v[2*i+1]
+		z.v[half+i] = y.v[2*i+1]
+	}
+	return z
+}
+
 // Equal returns a mask indicating which elements of x and y are equal.
+//
+//	z[i] = x[i] == y[i]
 func (x Uint64s) Equal(y Uint64s) (z Mask64s) {
 	for i := range x.v {
 		z.set(i, x.v[i] == y.v[i])
@@ -2860,6 +3285,29 @@ func (x Uint64s) HiToLo() (z Uint64s) {
 	return z
 }
 
+// InterleaveHi interleaves the elements of the high halves of x and y.
+//
+//	z = {x[n/2], y[n/2], x[n/2+1], y[n/2+1], ..., x[n-1], y[n-1]}, where n = x.Len()
+func (x Uint64s) InterleaveHi(y Uint64s) (z Uint64s) {
+	half := len(z.v) / 2
+	for i := range half {
+		z.v[2*i] = x.v[half+i]
+		z.v[2*i+1] = y.v[half+i]
+	}
+	return z
+}
+
+// InterleaveLo interleaves the elements of the low halves of x and y.
+//
+//	z = {x[0], y[0], x[1], y[1], ..., x[n/2-1], y[n/2-1]}, where n = x.Len()
+func (x Uint64s) InterleaveLo(y Uint64s) (z Uint64s) {
+	for i := range len(z.v) / 2 {
+		z.v[2*i] = x.v[i]
+		z.v[2*i+1] = y.v[i]
+	}
+	return z
+}
+
 // Less returns a mask indicating which elements of x are less than y.
 //
 //	z[i] = x[i] < y[i]
@@ -2888,6 +3336,8 @@ func (x Uint64s) LessEqual(y Uint64s) (z Mask64s) {
 }
 
 // NotEqual returns a mask indicating which elements of x and y are not equal.
+//
+//	z[i] = x[i] != y[i]
 func (x Uint64s) NotEqual(y Uint64s) (z Mask64s) {
 	for i := range x.v {
 		z.set(i, x.v[i] != y.v[i])
@@ -2949,7 +3399,8 @@ func (x Uint64s) Or(y Uint64s) (z Uint64s) {
 }
 
 // ShiftAllLeft shifts each element of x left by shift bits.
-// If shift is greater than the element width, the result is 0.
+// As in Go, if shift is greater than or equal to the element width, the
+// result is 0.
 //
 //	z[i] = x[i] << shift
 func (x Uint64s) ShiftAllLeft(shift uint64) (z Uint64s) {
@@ -2960,7 +3411,8 @@ func (x Uint64s) ShiftAllLeft(shift uint64) (z Uint64s) {
 }
 
 // ShiftAllRight logically shifts each element of x right by shift bits.
-// If shift is greater than the element width, the result is 0.
+// As in Go, if shift is greater than or equal to the element width, the
+// result is 0.
 //
 //	z[i] = x[i] >> shift
 func (x Uint64s) ShiftAllRight(shift uint64) (z Uint64s) {
@@ -3001,7 +3453,8 @@ func (x Uint64s) StorePart(s []uint64) (n int) {
 	return copy(s, x.v[:])
 }
 
-// String returns x in the form "{x[0],x[1],...}".
+// String returns x in the form "{x[0],x[1],...}". Each element is formatted
+// like the %v format specifier.
 func (x Uint64s) String() string {
 	return simdfmt.SliceToString(x.v[:])
 }
@@ -3163,8 +3616,18 @@ func (x Float32s) Ceil() (z Float32s) {
 //	z[i] = int32(x[i])
 //
 // When a conversion is inexact, this truncates the result (rounds toward zero).
-// If the converted result would be outside the representable range, the result
-// is architecture-dependent.
+//
+// The handling of NaN and values whose truncated result is outside the
+// representable range of int32 is architecture-dependent. ARM64 and WASM map
+// NaN to 0 and saturate out-of-range values (including ±Inf). AMD64 returns
+// math.MinInt32 (the integer indefinite value) for NaN and all out-of-range
+// values.
+//
+//	trunc(x)          ARM64/WASM  AMD64
+//	----------------  ----------  --------
+//	NaN               0           MinInt32
+//	< MinInt32, -Inf  MinInt32    MinInt32
+//	> MaxInt32, +Inf  MaxInt32    MinInt32
 func (x Float32s) ConvertToInt32() (z Int32s) {
 	var res Int32s
 	for i := 0; i < 4; i++ {
@@ -3189,6 +3652,11 @@ func (x Float32s) Div(y Float32s) (z Float32s) {
 }
 
 // Equal returns a mask indicating which elements of x and y are equal.
+//
+//	z[i] = x[i] == y[i]
+//
+// Like Go's == operator on floating-point values, this follows IEEE 754: the
+// result is false if either element is NaN, and +0 equals -0.
 func (x Float32s) Equal(y Float32s) (z Mask32s) {
 	var res Mask32s
 	for i := 0; i < 4; i++ {
@@ -3217,6 +3685,9 @@ func (x Float32s) Floor() (z Float32s) {
 // Greater returns a mask indicating which elements of x are greater than y.
 //
 //	z[i] = x[i] > y[i]
+//
+// Like Go's > operator on floating-point values, this follows IEEE 754: the
+// result is false if either element is NaN, and +0 equals -0.
 func (x Float32s) Greater(y Float32s) (z Mask32s) {
 	var res Mask32s
 	for i := 0; i < 4; i++ {
@@ -3231,6 +3702,9 @@ func (x Float32s) Greater(y Float32s) (z Mask32s) {
 // or equal to y.
 //
 //	z[i] = x[i] >= y[i]
+//
+// Like Go's >= operator on floating-point values, this follows IEEE 754: the
+// result is false if either element is NaN, and +0 equals -0.
 func (x Float32s) GreaterEqual(y Float32s) (z Mask32s) {
 	var res Mask32s
 	for i := 0; i < 4; i++ {
@@ -3258,6 +3732,9 @@ func (x Float32s) Len() int {
 // Less returns a mask indicating which elements of x are less than y.
 //
 //	z[i] = x[i] < y[i]
+//
+// Like Go's < operator on floating-point values, this follows IEEE 754: the
+// result is false if either element is NaN, and +0 equals -0.
 func (x Float32s) Less(y Float32s) (z Mask32s) {
 	var res Mask32s
 	for i := 0; i < 4; i++ {
@@ -3272,6 +3749,9 @@ func (x Float32s) Less(y Float32s) (z Mask32s) {
 // equal to y.
 //
 //	z[i] = x[i] <= y[i]
+//
+// Like Go's <= operator on floating-point values, this follows IEEE 754: the
+// result is false if either element is NaN, and +0 equals -0.
 func (x Float32s) LessEqual(y Float32s) (z Mask32s) {
 	var res Mask32s
 	for i := 0; i < 4; i++ {
@@ -3409,6 +3889,11 @@ func (x Float32s) Neg() (z Float32s) {
 }
 
 // NotEqual returns a mask indicating which elements of x and y are not equal.
+//
+//	z[i] = x[i] != y[i]
+//
+// Like Go's != operator on floating-point values, this follows IEEE 754: the
+// result is true if either element is NaN, and +0 equals -0.
 func (x Float32s) NotEqual(y Float32s) (z Mask32s) {
 	var res Mask32s
 	for i := 0; i < 4; i++ {
@@ -3473,7 +3958,8 @@ func (x Float32s) StorePart(s []float32) (n int) {
 	return copy(s, x.v[:])
 }
 
-// String returns x in the form "{x[0],x[1],...}".
+// String returns x in the form "{x[0],x[1],...}". Each element is formatted
+// like the %v format specifier.
 func (x Float32s) String() string {
 	var parts [4]float32
 	for i := 0; i < 4; i++ {
@@ -3590,6 +4076,11 @@ func (x Float64s) Div(y Float64s) (z Float64s) {
 }
 
 // Equal returns a mask indicating which elements of x and y are equal.
+//
+//	z[i] = x[i] == y[i]
+//
+// Like Go's == operator on floating-point values, this follows IEEE 754: the
+// result is false if either element is NaN, and +0 equals -0.
 func (x Float64s) Equal(y Float64s) (z Mask64s) {
 	for i := range x.v {
 		z.set(i, x.v[i] == y.v[i])
@@ -3614,6 +4105,9 @@ func (x Float64s) Floor() (z Float64s) {
 // Greater returns a mask indicating which elements of x are greater than y.
 //
 //	z[i] = x[i] > y[i]
+//
+// Like Go's > operator on floating-point values, this follows IEEE 754: the
+// result is false if either element is NaN, and +0 equals -0.
 func (x Float64s) Greater(y Float64s) (z Mask64s) {
 	for i := range x.v {
 		z.set(i, x.v[i] > y.v[i])
@@ -3625,6 +4119,9 @@ func (x Float64s) Greater(y Float64s) (z Mask64s) {
 // or equal to y.
 //
 //	z[i] = x[i] >= y[i]
+//
+// Like Go's >= operator on floating-point values, this follows IEEE 754: the
+// result is false if either element is NaN, and +0 equals -0.
 func (x Float64s) GreaterEqual(y Float64s) (z Mask64s) {
 	for i := range x.v {
 		z.set(i, x.v[i] >= y.v[i])
@@ -3649,6 +4146,9 @@ func (x Float64s) Len() int {
 // Less returns a mask indicating which elements of x are less than y.
 //
 //	z[i] = x[i] < y[i]
+//
+// Like Go's < operator on floating-point values, this follows IEEE 754: the
+// result is false if either element is NaN, and +0 equals -0.
 func (x Float64s) Less(y Float64s) (z Mask64s) {
 	for i := range x.v {
 		z.set(i, x.v[i] < y.v[i])
@@ -3660,6 +4160,9 @@ func (x Float64s) Less(y Float64s) (z Mask64s) {
 // equal to y.
 //
 //	z[i] = x[i] <= y[i]
+//
+// Like Go's <= operator on floating-point values, this follows IEEE 754: the
+// result is false if either element is NaN, and +0 equals -0.
 func (x Float64s) LessEqual(y Float64s) (z Mask64s) {
 	for i := range x.v {
 		z.set(i, x.v[i] <= y.v[i])
@@ -3791,6 +4294,11 @@ func (x Float64s) Neg() (z Float64s) {
 }
 
 // NotEqual returns a mask indicating which elements of x and y are not equal.
+//
+//	z[i] = x[i] != y[i]
+//
+// Like Go's != operator on floating-point values, this follows IEEE 754: the
+// result is true if either element is NaN, and +0 equals -0.
 func (x Float64s) NotEqual(y Float64s) (z Mask64s) {
 	for i := range x.v {
 		z.set(i, x.v[i] != y.v[i])
@@ -3848,7 +4356,8 @@ func (x Float64s) StorePart(s []float64) (n int) {
 	return copy(s, x.v[:])
 }
 
-// String returns x in the form "{x[0],x[1],...}".
+// String returns x in the form "{x[0],x[1],...}". Each element is formatted
+// like the %v format specifier.
 func (x Float64s) String() string {
 	return simdfmt.SliceToString([]float64{x.get(0), x.get(1)})
 }
@@ -4191,7 +4700,7 @@ func (x Uint64s) clmul(y Uint64s) Uint64s {
 	return z
 }
 
-// CarrylessMultiplyEven computes the elementwise carryless multiplication of
+// CarrylessMulEven computes the elementwise carryless multiplication of
 // even-indexed elements of x and y. The result of each carryless multiply is
 // twice the width of the input elements. The high bits are stored in elements
 // z[2*i+1] and the low bits are stored in elements z[2*i].
@@ -4217,11 +4726,16 @@ func (x Uint64s) clmul(y Uint64s) Uint64s {
 //	  (x^3 + x^2 + x^1) * (x^3 + x^1 + x^0)
 //	= (x^6 + x^5 + (1^1)x^4 + (1^1)x^3 + (1^1)x^2 + x^1)
 //	= (x^6 + x^5 + x^1)
-func (x Uint64s) CarrylessMultiplyEven(y Uint64s) (z Uint64s) {
+//
+// Performance: If the CPU has no carryless multiply instruction at the vector
+// size in use, this is implemented with narrower instructions, or with
+// software if it has none at all. That is slower than the instruction, and
+// can be the case even when [Emulated] returns false.
+func (x Uint64s) CarrylessMulEven(y Uint64s) (z Uint64s) {
 	return x.clmul(y)
 }
 
-// CarrylessMultiplyEvenOdd computes the elementwise carryless multiplication of
+// CarrylessMulEvenOdd computes the elementwise carryless multiplication of
 // even-indexed elements of x and odd-indexed elements of y. The result of each
 // carryless multiply is twice the width of the input elements. The high bits
 // are stored in elements z[2*i+1] and the low bits are stored in elements
@@ -4229,27 +4743,37 @@ func (x Uint64s) CarrylessMultiplyEven(y Uint64s) (z Uint64s) {
 //
 //	concat(z[2*i+1], z[2*i]) = clmul(x[2*i], y[2*i+1])
 //
-// See [CarrylessMultiplyEven] for details about carryless multiply.
-func (x Uint64s) CarrylessMultiplyEvenOdd(y Uint64s) (z Uint64s) {
+// See [CarrylessMulEven] for details about carryless multiply.
+//
+// Performance: If the CPU has no carryless multiply instruction at the vector
+// size in use, this is implemented with narrower instructions, or with
+// software if it has none at all. That is slower than the instruction, and
+// can be the case even when [Emulated] returns false.
+func (x Uint64s) CarrylessMulEvenOdd(y Uint64s) (z Uint64s) {
 	y.v[0] = y.v[1]
 	return x.clmul(y)
 }
 
-// CarrylessMultiplyOdd computes the elementwise carryless multiplication of
+// CarrylessMulOdd computes the elementwise carryless multiplication of
 // odd-indexed elements of x and y. The result of each carryless multiply is
 // twice the width of the input elements. The high bits are stored in elements
 // z[2*i+1] and the low bits are stored in elements z[2*i].
 //
 //	concat(z[2*i+1], z[2*i]) = clmul(x[2*i+1], y[2*i+1])
 //
-// See [CarrylessMultiplyEven] for details about carryless multiply.
-func (x Uint64s) CarrylessMultiplyOdd(y Uint64s) (z Uint64s) {
+// See [CarrylessMulEven] for details about carryless multiply.
+//
+// Performance: If the CPU has no carryless multiply instruction at the vector
+// size in use, this is implemented with narrower instructions, or with
+// software if it has none at all. That is slower than the instruction, and
+// can be the case even when [Emulated] returns false.
+func (x Uint64s) CarrylessMulOdd(y Uint64s) (z Uint64s) {
 	x.v[0] = x.v[1]
 	y.v[0] = y.v[1]
 	return x.clmul(y)
 }
 
-// CarrylessMultiplyOddEven computes the elementwise carryless multiplication of
+// CarrylessMulOddEven computes the elementwise carryless multiplication of
 // odd-indexed elements of x and even-indexed elements of y. The result of each
 // carryless multiply is twice the width of the input elements. The high bits
 // are stored in elements z[2*i+1] and the low bits are stored in elements
@@ -4257,8 +4781,13 @@ func (x Uint64s) CarrylessMultiplyOdd(y Uint64s) (z Uint64s) {
 //
 //	concat(z[2*i+1], z[2*i]) = clmul(x[2*i+1], y[2*i])
 //
-// See [CarrylessMultiplyEven] for details about carryless multiply.
-func (x Uint64s) CarrylessMultiplyOddEven(y Uint64s) (z Uint64s) {
+// See [CarrylessMulEven] for details about carryless multiply.
+//
+// Performance: If the CPU has no carryless multiply instruction at the vector
+// size in use, this is implemented with narrower instructions, or with
+// software if it has none at all. That is slower than the instruction, and
+// can be the case even when [Emulated] returns false.
+func (x Uint64s) CarrylessMulOddEven(y Uint64s) (z Uint64s) {
 	x.v[0] = x.v[1]
 	return x.clmul(y)
 }
@@ -4784,6 +5313,178 @@ func (x Float64s) ConvertToFloat32() (z Float32s) {
 	}
 	return z
 }
+
+// ConvertToFloat64 converts each element of x to float64.
+//
+//	z[i] = float64(x[i])
+//
+// Only the low z.Len() elements of x are converted.
+// The remaining elements of x are ignored.
+func (x Int32s) ConvertToFloat64() (z Float64s) {
+	for i := 0; i < 2; i++ {
+		z.set(i, float64(x.get(i)))
+	}
+	return z
+}
+
+// ConvertToInt32 converts each element of x to int32.
+//
+//	z[i] = int32(x[i])
+//
+// When a conversion is inexact, this truncates the result (rounds toward zero).
+//
+// The handling of NaN and values whose truncated result is outside the
+// representable range of int32 is architecture-dependent. ARM64 and WASM map
+// NaN to 0 and saturate out-of-range values (including ±Inf). AMD64 returns
+// math.MinInt32 (the integer indefinite value) for NaN and all out-of-range
+// values.
+//
+//	trunc(x)          ARM64/WASM  AMD64
+//	----------------  ----------  --------
+//	NaN               0           MinInt32
+//	< MinInt32, -Inf  MinInt32    MinInt32
+//	> MaxInt32, +Inf  MaxInt32    MinInt32
+//
+// The results are stored in the low x.Len() elements of z.
+// The remaining elements of z are zero.
+func (x Float64s) ConvertToInt32() (z Int32s) {
+	for i := 0; i < 2; i++ {
+		z.set(i, int32(x.get(i)))
+	}
+	return z
+}
+
+func reduceMaxSlice[E int8 | int16 | int32 | int64 | uint8 | uint16 | uint32 | uint64 | float32 | float64](v []E) E {
+	z := v[0]
+	for _, e := range v[1:] {
+		z = max(z, e)
+	}
+	return z
+}
+
+func reduceMinSlice[E int8 | int16 | int32 | int64 | uint8 | uint16 | uint32 | uint64 | float32 | float64](v []E) E {
+	z := v[0]
+	for _, e := range v[1:] {
+		z = min(z, e)
+	}
+	return z
+}
+
+// ReduceMax returns the largest element of x.
+//
+//	z = max(x[0], x[1], ...)
+func (x Int8s) ReduceMax() (z int8) { return reduceMaxSlice(x.v[:]) }
+
+// ReduceMin returns the smallest element of x.
+//
+//	z = min(x[0], x[1], ...)
+func (x Int8s) ReduceMin() (z int8) { return reduceMinSlice(x.v[:]) }
+
+// ReduceMax returns the largest element of x.
+//
+//	z = max(x[0], x[1], ...)
+func (x Int16s) ReduceMax() (z int16) { return reduceMaxSlice(x.v[:]) }
+
+// ReduceMin returns the smallest element of x.
+//
+//	z = min(x[0], x[1], ...)
+func (x Int16s) ReduceMin() (z int16) { return reduceMinSlice(x.v[:]) }
+
+// ReduceMax returns the largest element of x.
+//
+//	z = max(x[0], x[1], ...)
+func (x Int32s) ReduceMax() (z int32) { return reduceMaxSlice(x.v[:]) }
+
+// ReduceMin returns the smallest element of x.
+//
+//	z = min(x[0], x[1], ...)
+func (x Int32s) ReduceMin() (z int32) { return reduceMinSlice(x.v[:]) }
+
+// ReduceMax returns the largest element of x.
+//
+//	z = max(x[0], x[1], ...)
+func (x Int64s) ReduceMax() (z int64) { return reduceMaxSlice(x.v[:]) }
+
+// ReduceMin returns the smallest element of x.
+//
+//	z = min(x[0], x[1], ...)
+func (x Int64s) ReduceMin() (z int64) { return reduceMinSlice(x.v[:]) }
+
+// ReduceMax returns the largest element of x.
+//
+//	z = max(x[0], x[1], ...)
+func (x Uint8s) ReduceMax() (z uint8) { return reduceMaxSlice(x.v[:]) }
+
+// ReduceMin returns the smallest element of x.
+//
+//	z = min(x[0], x[1], ...)
+func (x Uint8s) ReduceMin() (z uint8) { return reduceMinSlice(x.v[:]) }
+
+// ReduceMax returns the largest element of x.
+//
+//	z = max(x[0], x[1], ...)
+func (x Uint16s) ReduceMax() (z uint16) { return reduceMaxSlice(x.v[:]) }
+
+// ReduceMin returns the smallest element of x.
+//
+//	z = min(x[0], x[1], ...)
+func (x Uint16s) ReduceMin() (z uint16) { return reduceMinSlice(x.v[:]) }
+
+// ReduceMax returns the largest element of x.
+//
+//	z = max(x[0], x[1], ...)
+func (x Uint32s) ReduceMax() (z uint32) { return reduceMaxSlice(x.v[:]) }
+
+// ReduceMin returns the smallest element of x.
+//
+//	z = min(x[0], x[1], ...)
+func (x Uint32s) ReduceMin() (z uint32) { return reduceMinSlice(x.v[:]) }
+
+// ReduceMax returns the largest element of x.
+//
+//	z = max(x[0], x[1], ...)
+func (x Uint64s) ReduceMax() (z uint64) { return reduceMaxSlice(x.v[:]) }
+
+// ReduceMin returns the smallest element of x.
+//
+//	z = min(x[0], x[1], ...)
+func (x Uint64s) ReduceMin() (z uint64) { return reduceMinSlice(x.v[:]) }
+
+// ReduceMax returns the largest element of x.
+//
+//	z = max(x[0], x[1], ...)
+//
+// If any element is NaN, the result is NaN, and -0 is considered less than +0.
+// This matches Go's max built-in and the IEEE 754-2019 maximum operation. Note
+// that on AMD64 (and only AMD64), it differs from [Max].
+func (x Float32s) ReduceMax() (z float32) { return reduceMaxSlice(x.v[:]) }
+
+// ReduceMin returns the smallest element of x.
+//
+//	z = min(x[0], x[1], ...)
+//
+// If any element is NaN, the result is NaN, and -0 is considered less than +0.
+// This matches Go's min built-in and the IEEE 754-2019 minimum operation. Note
+// that on AMD64 (and only AMD64), it differs from [Min].
+func (x Float32s) ReduceMin() (z float32) { return reduceMinSlice(x.v[:]) }
+
+// ReduceMax returns the largest element of x.
+//
+//	z = max(x[0], x[1], ...)
+//
+// If any element is NaN, the result is NaN, and -0 is considered less than +0.
+// This matches Go's max built-in and the IEEE 754-2019 maximum operation. Note
+// that on AMD64 (and only AMD64), it differs from [Max].
+func (x Float64s) ReduceMax() (z float64) { return reduceMaxSlice(x.v[:]) }
+
+// ReduceMin returns the smallest element of x.
+//
+//	z = min(x[0], x[1], ...)
+//
+// If any element is NaN, the result is NaN, and -0 is considered less than +0.
+// This matches Go's min built-in and the IEEE 754-2019 minimum operation. Note
+// that on AMD64 (and only AMD64), it differs from [Min].
+func (x Float64s) ReduceMin() (z float64) { return reduceMinSlice(x.v[:]) }
 
 // lanesToWords packs the lanes of v into two 64-bit words, with lane 0 in the
 // low bits of the first word. This defines the lane order of reshapes

@@ -2,7 +2,7 @@
 // Use of this source code is governed by a BSD-style
 // license that can be found in the LICENSE file.
 
-//go:build goexperiment.simd
+//go:build goexperiment.simdstable
 
 /*
 Package simd implements portable and vector-size-agnostic SIMD types,
@@ -59,6 +59,13 @@ comparison against zero, not a simple bitwise conversion.  Mask types
 convert to signed integers in an operation ([Mask32s.ToInt32s]) that may be a
 zero-cost bitwise conversion, or not, depending on the underlying hardware.
 
+# Equality
+
+Vector and mask types are comparable with == and !=. For comparison, a vector
+behaves like a struct with one field per element, and a mask like a struct
+with one bool per element. Like regular float comparison, NaNs are never equal
+and +0 equals -0.
+
 # Storing
 
 SIMD vector types have two methods, one for storing the entire vector into a slice
@@ -69,23 +76,28 @@ StorePart returns the number of elements actually stored.
 
 Vectors and masks provide a String method for conversion to strings.
 
-# Conversion to and from simd/archsimd types.
+# Conversion to and from simd/archsimd types
 
-Each SIMD vector type has a "ToArch() any" method that returns the type
-supported by the current hardware as an "any".  Code using
-these methods must be build-tagged to the relevant architecture(s)
-and type-assert the returned value to the appropriate type.
+Each SIMD vector and mask type has a ToArch() any method that returns the
+[simd/archsimd] value backing the receiver, or nil if [Emulated] is true.
+Callers inspecting the result for architecture-specific types must be
+build-tagged to the relevant architecture(s) and use a type switch with a
+default case.
 
-The simd package also includes generic functions for converting an
-architecture-dependent simd/archsimd value (e.g. [archsimd.Float32x4])
-into the corresponding simd type.  This function will panic if the
-correspondence is incorrect.
+On architectures supported by [simd/archsimd], the simd package also provides
+generic FromArch functions (such as Float32sFromArch) that convert a
+[simd/archsimd] vector or mask (e.g. [archsimd.Float32x4]) into the
+corresponding simd type. They panic if [Emulated] is true or if the input is
+not for vector width [VectorBits].
 
-For an example of converting between [simd] and [simd/archsimd] types,
-see the test file sum_amd64_test.go.
+See the [Int16s.ToArch] example for converting between [simd] and
+[simd/archsimd] types.
 */
 package simd
 
-// BUG(reflection): Calls won't work, and there may be other bugs.
-// BUG(global initialization): SIMD-dependent var initializers don't work.
+// BUG(go.dev/issue/83549): Unless [Emulated] is true, on amd64 and arm64,
+// reflect panics when calling or creating a function that has SIMD vector or
+// mask parameters or results, for example with [reflect.Value.Call] or
+// [reflect.MakeFunc]. Calling a method through [reflect.Value.Method] works if
+// the method's only SIMD value is its receiver.
 // BUG(modified names): Modified names may appear in stack traces and debugging.

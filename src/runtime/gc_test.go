@@ -166,7 +166,7 @@ func TestHugeGCInfo(t *testing.T) {
 }
 
 func TestPeriodicGC(t *testing.T) {
-	if runtime.GOARCH == "wasm" {
+	if runtime.GOARCH == "wasm" || runtime.GOARCH == "wasm32" {
 		t.Skip("no sysmon on wasm yet")
 	}
 
@@ -209,8 +209,10 @@ func TestGcZombieReporting(t *testing.T) {
 	// add invalidptr=0 for avoiding the badPointer check.
 	// See issue https://golang.org/issues/49613/
 	got := runTestProg(t, "testprog", "GCZombie", "GODEBUG=invalidptr=0")
-	want := "found pointer to free object"
-	if !strings.Contains(got, want) {
+	if want := "found pointer to free object"; !strings.Contains(got, want) {
+		t.Fatalf("expected %q in output, but got %q", want, got)
+	}
+	if want := " zombie"; !strings.Contains(got, want) {
 		t.Fatalf("expected %q in output, but got %q", want, got)
 	}
 }
@@ -777,6 +779,7 @@ func TestMemoryLimit(t *testing.T) {
 	if runtime.NumCPU() < 4 {
 		t.Skip("want at least 4 CPUs for this test")
 	}
+	t.Parallel()
 	got := runTestProg(t, "testprog", "GCMemoryLimit")
 	want := "OK\n"
 	if got != want {
@@ -791,6 +794,7 @@ func TestMemoryLimitNoGCPercent(t *testing.T) {
 	if runtime.NumCPU() < 4 {
 		t.Skip("want at least 4 CPUs for this test")
 	}
+	t.Parallel()
 	got := runTestProg(t, "testprog", "GCMemoryLimitNoGCPercent")
 	want := "OK\n"
 	if got != want {

@@ -156,6 +156,13 @@ and the [go command documentation](/cmd/go#hdr-Build_and_test_caching).
 
 ### Go 1.28
 
+Go 1.28 added a new `tlsechgrease` setting that controls whether crypto/tls
+sends a GREASE'd `encrypted_client_hello` extension on outer ClientHellos when
+no real ECH configuration is available (RFC 9849, Section 6.2). The default
+`tlsechgrease=1` enables GREASE for TLS 1.3-capable handshakes. Setting
+`tlsechgrease=0` disables it and restores the pre-Go 1.28 behavior of sending
+no ECH extension when none is configured.
+
 Go 1.28 changed
 [`net/http.FileServer`](/pkg/net/http#FileServer),
 [`net/http.FileServerFS`](/pkg/net/http#FileServerFS),
@@ -182,6 +189,18 @@ The expectation is that Go 1.30 will change the default to be netmarshal=1.
 Go 1.28 and all future releases will support both the old and new
 encodings when reading data. This setting may be removed in a future Go release,
 Go 1.34 at the earliest.
+
+Go 1.28 stopped sending the TLS `signature_algorithms_cert` extension, which
+some middleboxes reject when it lists ML-DSA. The `tlssigalgscert=1` setting
+restores it, without ML-DSA.
+
+Go 1.28 added checking of server certificates against a local UPKI
+revocation cache to [`crypto/tls`](/pkg/crypto/tls) clients. The
+`tlsupki` setting controls checks that use the platform-default cache.
+Programs targeting Go 1.28 or later default to `tlsupki=1`, enabling
+these checks. Programs targeting Go 1.27 or earlier default to `tlsupki=0`,
+disabling them. A [`crypto/tls.Config`](/pkg/crypto/tls#Config) that
+names a cache directory explicitly uses it with either setting.
 
 ### Go 1.27
 

@@ -3150,6 +3150,27 @@ func TestSinh(t *testing.T) {
 	}
 }
 
+func TestSinhCoshOverflow(t *testing.T) {
+	for _, tt := range []struct {
+		x, want float64
+	}{
+		{709.5, 0x1.81e9b4b52d0c9p+1022},
+		{710, 0x1.3e21a464507f9p+1023},
+		// Adjacent float64 inputs on either side of overflow.
+		{0x1.633ce8fb9f87dp+9, 0x1.ffffffffffd3bp+1023},
+		{0x1.633ce8fb9f87ep+9, Inf(1)},
+	} {
+		for _, x := range []float64{tt.x, -tt.x} {
+			if got, want := Sinh(x), Copysign(tt.want, x); !close(got, want) {
+				t.Errorf("Sinh(%g) = %g, want %g", x, got, want)
+			}
+			if got := Cosh(x); !close(got, tt.want) {
+				t.Errorf("Cosh(%g) = %g, want %g", x, got, tt.want)
+			}
+		}
+	}
+}
+
 func TestSqrt(t *testing.T) {
 	for i := 0; i < len(vf); i++ {
 		a := Abs(vf[i])

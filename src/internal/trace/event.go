@@ -230,7 +230,7 @@ type Task struct {
 	// This can be used to associate the beginning of a task with its end.
 	ID TaskID
 
-	// ParentID is the ID of the parent task.
+	// Parent is the ID of the parent task.
 	Parent TaskID
 
 	// Type is the taskType that was passed to runtime/trace.NewTask.

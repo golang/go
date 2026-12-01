@@ -73,11 +73,13 @@ func TestRotateAllLeftAMD64(t *testing.T) {
 		t.Errorf("Expected 0x18, got 0x%x", y)
 	}
 
-	for i := uint64(0); i < 65; i++ {
-		testUint64x4Unary(t, curry2(archsimd.Uint64x4.RotateAllLeft, i), rotlOfSlice[uint64](i))
-		testUint32x8Unary(t, curry2(archsimd.Uint32x8.RotateAllLeft, i), rotlOfSlice[uint32](i))
-		//		testUint16x16Unary(t, curry2(archsimd.Uint16x16.RotateAllLeft, i), rotlOfSlice[uint16](i))
-		//		testUint8x32Unary(t, curry2(archsimd.Uint8x32.RotateAllLeft, i), rotlOfSlice[uint8](i))
+	if archsimd.X86.AVX2() {
+		for i := uint64(0); i < 65; i++ {
+			testUint64x4Unary(t, curry2(archsimd.Uint64x4.RotateAllLeft, i), rotlOfSlice[uint64](i))
+			testUint32x8Unary(t, curry2(archsimd.Uint32x8.RotateAllLeft, i), rotlOfSlice[uint32](i))
+			//		testUint16x16Unary(t, curry2(archsimd.Uint16x16.RotateAllLeft, i), rotlOfSlice[uint16](i))
+			//		testUint8x32Unary(t, curry2(archsimd.Uint8x32.RotateAllLeft, i), rotlOfSlice[uint8](i))
+		}
 	}
 
 }
@@ -94,11 +96,13 @@ func TestRotateAllRightAMD64(t *testing.T) {
 		t.Errorf("Expected 0x18, got 0x%x", y)
 	}
 
-	for i := uint64(0); i < 65; i++ {
-		testUint64x4Unary(t, curry2(archsimd.Uint64x4.RotateAllRight, i), rotrOfSlice[uint64](i))
-		testUint32x8Unary(t, curry2(archsimd.Uint32x8.RotateAllRight, i), rotrOfSlice[uint32](i))
-		//		testUint16x16Unary(t, curry2(archsimd.Uint16x16.RotateAllLeft, i), rotlOfSlice[uint16](i))
-		//		testUint8x32Unary(t, curry2(archsimd.Uint8x32.RotateAllLeft, i), rotlOfSlice[uint8](i))
+	if archsimd.X86.AVX2() {
+		for i := uint64(0); i < 65; i++ {
+			testUint64x4Unary(t, curry2(archsimd.Uint64x4.RotateAllRight, i), rotrOfSlice[uint64](i))
+			testUint32x8Unary(t, curry2(archsimd.Uint32x8.RotateAllRight, i), rotrOfSlice[uint32](i))
+			//		testUint16x16Unary(t, curry2(archsimd.Uint16x16.RotateAllLeft, i), rotlOfSlice[uint16](i))
+			//		testUint8x32Unary(t, curry2(archsimd.Uint8x32.RotateAllLeft, i), rotlOfSlice[uint8](i))
+		}
 	}
 }
 
@@ -136,55 +140,27 @@ func TestShiftAllConcat(t *testing.T) {
 	hide := hideConst[uint64]
 
 	// ShiftAllLeftConcat
-	salc := func(shift uint64) func(x, y int32) int32 {
-		return func(x, y int32) int32 {
-			return int32(concatInt32s(x, y) >> (32 - shift%32))
+	salc := func(shift uint64) func(x, y uint32) uint32 {
+		return func(x, y uint32) uint32 {
+			return uint32(concatUint32s(x, y) >> (32 - shift%32))
 		}
 	}
 
-	testInt32x4Binary(t,
-		func(x, y archsimd.Int32x4) archsimd.Int32x4 { return x.ShiftAllLeftConcatMod32(y, 2) },
+	testUint32x4Binary(t,
+		func(x, y archsimd.Uint32x4) archsimd.Uint32x4 { return x.ShiftAllLeftConcatMod32(y, 2) },
 		map2(salc(2)))
-	testInt32x4Binary(t,
-		func(x, y archsimd.Int32x4) archsimd.Int32x4 { return x.ShiftAllLeftConcatMod32(y, hide(2)) },
+	testUint32x4Binary(t,
+		func(x, y archsimd.Uint32x4) archsimd.Uint32x4 { return x.ShiftAllLeftConcatMod32(y, hide(2)) },
 		map2(salc(hide(2))))
 
-	testInt32x4Binary(t,
-		func(x, y archsimd.Int32x4) archsimd.Int32x4 { return x.ShiftAllLeftConcatMod32(y, 128) },
+	testUint32x4Binary(t,
+		func(x, y archsimd.Uint32x4) archsimd.Uint32x4 { return x.ShiftAllLeftConcatMod32(y, 128) },
 		map2(salc(128)))
-	testInt32x4Binary(t,
-		func(x, y archsimd.Int32x4) archsimd.Int32x4 { return x.ShiftAllLeftConcatMod32(y, hide(128)) },
+	testUint32x4Binary(t,
+		func(x, y archsimd.Uint32x4) archsimd.Uint32x4 { return x.ShiftAllLeftConcatMod32(y, hide(128)) },
 		map2(salc(hide(128))))
 
-	// Signed ShiftAllRightConcat
-	sarc := func(shift uint64) func(x, y int32) int32 {
-		return func(x, y int32) int32 {
-			return int32(concatInt32s(y, x) >> (shift % 32))
-		}
-	}
-
-	testInt32x4Binary(t,
-		func(x, y archsimd.Int32x4) archsimd.Int32x4 { return x.ShiftAllRightConcatMod32(y, 2) },
-		map2(sarc(2)))
-	testInt32x4Binary(t,
-		func(x, y archsimd.Int32x4) archsimd.Int32x4 { return x.ShiftAllRightConcatMod32(y, hide(2)) },
-		map2(sarc(hide(2))))
-
-	testInt32x4Binary(t,
-		func(x, y archsimd.Int32x4) archsimd.Int32x4 { return x.ShiftAllRightConcatMod32(y, 128) },
-		map2(sarc(128)))
-	testInt32x4Binary(t,
-		func(x, y archsimd.Int32x4) archsimd.Int32x4 { return x.ShiftAllRightConcatMod32(y, hide(128)) },
-		map2(sarc(hide(128))))
-
-	testInt32x4Binary(t,
-		func(x, y archsimd.Int32x4) archsimd.Int32x4 { return x.ShiftAllRightConcatMod32(y, 256) },
-		map2(sarc(256)))
-	testInt32x4Binary(t,
-		func(x, y archsimd.Int32x4) archsimd.Int32x4 { return x.ShiftAllRightConcatMod32(y, hide(256)) },
-		map2(sarc(hide(256))))
-
-	// Unsigned ShiftAllRightConcat
+	// ShiftAllRightConcat
 	usarc := func(shift uint64) func(x, y uint32) uint32 {
 		return func(x, y uint32) uint32 {
 			return uint32(concatUint32s(y, x) >> (shift % 32))
@@ -204,6 +180,13 @@ func TestShiftAllConcat(t *testing.T) {
 	testUint32x4Binary(t,
 		func(x, y archsimd.Uint32x4) archsimd.Uint32x4 { return x.ShiftAllRightConcatMod32(y, hide(128)) },
 		map2(usarc(hide(128))))
+
+	testUint32x4Binary(t,
+		func(x, y archsimd.Uint32x4) archsimd.Uint32x4 { return x.ShiftAllRightConcatMod32(y, 256) },
+		map2(usarc(256)))
+	testUint32x4Binary(t,
+		func(x, y archsimd.Uint32x4) archsimd.Uint32x4 { return x.ShiftAllRightConcatMod32(y, hide(256)) },
+		map2(usarc(hide(256))))
 }
 
 func TestShiftConcat(t *testing.T) {
@@ -213,16 +196,10 @@ func TestShiftConcat(t *testing.T) {
 
 	// Note that unlike their non-Concat counterparts, these wrap the shift count.
 
-	testInt32x4Ternary(t,
-		func(x, y, z archsimd.Int32x4) archsimd.Int32x4 { return x.ShiftLeftConcatMod32(y, z.AsUint32x4()) },
-		map3(func(x, y, z int32) int32 {
-			return int32(concatInt32s(x, y) >> (32 - uint32(z)%32))
-		}))
-
-	testInt32x4Ternary(t,
-		func(x, y, z archsimd.Int32x4) archsimd.Int32x4 { return x.ShiftRightConcatMod32(y, z.AsUint32x4()) },
-		map3(func(x, y, z int32) int32 {
-			return int32(concatInt32s(y, x) >> (uint32(z) % 32))
+	testUint32x4Ternary(t,
+		func(x, y, z archsimd.Uint32x4) archsimd.Uint32x4 { return x.ShiftLeftConcatMod32(y, z) },
+		map3(func(x, y, z uint32) uint32 {
+			return uint32(concatUint32s(x, y) >> (32 - z%32))
 		}))
 
 	testUint32x4Ternary(t,
@@ -232,36 +209,52 @@ func TestShiftConcat(t *testing.T) {
 		}))
 }
 
-func TestConcatShiftBytesRight(t *testing.T) {
-	hide := hideConst[uint64]
+func TestConcatWindow(t *testing.T) {
+	hide := hideConst[uint8]
 
-	csbr := func(shift uint64) func(x, y []uint8) []uint8 {
+	// window returns the 16 elements of the concatenation of x and y that
+	// start at element start. Elements past the end of the concatenation
+	// are zero.
+	window := func(start uint8) func(x, y []uint8) []uint8 {
 		return func(x, y []uint8) []uint8 {
 			z := make([]uint8, len(x))
 			for i := range z {
-				target := i + int(shift)
+				target := i + int(start)
 				if target < 16 {
-					z[i] = y[target]
+					z[i] = x[target]
 				} else if target < 32 {
-					z[i] = x[(target - 16)]
+					z[i] = y[target-16]
 				}
 			}
 			return z
 		}
+	}
+	// swap returns f with its arguments swapped. The deprecated
+	// ConcatShiftBytesRight methods are ConcatWindow with x and y swapped.
+	swap := func(f func(x, y []uint8) []uint8) func(x, y []uint8) []uint8 {
+		return func(x, y []uint8) []uint8 { return f(y, x) }
 	}
 
 	t.Run("Uint8x16", func(t *testing.T) {
 		if !archsimd.X86.AVX() {
 			t.Skip("requires AVX")
 		}
-		for _, shift := range []uint64{0, 2, 16, 20, 32, 128} {
-			t.Log("shift", shift)
+		for _, start := range []uint8{0, 2, 15, 16, 20, 31, 32} {
+			t.Log("start", start)
 			testUint8x16Binary(t,
-				func(x, y archsimd.Uint8x16) archsimd.Uint8x16 { return x.ConcatShiftBytesRight(y, shift) },
-				csbr(shift))
+				func(x, y archsimd.Uint8x16) archsimd.Uint8x16 { return x.ConcatWindow(y, start) },
+				window(start))
 			testUint8x16Binary(t,
-				func(x, y archsimd.Uint8x16) archsimd.Uint8x16 { return x.ConcatShiftBytesRight(y, hide(shift)) },
-				csbr(hide(shift)))
+				func(x, y archsimd.Uint8x16) archsimd.Uint8x16 { return x.ConcatWindow(y, hide(start)) },
+				window(hide(start)))
+			testUint8x16Binary(t,
+				func(x, y archsimd.Uint8x16) archsimd.Uint8x16 { return x.ConcatShiftBytesRight(y, uint64(start)) },
+				swap(window(start)))
+		}
+		var x, y archsimd.Uint8x16
+		expectPanic(t, func() { _ = x.ConcatWindow(y, 33) })
+		for _, start := range []uint8{33, 128, 255} {
+			expectPanic(t, func() { _ = x.ConcatWindow(y, hide(start)) })
 		}
 	})
 
@@ -269,14 +262,24 @@ func TestConcatShiftBytesRight(t *testing.T) {
 		if !archsimd.X86.AVX2() {
 			t.Skip("requires AVX2")
 		}
-		for _, shift := range []uint64{0, 2, 16, 20, 32, 128} {
-			t.Log("shift", shift)
+		for _, start := range []uint8{0, 2, 15, 16, 20, 31, 32} {
+			t.Log("start", start)
 			testUint8x32Binary(t,
-				func(x, y archsimd.Uint8x32) archsimd.Uint8x32 { return x.ConcatShiftBytesRightGrouped(y, shift) },
-				grouped2(csbr(shift)))
+				func(x, y archsimd.Uint8x32) archsimd.Uint8x32 { return x.ConcatWindowGrouped(y, start) },
+				grouped2(window(start)))
 			testUint8x32Binary(t,
-				func(x, y archsimd.Uint8x32) archsimd.Uint8x32 { return x.ConcatShiftBytesRightGrouped(y, hide(shift)) },
-				grouped2(csbr(hide(shift))))
+				func(x, y archsimd.Uint8x32) archsimd.Uint8x32 { return x.ConcatWindowGrouped(y, hide(start)) },
+				grouped2(window(hide(start))))
+			testUint8x32Binary(t,
+				func(x, y archsimd.Uint8x32) archsimd.Uint8x32 {
+					return x.ConcatShiftBytesRightGrouped(y, uint64(start))
+				},
+				grouped2(swap(window(start))))
+		}
+		var x, y archsimd.Uint8x32
+		expectPanic(t, func() { _ = x.ConcatWindowGrouped(y, 33) })
+		for _, start := range []uint8{33, 128, 255} {
+			expectPanic(t, func() { _ = x.ConcatWindowGrouped(y, hide(start)) })
 		}
 	})
 
@@ -284,14 +287,24 @@ func TestConcatShiftBytesRight(t *testing.T) {
 		if !archsimd.X86.AVX512() {
 			t.Skip("requires AVX512")
 		}
-		for _, shift := range []uint64{0, 2, 16, 20, 32, 128} {
-			t.Log("shift", shift)
+		for _, start := range []uint8{0, 2, 15, 16, 20, 31, 32} {
+			t.Log("start", start)
 			testUint8x64Binary(t,
-				func(x, y archsimd.Uint8x64) archsimd.Uint8x64 { return x.ConcatShiftBytesRightGrouped(y, shift) },
-				grouped2(csbr(shift)))
+				func(x, y archsimd.Uint8x64) archsimd.Uint8x64 { return x.ConcatWindowGrouped(y, start) },
+				grouped2(window(start)))
 			testUint8x64Binary(t,
-				func(x, y archsimd.Uint8x64) archsimd.Uint8x64 { return x.ConcatShiftBytesRightGrouped(y, hide(shift)) },
-				grouped2(csbr(hide(shift))))
+				func(x, y archsimd.Uint8x64) archsimd.Uint8x64 { return x.ConcatWindowGrouped(y, hide(start)) },
+				grouped2(window(hide(start))))
+			testUint8x64Binary(t,
+				func(x, y archsimd.Uint8x64) archsimd.Uint8x64 {
+					return x.ConcatShiftBytesRightGrouped(y, uint64(start))
+				},
+				grouped2(swap(window(start))))
+		}
+		var x, y archsimd.Uint8x64
+		expectPanic(t, func() { _ = x.ConcatWindowGrouped(y, 33) })
+		for _, start := range []uint8{33, 128, 255} {
+			expectPanic(t, func() { _ = x.ConcatWindowGrouped(y, hide(start)) })
 		}
 	})
 }

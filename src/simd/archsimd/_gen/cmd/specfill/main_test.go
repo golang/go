@@ -22,11 +22,10 @@ import (
 func TestFill(t *testing.T) {
 	goroot := gentools.DefaultGOROOT()
 	specDir := specgen.MustFindSpecDir(goroot)
-	specFuncs, err := specgen.Load(specDir, nil)
+	specIdx, err := specgen.LoadIndex(specDir, nil)
 	if err != nil {
 		t.Fatalf("loading spec: %v", err)
 	}
-	specIdx := specgen.NewIndex(specFuncs)
 
 	dirs := []string{
 		filepath.Join(goroot, "src/simd"),
@@ -63,6 +62,9 @@ func TestFill(t *testing.T) {
 				// files, we expect there to already be spec-owned doc comments.
 				// Don't report these as errors.
 				AllowDocRewrite: true,
+				// Check that both hand-written and generated files declare
+				// only APIs that belong in them.
+				RejectUnknown: true,
 			})
 			var rep *specdoc.Report
 			if errors.As(err, &rep) {

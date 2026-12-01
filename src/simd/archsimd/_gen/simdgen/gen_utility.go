@@ -286,7 +286,7 @@ func (op *Operation) shape() (shapeIn inShape, shapeOut outShape, maskType maskS
 func (op *Operation) regShape(mem memShape) (string, error) {
 	_, _, _, _, gOp, _ := op.shape()
 	var regInfo, fixedName string
-	var vRegInCnt, gRegInCnt, fpRegInCnt, kMaskInCnt, vRegOutCnt, gRegOutCnt, fpRegOutCnt, kMaskOutCnt, memInCnt, memOutCnt int
+	var vRegInCnt, gRegInCnt, fpRegInCnt, kMaskInCnt, k07MaskInCnt, vRegOutCnt, gRegOutCnt, fpRegOutCnt, kMaskOutCnt, memInCnt, memOutCnt int
 	for i, in := range gOp.In {
 		switch in.Class {
 		case "vreg":
@@ -296,7 +296,11 @@ func (op *Operation) regShape(mem memShape) (string, error) {
 		case "fpreg":
 			fpRegInCnt++
 		case "mask":
-			kMaskInCnt++
+			if in.RegBits != nil && *in.RegBits == 3 {
+				k07MaskInCnt++
+			} else {
+				kMaskInCnt++
+			}
 		case "mem":
 			if mem != VregMemIn {
 				panic("simdgen only knows VregMemIn in regShape")
@@ -345,17 +349,17 @@ func (op *Operation) regShape(mem memShape) (string, error) {
 	inRegs = rmAbbrev("v", vRegInCnt)
 	inRegs += rmAbbrev("gp", gRegInCnt)
 	inRegs += rmAbbrev("fp", fpRegInCnt)
-	inMasks = rmAbbrev("k", kMaskInCnt)
+	inMasks = rmAbbrev("k07", k07MaskInCnt) + rmAbbrev("k", kMaskInCnt)
 
 	outRegs = rmAbbrev("v", vRegOutCnt)
 	outRegs += rmAbbrev("gp", gRegOutCnt)
 	outRegs += rmAbbrev("fp", fpRegOutCnt)
 	outMasks = rmAbbrev("k", kMaskOutCnt)
 
-	if kMaskInCnt == 0 && kMaskOutCnt == 0 && gRegInCnt == 0 && gRegOutCnt == 0 && fpRegInCnt == 0 && fpRegOutCnt == 0 {
+	if kMaskInCnt == 0 && k07MaskInCnt == 0 && kMaskOutCnt == 0 && gRegInCnt == 0 && gRegOutCnt == 0 && fpRegInCnt == 0 && fpRegOutCnt == 0 {
 		// For pure v we can abbreviate it as v%d%d.
 		regInfo = fmt.Sprintf("v%d%d", vRegInCnt, vRegOutCnt)
-	} else if kMaskInCnt == 0 && kMaskOutCnt == 0 {
+	} else if kMaskInCnt == 0 && k07MaskInCnt == 0 && kMaskOutCnt == 0 {
 		regInfo = fmt.Sprintf("%s%s", inRegs, outRegs)
 	} else {
 		regInfo = fmt.Sprintf("%s%s%s%s", inRegs, inMasks, outRegs, outMasks)
@@ -434,12 +438,12 @@ func (op *Operation) adjustAsm() {
 // goNormalType returns the Go type name for the result of an Op that
 // does not return a vector, i.e., that returns a result in a general
 // register.  Currently there's only one family of Ops in Go's simd library
-// that does this (GetElem), and so this is specialized to work for that,
+// that does this (Elem), and so this is specialized to work for that,
 // but the problem (mismatch between hardware register width and Go type
 // width) seems likely to recur if there are any other cases.
 func (op Operation) goNormalType() string {
-	if op.Go == "GetElem" {
-		// GetElem returns an element of the vector into a general register
+	if op.Go == "Elem" {
+		// Elem returns an element of the vector into a general register
 		// but as far as the hardware is concerned, that result is either 32
 		// or 64 bits wide, no matter what the vector element width is.
 		// This is not "wrong" but it is not the right answer for Go source code.
@@ -868,7 +872,11 @@ func overwrite(ops []Operation) error {
 				panic(fmt.Errorf("ElemBits is nil at operand %d of %v", idx, o))
 			}
 			*op[idx].ElemBits = *op[idx].OverwriteElementBits
-			if !op[idx].Bits.Scalable {
+			if op[idx].Class == "fpreg" {
+				// A scalar narrower than its register, e.g. the element-typed
+				// sum UADDV leaves in a 64-bit register.
+				*op[idx].Go = fmt.Sprintf("%s%d", *op[idx].Base, *op[idx].ElemBits)
+			} else if !op[idx].Bits.Scalable {
 				*op[idx].Lanes = op[idx].Bits.N() / *op[idx].ElemBits
 				*op[idx].Go = fmt.Sprintf("%s%dx%d", capitalizeFirst(*op[idx].Base), *op[idx].ElemBits, *op[idx].Lanes)
 			} else {
@@ -888,7 +896,7 @@ func overwrite(ops []Operation) error {
 				panic(fmt.Errorf("simdgen: [Class] overwrite must be overwriting [Class] from vreg: %v", op[idx]))
 			}
 			// The low lane of vreg (with other lanes zeroed) also represents a regular floating point greg.
-			// This is supposed to be used only by special instructions like float GetElem
+			// This is supposed to be used only by special instructions like float Elem
 			// and floating point vector reduction across-lanes to lane 0 like FMINNMV.
 			hasClassOverwrite = true
 			*op[idx].Base = oBase

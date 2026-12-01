@@ -2,7 +2,7 @@
 // Use of this source code is governed by a BSD-style
 // license that can be found in the LICENSE file.
 
-//go:build goexperiment.simd && wasm
+//go:build goexperiment.simdstable && wasm
 
 package archsimd
 
@@ -266,7 +266,7 @@ func (x Float64x2) MulAdd(y Float64x2, z Float64x2) (w Float64x2) {
 	return x.Mul(y).Add(z)
 }
 
-// CarrylessMultiplyEven computes the elementwise carryless multiplication of
+// CarrylessMulEven computes the elementwise carryless multiplication of
 // even-indexed elements of x and y. The result of each carryless multiply is
 // twice the width of the input elements. The high bits are stored in elements
 // z[2*i+1] and the low bits are stored in elements z[2*i].
@@ -294,27 +294,27 @@ func (x Float64x2) MulAdd(y Float64x2, z Float64x2) (w Float64x2) {
 //	= (x^6 + x^5 + x^1)
 //
 // Emulated
-func (x Uint64x2) CarrylessMultiplyEven(y Uint64x2) (z Uint64x2) {
+func (x Uint64x2) CarrylessMulEven(y Uint64x2) (z Uint64x2) {
 	return x.carrylessMultiply(y)
 }
 
-// CarrylessMultiplyOdd computes the elementwise carryless multiplication of
+// CarrylessMulOdd computes the elementwise carryless multiplication of
 // odd-indexed elements of x and y. The result of each carryless multiply is
 // twice the width of the input elements. The high bits are stored in elements
 // z[2*i+1] and the low bits are stored in elements z[2*i].
 //
 //	concat(z[2*i+1], z[2*i]) = clmul(x[2*i+1], y[2*i+1])
 //
-// See [CarrylessMultiplyEven] for details about carryless multiply.
+// See [CarrylessMulEven] for details about carryless multiply.
 //
 // Emulated
-func (x Uint64x2) CarrylessMultiplyOdd(y Uint64x2) (z Uint64x2) {
-	x = x.SetElem(0, x.GetElem(1))
-	y = y.SetElem(0, y.GetElem(1))
+func (x Uint64x2) CarrylessMulOdd(y Uint64x2) (z Uint64x2) {
+	x = x.SetElem(0, x.Elem(1))
+	y = y.SetElem(0, y.Elem(1))
 	return x.carrylessMultiply(y)
 }
 
-// CarrylessMultiplyEvenOdd computes the elementwise carryless multiplication of
+// CarrylessMulEvenOdd computes the elementwise carryless multiplication of
 // even-indexed elements of x and odd-indexed elements of y. The result of each
 // carryless multiply is twice the width of the input elements. The high bits
 // are stored in elements z[2*i+1] and the low bits are stored in elements
@@ -322,15 +322,15 @@ func (x Uint64x2) CarrylessMultiplyOdd(y Uint64x2) (z Uint64x2) {
 //
 //	concat(z[2*i+1], z[2*i]) = clmul(x[2*i], y[2*i+1])
 //
-// See [CarrylessMultiplyEven] for details about carryless multiply.
+// See [CarrylessMulEven] for details about carryless multiply.
 //
 // Emulated
-func (x Uint64x2) CarrylessMultiplyEvenOdd(y Uint64x2) (z Uint64x2) {
-	y = y.SetElem(0, y.GetElem(1))
+func (x Uint64x2) CarrylessMulEvenOdd(y Uint64x2) (z Uint64x2) {
+	y = y.SetElem(0, y.Elem(1))
 	return x.carrylessMultiply(y)
 }
 
-// CarrylessMultiplyOddEven computes the elementwise carryless multiplication of
+// CarrylessMulOddEven computes the elementwise carryless multiplication of
 // odd-indexed elements of x and even-indexed elements of y. The result of each
 // carryless multiply is twice the width of the input elements. The high bits
 // are stored in elements z[2*i+1] and the low bits are stored in elements
@@ -338,11 +338,11 @@ func (x Uint64x2) CarrylessMultiplyEvenOdd(y Uint64x2) (z Uint64x2) {
 //
 //	concat(z[2*i+1], z[2*i]) = clmul(x[2*i+1], y[2*i])
 //
-// See [CarrylessMultiplyEven] for details about carryless multiply.
+// See [CarrylessMulEven] for details about carryless multiply.
 //
 // Emulated
-func (x Uint64x2) CarrylessMultiplyOddEven(y Uint64x2) (z Uint64x2) {
-	x = x.SetElem(0, x.GetElem(1))
+func (x Uint64x2) CarrylessMulOddEven(y Uint64x2) (z Uint64x2) {
+	x = x.SetElem(0, x.Elem(1))
 	return x.carrylessMultiply(y)
 }
 
@@ -357,7 +357,7 @@ func (x Uint64x2) CarrylessMultiplyOddEven(y Uint64x2) (z Uint64x2) {
 func (x Float32x4) ReduceSum() (z float32) {
 	// (x0+x1) + (x2 + x3) is a shorter evaluation tree,
 	// and associates the same as horizontal addition
-	return (x.GetElem(0) + x.GetElem(1)) + (x.GetElem(2) + x.GetElem(3))
+	return (x.Elem(0) + x.Elem(1)) + (x.Elem(2) + x.Elem(3))
 }
 
 // ReduceSum returns the scalar sum of the elements of x.
@@ -366,7 +366,7 @@ func (x Float32x4) ReduceSum() (z float32) {
 //
 // Emulated
 func (x Float64x2) ReduceSum() (z float64) {
-	return x.GetElem(0) + x.GetElem(1)
+	return x.Elem(0) + x.Elem(1)
 }
 
 // ReduceSum returns the scalar sum of the elements of x.
@@ -375,8 +375,8 @@ func (x Float64x2) ReduceSum() (z float64) {
 //
 // Emulated
 func (x Int16x8) ReduceSum() (z int16) {
-	return ((x.GetElem(0) + x.GetElem(1)) + (x.GetElem(2) + x.GetElem(3))) +
-		((x.GetElem(4) + x.GetElem(5)) + (x.GetElem(6) + x.GetElem(7)))
+	return ((x.Elem(0) + x.Elem(1)) + (x.Elem(2) + x.Elem(3))) +
+		((x.Elem(4) + x.Elem(5)) + (x.Elem(6) + x.Elem(7)))
 }
 
 // ReduceSum returns the scalar sum of the elements of x.
@@ -385,8 +385,8 @@ func (x Int16x8) ReduceSum() (z int16) {
 //
 // Emulated
 func (x Uint16x8) ReduceSum() (z uint16) {
-	return ((x.GetElem(0) + x.GetElem(1)) + (x.GetElem(2) + x.GetElem(3))) +
-		((x.GetElem(4) + x.GetElem(5)) + (x.GetElem(6) + x.GetElem(7)))
+	return ((x.Elem(0) + x.Elem(1)) + (x.Elem(2) + x.Elem(3))) +
+		((x.Elem(4) + x.Elem(5)) + (x.Elem(6) + x.Elem(7)))
 }
 
 // ReduceSum returns the scalar sum of the elements of x.
@@ -395,7 +395,7 @@ func (x Uint16x8) ReduceSum() (z uint16) {
 //
 // Emulated
 func (x Int32x4) ReduceSum() (z int32) {
-	return (x.GetElem(0) + x.GetElem(1)) + (x.GetElem(2) + x.GetElem(3))
+	return (x.Elem(0) + x.Elem(1)) + (x.Elem(2) + x.Elem(3))
 }
 
 // ReduceSum returns the scalar sum of the elements of x.
@@ -404,7 +404,7 @@ func (x Int32x4) ReduceSum() (z int32) {
 //
 // Emulated
 func (x Uint32x4) ReduceSum() (z uint32) {
-	return (x.GetElem(0) + x.GetElem(1)) + (x.GetElem(2) + x.GetElem(3))
+	return (x.Elem(0) + x.Elem(1)) + (x.Elem(2) + x.Elem(3))
 }
 
 // ReduceSum returns the scalar sum of the elements of x.
@@ -423,4 +423,276 @@ func (x Int8x16) ReduceSum() (z int8) {
 // Emulated
 func (x Uint8x16) ReduceSum() (z uint8) {
 	return uint8(x.ExtendToUint16().Add(x.HiToLo().ExtendToUint16()).ReduceSum())
+}
+
+func (x Int8x16) reduceMaxVec() Int8x16 {
+	m := x.Max(x.ToBits().swap64().BitsToInt8())
+	m = m.Max(m.ToBits().swap32().BitsToInt8())
+	m = m.Max(m.ToBits().swap16().BitsToInt8())
+	return m.Max(m.ToBits().swap8().BitsToInt8())
+}
+
+func (x Int8x16) reduceMinVec() Int8x16 {
+	m := x.Min(x.ToBits().swap64().BitsToInt8())
+	m = m.Min(m.ToBits().swap32().BitsToInt8())
+	m = m.Min(m.ToBits().swap16().BitsToInt8())
+	return m.Min(m.ToBits().swap8().BitsToInt8())
+}
+
+// ReduceMax returns the largest element of x.
+//
+//	z = max(x[0], x[1], ...)
+//
+// Emulated
+func (x Int8x16) ReduceMax() (z int8) {
+	return x.reduceMaxVec().Elem(0)
+}
+
+// ReduceMin returns the smallest element of x.
+//
+//	z = min(x[0], x[1], ...)
+//
+// Emulated
+func (x Int8x16) ReduceMin() (z int8) {
+	return x.reduceMinVec().Elem(0)
+}
+
+func (x Uint8x16) reduceMaxVec() Uint8x16 {
+	m := x.Max(x.swap64())
+	m = m.Max(m.swap32())
+	m = m.Max(m.swap16())
+	return m.Max(m.swap8())
+}
+
+func (x Uint8x16) reduceMinVec() Uint8x16 {
+	m := x.Min(x.swap64())
+	m = m.Min(m.swap32())
+	m = m.Min(m.swap16())
+	return m.Min(m.swap8())
+}
+
+// ReduceMax returns the largest element of x.
+//
+//	z = max(x[0], x[1], ...)
+//
+// Emulated
+func (x Uint8x16) ReduceMax() (z uint8) {
+	return x.reduceMaxVec().Elem(0)
+}
+
+// ReduceMin returns the smallest element of x.
+//
+//	z = min(x[0], x[1], ...)
+//
+// Emulated
+func (x Uint8x16) ReduceMin() (z uint8) {
+	return x.reduceMinVec().Elem(0)
+}
+
+func (x Int16x8) reduceMaxVec() Int16x8 {
+	m := x.Max(x.ToBits().ReshapeToUint8s().swap64().ReshapeToUint16s().BitsToInt16())
+	m = m.Max(m.ToBits().ReshapeToUint8s().swap32().ReshapeToUint16s().BitsToInt16())
+	return m.Max(m.ToBits().ReshapeToUint8s().swap16().ReshapeToUint16s().BitsToInt16())
+}
+
+func (x Int16x8) reduceMinVec() Int16x8 {
+	m := x.Min(x.ToBits().ReshapeToUint8s().swap64().ReshapeToUint16s().BitsToInt16())
+	m = m.Min(m.ToBits().ReshapeToUint8s().swap32().ReshapeToUint16s().BitsToInt16())
+	return m.Min(m.ToBits().ReshapeToUint8s().swap16().ReshapeToUint16s().BitsToInt16())
+}
+
+// ReduceMax returns the largest element of x.
+//
+//	z = max(x[0], x[1], ...)
+//
+// Emulated
+func (x Int16x8) ReduceMax() (z int16) {
+	return x.reduceMaxVec().Elem(0)
+}
+
+// ReduceMin returns the smallest element of x.
+//
+//	z = min(x[0], x[1], ...)
+//
+// Emulated
+func (x Int16x8) ReduceMin() (z int16) {
+	return x.reduceMinVec().Elem(0)
+}
+
+func (x Uint16x8) reduceMaxVec() Uint16x8 {
+	m := x.Max(x.ReshapeToUint8s().swap64().ReshapeToUint16s())
+	m = m.Max(m.ReshapeToUint8s().swap32().ReshapeToUint16s())
+	return m.Max(m.ReshapeToUint8s().swap16().ReshapeToUint16s())
+}
+
+func (x Uint16x8) reduceMinVec() Uint16x8 {
+	m := x.Min(x.ReshapeToUint8s().swap64().ReshapeToUint16s())
+	m = m.Min(m.ReshapeToUint8s().swap32().ReshapeToUint16s())
+	return m.Min(m.ReshapeToUint8s().swap16().ReshapeToUint16s())
+}
+
+// ReduceMax returns the largest element of x.
+//
+//	z = max(x[0], x[1], ...)
+//
+// Emulated
+func (x Uint16x8) ReduceMax() (z uint16) {
+	return x.reduceMaxVec().Elem(0)
+}
+
+// ReduceMin returns the smallest element of x.
+//
+//	z = min(x[0], x[1], ...)
+//
+// Emulated
+func (x Uint16x8) ReduceMin() (z uint16) {
+	return x.reduceMinVec().Elem(0)
+}
+
+func (x Int32x4) reduceMaxVec() Int32x4 {
+	m := x.Max(x.ToBits().ReshapeToUint8s().swap64().ReshapeToUint32s().BitsToInt32())
+	return m.Max(m.ToBits().ReshapeToUint8s().swap32().ReshapeToUint32s().BitsToInt32())
+}
+
+func (x Int32x4) reduceMinVec() Int32x4 {
+	m := x.Min(x.ToBits().ReshapeToUint8s().swap64().ReshapeToUint32s().BitsToInt32())
+	return m.Min(m.ToBits().ReshapeToUint8s().swap32().ReshapeToUint32s().BitsToInt32())
+}
+
+// ReduceMax returns the largest element of x.
+//
+//	z = max(x[0], x[1], ...)
+//
+// Emulated
+func (x Int32x4) ReduceMax() (z int32) {
+	return x.reduceMaxVec().Elem(0)
+}
+
+// ReduceMin returns the smallest element of x.
+//
+//	z = min(x[0], x[1], ...)
+//
+// Emulated
+func (x Int32x4) ReduceMin() (z int32) {
+	return x.reduceMinVec().Elem(0)
+}
+
+func (x Uint32x4) reduceMaxVec() Uint32x4 {
+	m := x.Max(x.ReshapeToUint8s().swap64().ReshapeToUint32s())
+	return m.Max(m.ReshapeToUint8s().swap32().ReshapeToUint32s())
+}
+
+func (x Uint32x4) reduceMinVec() Uint32x4 {
+	m := x.Min(x.ReshapeToUint8s().swap64().ReshapeToUint32s())
+	return m.Min(m.ReshapeToUint8s().swap32().ReshapeToUint32s())
+}
+
+// ReduceMax returns the largest element of x.
+//
+//	z = max(x[0], x[1], ...)
+//
+// Emulated
+func (x Uint32x4) ReduceMax() (z uint32) {
+	return x.reduceMaxVec().Elem(0)
+}
+
+// ReduceMin returns the smallest element of x.
+//
+//	z = min(x[0], x[1], ...)
+//
+// Emulated
+func (x Uint32x4) ReduceMin() (z uint32) {
+	return x.reduceMinVec().Elem(0)
+}
+
+// ReduceMax returns the largest element of x.
+//
+//	z = max(x[0], x[1], ...)
+//
+// Emulated
+func (x Int64x2) ReduceMax() (z int64) {
+	return max(x.Elem(0), x.Elem(1))
+}
+
+// ReduceMin returns the smallest element of x.
+//
+//	z = min(x[0], x[1], ...)
+//
+// Emulated
+func (x Int64x2) ReduceMin() (z int64) {
+	return min(x.Elem(0), x.Elem(1))
+}
+
+// ReduceMax returns the largest element of x.
+//
+//	z = max(x[0], x[1], ...)
+//
+// Emulated
+func (x Uint64x2) ReduceMax() (z uint64) {
+	return max(x.Elem(0), x.Elem(1))
+}
+
+// ReduceMin returns the smallest element of x.
+//
+//	z = min(x[0], x[1], ...)
+//
+// Emulated
+func (x Uint64x2) ReduceMin() (z uint64) {
+	return min(x.Elem(0), x.Elem(1))
+}
+
+// ReduceMax returns the largest element of x.
+//
+//	z = max(x[0], x[1], ...)
+//
+// If any element is NaN, the result is NaN, and -0 is considered less than +0.
+// This matches Go's max built-in and the IEEE 754-2019 maximum operation. Note
+// that on AMD64 (and only AMD64), it differs from [Max].
+//
+// Emulated
+func (x Float32x4) ReduceMax() (z float32) {
+	m := x.Max(x.ToBits().ReshapeToUint8s().swap64().ReshapeToUint32s().BitsToFloat32())
+	m = m.Max(m.ToBits().ReshapeToUint8s().swap32().ReshapeToUint32s().BitsToFloat32())
+	return m.Elem(0)
+}
+
+// ReduceMin returns the smallest element of x.
+//
+//	z = min(x[0], x[1], ...)
+//
+// If any element is NaN, the result is NaN, and -0 is considered less than +0.
+// This matches Go's min built-in and the IEEE 754-2019 minimum operation. Note
+// that on AMD64 (and only AMD64), it differs from [Min].
+//
+// Emulated
+func (x Float32x4) ReduceMin() (z float32) {
+	m := x.Min(x.ToBits().ReshapeToUint8s().swap64().ReshapeToUint32s().BitsToFloat32())
+	m = m.Min(m.ToBits().ReshapeToUint8s().swap32().ReshapeToUint32s().BitsToFloat32())
+	return m.Elem(0)
+}
+
+// ReduceMax returns the largest element of x.
+//
+//	z = max(x[0], x[1], ...)
+//
+// If any element is NaN, the result is NaN, and -0 is considered less than +0.
+// This matches Go's max built-in and the IEEE 754-2019 maximum operation. Note
+// that on AMD64 (and only AMD64), it differs from [Max].
+//
+// Emulated
+func (x Float64x2) ReduceMax() (z float64) {
+	return max(x.Elem(0), x.Elem(1))
+}
+
+// ReduceMin returns the smallest element of x.
+//
+//	z = min(x[0], x[1], ...)
+//
+// If any element is NaN, the result is NaN, and -0 is considered less than +0.
+// This matches Go's min built-in and the IEEE 754-2019 minimum operation. Note
+// that on AMD64 (and only AMD64), it differs from [Min].
+//
+// Emulated
+func (x Float64x2) ReduceMin() (z float64) {
+	return min(x.Elem(0), x.Elem(1))
 }

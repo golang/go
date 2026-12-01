@@ -1,7 +1,7 @@
 !sum
 
-# GetElem VSMOV (SMOV, signed narrow lanes): sign-extending extract
-- go: GetElem
+# Elem VSMOV (SMOV, signed narrow lanes): sign-extending extract
+- go: Elem
   asm: "VSMOV"
   ssaVariant: "extr"
   peepholeRules:
@@ -21,8 +21,8 @@
   - &scalar
     class: greg
 
-# GetElem VMOV (UMOV, unsigned lanes)
-- go: GetElem
+# Elem VMOV (UMOV, unsigned lanes)
+- go: Elem
   asm: "VMOV"
   ssaVariant: "extr"
   in:
@@ -32,8 +32,8 @@
   out:
   - *scalar
 
-# GetElem VMOV (UMOV, D lanes)
-- go: GetElem
+# Elem VMOV (UMOV, D lanes)
+- go: Elem
   asm: "VMOV"
   ssaVariant: "extr"
   in:
@@ -44,8 +44,8 @@
   out:
   - *scalar
 
-# GetElem VDUP (duplicate element into scalar float in vreg)
-- go: GetElem
+# Elem VDUP (duplicate element into scalar float in vreg)
+- go: Elem
   asm: "VDUP"
   ssaVariant: "extr"
   in:
@@ -98,8 +98,6 @@
   asm: "VDUP"
   ssaVariant: "bcast"
   constImm: 0
-  peepholeRules:
-  - !string "(%h [i] (VMOV%sins [j] _ (MOVDconst [c]))) && i == j && c>=-128 && c<=255 => (VMOVI%a [uint8(c)])"
   in:
   - &immLane0
     name: "@" # tag "fully constant" (no aux field needed)
@@ -225,14 +223,16 @@
   out:
   - *bytes
 
-# ConcatShiftBytesRight — EXT (extract bytes from concatenated pair)
-- go: ConcatShiftBytesRight
+# ConcatWindow — EXT (extract bytes from concatenated pair)
+- go: ConcatWindow
   asm: "VEXT"
-  operandOrder: 2I
+  # EXT takes the high half of the concatenation as its first operand and the
+  # low half as its second. The receiver of ConcatWindow is the low half.
+  operandOrder: 21I
   in:
   - class: immediate
     immOffset: 0
-    name: shift
+    name: start
   - &uint8x128
     go: $t
     base: uint

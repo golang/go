@@ -28,7 +28,8 @@ func m3(x int64) int64 {
 	// arm64: "ADD R[0-9]+<<1,"
 	// loong64: "ALSLV [$]1,"
 	// riscv64/rva20u64: "MOV [$]3," "MUL"
-	// riscv64/rva22u64,riscv64/rva23u64: "SH1ADD"
+	// riscv64/rva22u64:"SH1ADD"
+	// riscv64/rva23u64:"SH1ADD"
 	return x * 3
 }
 func m4(x int64) int64 {
@@ -43,7 +44,8 @@ func m5(x int64) int64 {
 	// arm64: "ADD R[0-9]+<<2,"
 	// loong64: "ALSLV [$]2,"
 	// riscv64/rva20u64: "MOV [$]5," "MUL"
-	// riscv64/rva22u64,riscv64/rva23u64: "SH2ADD"
+	// riscv64/rva22u64:"SH2ADD"
+	// riscv64/rva23u64:"SH2ADD"
 	return x * 5
 }
 func m6(x int64) int64 {
@@ -51,7 +53,8 @@ func m6(x int64) int64 {
 	// arm64: "ADD R[0-9]+," "ADD R[0-9]+<<1,"
 	// loong64: "ADDVU" "ADDVU" "ADDVU"
 	// riscv64/rva20u64: "MOV [$]6," "MUL"
-	// riscv64/rva22u64,riscv64/rva23u64: "SH1ADD" "SLLI [$]1,"
+	// riscv64/rva22u64:"SH1ADD" "SLLI [$]1,"
+	// riscv64/rva23u64:"SH1ADD" "SLLI [$]1,"
 	return x * 6
 }
 func m7(x int64) int64 {
@@ -72,7 +75,8 @@ func m9(x int64) int64 {
 	// arm64: "ADD R[0-9]+<<3,"
 	// loong64: "ALSLV [$]3,"
 	// riscv64/rva20u64: "MOV [$]9," "MUL"
-	// riscv64/rva22u64,riscv64/rva23u64: "SH3ADD"
+	// riscv64/rva22u64:"SH3ADD"
+	// riscv64/rva23u64:"SH3ADD"
 	return x * 9
 }
 func m10(x int64) int64 {
@@ -80,7 +84,8 @@ func m10(x int64) int64 {
 	// arm64: "ADD R[0-9]+," "ADD R[0-9]+<<2,"
 	// loong64: "ADDVU" "ALSLV [$]2,"
 	// riscv64/rva20u64: "MOV [$]10," "MUL"
-	// riscv64/rva22u64,riscv64/rva23u64: "SH2ADD" "SLLI [$]1,"
+	// riscv64/rva22u64:"SH2ADD" "SLLI [$]1,"
+	// riscv64/rva23u64:"SH2ADD" "SLLI [$]1,"
 	return x * 10
 }
 func m11(x int64) int64 {
@@ -94,7 +99,8 @@ func m12(x int64) int64 {
 	// arm64: "LSL [$]2," "ADD R[0-9]+<<1,"
 	// loong64: "SLLV" "ALSLV [$]1,"
 	// riscv64/rva20u64: "MOV [$]12," "MUL"
-	// riscv64/rva22u64,riscv64/rva23u64: "SH1ADD" "SLLI [$]2,"
+	// riscv64/rva22u64:"SH1ADD" "SLLI [$]2,"
+	// riscv64/rva23u64:"SH1ADD" "SLLI [$]2,"
 	return x * 12
 }
 func m13(x int64) int64 {
@@ -133,7 +139,8 @@ func m18(x int64) int64 {
 	// arm64: "ADD R[0-9]+," "ADD R[0-9]+<<3,"
 	// loong64: "ADDVU" "ALSLV [$]3,"
 	// riscv64/rva20u64: "MOV [$]18," "MUL"
-	// riscv64/rva22u64,riscv64/rva23u64: "SH3ADD" "SLLI [$]1,"
+	// riscv64/rva22u64:"SH3ADD" "SLLI [$]1,"
+	// riscv64/rva23u64:"SH3ADD" "SLLI [$]1,"
 	return x * 18
 }
 func m19(x int64) int64 {
@@ -147,7 +154,8 @@ func m20(x int64) int64 {
 	// arm64: "LSL [$]2," "ADD R[0-9]+<<2,"
 	// loong64: "SLLV [$]2," "ALSLV [$]2,"
 	// riscv64/rva20u64: "MOV [$]20," "MUL"
-	// riscv64/rva22u64,riscv64/rva23u64: "SH2ADD" "SLLI [$]2,"
+	// riscv64/rva22u64:"SH2ADD" "SLLI [$]2,"
+	// riscv64/rva23u64:"SH2ADD" "SLLI [$]2,"
 	return x * 20
 }
 func m21(x int64) int64 {
@@ -173,7 +181,8 @@ func m24(x int64) int64 {
 	// arm64: "LSL [$]3," "ADD R[0-9]+<<1,"
 	// loong64: "SLLV [$]3" "ALSLV [$]1,"
 	// riscv64/rva20u64: "MOV [$]24," "MUL"
-	// riscv64/rva22u64,riscv64/rva23u64: "SH1ADD" "SLLI [$]3,"
+	// riscv64/rva22u64:"SH1ADD" "SLLI [$]3,"
+	// riscv64/rva23u64:"SH1ADD" "SLLI [$]3,"
 	return x * 24
 }
 func m25(x int64) int64 {
@@ -248,7 +257,8 @@ func m36(x int64) int64 {
 	// arm64: "LSL [$]2," "ADD R[0-9]+<<3,"
 	// loong64: "SLLV [$]2," "ALSLV [$]3,"
 	// riscv64/rva20u64: "MOV [$]36," "MUL"
-	// riscv64/rva22u64,riscv64/rva23u64: "SH3ADD" "SLLI [$]2,"
+	// riscv64/rva22u64:"SH3ADD" "SLLI [$]2,"
+	// riscv64/rva23u64:"SH3ADD" "SLLI [$]2,"
 	return x * 36
 }
 func m37(x int64) int64 {
@@ -274,7 +284,8 @@ func m40(x int64) int64 {
 	// arm64: "LSL [$]3," "ADD R[0-9]+<<2,"
 	// loong64: "SLLV [$]3," "ALSLV [$]2,"
 	// riscv64/rva20u64: "MOV [$]40," "MUL"
-	// riscv64/rva22u64,riscv64/rva23u64: "SH2ADD" "SLLI [$]3,"
+	// riscv64/rva22u64:"SH2ADD" "SLLI [$]3,"
+	// riscv64/rva23u64:"SH2ADD" "SLLI [$]3,"
 	return x * 40
 }
 

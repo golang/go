@@ -186,6 +186,7 @@ func InitConfig(config *ssa.Config) {
 	ir.Syms.Loong64HasLAM_BH = typecheck.LookupRuntimeVar("loong64HasLAM_BH")         // bool
 	ir.Syms.Loong64HasDBAR_HINTS = typecheck.LookupRuntimeVar("loong64HasDBAR_HINTS") // bool
 	ir.Syms.Loong64HasLSX = typecheck.LookupRuntimeVar("loong64HasLSX")               // bool
+	ir.Syms.Loong64HasLASX = typecheck.LookupRuntimeVar("loong64HasLASX")             // bool
 	ir.Syms.RISCV64HasV = typecheck.LookupRuntimeVar("riscv64HasV")                   // bool
 	ir.Syms.RISCV64HasZbb = typecheck.LookupRuntimeVar("riscv64HasZbb")               // bool
 	ir.Syms.Staticuint64s = typecheck.LookupRuntimeVar("staticuint64s")
@@ -3094,11 +3095,20 @@ func (s *state) exprCheckPtr(n ir.Node, checkPtrOK bool) *ssa.Value {
 		return s.newValue3(ssaop.OpSliceMake, n.Type(), ptr, len, len)
 	case ir.OCFUNC:
 		n := n.(*ir.UnaryExpr)
-		aux := n.X.(*ir.Name).Linksym()
+		name := n.X.(*ir.Name)
+		aux := name.Linksym()
 		// OCFUNC is used to build function values, which must
 		// always reference ABIInternal entry points.
 		if aux.ABI() != obj.ABIInternal {
 			s.Fatalf("expected ABIInternal: %v", aux.ABI())
+		}
+		if buildcfg.GOARCH == "wasm32" {
+			// wasm32 function values store a call_indirect table index.
+			// Read it from the same function-value symbol used by static
+			// data and closures.
+			funcval := staticdata.FuncLinksym(name)
+			addr := s.entryNewValue1A(ssaop.OpAddr, types.NewPtr(n.Type()), funcval, s.sb)
+			return s.load(n.Type(), addr)
 		}
 		return s.entryNewValue1A(ssaop.OpAddr, n.Type(), aux, s.sb)
 	case ir.ONAME:
@@ -3276,6 +3286,17 @@ func (s *state) exprCheckPtr(n ir.Node, checkPtrOK bool) *ssa.Value {
 		n := n.(*ir.BinaryExpr)
 		a := s.expr(n.X)
 		b := s.expr(n.Y)
+		if t := n.X.Type(); t.IsSIMD() {
+			c := s.newValue2(simdEqualOp(t), types.Types[types.TBOOL], a, b)
+			switch n.Op() {
+			case ir.OEQ:
+				return c
+			case ir.ONE:
+				return s.newValue1(ssaop.OpNot, types.Types[types.TBOOL], c)
+			default:
+				s.Fatalf("ordered SIMD compare %v", n.Op())
+			}
+		}
 		if n.X.Type().IsComplex() {
 			pt := types.FloatForComplex(n.X.Type())
 			op := s.ssaOp(ir.OEQ, pt)
@@ -7197,6 +7218,10 @@ func genssa(htmlWriter ssa.HTMLWriter, f *ssa.Func, pp *objw.Progs) {
 					v.Fatalf("OpConvert should be a no-op: %s; %s", v.Args[0].LongString(), v.LongString())
 				}
 			case ssaop.OpInlMark:
+				// The nop may be scheduled inside an unsafe region,
+				// such as between the write barrier flag load and its
+				// test, so it needs its own unsafe-point mark.
+				s.pp.NextUnsafe = s.livenessMap.GetUnsafe(v)
 				p := Arch.Ginsnop(s.pp)
 				if inlMarks == nil {
 					inlMarks = map[*obj.Prog]int32{}
@@ -7360,6 +7385,9 @@ func genssa(htmlWriter ssa.HTMLWriter, f *ssa.Func, pp *objw.Progs) {
 		// Any unmatched inline marks now need to be added to the inlining tree (and will generate a nop instruction).
 		for _, p := range inlMarkList {
 			if p.As != obj.ANOP {
+				// As with a reused instruction above, the call-site anchor
+				// must be a statement boundary, not just a line-table row.
+				p.Pos = p.Pos.WithIsStmt()
 				s.pp.CurFunc.LSym.Func().AddInlMark(p, inlMarks[p])
 			}
 		}

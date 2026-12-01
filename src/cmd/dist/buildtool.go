@@ -43,6 +43,7 @@ var bootstrapDirs = []string{
 	"cmd/go",
 	"cmd/go/internal/base",
 	"cmd/go/internal/bug",
+	"cmd/go/internal/build",
 	"cmd/go/internal/cache",
 	"cmd/go/internal/cacheprog",
 	"cmd/go/internal/cfg",
@@ -80,6 +81,7 @@ var bootstrapDirs = []string{
 	"cmd/go/internal/toolchain",
 	"cmd/go/internal/trace",
 	"cmd/go/internal/vcs",
+	"cmd/go/internal/vcscmd",
 	"cmd/go/internal/version",
 	"cmd/go/internal/vet",
 	"cmd/go/internal/web",
@@ -131,6 +133,7 @@ var bootstrapDirs = []string{
 	"go/constant",
 	"go/version",
 	"internal/abi",
+	"internal/analysis/gotestchecker/protocol",
 	"internal/coverage",
 	"cmd/internal/cov/covcmd",
 	"internal/bisect",
@@ -157,7 +160,6 @@ var bootstrapDirs = []string{
 	"internal/race",
 	"internal/runtime/gc",
 	"internal/saferio",
-	"internal/simd/variants",
 	"internal/singleflight",
 	"internal/strconv",
 	"internal/syslist",
@@ -168,6 +170,7 @@ var bootstrapDirs = []string{
 	"internal/zstd",
 	"math/bits",
 	"sort",
+	"vendor/golang.org/x/sys/...",
 }
 
 // File prefixes that are ignored by go/build anyway, and cause
@@ -259,7 +262,7 @@ func bootstrapBuildTools() {
 
 			name := filepath.Base(path)
 			src := pathf("%s/src/%s", goroot, path)
-			dst := pathf("%s/%s", base, strings.TrimPrefix(filepath.ToSlash(path), "cmd/vendor/"))
+			dst := pathf("%s/%s", base, strings.TrimPrefix(strings.TrimPrefix(filepath.ToSlash(path), "cmd/vendor/"), "vendor/"))
 
 			if info.IsDir() {
 				if !recurse && path != dir || name == "testdata" {
@@ -492,7 +495,7 @@ func bootstrapFixImports(srcFile string) string {
 		}
 
 		path := m[2]
-		if strings.HasPrefix(path, "cmd/") {
+		if strings.HasPrefix(path, "cmd/") || strings.HasPrefix(path, "golang.org") {
 			path = "bootstrap/" + path
 		} else {
 			for _, dir := range bootstrapDirs {

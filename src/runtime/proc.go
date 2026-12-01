@@ -230,17 +230,17 @@ func main() {
 		}
 
 		if GOOS != "windows" {
-			if _cgo_thread_start == nil {
+			if _cgo_thread_start == nil && (!goexperiment.RuntimeCgoPurego || cgoThreadStart == nil) {
 				throw("_cgo_thread_start missing")
 			}
-			if _cgo_setenv == nil {
+			if _cgo_setenv == nil && (!goexperiment.RuntimeCgoPurego || cgoSetenv == nil) {
 				throw("_cgo_setenv missing")
 			}
-			if _cgo_unsetenv == nil {
+			if _cgo_unsetenv == nil && (!goexperiment.RuntimeCgoPurego || cgoUnsetenv == nil) {
 				throw("_cgo_unsetenv missing")
 			}
 		}
-		if _cgo_notify_runtime_init_done == nil {
+		if _cgo_notify_runtime_init_done == nil && (!goexperiment.RuntimeCgoPurego || cgoNotifyRuntimeInitDone == nil) {
 			throw("_cgo_notify_runtime_init_done missing")
 		}
 
@@ -253,7 +253,11 @@ func main() {
 		// Start the template thread in case we enter Go from
 		// a C-created thread and need to create a new thread.
 		startTemplateThread()
-		cgocall(_cgo_notify_runtime_init_done, nil)
+		if goexperiment.RuntimeCgoPurego && cgoNotifyRuntimeInitDone != nil {
+			cgoNotifyRuntimeInitDone()
+		} else {
+			cgocall(_cgo_notify_runtime_init_done, nil)
+		}
 	}
 
 	// Run the initializing tasks. Depending on build mode this
@@ -284,7 +288,7 @@ func main() {
 	if isarchive || islibrary {
 		// A program compiled with -buildmode=c-archive or c-shared
 		// has a main, but it is not executed.
-		if GOARCH == "wasm" {
+		if GOARCH == "wasm" || GOARCH == "wasm32" {
 			// On Wasm, pause makes it return to the host.
 			// Unlike cgo callbacks where Ms are created on demand,
 			// on Wasm we have only one M. So we keep this M (and this
@@ -799,11 +803,14 @@ func cpuinit(env string) {
 		loong64HasLAM_BH = cpu.Loong64.HasLAM_BH
 		loong64HasDBAR_HINTS = cpu.Loong64.HasDBAR_HINTS
 		loong64HasLSX = cpu.Loong64.HasLSX
+		loong64HasLASX = cpu.Loong64.HasLASX
 
 	case "riscv64":
 		riscv64HasV = cpu.RISCV64.HasV
 		riscv64HasZbb = cpu.RISCV64.HasZbb
 	}
+
+	xRegInitCPU()
 }
 
 // getGodebugEarly extracts the environment variable GODEBUG from the environment on
@@ -936,6 +943,9 @@ func schedinit() {
 	// mcommoninit runs before parsedebugvars, so init profstacks again.
 	mProfStackInit(gp.m)
 	defaultGOMAXPROCSInit()
+	if memoryProfileEnabled() {
+		sysRSSInit()
+	}
 
 	lock(&sched.lock)
 	sched.lastpoll.Store(nanotime())
@@ -1860,6 +1870,8 @@ func mStackIsSystemAllocated() bool {
 
 // mstart is the entry-point for new Ms.
 // It is written in assembly, uses ABI0, is marked TOPFRAME, and calls mstart0.
+//
+//go:linknamestd mstart
 func mstart()
 
 // mstart0 is the Go entry-point for new Ms.
@@ -1927,7 +1939,13 @@ func mstart1() {
 	// And goexit0 does a gogo that needs to return from mstart1
 	// and let mstart0 exit the thread.
 	gp.sched.g = guintptr(unsafe.Pointer(gp))
-	gp.sched.pc = sys.GetCallerPC()
+	pc := sys.GetCallerPC()
+	if goarch.IsWasm32 != 0 {
+		gobufSetPC(&gp.sched, pc)
+	} else {
+		// Some link-register architectures initialize sched.lr before this.
+		gp.sched.pc = pc
+	}
 	gp.sched.sp = sys.GetCallerSP()
 	gp.sched.bp = getcallerfp()
 
@@ -2274,8 +2292,6 @@ func runSafePointFn() {
 // When running with cgo, we call _cgo_thread_start
 // to start threads for us so that we can play nicely with
 // foreign code.
-var cgoThreadStart unsafe.Pointer
-
 type cgothreadstart struct {
 	g   guintptr
 	tls *uint64
@@ -2502,7 +2518,7 @@ func needAndBindM() {
 	needm(false)
 
 	if _cgo_pthread_key_created != nil && *(*uintptr)(_cgo_pthread_key_created) != 0 {
-		cgoBindM()
+		bindm()
 	}
 }
 
@@ -2708,7 +2724,7 @@ func dropm() {
 //
 //go:nosplit
 //go:nowritebarrierrec
-func cgoBindM() {
+func bindm() {
 	if GOOS == "windows" || GOOS == "plan9" {
 		fatal("bindm in unexpected GOOS")
 	}
@@ -2716,7 +2732,9 @@ func cgoBindM() {
 	if g.m.g0 != g {
 		fatal("the current g is not g0")
 	}
-	if _cgo_bindm != nil {
+	if goexperiment.RuntimeCgoPurego && cgoBindM != nil {
+		cgoBindM(uintptr(unsafe.Pointer(g)))
+	} else if _cgo_bindm != nil {
 		asmcgocall(_cgo_bindm, unsafe.Pointer(g))
 	}
 }
@@ -2924,21 +2942,35 @@ func newm(fn func(), pp *p, id int64) {
 }
 
 func newm1(mp *m) {
-	if iscgo && _cgo_thread_start != nil {
-		var ts cgothreadstart
-		ts.g.set(mp.g0)
-		ts.tls = (*uint64)(unsafe.Pointer(&mp.tls[0]))
-		ts.fn = unsafe.Pointer(abi.FuncPCABI0(mstart))
-		if msanenabled {
-			msanwrite(unsafe.Pointer(&ts), unsafe.Sizeof(ts))
+	if iscgo {
+		if goexperiment.RuntimeCgoPurego && cgoThreadStart != nil {
+			execLock.rlock() // Prevent process clone.
+			systemstack(func() {
+				if errno, msg := cgoThreadStart(mp.g0); errno != 0 {
+					execLock.runlock()
+					print("runtime/cgo: ", msg, ": errno=", errno, "\n")
+					throw(msg)
+				}
+			})
+			execLock.runlock()
+			return
 		}
-		if asanenabled {
-			asanwrite(unsafe.Pointer(&ts), unsafe.Sizeof(ts))
+		if _cgo_thread_start != nil {
+			var ts cgothreadstart
+			ts.g.set(mp.g0)
+			ts.tls = (*uint64)(unsafe.Pointer(&mp.tls[0]))
+			ts.fn = unsafe.Pointer(abi.FuncPCABI0(mstart))
+			if msanenabled {
+				msanwrite(unsafe.Pointer(&ts), unsafe.Sizeof(ts))
+			}
+			if asanenabled {
+				asanwrite(unsafe.Pointer(&ts), unsafe.Sizeof(ts))
+			}
+			execLock.rlock() // Prevent process clone.
+			asmcgocall(_cgo_thread_start, unsafe.Pointer(&ts))
+			execLock.runlock()
+			return
 		}
-		execLock.rlock() // Prevent process clone.
-		asmcgocall(_cgo_thread_start, unsafe.Pointer(&ts))
-		execLock.runlock()
-		return
 	}
 	execLock.rlock() // Prevent process clone.
 	newosproc(mp)
@@ -2950,7 +2982,7 @@ func newm1(mp *m) {
 //
 // The calling thread must itself be in a known-good state.
 func startTemplateThread() {
-	if GOARCH == "wasm" { // no threads on wasm yet
+	if GOARCH == "wasm" || GOARCH == "wasm32" { // no threads on WebAssembly yet
 		return
 	}
 
@@ -3585,7 +3617,7 @@ top:
 		gcController.removeIdleMarkWorker()
 	}
 
-	// wasm only:
+	// WebAssembly only:
 	// If a callback returned and no other goroutine is awake,
 	// then wake event handler goroutine which pauses execution
 	// until a callback was triggered.
@@ -4546,7 +4578,6 @@ func gdestroy(gp *g) {
 	gp.paniconfault = false
 	gp._defer = nil // should be true already but just in case.
 	gp._panic = nil // non-nil for Goexit during panic. points at stack-allocated data.
-	gp.writebuf = nil
 	gp.waitreason = waitReasonZero
 	gp.param = nil
 	gp.labels = nil
@@ -4567,7 +4598,7 @@ func gdestroy(gp *g) {
 
 	dropg()
 
-	if GOARCH == "wasm" { // no threads yet on wasm
+	if GOARCH == "wasm" || GOARCH == "wasm32" { // no threads yet on WebAssembly
 		gfput(pp, gp)
 		return
 	}
@@ -4617,9 +4648,8 @@ func save(pc, sp, bp uintptr) {
 		throw("save on system g not allowed")
 	}
 
-	gp.sched.pc = pc
+	gobufSetPC(&gp.sched, pc)
 	gp.sched.sp = sp
-	gp.sched.lr = 0
 	gp.sched.bp = bp
 	// We need to ensure ctxt is zero, but can't have a write
 	// barrier here. However, it should always already be zero.
@@ -5403,13 +5433,13 @@ func newproc1(fn *funcval, callergp *g, callerpc uintptr, parked bool, waitreaso
 	memclrNoHeapPointers(unsafe.Pointer(&newg.sched), unsafe.Sizeof(newg.sched))
 	newg.sched.sp = sp
 	newg.stktopsp = sp
-	newg.sched.pc = abi.FuncPCABI0(goexit) + sys.PCQuantum // +PCQuantum so that previous instruction is in same function
+	gobufSetGoexit(&newg.sched)
 	newg.sched.g = guintptr(unsafe.Pointer(newg))
 	gostartcallfn(&newg.sched, fn)
 	newg.parentGoid = callergp.goid
 	newg.gopc = callerpc
 	newg.ancestors = saveAncestors(callergp)
-	newg.startpc = fn.fn
+	newg.startpc = funcValuePC(fn.fn)
 	newg.runningCleanups.Store(false)
 	if isSystemGoroutine(newg, false) {
 		sched.ngsys.Add(1)
@@ -5662,8 +5692,8 @@ func Breakpoint() {
 //
 //go:nosplit
 func dolockOSThread() {
-	if GOARCH == "wasm" {
-		return // no threads on wasm yet
+	if GOARCH == "wasm" || GOARCH == "wasm32" {
+		return // no threads on WebAssembly yet
 	}
 	gp := getg()
 	gp.m.lockedg.set(gp)
@@ -5714,8 +5744,8 @@ func lockOSThread() {
 //
 //go:nosplit
 func dounlockOSThread() {
-	if GOARCH == "wasm" {
-		return // no threads on wasm yet
+	if GOARCH == "wasm" || GOARCH == "wasm32" {
+		return // no threads on WebAssembly yet
 	}
 	gp := getg()
 	if gp.m.lockedInt != 0 || gp.m.lockedExt != 0 {
@@ -6444,7 +6474,7 @@ func checkdead() {
 	// assumed to be running.
 	// One exception is Wasm, which is single-threaded. If we are
 	// in Go and all goroutines are blocked, it deadlocks.
-	if (islibrary || isarchive) && GOARCH != "wasm" {
+	if (islibrary || isarchive) && GOARCH != "wasm" && GOARCH != "wasm32" {
 		return
 	}
 
@@ -6549,8 +6579,8 @@ var forcegcperiod int64 = 2 * 60 * 1e9
 
 // haveSysmon indicates whether there is sysmon thread support.
 //
-// No threads on wasm yet, so no sysmon.
-const haveSysmon = GOARCH != "wasm"
+// No threads on WebAssembly yet, so no sysmon.
+const haveSysmon = GOARCH != "wasm" && GOARCH != "wasm32"
 
 // Always runs without a P, so write barriers are not allowed.
 //
@@ -6944,8 +6974,9 @@ func preemptone(pp *p) bool {
 	if gp == nil || gp == mp.g0 {
 		return false
 	}
-	if readgstatus(gp)&^_Gscan == _Gsyscall {
-		// Don't bother trying to preempt a goroutine in a syscall.
+	if s := readgstatus(gp) &^ _Gscan; s == _Gsyscall || s == _Gdeadextra {
+		// Don't bother trying to preempt a goroutine in a syscall, or the
+		// dead goroutine of an extra M that went back to C holding its P.
 		return false
 	}
 
