@@ -308,11 +308,12 @@ func (s *StackAllocState) computeLive(spillLive [][]ID) {
 	f := s.f
 
 	// here we group spillLive by values into flat slice
-	// as adding each block to value list  might be too expensive in large functions
-	groupedSpills := s.groupSpillsByVal(f, spillLive)
+	// as adding each block to value list might be too expensive in large functions
+	groupedSpills := groupSpillsByVal(f.NumValues(), spillLive)
 	var blockByID []*Block
-	if groupedSpills.blockStarts != nil {
-		blockByID = make([]*Block, f.NumBlocks())
+	if groupedSpills.hasSpills() {
+		blockByID = f.Cache.AllocBlockSlice(f.NumBlocks())
+		defer f.Cache.FreeBlockSlice(blockByID)
 		for _, b := range f.Blocks {
 			blockByID[b.ID] = b
 		}
@@ -490,7 +491,7 @@ type spillInfo struct {
 
 // groupSpillsByVal groups values in spillLive by value,
 // so that spillLive[b.ID] contains spilled values live at the end of the block
-func (s *StackAllocState) groupSpillsByVal(f *Func, spillLive [][]ID) spillInfo {
+func groupSpillsByVal(nv int, spillLive [][]ID) spillInfo {
 	spillsCount := 0
 	for _, l := range spillLive {
 		spillsCount += len(l)
@@ -501,7 +502,6 @@ func (s *StackAllocState) groupSpillsByVal(f *Func, spillLive [][]ID) spillInfo 
 		return spillInfo{}
 	}
 
-	nv := f.NumValues()
 	spillStarts := make([]int, nv+1)
 	for _, l := range spillLive {
 		for _, vid := range l {
@@ -528,9 +528,13 @@ func (s *StackAllocState) groupSpillsByVal(f *Func, spillLive [][]ID) spillInfo 
 	return spillInfo{blockStarts: spillStarts, blockIDs: spillBlocks}
 }
 
+func (si spillInfo) hasSpills() bool {
+	return si.blockStarts != nil
+}
+
 // blocksForValue returns spill blocks by value vid
 func (si spillInfo) blocksForValue(vid ID) []ID {
-	if si.blockStarts == nil {
+	if !si.hasSpills() {
 		return nil
 	}
 	return si.blockIDs[si.blockStarts[vid]:si.blockStarts[vid+1]]
