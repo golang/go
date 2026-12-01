@@ -105,28 +105,28 @@ func TestSlice(t *testing.T) {
 }
 
 func TestSliceIsSortedNonSlice(t *testing.T) {
+	// SliceIsSorted must panic unless the test name ends in "slice".
 	tests := []struct {
-		name      string
-		value     any
-		wantPanic bool
+		name  string
+		value any
 	}{
-		{"nil interface", nil, true},
-		{"empty array", [2]string{}, true},
-		{"nil slice", []int64(nil), false},
-		{"empty slice", []int{}, false},
-		{"non-empty slice", []int{1, 2}, false},
-		{"map", map[int]int{1: 10, 2: 20}, true},
-		{"string", "ab", true},
-		{"chan", make(chan int), true},
-		{"scalar", 2000, true},
-		{"pointer to slice", (*[]int)(nil), true},
-		{"pointer to array", (*[3]int)(nil), true},
+		{"nil interface", nil},
+		{"empty array", [2]string{}},
+		{"nil slice", []int64(nil)},
+		{"empty slice", []int{}},
+		{"non-empty slice", []int{1, 2}},
+		{"map", map[int]int{1: 10, 2: 20}},
+		{"string", "ab"},
+		{"chan", make(chan int)},
+		{"scalar", 2000},
+		{"slice pointer", (*[]int)(nil)},
+		{"array pointer", (*[3]int)(nil)},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			defer func() {
 				r := recover()
-				if !tt.wantPanic {
+				if strings.HasSuffix(tt.name, "slice") {
 					if r != nil {
 						t.Fatalf("unexpected panic: %v", r)
 					}
