@@ -741,7 +741,7 @@ func (ip Addr) AsSlice() []byte {
 }
 
 // Next returns the address following ip.
-// It returns the zero [Addr] if ip is zero or has no following address.
+// If there is none, it returns the zero [Addr].
 func (ip Addr) Next() Addr {
 	if !ip.IsValid() {
 		return Addr{}

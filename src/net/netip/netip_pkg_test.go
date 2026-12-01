@@ -72,15 +72,11 @@ var nextPrevTests = []struct {
 	{mustIP("::%x"), mustIP("::1%x"), Addr{}},
 	{mustIP("::1"), mustIP("::2"), mustIP("::")},
 	{mustIP("ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff"), Addr{}, mustIP("ffff:ffff:ffff:ffff:ffff:ffff:ffff:fffe")},
+	{Addr{}, Addr{}, Addr{}},
 }
 
 func TestIPNextPrev(t *testing.T) {
 	doNextPrev(t)
-
-	var zero Addr
-	if got := zero.Next(); got != zero {
-		t.Errorf("zero Addr.Next() = %v (As16 = %x), want zero Addr", got, got.As16())
-	}
 
 	for _, ip := range []Addr{
 		mustIP("0.0.0.0"),
