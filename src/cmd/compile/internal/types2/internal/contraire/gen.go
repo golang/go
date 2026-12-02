@@ -18,6 +18,7 @@ type generator struct {
 }
 
 type state struct {
+	usesUnsafe    bool
 	constDecls    []*constDecl
 	typeDecls     []*typeDecl
 	typeExprDepth int
@@ -43,7 +44,7 @@ func (g *generator) genProg() *prog {
 	for _, d := range g.s.typeDecls {
 		decls = append(decls, d)
 	}
-	return &prog{decls: decls}
+	return &prog{decls: decls, usesUnsafe: g.s.usesUnsafe}
 }
 
 func (g *generator) declareConstLHSs() []*constDecl {
@@ -81,6 +82,7 @@ func (g *generator) genConstExpr() constExpr {
 	return chooseCDF(
 		alt[constExpr]{g.cfg.PConstName, g.genConstName},
 		alt[constExpr]{g.cfg.PConstLtrl, g.genConstLtrl},
+		alt[constExpr]{g.cfg.PConstUnsafeSizeof, g.genConstUnsafeSizeof},
 	)
 }
 
@@ -92,6 +94,11 @@ var constLtrlSingleton = &constLtrl{}
 
 func (g *generator) genConstLtrl() constExpr {
 	return constLtrlSingleton
+}
+
+func (g *generator) genConstUnsafeSizeof() constExpr {
+	g.s.usesUnsafe = true
+	return &constUnsafeSizeof{expr: g.genTypeExpr()}
 }
 
 func (g *generator) genTypeExpr() typeExpr {

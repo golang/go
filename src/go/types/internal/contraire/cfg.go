@@ -22,8 +22,9 @@ type Config struct {
 	PTypeIsAlias int
 
 	// Each group below must sum to 100.
-	PConstName int
-	PConstLtrl int
+	PConstName         int
+	PConstLtrl         int
+	PConstUnsafeSizeof int
 
 	PTypeName int
 	PTypeLtrl int
@@ -44,8 +45,9 @@ var cfg = &Config{
 
 	PTypeIsAlias: 20,
 
-	PConstName: 50,
-	PConstLtrl: 50,
+	PConstName:         40,
+	PConstLtrl:         40,
+	PConstUnsafeSizeof: 20,
 
 	PTypeName: 50,
 	PTypeLtrl: 50,

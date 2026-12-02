@@ -7,7 +7,10 @@
 
 package contraire
 
-type prog struct{ decls []decl }
+type prog struct {
+	decls      []decl
+	usesUnsafe bool
+}
 
 // ============================== Decls ===============================
 
@@ -39,9 +42,11 @@ type constExpr interface {
 
 type constName struct{ name string }
 type constLtrl struct{}
+type constUnsafeSizeof struct{ expr typeExpr }
 
-func (*constName) constExpr() {}
-func (*constLtrl) constExpr() {}
+func (*constName) constExpr()         {}
+func (*constLtrl) constExpr()         {}
+func (*constUnsafeSizeof) constExpr() {}
 
 // ============================== Types ===============================
 
@@ -82,6 +87,7 @@ type visitor interface {
 	visitTypeDecl(*typeDecl)
 	visitConstName(*constName)
 	visitConstLtrl(*constLtrl)
+	visitConstUnsafeSizeof(*constUnsafeSizeof)
 	visitTypeName(*typeName)
 	visitTypeMap(*typeMap)
 	visitTypeBasic(*typeBasic)
@@ -90,14 +96,15 @@ type visitor interface {
 	visitTypePointer(*typePointer)
 }
 
-func (x *prog) receive(v visitor)        { v.visitProg(x) }
-func (x *constDecl) receive(v visitor)   { v.visitConstDecl(x) }
-func (x *typeDecl) receive(v visitor)    { v.visitTypeDecl(x) }
-func (x *constName) receive(v visitor)   { v.visitConstName(x) }
-func (x *constLtrl) receive(v visitor)   { v.visitConstLtrl(x) }
-func (x *typeName) receive(v visitor)    { v.visitTypeName(x) }
-func (x *typeMap) receive(v visitor)     { v.visitTypeMap(x) }
-func (x *typeBasic) receive(v visitor)   { v.visitTypeBasic(x) }
-func (x *typeArray) receive(v visitor)   { v.visitTypeArray(x) }
-func (x *typeSlice) receive(v visitor)   { v.visitTypeSlice(x) }
-func (x *typePointer) receive(v visitor) { v.visitTypePointer(x) }
+func (x *prog) receive(v visitor)              { v.visitProg(x) }
+func (x *constDecl) receive(v visitor)         { v.visitConstDecl(x) }
+func (x *typeDecl) receive(v visitor)          { v.visitTypeDecl(x) }
+func (x *constName) receive(v visitor)         { v.visitConstName(x) }
+func (x *constLtrl) receive(v visitor)         { v.visitConstLtrl(x) }
+func (x *constUnsafeSizeof) receive(v visitor) { v.visitConstUnsafeSizeof(x) }
+func (x *typeName) receive(v visitor)          { v.visitTypeName(x) }
+func (x *typeMap) receive(v visitor)           { v.visitTypeMap(x) }
+func (x *typeBasic) receive(v visitor)         { v.visitTypeBasic(x) }
+func (x *typeArray) receive(v visitor)         { v.visitTypeArray(x) }
+func (x *typeSlice) receive(v visitor)         { v.visitTypeSlice(x) }
+func (x *typePointer) receive(v visitor)       { v.visitTypePointer(x) }

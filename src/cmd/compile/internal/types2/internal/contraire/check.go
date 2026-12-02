@@ -33,7 +33,10 @@ func check(src string) (out tcOutcome, invIDs []string) {
 		Implicits: make(map[syntax.Node]types2.Object),
 		Scopes:    make(map[syntax.Node]*types2.Scope),
 	}
-	conf := types2.Config{Error: func(error) {}}
+	conf := types2.Config{
+		Error:    func(error) {},
+		Importer: importerSingleton,
+	}
 	pkg, err := conf.Check("p", []*syntax.File{f}, &info)
 	for _, v := range validate.CheckInvariants(pkg, &info, err != nil) {
 		invIDs = append(invIDs, v.ID)
@@ -42,4 +45,12 @@ func check(src string) (out tcOutcome, invIDs []string) {
 		return typeErr, invIDs
 	}
 	return success, invIDs
+}
+
+var importerSingleton = &importer{}
+
+type importer struct{}
+
+func (importer) Import(path string) (*types2.Package, error) {
+	return types2.Unsafe, nil
 }

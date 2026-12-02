@@ -22,16 +22,17 @@ func (s *scorer) visitProg(x *prog) {
 		s.visit(d)
 	}
 }
-func (s *scorer) visitConstDecl(x *constDecl)     { s.visit(x.expr) }
-func (s *scorer) visitTypeDecl(x *typeDecl)       { s.visit(x.expr) }
-func (s *scorer) visitConstName(x *constName)     { s.acc++ }
-func (s *scorer) visitConstLtrl(x *constLtrl)     { s.acc++ }
-func (s *scorer) visitTypeName(x *typeName)       { s.acc++ }
-func (s *scorer) visitTypeMap(x *typeMap)         { s.acc++; s.visit(x.key); s.visit(x.elem) }
-func (s *scorer) visitTypeBasic(x *typeBasic)     { s.acc++ }
-func (s *scorer) visitTypeArray(x *typeArray)     { s.acc++; s.visit(x.size); s.visit(x.elem) }
-func (s *scorer) visitTypeSlice(x *typeSlice)     { s.acc++; s.visit(x.elem) }
-func (s *scorer) visitTypePointer(x *typePointer) { s.acc++; s.visit(x.expr) }
+func (s *scorer) visitConstDecl(x *constDecl)                 { s.visit(x.expr) }
+func (s *scorer) visitTypeDecl(x *typeDecl)                   { s.visit(x.expr) }
+func (s *scorer) visitConstName(x *constName)                 { s.acc++ }
+func (s *scorer) visitConstLtrl(x *constLtrl)                 { s.acc++ }
+func (s *scorer) visitConstUnsafeSizeof(x *constUnsafeSizeof) { s.acc++; s.visit(x.expr) }
+func (s *scorer) visitTypeName(x *typeName)                   { s.acc++ }
+func (s *scorer) visitTypeMap(x *typeMap)                     { s.acc++; s.visit(x.key); s.visit(x.elem) }
+func (s *scorer) visitTypeBasic(x *typeBasic)                 { s.acc++ }
+func (s *scorer) visitTypeArray(x *typeArray)                 { s.acc++; s.visit(x.size); s.visit(x.elem) }
+func (s *scorer) visitTypeSlice(x *typeSlice)                 { s.acc++; s.visit(x.elem) }
+func (s *scorer) visitTypePointer(x *typePointer)             { s.acc++; s.visit(x.expr) }
 
 // printer is a visitor that produces a string representation of an AST.
 type printer struct{ acc strings.Builder }
@@ -46,6 +47,9 @@ func (p *printer) print(n node) string {
 func (p *printer) visit(n node) { n.receive(p) }
 func (p *printer) visitProg(x *prog) {
 	p.acc.WriteString("package p\n\n")
+	if x.usesUnsafe {
+		p.acc.WriteString("import \"unsafe\"\n\n")
+	}
 	for _, d := range x.decls {
 		p.visit(d)
 		p.acc.WriteString("\n")
@@ -69,7 +73,12 @@ func (p *printer) visitTypeDecl(x *typeDecl) {
 }
 func (p *printer) visitConstName(x *constName) { p.acc.WriteString(x.name) }
 func (p *printer) visitConstLtrl(x *constLtrl) { p.acc.WriteString("1") }
-func (p *printer) visitTypeName(x *typeName)   { p.acc.WriteString(x.name) }
+func (p *printer) visitConstUnsafeSizeof(x *constUnsafeSizeof) {
+	p.acc.WriteString("unsafe.Sizeof(*new(")
+	p.visit(x.expr)
+	p.acc.WriteString("))")
+}
+func (p *printer) visitTypeName(x *typeName) { p.acc.WriteString(x.name) }
 func (p *printer) visitTypeMap(x *typeMap) {
 	p.acc.WriteString("map[")
 	p.visit(x.key)
