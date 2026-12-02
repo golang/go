@@ -1277,7 +1277,7 @@ func (b *Builder) cgoCompileActionID(a *Action, f string, flags []string) cache.
 	for _, file := range p.HFiles {
 		fmt.Fprintf(h, "hfile %s %s\n", file, b.fileHash(filepath.Join(p.Dir, file)))
 	}
-	fmt.Fprintf(h, "exportheader %s\n", b.fileHash(a.Objdir+"_cgo_export.h"))
+	fmt.Fprintf(h, "exportheader %s\n", b.fileHash(a.Deps[0].Objdir+"_cgo_export.h"))
 
 	// This has too much information.
 	// We only need to choose CC/CXX/FC based on which kind of compilation this
