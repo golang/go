@@ -125,12 +125,27 @@ func (w *Writer) CreatePart(header textproto.MIMEHeader) (io.Writer, error) {
 	return p, nil
 }
 
-var quoteEscaper = strings.NewReplacer("\\", "\\\\", `"`, "\\\"", "\r", "%0D", "\n", "%0A")
+var quoteEscaper = newQuoteEscaper()
+
+func newQuoteEscaper() *strings.Replacer {
+	const hex = "0123456789ABCDEF"
+	oldnew := []string{"\\", "\\\\", `"`, "\\\""}
+	// net/textproto rejects control characters other than tab in header
+	// values, so the Reader would reject the whole form.
+	for c := range byte(0x20) {
+		if c != '\t' {
+			oldnew = append(oldnew, string(rune(c)), "%"+string(hex[c>>4])+string(hex[c&0xf]))
+		}
+	}
+	oldnew = append(oldnew, "\x7f", "%7F")
+	return strings.NewReplacer(oldnew...)
+}
 
 // escapeQuotes escapes special characters in field parameter values.
 //
 // For historical reasons, this uses \ escaping for " and \ characters,
-// and percent encoding for CR and LF.
+// and percent encoding for control characters other than tab, such as
+// CR and LF.
 //
 // The WhatWG specification for form data encoding suggests that we should
 // use percent encoding for " (%22), and should not escape \.

@@ -173,6 +173,39 @@ func TestSortedHeader(t *testing.T) {
 	}
 }
 
+func TestWriterControlCharactersReadBack(t *testing.T) {
+	var name []byte
+	for c := range byte(0x20) {
+		name = append(name, 'a', c)
+	}
+	name = append(name, 'a', 0x7f)
+
+	var buf bytes.Buffer
+	w := NewWriter(&buf)
+	if err := w.WriteField(string(name), "value"); err != nil {
+		t.Fatal(err)
+	}
+	fw, err := w.CreateFormFile("file", string(name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fw.Write([]byte("content")); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	f, err := NewReader(&buf, w.Boundary()).ReadForm(1 << 20)
+	if err != nil {
+		t.Fatalf("ReadForm: %v", err)
+	}
+	defer f.RemoveAll()
+	if len(f.Value) != 1 || len(f.File["file"]) != 1 {
+		t.Errorf("ReadForm returned %d values and %d files named %q, want 1 and 1", len(f.Value), len(f.File["file"]), "file")
+	}
+}
+
 func TestFileContentDisposition(t *testing.T) {
 	tests := []struct {
 		fieldname string
@@ -185,6 +218,8 @@ func TestFileContentDisposition(t *testing.T) {
 		{`somefield\withbackslash`, "somefile.txt", `form-data; name="somefield\\withbackslash"; filename="somefile.txt"`},
 		{"somefield", `somefile\withbackslash.txt`, `form-data; name="somefield"; filename="somefile\\withbackslash.txt"`},
 		{"a\rb\nc", "e\rf\ng", `form-data; name="a%0Db%0Ac"; filename="e%0Df%0Ag"`},
+		{"a\x00b\x1fc", "e\x01f\x7fg", `form-data; name="a%00b%1Fc"; filename="e%01f%7Fg"`},
+		{"a\tb", "e\tf", "form-data; name=\"a\tb\"; filename=\"e\tf\""},
 	}
 	for i, tt := range tests {
 		if found := FileContentDisposition(tt.fieldname, tt.filename); found != tt.want {
