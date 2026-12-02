@@ -265,7 +265,10 @@ func lstatat(parent int, name string) (FileInfo, error) {
 
 func lstatatWithName(parent int, origName, name string) (FileInfo, error) {
 	var fs fileStat
-	if err := unix.Fstatat(parent, name, &fs.sys, unix.AT_SYMLINK_NOFOLLOW); err != nil {
+	err := ignoringEINTR(func() error {
+		return unix.Fstatat(parent, name, &fs.sys, unix.AT_SYMLINK_NOFOLLOW)
+	})
+	if err != nil {
 		return nil, err
 	}
 	fillFileStatFromSys(&fs, origName)
