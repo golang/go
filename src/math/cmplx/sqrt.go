@@ -100,7 +100,8 @@ func Sqrt(x complex128) complex128 {
 		t = scale * math.Abs((0.5*b)/r)
 		r *= scale
 	}
-	if b < 0 {
+	// Use imag(x), not b: rescaling may have rounded b to zero.
+	if imag(x) < 0 {
 		return complex(t, -r)
 	}
 	return complex(t, r)

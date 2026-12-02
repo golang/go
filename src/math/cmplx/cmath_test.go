@@ -805,6 +805,12 @@ var sqrtSC = []struct {
 		NaN()},
 	{NaN(),
 		NaN()},
+
+	// imag(x) underflows to zero when rescaled; imag(r) keeps its sign
+	{complex(8, -math.SmallestNonzeroFloat64),
+		complex(2*math.Sqrt2, -zero)},
+	{complex(-8, -math.SmallestNonzeroFloat64),
+		complex(zero, -2*math.Sqrt2)},
 }
 var tanSC = []struct {
 	in,
