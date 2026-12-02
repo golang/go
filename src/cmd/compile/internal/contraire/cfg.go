@@ -27,6 +27,7 @@ type Config struct {
 
 	PTypeMap     int
 	PTypeBasic   int
+	PTypeArray   int
 	PTypeSlice   int
 	PTypePointer int
 }
@@ -46,8 +47,9 @@ var cfg = &Config{
 	PTypeName: 50,
 	PTypeLtrl: 50,
 
-	PTypeMap:     25,
-	PTypeBasic:   25,
-	PTypeSlice:   25,
-	PTypePointer: 25,
+	PTypeMap:     20,
+	PTypeBasic:   20,
+	PTypeArray:   20,
+	PTypeSlice:   20,
+	PTypePointer: 20,
 }
