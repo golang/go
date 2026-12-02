@@ -7,7 +7,6 @@ package gotestchecker
 // This file defines the analysis of a single package.
 
 import (
-	"bytes"
 	"encoding/gob"
 	"encoding/json"
 	"fmt"
@@ -16,6 +15,7 @@ import (
 	"go/parser"
 	"go/token"
 	"go/types"
+	"go/types/exportdata"
 	"internal/analysis/gotestchecker/protocol"
 	"log"
 	"maps"
@@ -28,8 +28,6 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
-
-	"golang.org/x/tools/go/gcexportdata"
 )
 
 // run analyzes the package described by the named request file (see
@@ -139,8 +137,7 @@ func analyze(areq *protocol.AnalyzeRequest, vars []Var, prof *profiler) error {
 		if err != nil {
 			return nil, err
 		}
-		// TODO(adonovan): use go/types/exportdata.
-		return gcexportdata.Read(bytes.NewReader(data), fset, imports, path)
+		return exportdata.Decode(fset, path, data, exportdata.PackagesFromMap(imports), exportdata.DecodeOptions{})
 	})
 	tc := &types.Config{
 		Importer:  importer,
@@ -185,12 +182,11 @@ func analyze(areq *protocol.AnalyzeRequest, vars []Var, prof *profiler) error {
 	}
 	if areq.TypeExport != "" {
 		if err := prof.doErr(phaseExport, -1, func() error {
-			var buf bytes.Buffer
-			// TODO(adonovan): use go/types/exportdata.
-			if err := gcexportdata.Write(&buf, fset, pkg); err != nil {
+			data, err := exportdata.Encode(fset, pkg, exportdata.EncodeOptions{})
+			if err != nil {
 				return fmt.Errorf("type export failed: %v", err)
 			}
-			return os.WriteFile(areq.TypeExport, buf.Bytes(), 0666)
+			return os.WriteFile(areq.TypeExport, data, 0666)
 		}); err != nil {
 			return err
 		}
