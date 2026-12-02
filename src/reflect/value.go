@@ -3172,10 +3172,10 @@ func (v Value) assignTo(context string, dst *abi.Type, target unsafe.Pointer) Va
 
 	case implements(dst, v.typ()):
 		if v.Kind() == Interface && v.IsNil() {
-			// A nil ReadWriter passed to nil Reader is OK,
+			// A nil ReadWriter assigned to a Reader is OK,
 			// but using ifaceE2I below will panic.
-			// Avoid the panic by returning a nil dst (e.g., Reader) explicitly.
-			return Value{dst, nil, flag(Interface)}
+			// Avoid the panic by returning a nil interface of type dst (e.g., Reader) explicitly.
+			return Value{dst, unsafe.Pointer(&zeroVal), flagIndir | flag(Interface)}
 		}
 		x := valueInterface(v, false)
 		if target == nil {
