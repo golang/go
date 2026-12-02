@@ -1882,6 +1882,13 @@ func (s *state) stmt(n ir.Node) {
 				if !ir.SameSafeExpr(n.X, rhs.Args[0]) || base.Flag.N != 0 {
 					break
 				}
+				// The in-place path writes the new length to n.X before
+				// storing the new elements. If an element can hold n.X
+				// itself, the element store can overwrite that header,
+				// so use the general path (issue 83501).
+				if containsSliceType(n.X.Type().Elem(), n.X.Type()) {
+					break
+				}
 				// If the slice can be SSA'd, it'll be on the stack,
 				// so there will be no write barriers,
 				// so there's no need to attempt to prevent them.
@@ -8255,3 +8262,25 @@ func isStructNotSIMD(t *types.Type) bool {
 }
 
 var BoundsCheckFunc [ssa.BoundsKindCount]*obj.LSym
+
+// containsSliceType reports whether a value of type t can hold a slice
+// header that a value of the slice type st can alias, that is, whether t
+// is, or has a field or array element (directly or in nested structs and
+// arrays) that is, a slice type with the same element type as st. The
+// slice types need not be identical: a pointer to a field of type []E can
+// be converted to a pointer to a named type with underlying type []E.
+func containsSliceType(t, st *types.Type) bool {
+	switch {
+	case t.IsSlice():
+		return types.Identical(t.Elem(), st.Elem())
+	case t.IsStruct():
+		for _, f := range t.Fields() {
+			if containsSliceType(f.Type, st) {
+				return true
+			}
+		}
+	case t.IsArray():
+		return t.NumElem() > 0 && containsSliceType(t.Elem(), st)
+	}
+	return false
+}
