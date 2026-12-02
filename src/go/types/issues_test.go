@@ -680,22 +680,14 @@ func TestIssue55030(t *testing.T) {
 		makeSig(NewTypeParam(P, NewInterfaceType(nil, []Type{NewSlice(Typ[Int])})), true)
 	}
 
-	// P where P's type set contains strings and []byte
+	// P where P's type set contains strings and []byte, in either order
 	{
 		t1 := NewTerm(true, Typ[String])          // ~string
 		t2 := NewTerm(false, NewSlice(Typ[Byte])) // []byte
-		u := NewUnion([]*Term{t1, t2})            // ~string | []byte
-		P := NewTypeName(nopos, nil, "P", nil)    // [P ~string | []byte]
-		makeSig(NewTypeParam(P, NewInterfaceType(nil, []Type{u})), true)
-	}
-
-	// P where P's type set contains []byte and strings (reverse order)
-	{
-		t1 := NewTerm(false, NewSlice(Typ[Byte])) // []byte
-		t2 := NewTerm(true, Typ[String])          // ~string
-		u := NewUnion([]*Term{t1, t2})            // []byte | ~string
-		P := NewTypeName(nopos, nil, "P", nil)    // [P []byte | ~string]
-		makeSig(NewTypeParam(P, NewInterfaceType(nil, []Type{u})), true)
+		for _, terms := range [][]*Term{{t1, t2}, {t2, t1}} {
+			P := NewTypeName(nopos, nil, "P", nil) // [P ~string | []byte], [P []byte | ~string]
+			makeSig(NewTypeParam(P, NewInterfaceType(nil, []Type{NewUnion(terms)})), true)
+		}
 	}
 
 	// makeSig must panic for the following (example) types:
