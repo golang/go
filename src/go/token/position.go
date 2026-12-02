@@ -312,7 +312,9 @@ func (f *File) Pos(offset int) Pos {
 // in general, holds for the result offset:
 // f.Offset(f.Pos(offset)) == offset
 func (f *File) Offset(p Pos) int {
-	// Clamp p first so that int(p) - f.base cannot overflow.
+	// Clamp p to just before the file (f.base-1) so that int(p) - f.base
+	// cannot overflow. The resulting offset -1 is still out of bounds,
+	// so fixOffset maps it to 0, or reports it if debug is set.
 	return f.fixOffset(max(int(p), f.base-1) - f.base)
 }
 
