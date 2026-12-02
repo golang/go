@@ -22,6 +22,64 @@ type DeepCopier struct {
 	dependentSuffix string
 
 	vars map[*types2.Var]*types2.Var
+
+	// stmts and branches remap BranchStmt.Target from original AST statements
+	// to their clones within the current function or closure body.
+	// syntax.CheckBranches populates Target during parsing and is not re-run
+	// after midway, while rangefunc relies on pointer equality against cloned
+	// ForStmts. Scoping these fields per function body (see copyFuncBody)
+	// avoids cross-contamination when syntax/parser shares a Field.Type AST
+	// node across multi-name struct fields or parameter lists, avoids label
+	// collisions across functions or nested FuncLits, and resolves all
+	// branches in a single linear pass.
+	stmts    map[syntax.Stmt]syntax.Stmt
+	branches []branchFixup
+}
+
+// branchFixup records a cloned BranchStmt and its original Target statement
+// to be remapped once the enclosing function body finishes cloning.
+type branchFixup struct {
+	branch *syntax.BranchStmt
+	old    syntax.Stmt
+}
+
+// recordStmt maps original statement old to its clone newS when old can be a
+// BranchStmt target. Only ForStmt, SwitchStmt, SelectStmt, and LabeledStmt can
+// be targets (fallthrough has Target == nil).
+func (c *DeepCopier) recordStmt(old, newS syntax.Stmt) {
+	switch old.(type) {
+	case *syntax.ForStmt, *syntax.SwitchStmt, *syntax.SelectStmt, *syntax.LabeledStmt:
+	default:
+		return
+	}
+	if c.stmts == nil {
+		c.stmts = make(map[syntax.Stmt]syntax.Stmt)
+	}
+	c.stmts[old] = newS
+}
+
+// copyFuncBody clones a FuncDecl or FuncLit body with fresh branch-target
+// tracking and resolves every cloned BranchStmt.Target in a single pass.
+func (c *DeepCopier) copyFuncBody(b *syntax.BlockStmt) *syntax.BlockStmt {
+	if b == nil {
+		return nil
+	}
+	savedStmts, savedBranches := c.stmts, c.branches
+	c.stmts = nil
+	c.branches = nil
+	defer func() {
+		c.stmts, c.branches = savedStmts, savedBranches
+	}()
+
+	newB := c.CopyBlockStmt(b)
+	for _, bf := range c.branches {
+		t := c.stmts[bf.old]
+		if t == nil {
+			base.Fatalf("midway: unresolved branch target %v at %s", bf.branch.Tok, bf.branch.Pos())
+		}
+		bf.branch.Target = t
+	}
+	return newB
 }
 
 func NewDeepCopier(pkg *types2.Package, info *types2.Info, vecLen int, analyzer *Analyzer, depSuffix string) *DeepCopier {
@@ -269,7 +327,7 @@ func (c *DeepCopier) CopyFuncDecl(d *syntax.FuncDecl) *syntax.FuncDecl {
 		c.info.Defs[newD.Name] = newFuncObj
 	}
 
-	newD.Body = c.CopyBlockStmt(d.Body)
+	newD.Body = c.copyFuncBody(d.Body)
 	return newD
 }
 
@@ -333,7 +391,7 @@ func (c *DeepCopier) CopyExpr(e syntax.Expr) syntax.Expr {
 	case *syntax.KeyValueExpr:
 		newE = &syntax.KeyValueExpr{Key: c.CopyExpr(e.Key), Value: c.CopyExpr(e.Value)}
 	case *syntax.FuncLit:
-		newE = &syntax.FuncLit{Type: c.CopyExpr(e.Type).(*syntax.FuncType), Body: c.CopyBlockStmt(e.Body)}
+		newE = &syntax.FuncLit{Type: c.CopyExpr(e.Type).(*syntax.FuncType), Body: c.copyFuncBody(e.Body)}
 	case *syntax.ParenExpr:
 		newE = &syntax.ParenExpr{X: c.CopyExpr(e.X)}
 	case *syntax.SelectorExpr:
@@ -430,8 +488,11 @@ func (c *DeepCopier) CopyStmt(s syntax.Stmt) syntax.Stmt {
 	case *syntax.ReturnStmt:
 		newS = &syntax.ReturnStmt{Results: c.CopyExpr(s.Results)}
 	case *syntax.BranchStmt:
-		// TODO this is broken
-		newS = &syntax.BranchStmt{Tok: s.Tok, Label: c.CopyName(s.Label, false), Target: nil} // Targets need fix-up
+		bs := &syntax.BranchStmt{Tok: s.Tok, Label: c.CopyName(s.Label, false)}
+		if s.Target != nil {
+			c.branches = append(c.branches, branchFixup{branch: bs, old: s.Target})
+		}
+		newS = bs
 	case *syntax.CallStmt:
 		newS = &syntax.CallStmt{Tok: s.Tok, Call: c.CopyExpr(s.Call), DeferAt: c.CopyExpr(s.DeferAt)}
 	case *syntax.IfStmt:
@@ -470,6 +531,7 @@ func (c *DeepCopier) CopyStmt(s syntax.Stmt) syntax.Stmt {
 		newS = s
 	}
 	newS.SetPos(s.Pos())
+	c.recordStmt(s, newS)
 	return newS
 }
 
