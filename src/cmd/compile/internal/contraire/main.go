@@ -25,11 +25,11 @@ var (
 
 	// ============================= Shared Flags =============================
 
-	// (Required) Sets the number of programs to generate.
+	// (Optional) Sets the number of programs to generate.
 	//
 	// To a driver, this means the sum of programs across all workers.
 	// To a worker, this means the number of programs for this worker.
-	trials = flag.Int("trials", 0, "number of trials to run")
+	trials = flag.Int("trials", 1_000_000, "number of trials to run")
 
 	// (Optional) Sets the configuration controlling program generation
 	// parameters.
