@@ -486,7 +486,10 @@ func (l *LimitedReader) Read(p []byte) (n int, err error) {
 func NewSectionReader(r ReaderAt, off int64, n int64) *SectionReader {
 	var remaining int64
 	const maxint64 = 1<<63 - 1
-	if off <= maxint64-n {
+	if n <= 0 {
+		// A non-positive n means an empty section.
+		remaining = off
+	} else if off <= maxint64-n {
 		remaining = n + off
 	} else {
 		// Overflow, with no way to return error.
