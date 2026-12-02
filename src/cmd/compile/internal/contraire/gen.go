@@ -114,9 +114,14 @@ func (g *generator) genTypeDeclName() typeExpr {
 
 func (g *generator) genTypeLtrl() typeExpr {
 	return chooseCDF(
+		alt[typeExpr]{g.cfg.PTypeMap, g.genTypeMap},
 		alt[typeExpr]{g.cfg.PTypeBasic, g.genTypeBasic},
 		alt[typeExpr]{g.cfg.PTypePointer, g.genTypePointer},
 	)
+}
+
+func (g *generator) genTypeMap() typeExpr {
+	return &typeMap{key: g.genTypeExpr(), elem: g.genTypeExpr()}
 }
 
 var typeBasicSingleton = &typeBasic{}

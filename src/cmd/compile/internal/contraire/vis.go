@@ -27,6 +27,7 @@ func (s *scorer) visitTypeDecl(x *typeDecl)       { s.visit(x.expr) }
 func (s *scorer) visitConstName(x *constName)     { s.acc++ }
 func (s *scorer) visitConstLtrl(x *constLtrl)     { s.acc++ }
 func (s *scorer) visitTypeName(x *typeName)       { s.acc++ }
+func (s *scorer) visitTypeMap(x *typeMap)         { s.acc++; s.visit(x.key); s.visit(x.elem) }
 func (s *scorer) visitTypeBasic(x *typeBasic)     { s.acc++ }
 func (s *scorer) visitTypePointer(x *typePointer) { s.acc++; s.visit(x.expr) }
 
@@ -64,8 +65,14 @@ func (p *printer) visitTypeDecl(x *typeDecl) {
 	}
 	p.visit(x.expr)
 }
-func (p *printer) visitConstName(x *constName)     { p.acc.WriteString(x.name) }
-func (p *printer) visitConstLtrl(x *constLtrl)     { p.acc.WriteString("1") }
-func (p *printer) visitTypeName(x *typeName)       { p.acc.WriteString(x.name) }
+func (p *printer) visitConstName(x *constName) { p.acc.WriteString(x.name) }
+func (p *printer) visitConstLtrl(x *constLtrl) { p.acc.WriteString("1") }
+func (p *printer) visitTypeName(x *typeName)   { p.acc.WriteString(x.name) }
+func (p *printer) visitTypeMap(x *typeMap) {
+	p.acc.WriteString("map[")
+	p.visit(x.key)
+	p.acc.WriteString("]")
+	p.visit(x.elem)
+}
 func (p *printer) visitTypeBasic(x *typeBasic)     { p.acc.WriteString("int") }
 func (p *printer) visitTypePointer(x *typePointer) { p.acc.WriteString("*"); p.visit(x.expr) }

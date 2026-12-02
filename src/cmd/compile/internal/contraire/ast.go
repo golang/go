@@ -48,10 +48,15 @@ type typeExpr interface {
 }
 
 type typeName struct{ name string }
+type typeMap struct {
+	key  typeExpr
+	elem typeExpr
+}
 type typeBasic struct{}
 type typePointer struct{ expr typeExpr }
 
 func (*typeName) typeExpr()    {}
+func (*typeMap) typeExpr()     {}
 func (*typeBasic) typeExpr()   {}
 func (*typePointer) typeExpr() {}
 
@@ -68,6 +73,7 @@ type visitor interface {
 	visitConstName(*constName)
 	visitConstLtrl(*constLtrl)
 	visitTypeName(*typeName)
+	visitTypeMap(*typeMap)
 	visitTypeBasic(*typeBasic)
 	visitTypePointer(*typePointer)
 }
@@ -78,5 +84,6 @@ func (x *typeDecl) receive(v visitor)    { v.visitTypeDecl(x) }
 func (x *constName) receive(v visitor)   { v.visitConstName(x) }
 func (x *constLtrl) receive(v visitor)   { v.visitConstLtrl(x) }
 func (x *typeName) receive(v visitor)    { v.visitTypeName(x) }
+func (x *typeMap) receive(v visitor)     { v.visitTypeMap(x) }
 func (x *typeBasic) receive(v visitor)   { v.visitTypeBasic(x) }
 func (x *typePointer) receive(v visitor) { v.visitTypePointer(x) }

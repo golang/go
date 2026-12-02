@@ -25,6 +25,7 @@ type Config struct {
 	PTypeName int
 	PTypeLtrl int
 
+	PTypeMap     int
 	PTypeBasic   int
 	PTypePointer int
 }
@@ -44,6 +45,7 @@ var cfg = &Config{
 	PTypeName: 50,
 	PTypeLtrl: 50,
 
-	PTypeBasic:   50,
-	PTypePointer: 50,
+	PTypeMap:     30,
+	PTypeBasic:   40,
+	PTypePointer: 30,
 }
