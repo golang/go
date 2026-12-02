@@ -689,6 +689,15 @@ func TestIssue55030(t *testing.T) {
 		makeSig(NewTypeParam(P, NewInterfaceType(nil, []Type{u})), true)
 	}
 
+	// P where P's type set contains []byte and strings (reverse order)
+	{
+		t1 := NewTerm(false, NewSlice(Typ[Byte])) // []byte
+		t2 := NewTerm(true, Typ[String])          // ~string
+		u := NewUnion([]*Term{t1, t2})            // []byte | ~string
+		P := NewTypeName(nopos, nil, "P", nil)    // [P []byte | ~string]
+		makeSig(NewTypeParam(P, NewInterfaceType(nil, []Type{u})), true)
+	}
+
 	// makeSig must panic for the following (example) types:
 	// int
 	makeSig(Typ[Int], false)
@@ -703,6 +712,17 @@ func TestIssue55030(t *testing.T) {
 	{
 		P := NewTypeName(nopos, nil, "P", nil) // [P any]
 		makeSig(NewTypeParam(P, NewInterfaceType(nil, []Type{Typ[Int]})), false)
+	}
+
+	// P where P's type set contains a slice type and a non-slice,
+	// non-string type, in either order
+	{
+		t1 := NewTerm(true, Typ[Int])            // ~int
+		t2 := NewTerm(true, NewSlice(Typ[Byte])) // ~[]byte
+		for _, terms := range [][]*Term{{t1, t2}, {t2, t1}} {
+			P := NewTypeName(nopos, nil, "P", nil) // [P ~int | ~[]byte], [P ~[]byte | ~int]
+			makeSig(NewTypeParam(P, NewInterfaceType(nil, []Type{NewUnion(terms)})), false)
+		}
 	}
 }
 
