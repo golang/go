@@ -318,6 +318,7 @@ func _() {
 
 func fg[P any](x P)               {}
 func fgc[P ~struct{ f int }](x P) {}
+func fgd[P any](x struct{ f P })  {}
 
 func _() {
 	fg[Struct]({})
@@ -326,7 +327,8 @@ func _() {
 	fg[Map]({"a": 1})
 
 	fgc[Struct]({1})
-	fgc({f: 1})
+	fgc({ /* ERROR "missing type" */ f: 1})
+	fgd({ /* ERROR "missing type" */ f: int(1)})
 }
 
 // 6. Nested composite literals

@@ -649,7 +649,7 @@ func (check *Checker) bound(x ast.Expr) Type {
 		wrap = op.Op == token.OR
 	}
 	if wrap {
-		x = &ast.InterfaceType{Methods: &ast.FieldList{List: []*ast.Field{{Type: x}}}}
+		x = &ast.InterfaceType{Interface: x.Pos() /* for correct trace output */, Methods: &ast.FieldList{List: []*ast.Field{{Type: x}}}}
 		t := check.typ(x)
 		// mark t as implicit interface if all went well
 		if t, _ := t.(*Interface); t != nil {
