@@ -18,8 +18,9 @@ type generator struct {
 }
 
 type state struct {
-	constDecls []*constDecl
-	typeDecls  []*typeDecl
+	constDecls    []*constDecl
+	typeDecls     []*typeDecl
+	typeExprDepth int
 }
 
 func (g *generator) genProg() *prog {
@@ -91,10 +92,17 @@ func (g *generator) genConstLtrl() constExpr {
 }
 
 func (g *generator) genTypeExpr() typeExpr {
-	return chooseCDF(
+	// Limit the branching depth of type expressions.
+	if g.s.typeExprDepth >= g.cfg.TypeExprMaxDepth {
+		return g.genTypeBasic()
+	}
+	g.s.typeExprDepth++
+	res := chooseCDF(
 		alt[typeExpr]{g.cfg.PTypeName, g.genTypeDeclName},
 		alt[typeExpr]{g.cfg.PTypeLtrl, g.genTypeLtrl},
 	)
+	g.s.typeExprDepth--
+	return res
 }
 
 func (g *generator) genTypeDeclName() typeExpr {
