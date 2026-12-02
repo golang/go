@@ -6,6 +6,11 @@ package contraire
 
 import "math/rand"
 
+// chooseBernoulli returns true with probability p / 100.
+func chooseBernoulli(p int) bool {
+	return rand.Intn(100) < p
+}
+
 // chooseUniform selects an alternative from alts uniformly.
 func chooseUniform[T any](alts []T) T {
 	return alts[rand.Intn(len(alts))]

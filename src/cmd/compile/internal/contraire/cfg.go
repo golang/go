@@ -15,6 +15,9 @@ type Config struct {
 	ConstDeclMaxCount int // [1, N]
 	TypeDeclMaxCount  int // [1, N]
 
+	// Binary outcomes, each <= 100.
+	PTypeIsAlias int
+
 	// Each group below must sum to 100.
 	PConstName int
 	PConstLtrl int
@@ -32,6 +35,8 @@ var cfg = &Config{
 
 	ConstDeclMaxCount: 4,
 	TypeDeclMaxCount:  4,
+
+	PTypeIsAlias: 20,
 
 	PConstName: 50,
 	PConstLtrl: 50,

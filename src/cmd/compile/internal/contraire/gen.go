@@ -63,7 +63,10 @@ func (g *generator) declareConstRHSs() {
 func (g *generator) declareTypeLHSs() []*typeDecl {
 	decls := make([]*typeDecl, oneToN(g.cfg.TypeDeclMaxCount))
 	for i := range decls {
-		decls[i] = &typeDecl{name: fmt.Sprintf("T%d", i)}
+		decls[i] = &typeDecl{
+			name:  fmt.Sprintf("T%d", i),
+			alias: chooseBernoulli(g.cfg.PTypeIsAlias),
+		}
 	}
 	return decls
 }

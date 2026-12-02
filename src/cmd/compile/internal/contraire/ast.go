@@ -19,8 +19,9 @@ type constDecl struct {
 }
 
 type typeDecl struct {
-	name string
-	expr typeExpr
+	name  string
+	alias bool
+	expr  typeExpr
 }
 
 func (*constDecl) decl() {}

@@ -57,7 +57,11 @@ func (p *printer) visitConstDecl(x *constDecl) {
 func (p *printer) visitTypeDecl(x *typeDecl) {
 	p.acc.WriteString("type ")
 	p.acc.WriteString(x.name)
-	p.acc.WriteString(" ")
+	if x.alias {
+		p.acc.WriteString(" = ")
+	} else {
+		p.acc.WriteString(" ")
+	}
 	p.visit(x.expr)
 }
 func (p *printer) visitConstName(x *constName)     { p.acc.WriteString(x.name) }
