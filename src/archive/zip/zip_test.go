@@ -721,6 +721,7 @@ func TestHeaderTooLongErr(t *testing.T) {
 	var headerTests = []struct {
 		name    string
 		extra   []byte
+		comment string
 		wanterr error
 	}{
 		{
@@ -733,6 +734,11 @@ func TestHeaderTooLongErr(t *testing.T) {
 			extra:   bytes.Repeat([]byte{0xff}, 1<<16),
 			wanterr: errLongExtra,
 		},
+		{
+			name:    "long_comment",
+			comment: strings.Repeat("c", 1<<16),
+			wanterr: errLongComment,
+		},
 	}
 
 	// write a zip file
@@ -741,8 +747,9 @@ func TestHeaderTooLongErr(t *testing.T) {
 
 	for _, test := range headerTests {
 		h := &FileHeader{
-			Name:  test.name,
-			Extra: test.extra,
+			Name:    test.name,
+			Extra:   test.extra,
+			Comment: test.comment,
 		}
 		_, err := w.CreateHeader(h)
 		if err != test.wanterr {

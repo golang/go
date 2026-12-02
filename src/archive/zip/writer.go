@@ -17,8 +17,9 @@ import (
 )
 
 var (
-	errLongName  = errors.New("zip: FileHeader.Name too long")
-	errLongExtra = errors.New("zip: FileHeader.Extra too long")
+	errLongName    = errors.New("zip: FileHeader.Name too long")
+	errLongExtra   = errors.New("zip: FileHeader.Extra too long")
+	errLongComment = errors.New("zip: FileHeader.Comment too long")
 )
 
 // Writer implements a zip file writer.
@@ -411,6 +412,11 @@ func writeHeader(w io.Writer, h *header) error {
 	}
 	if len(h.Extra) > maxUint16 {
 		return errLongExtra
+	}
+	// The comment is written to the central directory by Close, so check
+	// it here, before anything is written for this file.
+	if len(h.Comment) > maxUint16 {
+		return errLongComment
 	}
 
 	// The correct behavior of a streaming writer, implemented by Info-ZIP 3.0,
