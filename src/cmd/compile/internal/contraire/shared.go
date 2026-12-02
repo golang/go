@@ -4,24 +4,24 @@
 
 package contraire
 
-// JSON encoding of messages emitted from both workers and the driver.
-type output struct {
+// Output is the JSON encoding of messages emitted from both workers and the driver.
+type Output struct {
 	TrialsDone  int         // The number of trials completed.
-	Next        *scoredProg // A write-ahead of the program about to be type-checked.
+	Next        *ScoredProg // A write-ahead of the program about to be type-checked.
 	ParseErrors int         // The number of generated programs with parse errors.
 	TypeErrors  int         // The number of generated programs with type errors.
 	Successes   int         // The number of generated programs without errors.
-	Panic       *scoredProg // The lowest-score program with a panic failure.
-	Crash       *scoredProg // The lowest-score program with a crash failure.
-	Hang        *scoredProg // The lowest-score program with a hang failure.
+	Panic       *ScoredProg // The lowest-score program with a panic failure.
+	Crash       *ScoredProg // The lowest-score program with a crash failure.
+	Hang        *ScoredProg // The lowest-score program with a hang failure.
 }
 
-type scoredProg struct {
+type ScoredProg struct {
 	Source string
 	Score  int
 }
 
-func (a *output) merge(b *output) {
+func (a *Output) merge(b *Output) {
 	a.TrialsDone += b.TrialsDone
 	if a.Next != nil || b.Next != nil {
 		panic("unexpected Next field")
@@ -34,7 +34,7 @@ func (a *output) merge(b *output) {
 	a.Hang = minProg(a.Hang, b.Hang)
 }
 
-func minProg(a *scoredProg, b *scoredProg) *scoredProg {
+func minProg(a *ScoredProg, b *ScoredProg) *ScoredProg {
 	switch {
 	case a == nil:
 		return b

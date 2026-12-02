@@ -18,9 +18,9 @@ import (
 	"time"
 )
 
-// runDriver manages workers that generate and type-check programs. It returns a
+// RunDriver manages workers that generate and type-check programs. It returns a
 // summary of the workers' outputs (or an error).
-func runDriver(workDir string, trials, workers int, cfg *config, std bool) (*output, error) {
+func RunDriver(workerExe, workDir string, trials, workers int, cfg *Config, std bool) (*Output, error) {
 	if trials < 1 {
 		return nil, errors.New("trials must be positive")
 	}
@@ -28,12 +28,6 @@ func runDriver(workDir string, trials, workers int, cfg *config, std bool) (*out
 		return nil, errors.New("workers must be positive")
 	}
 	workers = min(workers, trials)
-
-	// The worker uses the same binary as the driver.
-	exe, err := os.Executable()
-	if err != nil {
-		return nil, fmt.Errorf("couldn't find executable: %v", err)
-	}
 
 	// Recreate the driver directory in case a prior run didn't exit cleanly.
 	driverDir := filepath.Join(workDir, "contraire")
@@ -57,7 +51,7 @@ func runDriver(workDir string, trials, workers int, cfg *config, std bool) (*out
 	// Create workers and assign initial shards to them.
 	active := make(map[int]*worker, workers)
 	for i := range workers {
-		active[i] = newWorker(i, driverDir, exe)
+		active[i] = newWorker(i, driverDir, workerExe)
 	}
 	shardSize := trials / workers
 	remainder := trials % workers
@@ -75,7 +69,7 @@ func runDriver(workDir string, trials, workers int, cfg *config, std bool) (*out
 	ticker := time.NewTicker(100 * time.Millisecond)
 	defer ticker.Stop()
 
-	acc := &output{}
+	acc := &Output{}
 	for len(active) > 0 {
 		<-ticker.C
 		for i, w := range active {
@@ -118,7 +112,7 @@ func (w *worker) initDir() error {
 		return err
 	}
 	w.outPath = filepath.Join(workerDir, "out.json")
-	data, err := json.Marshal(&output{})
+	data, err := json.Marshal(&Output{})
 	if err != nil {
 		return fmt.Errorf("couldn't encode output: %v", err)
 	}
@@ -183,7 +177,7 @@ const (
 	shardHanging
 )
 
-func (w *worker) poll() (*output, error) {
+func (w *worker) poll() (*Output, error) {
 	state, out, err := w.shard.poll()
 	if err != nil {
 		return nil, err
@@ -205,7 +199,7 @@ func (w *worker) poll() (*output, error) {
 	return out, nil
 }
 
-func (s *shard) poll() (shardState, *output, error) {
+func (s *shard) poll() (shardState, *Output, error) {
 	f, err := os.Open(s.lockPath)
 	if err != nil {
 		return 0, nil, fmt.Errorf("couldn't open lock file %q: %v", s.lockPath, err)
@@ -220,7 +214,7 @@ func (s *shard) poll() (shardState, *output, error) {
 	if err != nil {
 		return 0, nil, fmt.Errorf("couldn't read output %q: %v", s.outPath, err)
 	}
-	out := &output{}
+	out := &Output{}
 	if err := json.Unmarshal(data, out); err != nil {
 		return 0, nil, fmt.Errorf("couldn't decode output %q: %v", s.outPath, err)
 	}

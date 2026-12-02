@@ -7,42 +7,30 @@
 package contraire
 
 import (
-	"flag"
-	"fmt"
-	"os"
+	"internal/testenv"
+	"path/filepath"
 	"runtime"
 	"testing"
 )
-
-var (
-	workerFlag = flag.Bool("worker", false, "run in worker mode")
-	trialsFlag = flag.Int("trials", 0, "number of trials to run")
-	cfgFlag    = flag.String("cfg", "", "path to config JSON file")
-	outFlag    = flag.String("out", "", "path to output JSON file")
-	lckFlag    = flag.String("lock", "", "path to lock file")
-	stdFlag    = flag.Bool("std", false, "use go/types instead of types2")
-)
-
-func TestMain(m *testing.M) {
-	flag.Parse()
-	if *workerFlag {
-		if err := runWorker(*trialsFlag, *cfgFlag, *outFlag, *lckFlag, *stdFlag); err != nil {
-			fmt.Fprintln(os.Stderr, err)
-			os.Exit(1)
-		}
-		os.Exit(0)
-	}
-	os.Exit(m.Run())
-}
 
 func TestContraire(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping in short mode")
 	}
+	testenv.MustHaveGoBuild(t)
+
+	dir := t.TempDir()
+
+	// Build the binary for workers.
+	exe := filepath.Join(dir, "exe")
+	cmd := testenv.Command(t, testenv.GoToolPath(t), "build", "-o", exe, "main.go")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("couldn't build worker binary: %v\n%s", err, out)
+	}
 
 	const trials = 1_000_000
 	for _, std := range [...]bool{false, true} {
-		out, err := runDriver(t.TempDir(), trials, runtime.GOMAXPROCS(0), nil, std)
+		out, err := RunDriver(exe, dir, trials, runtime.GOMAXPROCS(0), nil, std)
 		if err != nil {
 			t.Fatal(err)
 		}

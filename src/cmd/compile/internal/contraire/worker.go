@@ -20,8 +20,8 @@ import (
 	"syscall"
 )
 
-// runWorker executes a shard of trials sequentially.
-func runWorker(trials int, cfgPath, outPath, lockPath string, std bool) error {
+// RunWorker executes a shard of trials sequentially.
+func RunWorker(trials int, cfgPath, outPath, lockPath string, std bool) error {
 	if trials < 1 {
 		return fmt.Errorf("trials %d must be positive", trials)
 	}
@@ -33,7 +33,7 @@ func runWorker(trials int, cfgPath, outPath, lockPath string, std bool) error {
 		if err != nil {
 			return fmt.Errorf("couldn't read config %q: %v", cfgPath, err)
 		}
-		c = new(config)
+		c = new(Config)
 		if err := json.Unmarshal(data, c); err != nil {
 			return fmt.Errorf("couldn't decode config %q: %v", cfgPath, err)
 		}
@@ -47,7 +47,7 @@ func runWorker(trials int, cfgPath, outPath, lockPath string, std bool) error {
 	defer f.Close()
 	fd := int(f.Fd())
 
-	write := func(out *output) error {
+	write := func(out *Output) error {
 		data, err := json.Marshal(out)
 		if err != nil {
 			return fmt.Errorf("couldn't encode output: %v", err)
@@ -68,16 +68,16 @@ func runWorker(trials int, cfgPath, outPath, lockPath string, std bool) error {
 		sc scorer
 		pr printer
 	)
-	genNext := func() *scoredProg {
+	genNext := func() *ScoredProg {
 		p := g.genProg()
-		return &scoredProg{Source: pr.print(p), Score: sc.score(p)}
+		return &ScoredProg{Source: pr.print(p), Score: sc.score(p)}
 	}
 	next := genNext()
 
 	// Populate the WAL to signal to the driver that startup is complete.
 	// We are about to enter the main loop and the driver can begin to
 	// monitor the worker's progress.
-	if err := write(&output{Next: next}); err != nil {
+	if err := write(&Output{Next: next}); err != nil {
 		return err
 	}
 
@@ -86,7 +86,7 @@ func runWorker(trials int, cfgPath, outPath, lockPath string, std bool) error {
 		parseErrors int
 		typeErrors  int
 		successes   int
-		minPanic    *scoredProg
+		minPanic    *ScoredProg
 	)
 	for trialsDone < trials {
 		// Type-check the in-hand program.
@@ -110,7 +110,7 @@ func runWorker(trials int, cfgPath, outPath, lockPath string, std bool) error {
 		}
 
 		// Report progress back to the driver.
-		if err := write(&output{
+		if err := write(&Output{
 			TrialsDone:  trialsDone,
 			Next:        next,
 			ParseErrors: parseErrors,

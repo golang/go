@@ -7,13 +7,13 @@ package contraire
 import "fmt"
 
 // newGenerator returns a new generator.
-func newGenerator(cfg *config) *generator {
+func newGenerator(cfg *Config) *generator {
 	return &generator{cfg: cfg}
 }
 
 // A generator generates Contraire ASTs.
 type generator struct {
-	cfg *config // immutable
+	cfg *Config // immutable
 	s   *state  // mutable
 }
 

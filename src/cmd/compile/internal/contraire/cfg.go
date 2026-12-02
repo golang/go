@@ -4,9 +4,9 @@
 
 package contraire
 
-// config defines the set of probabilities that Contraire will use while
+// Config defines the set of probabilities that Contraire will use while
 // generating an AST.
-type config struct {
+type Config struct {
 	ConstDeclMaxCount int // [1, N]
 	TypeDeclMaxCount  int // [1, N]
 
@@ -22,7 +22,7 @@ type config struct {
 }
 
 // cfg is a reasonable default config.
-var cfg = &config{
+var cfg = &Config{
 	ConstDeclMaxCount: 4,
 	TypeDeclMaxCount:  4,
 
