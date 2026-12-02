@@ -236,18 +236,21 @@ func TestValueSeq2(t *testing.T) {
 		check func(*testing.T, iter.Seq2[Value, Value])
 	}{
 		{"*[4]int", ValueOf(&[4]int{1, 2, 3, 4}), func(t *testing.T, s iter.Seq2[Value, Value]) {
-			i := int64(0)
-			for v1, v2 := range s {
-				if v1.Int() != i {
-					t.Fatalf("got %d, want %d", v1.Int(), i)
+			// Use the iterator twice; see go.dev/issue/83570.
+			for range 2 {
+				i := int64(0)
+				for v1, v2 := range s {
+					if v1.Int() != i {
+						t.Fatalf("got %d, want %d", v1.Int(), i)
+					}
+					i++
+					if v2.Int() != i {
+						t.Fatalf("got %d, want %d", v2.Int(), i)
+					}
 				}
-				i++
-				if v2.Int() != i {
-					t.Fatalf("got %d, want %d", v2.Int(), i)
+				if i != 4 {
+					t.Fatalf("should loop four times")
 				}
-			}
-			if i != 4 {
-				t.Fatalf("should loop four times")
 			}
 		}},
 		{"[4]int", ValueOf([4]int{1, 2, 3, 4}), func(t *testing.T, s iter.Seq2[Value, Value]) {

@@ -136,9 +136,9 @@ func (v Value) Seq2() iter.Seq2[Value, Value] {
 			break
 		}
 		return func(yield func(Value, Value) bool) {
-			v = v.Elem()
-			for i := range v.Len() {
-				if !yield(ValueOf(i), v.Index(i)) {
+			a := v.Elem()
+			for i := range a.Len() {
+				if !yield(ValueOf(i), a.Index(i)) {
 					return
 				}
 			}
