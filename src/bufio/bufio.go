@@ -414,6 +414,12 @@ func (b *Reader) ReadLine() (line []byte, isPrefix bool, err error) {
 			}
 			b.r--
 			line = line[:len(line)-1]
+			// The '\r' is unread now, so UnreadByte
+			// must unread the byte before it.
+			b.lastByte = -1
+			if len(line) > 0 {
+				b.lastByte = int(line[len(line)-1])
+			}
 		}
 		return line, true, nil
 	}
