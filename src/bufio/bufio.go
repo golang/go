@@ -188,7 +188,7 @@ func (b *Reader) Discard(n int) (discarded int, err error) {
 	remain := n
 	for {
 		skip := b.Buffered()
-		if skip == 0 {
+		if skip == 0 && b.err == nil {
 			b.fill()
 			skip = b.Buffered()
 		}
@@ -522,20 +522,23 @@ func (b *Reader) WriteTo(w io.Writer) (n int64, err error) {
 		}
 	}
 
-	if r, ok := b.rd.(io.WriterTo); ok {
-		m, err := r.WriteTo(w)
-		n += m
-		return n, err
-	}
+	// Don't read from b.rd while an error from it is pending.
+	if b.err == nil {
+		if r, ok := b.rd.(io.WriterTo); ok {
+			m, err := r.WriteTo(w)
+			n += m
+			return n, err
+		}
 
-	if w, ok := w.(io.ReaderFrom); ok {
-		m, err := w.ReadFrom(b.rd)
-		n += m
-		return n, err
-	}
+		if w, ok := w.(io.ReaderFrom); ok {
+			m, err := w.ReadFrom(b.rd)
+			n += m
+			return n, err
+		}
 
-	if b.w-b.r < len(b.buf) {
-		b.fill() // buffer not full
+		if b.w-b.r < len(b.buf) {
+			b.fill() // buffer not full
+		}
 	}
 
 	for b.r < b.w {
@@ -545,7 +548,9 @@ func (b *Reader) WriteTo(w io.Writer) (n int64, err error) {
 		if err != nil {
 			return n, err
 		}
-		b.fill() // buffer is empty
+		if b.err == nil {
+			b.fill() // buffer is empty
+		}
 	}
 
 	if b.err == io.EOF {
