@@ -9,6 +9,7 @@
 package cfile
 
 import (
+	"encoding/binary"
 	"fmt"
 	"hash/fnv"
 	"internal/coverage"
@@ -83,10 +84,8 @@ var (
 	// symbols registered during init. It is used both for writing the
 	// meta-data file and counter-data files.
 	finalHash [16]byte
-	// Set to true when we've computed finalHash + finalMetaLen.
+	// Set to true when we've computed finalHash.
 	finalHashComputed bool
-	// Total meta-data length.
-	finalMetaLen uint64
 	// Records whether we've already attempted to write meta-data.
 	metaDataEmitAttempted bool
 	// Counter mode for this instrumented program run.
@@ -207,12 +206,10 @@ func prepareForMetaEmit() ([]rtcov.CovMetaBlob, error) {
 	}
 
 	h := fnv.New128a()
-	tlen := uint64(unsafe.Sizeof(coverage.MetaFileHeader{}))
 	for _, entry := range ml {
 		if _, err := h.Write(entry.Hash[:]); err != nil {
 			return nil, err
 		}
-		tlen += uint64(entry.Len)
 		ecm := coverage.CounterMode(entry.CounterMode)
 		if modeClash(ecm) {
 			return nil, fmt.Errorf("coverage counter mode clash: package %s uses mode=%d, but package %s uses mode=%s\n", ml[0].PkgPath, cmode, entry.PkgPath, ecm)
@@ -231,7 +228,6 @@ func prepareForMetaEmit() ([]rtcov.CovMetaBlob, error) {
 	fh := h.Sum(nil)
 	copy(finalHash[:], fh)
 	finalHashComputed = true
-	finalMetaLen = tlen
 
 	return ml, nil
 }
@@ -256,13 +252,13 @@ func emitMetaDataToDirectory(outdir string, ml []rtcov.CovMetaBlob) error {
 	}
 
 	// Open output files.
-	if err := s.openOutputFiles(finalHash, finalMetaLen, metaDataFile); err != nil {
+	if err := s.openOutputFiles(finalHash, metaDataFile); err != nil {
 		return err
 	}
 
 	// Emit meta-data file only if needed (may already be present).
 	if s.needMetaDataFile() {
-		if err := s.emitMetaDataFile(finalHash, finalMetaLen); err != nil {
+		if err := s.emitMetaDataFile(finalHash); err != nil {
 			return err
 		}
 	}
@@ -307,7 +303,7 @@ func emitCounterDataToDirectory(outdir string) error {
 	}
 
 	// Open output file.
-	if err := s.openOutputFiles(finalHash, finalMetaLen, counterDataFile); err != nil {
+	if err := s.openOutputFiles(finalHash, counterDataFile); err != nil {
 		return err
 	}
 	if s.cf == nil {
@@ -339,25 +335,64 @@ func (s *emitState) emitCounterDataToWriter(w io.Writer) error {
 	return nil
 }
 
+// metaFileReusable reports whether the meta-data file already present
+// at path is a complete file for metaHash, in which case the caller
+// can reuse it instead of emitting a new one. The header check (magic,
+// version, hash, and self-reported length against the actual size)
+// rejects partial files left behind by interrupted runs.
+func metaFileReusable(path string, metaHash [16]byte) bool {
+	f, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil {
+		return false
+	}
+	var mh coverage.MetaFileHeader
+	if err := binary.Read(f, binary.LittleEndian, &mh); err != nil {
+		return false
+	}
+	return mh.Magic == coverage.CovMetaMagic &&
+		mh.Version == coverage.MetaFileVersion &&
+		mh.MetaFileHash == metaHash &&
+		mh.TotalLength == uint64(fi.Size())
+}
+
 // openMetaFile determines whether we need to emit a meta-data output
 // file, or whether we can reuse the existing file in the coverage out
 // dir. It updates mfname/mftmp/mf fields in 's', returning an error
 // if something went wrong. See the comment on the emitState type
 // definition above for more on how file opening is managed.
-func (s *emitState) openMetaFile(metaHash [16]byte, metaLen uint64) error {
+func (s *emitState) openMetaFile(metaHash [16]byte) error {
 
 	// Open meta-outfile for reading to see if it exists.
 	fn := fmt.Sprintf("%s.%x", coverage.MetaFilePref, metaHash)
 	s.mfname = filepath.Join(s.outdir, fn)
-	fi, err := os.Stat(s.mfname)
-	if err != nil || fi.Size() != int64(metaLen) {
-		// We need a new meta-file.
-		tname := "tmp." + fn + strconv.FormatInt(time.Now().UnixNano(), 10)
-		s.mftmp = filepath.Join(s.outdir, tname)
-		s.mf, err = os.Create(s.mftmp)
+	if !metaFileReusable(s.mfname, metaHash) {
+		// We need a new meta-file. Use os.CreateTemp (which opens with
+		// O_EXCL and a random suffix) so concurrent processes or
+		// goroutines emitting to the same directory cannot collide on
+		// the temp file name (issue #82911).
+		f, err := os.CreateTemp(s.outdir, "tmp."+fn+".")
 		if err != nil {
-			return fmt.Errorf("creating meta-data file %s: %v", s.mftmp, err)
+			return fmt.Errorf("creating meta-data temp file: %v", err)
 		}
+
+		if isUnix() {
+			// An earlier version of this code created the
+			// file with 0644-umask permission, therefore
+			// emulate that to avoid surprises.
+			// This uses umask read at init time, which
+			// is probably safer than reading it during
+			// execution of an application concurrently
+			// doing who-knows-what.
+			f.Chmod(os.FileMode(0o644 &^ umask()))
+		}
+
+		s.mf = f
+		s.mftmp = f.Name()
 	}
 	return nil
 }
@@ -389,7 +424,7 @@ func (s *emitState) openCounterFile(metaHash [16]byte) error {
 // 'mf', close it, and then rename 'mftmp' to 'mfname'. This function
 // also opens the counter data output file, setting 'cf' and 'cfname'
 // in the state struct.
-func (s *emitState) openOutputFiles(metaHash [16]byte, metaLen uint64, which fileType) error {
+func (s *emitState) openOutputFiles(metaHash [16]byte, which fileType) error {
 	fi, err := os.Stat(s.outdir)
 	if err != nil {
 		return fmt.Errorf("output directory %q inaccessible (err: %v); no coverage data written", s.outdir, err)
@@ -399,7 +434,7 @@ func (s *emitState) openOutputFiles(metaHash [16]byte, metaLen uint64, which fil
 	}
 
 	if (which & metaDataFile) != 0 {
-		if err := s.openMetaFile(metaHash, metaLen); err != nil {
+		if err := s.openMetaFile(metaHash); err != nil {
 			return err
 		}
 	}
@@ -411,24 +446,69 @@ func (s *emitState) openOutputFiles(metaHash [16]byte, metaLen uint64, which fil
 	return nil
 }
 
+// removeTempFile removes a temporary meta-data file, retrying briefly on
+// Windows in case another process (such as a scanner) transiently holds it.
+func removeTempFile(path string) {
+	err := os.Remove(path)
+	if err == nil || os.IsNotExist(err) || runtime.GOOS != "windows" {
+		return
+	}
+	for attempt := range 6 {
+		time.Sleep(time.Duration(1<<attempt) * time.Millisecond)
+		if err = os.Remove(path); err == nil || os.IsNotExist(err) {
+			return
+		}
+	}
+}
+
 // emitMetaDataFile emits coverage meta-data to a previously opened
 // temporary file (s.mftmp), then renames the generated file to the
 // final path (s.mfname).
-func (s *emitState) emitMetaDataFile(finalHash [16]byte, tlen uint64) error {
+func (s *emitState) emitMetaDataFile(finalHash [16]byte) error {
 	if err := writeMetaData(s.mf, s.metalist, cmode, cgran, finalHash); err != nil {
+		s.mf.Close()
+		removeTempFile(s.mftmp)
 		return fmt.Errorf("writing %s: %v\n", s.mftmp, err)
 	}
 	if err := s.mf.Close(); err != nil {
+		removeTempFile(s.mftmp)
 		return fmt.Errorf("closing meta data temp file: %v", err)
 	}
 
 	// Temp file has now been flushed and closed. Rename the temp to the
 	// final desired path.
-	if err := os.Rename(s.mftmp, s.mfname); err != nil {
-		return fmt.Errorf("writing %s: rename from %s failed: %v\n", s.mfname, s.mftmp, err)
+	var renameErr error
+	for attempt := 0; ; attempt++ {
+		if attempt > 0 && metaFileReusable(s.mfname, finalHash) {
+			removeTempFile(s.mftmp)
+			return nil
+		}
+		if renameErr = os.Rename(s.mftmp, s.mfname); renameErr == nil {
+			return nil
+		}
+		// Another process may have raced to install the same meta-data
+		// file; on platforms where Rename cannot overwrite an existing
+		// or concurrently opened target (e.g. Windows, Plan 9), reuse
+		// the file if it is already complete for finalHash.
+		if metaFileReusable(s.mfname, finalHash) {
+			removeTempFile(s.mftmp)
+			return nil
+		}
+		// On Windows, concurrent MoveFileExW(..., MOVEFILE_REPLACE_EXISTING)
+		// calls (or background scanners) can transiently fail both Rename
+		// and metaFileReusable's os.Open with ERROR_ACCESS_DENIED
+		// (STATUS_DELETE_PENDING), ERROR_SHARING_VIOLATION, or
+		// ERROR_FILE_NOT_FOUND. Retry briefly before giving up, checking
+		// metaFileReusable first on retries so losers stop issuing
+		// redundant replacing renames once a winner completes.
+		// Plan 9 can also fail because of races using non-atomic file rename.
+		if (runtime.GOOS != "windows" && runtime.GOOS != "plan9") || attempt >= 12 {
+			break
+		}
+		time.Sleep(min(time.Duration(1<<attempt)*time.Millisecond, 50*time.Millisecond))
 	}
-
-	return nil
+	removeTempFile(s.mftmp)
+	return fmt.Errorf("writing %s: rename from %s failed: %v\n", s.mfname, s.mftmp, renameErr)
 }
 
 // needMetaDataFile returns TRUE if we need to emit a meta-data file
