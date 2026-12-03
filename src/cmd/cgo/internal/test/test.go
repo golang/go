@@ -971,6 +971,16 @@ GoInterface issue76340returnFromC(int val) {
 	return exportAny76340Return(val);
 }
 
+// Issue 83651.
+enum issue83651enum {
+	issue83651zero = 0,
+	issue83651max = 0xffffffffffffffffULL,
+};
+enum issue83651signed {
+	issue83651minus = -1,
+	issue83651big = 0x7fffffffffffffffLL,
+};
+
 static void enableDIT() {
 	#ifdef __arm64__
 	__asm__ __volatile__("msr dit, #1");
@@ -2465,6 +2475,17 @@ func test76340(t *testing.T) {
 	r3 := C.issue76340returnFromC(0)
 	if r3.t != nil || r3.v != nil {
 		t.Errorf("issue76340returnFromC(0) returned non-nil interface: got %v, want nil", r3)
+	}
+}
+
+// Issue 83651.
+func test83651(t *testing.T) {
+	const v = uint64(C.issue83651max)
+	if v != math.MaxUint64 {
+		t.Errorf("got %#x, want %#x", v, uint64(math.MaxUint64))
+	}
+	if C.issue83651minus != -1 {
+		t.Errorf("got %d, want -1", C.issue83651minus)
 	}
 }
 

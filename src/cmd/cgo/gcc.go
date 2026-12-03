@@ -579,6 +579,16 @@ func (p *Package) loadDWARF(f *File, ft *fileTypedefs, names []*Name) *debug {
 	//	__typeof__(names[i]) *__cgo__i;
 	// for each entry in names and then dereference the type we
 	// learn for __cgo__i.
+	//
+	// For an integer constant, also emit
+	//	__typeof__(+(names[i])) *__cgo_promoted__i;
+	// The unary + applies the integer promotions, which convert an
+	// enumerator of an enum type to an integer type with the
+	// signedness of the enum. That tells whether the value of an
+	// enumerator of a 64-bit enum that reads as negative is really
+	// unsigned, which the DWARF for the enum does not tell us
+	// reliably: Clang does not record its underlying type in DWARF 2.
+	// See issue 83651.
 	var b bytes.Buffer
 	b.WriteString(builtinProlog)
 	b.WriteString(f.Preamble)
@@ -587,6 +597,7 @@ func (p *Package) loadDWARF(f *File, ft *fileTypedefs, names []*Name) *debug {
 		fmt.Fprintf(&b, "__typeof__(%s) *__cgo__%d;\n", n.C, i)
 		if n.Kind == "iconst" {
 			fmt.Fprintf(&b, "enum { __cgo_enum__%d = %s };\n", i, n.C)
+			fmt.Fprintf(&b, "__typeof__(+(%s)) *__cgo_promoted__%d;\n", n.C, i)
 		}
 	}
 
@@ -632,6 +643,7 @@ func (p *Package) loadDWARF(f *File, ft *fileTypedefs, names []*Name) *debug {
 
 	// Scan DWARF info for top-level TagVariable entries with AttrName __cgo__i.
 	types := make([]dwarf.Type, len(names))
+	promoted := make([]dwarf.Type, len(names))
 	r := d.Reader()
 	for {
 		e, err := r.Next()
@@ -668,7 +680,15 @@ func (p *Package) loadDWARF(f *File, ft *fileTypedefs, names []*Name) *debug {
 				}
 				fatalf("malformed DWARF TagVariable entry")
 			}
-			if !strings.HasPrefix(name, "__cgo__") {
+			var dst []dwarf.Type
+			var index string
+			switch {
+			case strings.HasPrefix(name, "__cgo__"):
+				dst, index = types, name[len("__cgo__"):]
+			case strings.HasPrefix(name, "__cgo_promoted__"):
+				dst, index = promoted, name[len("__cgo_promoted__"):]
+			}
+			if dst == nil {
 				break
 			}
 			typ, err := d.Type(typOff)
@@ -679,32 +699,35 @@ func (p *Package) loadDWARF(f *File, ft *fileTypedefs, names []*Name) *debug {
 			if !ok || t == nil {
 				fatalf("internal error: %s has non-pointer type", name)
 			}
-			i, err := strconv.Atoi(name[7:])
+			i, err := strconv.Atoi(index)
 			if err != nil {
 				fatalf("malformed __cgo__ name: %s", name)
 			}
-			types[i] = t.Type
-			ft.recordTypedefs(t.Type, f.NamePos[names[i]])
+			dst[i] = t.Type
+			if strings.HasPrefix(name, "__cgo__") {
+				ft.recordTypedefs(t.Type, f.NamePos[names[i]])
+			}
 		}
 		if e.Tag != dwarf.TagCompileUnit {
 			r.SkipChildren()
 		}
 	}
 
-	return &debug{names, types, ints, floats, strs}
+	return &debug{names, types, promoted, ints, floats, strs}
 }
 
 // debug is the data extracted by running an iteration of loadDWARF on a file.
 type debug struct {
-	names  []*Name
-	types  []dwarf.Type
-	ints   []int64
-	floats []float64
-	strs   []string
+	names    []*Name
+	types    []dwarf.Type
+	promoted []dwarf.Type // for integer constants, the promoted type
+	ints     []int64
+	floats   []float64
+	strs     []string
 }
 
 func (p *Package) recordTypes(f *File, data *debug, conv *typeConv) {
-	names, types, ints, floats, strs := data.names, data.types, data.ints, data.floats, data.strs
+	names, types, promoted, ints, floats, strs := data.names, data.types, data.promoted, data.ints, data.floats, data.strs
 
 	// Record types and typedef information.
 	for i, n := range names {
@@ -726,7 +749,14 @@ func (p *Package) recordTypes(f *File, data *debug, conv *typeConv) {
 			switch n.Kind {
 			case "iconst":
 				if i < len(ints) {
-					if _, ok := types[i].(*dwarf.UintType); ok {
+					unsigned := false
+					switch types[i].(type) {
+					case *dwarf.UintType:
+						unsigned = true
+					case *dwarf.EnumType:
+						unsigned = promoted[i] != nil && isUnsigned(promoted[i])
+					}
+					if unsigned {
 						n.Const = fmt.Sprintf("%#x", uint64(ints[i]))
 					} else {
 						n.Const = fmt.Sprintf("%#x", ints[i])
@@ -2425,6 +2455,16 @@ func base(dt dwarf.Type) dwarf.Type {
 		break
 	}
 	return dt
+}
+
+// isUnsigned reports whether dt, after stripping typedefs and
+// qualifiers, is an unsigned integer type.
+func isUnsigned(dt dwarf.Type) bool {
+	switch base(dt).(type) {
+	case *dwarf.UintType, *dwarf.UcharType:
+		return true
+	}
+	return false
 }
 
 // unqual strips away qualifiers from a DWARF type.
