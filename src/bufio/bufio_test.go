@@ -1362,6 +1362,45 @@ func TestReaderClearError(t *testing.T) {
 	}
 }
 
+// Test that Discard and WriteTo return an error that the underlying
+// reader returned along with data, instead of reading again.
+func TestReaderPendingError(t *testing.T) {
+	newReader := func(readByte bool) *Reader {
+		b := NewReader(newScriptedReader(
+			func(p []byte) (int, error) {
+				p[0] = 'x'
+				return 1, errFake
+			},
+			func(p []byte) (int, error) { return 0, io.EOF },
+		))
+		if readByte {
+			if _, err := b.ReadByte(); err != nil {
+				t.Fatalf("ReadByte: %v", err)
+			}
+		}
+		return b
+	}
+
+	if n, err := newReader(true).Discard(1); n != 0 || err != errFake {
+		t.Errorf("Discard after ReadByte = %d, %v; want 0, %v", n, err, errFake)
+	}
+	if n, err := newReader(false).WriteTo(onlyWriter{io.Discard}); n != 1 || err != errFake {
+		t.Errorf("WriteTo = %d, %v; want 1, %v", n, err, errFake)
+	}
+	if n, err := newReader(true).WriteTo(onlyWriter{io.Discard}); n != 0 || err != errFake {
+		t.Errorf("WriteTo after ReadByte = %d, %v; want 0, %v", n, err, errFake)
+	}
+	if n, err := newReader(true).WriteTo(new(bytes.Buffer)); n != 0 || err != errFake {
+		t.Errorf("WriteTo(*bytes.Buffer) after ReadByte = %d, %v; want 0, %v", n, err, errFake)
+	}
+
+	b := NewReader(iotest.DataErrReader(strings.NewReader("x")))
+	b.ReadByte()
+	if n, err := b.WriteTo(io.Discard); n != 0 || err != nil {
+		t.Errorf("WriteTo after ReadByte at EOF = %d, %v; want 0, nil", n, err)
+	}
+}
+
 // Test for golang.org/issue/5947
 func TestWriterReadFromWhileFull(t *testing.T) {
 	buf := new(bytes.Buffer)
