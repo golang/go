@@ -42,7 +42,8 @@ type UPKIRevocationConfig struct {
 	// path is missing, a parent is not a directory, or access is denied.
 	// By default, the connection proceeds if automatic discovery finds no
 	// available index. [UPKIRevocationPolicyReject] requires an available index.
-	// Errors reading or parsing an opened index or its filters are fatal.
+	// Any other error opening, reading, or parsing the index or a filter it names
+	// causes the handshake to fail, regardless of this policy.
 	MissingData UPKIRevocationPolicy
 
 	// NotCovered controls the result when the revocation data cannot
