@@ -781,6 +781,12 @@ func TestCacheLog(t *testing.T) {
 }
 
 func TestCacheLogRotation(t *testing.T) {
+	if runtime.GOOS == "wasip1" {
+		// A bug in the Linux kernel of the builder container image breaks
+		// Wasmtime's O_APPEND writes, which appendLogLocked relies on.
+		// TODO(go.dev/issue/82862): remove when the infrastructure is upgraded.
+		t.Skip("skipping on wasip1; see go.dev/issue/82862")
+	}
 	t.Parallel()
 
 	const roll = 128 << 10
