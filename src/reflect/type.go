@@ -751,18 +751,14 @@ func (t *rtype) Name() string {
 		return ""
 	}
 	s := t.String()
-	i := len(s) - 1
-	sqBrackets := 0
-	for i >= 0 && (s[i] != '.' || sqBrackets != 0) {
-		switch s[i] {
-		case ']':
-			sqBrackets++
-		case '[':
-			sqBrackets--
+	nameStart := 0
+	// Any type arguments start at the first '['.
+	for i := 0; i < len(s) && s[i] != '['; i++ {
+		if s[i] == '.' {
+			nameStart = i + 1
 		}
-		i--
 	}
-	return s[i+1:]
+	return s[nameStart:]
 }
 
 func nameFor(t *abi.Type) string {

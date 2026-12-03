@@ -7571,6 +7571,12 @@ var nameTests = []nameTest{
 	{(*interface {
 		F()
 	})(nil), ""},
+	{(*B[struct {
+		X int `json:"["`
+	}])(nil), `B[struct { X int "json:\"[\"" }]`},
+	{(*B[struct {
+		X int `json:"]"`
+	}])(nil), `B[struct { X int "json:\"]\"" }]`},
 	{(*TheNameOfThisTypeIsExactly255BytesLongSoWhenTheCompilerPrependsTheReflectTestPackageNameAndExtraStarTheLinkerRuntimeAndReflectPackagesWillHaveToCorrectlyDecodeTheSecondLengthByte0123456789_0123456789_0123456789_0123456789_0123456789_012345678)(nil), "TheNameOfThisTypeIsExactly255BytesLongSoWhenTheCompilerPrependsTheReflectTestPackageNameAndExtraStarTheLinkerRuntimeAndReflectPackagesWillHaveToCorrectlyDecodeTheSecondLengthByte0123456789_0123456789_0123456789_0123456789_0123456789_012345678"},
 }
 
