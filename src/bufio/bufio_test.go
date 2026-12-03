@@ -528,6 +528,25 @@ func TestUnreadRuneError(t *testing.T) {
 	}
 }
 
+// Test that UnreadRune fails after a read that returns no data.
+func TestUnreadRuneAfterEmptyRead(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		read func(*Reader)
+	}{
+		{"Read(nil)", func(r *Reader) { r.Read(nil) }},
+		{"Read at EOF", func(r *Reader) { r.Read(make([]byte, 1)) }},
+		{"ReadSlice at EOF", func(r *Reader) { r.ReadSlice('\n') }},
+	} {
+		r := NewReader(iotest.DataErrReader(strings.NewReader("a")))
+		r.ReadRune() // "a", with io.EOF pending
+		tt.read(r)
+		if r.UnreadRune() == nil {
+			t.Errorf("expected error on UnreadRune after %s", tt.name)
+		}
+	}
+}
+
 func TestUnreadRuneAtEOF(t *testing.T) {
 	// UnreadRune/ReadRune should error at EOF (was a bug; used to panic)
 	r := NewReader(strings.NewReader("x"))
