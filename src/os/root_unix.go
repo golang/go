@@ -248,15 +248,21 @@ func removedirat(fd int, name string) error {
 }
 
 func renameat(oldfd int, oldname string, newfd int, newname string) error {
-	return unix.Renameat(oldfd, oldname, newfd, newname)
+	return ignoringEINTR(func() error {
+		return unix.Renameat(oldfd, oldname, newfd, newname)
+	})
 }
 
 func linkat(oldfd int, oldname string, newfd int, newname string) error {
-	return unix.Linkat(oldfd, oldname, newfd, newname, 0)
+	return ignoringEINTR(func() error {
+		return unix.Linkat(oldfd, oldname, newfd, newname, 0)
+	})
 }
 
 func symlinkat(oldname string, newfd int, newname string) error {
-	return unix.Symlinkat(oldname, newfd, newname)
+	return ignoringEINTR(func() error {
+		return unix.Symlinkat(oldname, newfd, newname)
+	})
 }
 
 func lstatat(parent int, name string) (FileInfo, error) {
