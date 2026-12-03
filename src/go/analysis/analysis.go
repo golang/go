@@ -77,6 +77,7 @@ type Analyzer struct {
 	FactTypes []Fact
 }
 
+// String returns the analyzers's name.
 func (a *Analyzer) String() string { return a.Name }
 
 // A Pass provides information to the Run function that
@@ -207,6 +208,7 @@ func (pass *Pass) ReportRangef(rng Range, format string, args ...any) {
 	pass.Report(Diagnostic{Pos: rng.Pos(), End: rng.End(), Message: msg})
 }
 
+// String returns a description of the pass.
 func (pass *Pass) String() string {
 	return fmt.Sprintf("%s@%s", pass.Analyzer.Name, pass.Pkg.Path())
 }
