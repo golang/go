@@ -29,6 +29,7 @@ import (
 // $GOROOT/test/typeparam through Encode and Decode, and compares the
 // result with the package type-checked from source.
 func TestRoundTripTypeparamTests(t *testing.T) {
+	needsGoTool(t) // for go list
 	needsGOROOTDir(t, "test")
 
 	// Check go files in test/typeparam.
