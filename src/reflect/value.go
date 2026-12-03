@@ -3247,8 +3247,8 @@ func (v Value) Comparable() bool {
 					return false
 				}
 			}
-			return true
 		}
+		// An empty array's comparability depends on its element type.
 		return v.Type().Comparable()
 
 	case Interface:
