@@ -41,7 +41,7 @@ type clientHandshakeState struct {
 	ticket       []byte        // a fresh ticket received during this handshake
 }
 
-func (c *Conn) makeClientHello() (*clientHelloMsg, *keySharePrivateKeys, *echClientContext, error) {
+func (c *Conn) makeClientHello() (*clientHelloMsg, map[CurveID]*keySharePrivateKeys, *echClientContext, error) {
 	config := c.config
 	if len(config.ServerName) == 0 && !config.InsecureSkipVerify {
 		return nil, nil, nil, errors.New("tls: either ServerName or InsecureSkipVerify must be specified in the tls.Config")
@@ -124,7 +124,7 @@ func (c *Conn) makeClientHello() (*clientHelloMsg, *keySharePrivateKeys, *echCli
 		hello.supportedSignatureAlgorithmsCert = supportedSignatureAlgorithmsCert(minVersion, maxVersion)
 	}
 
-	var keyShareKeys *keySharePrivateKeys
+	var keyShareKeys map[CurveID]*keySharePrivateKeys
 	if maxVersion >= VersionTLS13 {
 		// Reset the list of ciphers when the client only supports TLS 1.3.
 		if minVersion >= VersionTLS13 {
@@ -139,24 +139,9 @@ func (c *Conn) makeClientHello() (*clientHelloMsg, *keySharePrivateKeys, *echCli
 			hello.cipherSuites = append(hello.cipherSuites, defaultCipherSuitesTLS13NoAES...)
 		}
 
-		if len(hello.supportedCurves) == 0 {
-			return nil, nil, nil, errors.New("tls: no supported key exchange methods (CurveIDs)")
-		}
-		// Since the order is fixed, the first one is always the one to send a
-		// key share for. All the PQ hybrids sort first, and produce a fallback
-		// ECDH share.
-		curveID := hello.supportedCurves[0]
-		ke, err := keyExchangeForCurveID(curveID)
-		if err != nil {
-			return nil, nil, nil, errors.New("tls: internal error: supportsCurve accepted unimplemented curve")
-		}
-		keyShareKeys, hello.keyShares, err = ke.keyShares(config.rand())
+		keyShareKeys, hello.keyShares, err = config.clientKeyShares(hello.supportedCurves)
 		if err != nil {
 			return nil, nil, nil, err
-		}
-		// Only send the fallback ECDH share if the corresponding CurveID is enabled.
-		if len(hello.keyShares) == 2 && !slices.Contains(hello.supportedCurves, hello.keyShares[1].group) {
-			hello.keyShares = hello.keyShares[:1]
 		}
 	}
 
@@ -205,6 +190,43 @@ func (c *Conn) makeClientHello() (*clientHelloMsg, *keySharePrivateKeys, *echCli
 	}
 
 	return hello, keyShareKeys, ech, nil
+}
+
+func (c *Config) clientKeyShares(curves []CurveID) (map[CurveID]*keySharePrivateKeys, []keyShare, error) {
+	if len(curves) == 0 {
+		return nil, nil, errors.New("tls: no supported key exchange methods (CurveIDs)")
+	}
+	groups := curves[:1]
+	p384Fallback := len(c.CurvePreferences) == 0 && curves[0] == X25519MLKEM768 &&
+		slices.Contains(curves, CurveP384) && tlsdemote256ecc.Value() != "0"
+	if p384Fallback {
+		groups = []CurveID{X25519MLKEM768, CurveP384}
+	}
+
+	keys := make(map[CurveID]*keySharePrivateKeys)
+	var shares []keyShare
+	for _, group := range groups {
+		ke, err := keyExchangeForCurveID(group)
+		if err != nil {
+			return nil, nil, errors.New("tls: internal error: supportsCurve accepted unimplemented curve")
+		}
+		priv, groupShares, err := ke.keyShares(c.rand())
+		if err != nil {
+			return nil, nil, err
+		}
+		// A hybrid also produces a standalone share for its ECDH component.
+		// With the default pair, P-384 supplies the fallback, so drop the
+		// standalone X25519 share. With a single selected group, keep the
+		// standalone share only if the client supports its curve.
+		if len(groupShares) == 2 && (p384Fallback || !slices.Contains(curves, groupShares[1].group)) {
+			groupShares = groupShares[:1]
+		}
+		for _, share := range groupShares {
+			keys[share.group] = priv
+		}
+		shares = append(shares, groupShares...)
+	}
+	return keys, shares, nil
 }
 
 type echClientContext struct {

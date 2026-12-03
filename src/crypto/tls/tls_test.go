@@ -2029,8 +2029,8 @@ func TestHandshakeMLKEM(t *testing.T) {
 		t.Skip("ML-KEM not supported in BoringCrypto FIPS mode")
 	}
 	defaultWithPQ := []CurveID{X25519MLKEM768, SecP256r1MLKEM768, SecP384r1MLKEM1024,
-		X25519, CurveP256, CurveP384, CurveP521}
-	defaultWithoutPQ := []CurveID{X25519, CurveP256, CurveP384, CurveP521}
+		CurveP384, CurveP521, X25519, CurveP256}
+	defaultWithoutPQ := []CurveID{CurveP384, CurveP521, X25519, CurveP256}
 	var tests = []struct {
 		name           string
 		clientConfig   func(*Config)
@@ -2059,6 +2059,52 @@ func TestHandshakeMLKEM(t *testing.T) {
 				config.CurvePreferences = []CurveID{X25519}
 			},
 			expectClient:   defaultWithPQ,
+			expectSelected: X25519,
+			expectHRR:      true,
+		},
+		{
+			name: "ServerCurvePreferencesP384",
+			serverConfig: func(config *Config) {
+				config.CurvePreferences = []CurveID{CurveP384}
+			},
+			expectClient:   defaultWithPQ,
+			expectSelected: CurveP384,
+		},
+		{
+			name: "ServerPrefersP521OverP256",
+			serverConfig: func(config *Config) {
+				config.CurvePreferences = []CurveID{CurveP256, CurveP521}
+			},
+			expectClient:   defaultWithPQ,
+			expectSelected: CurveP521,
+			expectHRR:      true,
+		},
+		{
+			name: "ServerWithoutPQ",
+			serverConfig: func(config *Config) {
+				config.CurvePreferences = []CurveID{X25519, CurveP256, CurveP384, CurveP521}
+			},
+			expectClient:   defaultWithPQ,
+			expectSelected: CurveP384,
+		},
+		{
+			name: "ClientClassicalCurvePreferences",
+			clientConfig: func(config *Config) {
+				config.CurvePreferences = []CurveID{X25519, CurveP256, CurveP384}
+			},
+			expectClient:   []CurveID{CurveP384, X25519, CurveP256},
+			expectSelected: CurveP384,
+		},
+		{
+			name: "GODEBUG tlsdemote256ecc=0",
+			preparation: func(t *testing.T) {
+				testenv.SetGODEBUG(t, "tlsdemote256ecc=0")
+			},
+			serverConfig: func(config *Config) {
+				config.CurvePreferences = []CurveID{X25519}
+			},
+			expectClient: []CurveID{X25519MLKEM768, SecP256r1MLKEM768, SecP384r1MLKEM1024,
+				X25519, CurveP256, CurveP384, CurveP521},
 			expectSelected: X25519,
 		},
 		{
@@ -2140,7 +2186,7 @@ func TestHandshakeMLKEM(t *testing.T) {
 				config.MaxVersion = VersionTLS12
 			},
 			expectClient:   defaultWithoutPQ,
-			expectSelected: X25519,
+			expectSelected: CurveP384,
 		},
 		{
 			name: "ServerTLSv12",
@@ -2148,7 +2194,7 @@ func TestHandshakeMLKEM(t *testing.T) {
 				config.MaxVersion = VersionTLS12
 			},
 			expectClient:   defaultWithPQ,
-			expectSelected: X25519,
+			expectSelected: CurveP384,
 		},
 		{
 			name: "GODEBUG tlsmlkem=0",
@@ -2156,6 +2202,15 @@ func TestHandshakeMLKEM(t *testing.T) {
 				testenv.SetGODEBUG(t, "tlsmlkem=0")
 			},
 			expectClient:   defaultWithoutPQ,
+			expectSelected: CurveP384,
+		},
+		{
+			name: "GODEBUG tlsmlkem=0 tlsdemote256ecc=0",
+			preparation: func(t *testing.T) {
+				testenv.SetGODEBUG(t, "tlsmlkem=0")
+				testenv.SetGODEBUG(t, "tlsdemote256ecc=0")
+			},
+			expectClient:   []CurveID{X25519, CurveP256, CurveP384, CurveP521},
 			expectSelected: X25519,
 		},
 		{
@@ -2163,7 +2218,7 @@ func TestHandshakeMLKEM(t *testing.T) {
 			preparation: func(t *testing.T) {
 				testenv.SetGODEBUG(t, "tlssecpmlkem=0")
 			},
-			expectClient:   []CurveID{X25519MLKEM768, X25519, CurveP256, CurveP384, CurveP521},
+			expectClient:   []CurveID{X25519MLKEM768, CurveP384, CurveP521, X25519, CurveP256},
 			expectSelected: X25519MLKEM768,
 		},
 		{
@@ -2201,7 +2256,7 @@ func TestHandshakeMLKEM(t *testing.T) {
 				config.CurvePreferences = []CurveID{MLKEM1024}
 			},
 			expectClient: []CurveID{X25519MLKEM768, SecP256r1MLKEM768, SecP384r1MLKEM1024,
-				MLKEM1024, X25519, CurveP256, CurveP384, CurveP521},
+				MLKEM1024, CurveP384, CurveP521, X25519, CurveP256},
 			expectSelected: MLKEM1024,
 			expectHRR:      true,
 		},

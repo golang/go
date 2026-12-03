@@ -818,6 +818,13 @@ type Config struct {
 	// [SecP384r1MLKEM1024] hybrid post-quantum key exchanges, too. To disable
 	// them, set CurvePreferences explicitly or use either the
 	// GODEBUG=tlsmlkem=0 or the GODEBUG=tlssecpmlkem=0 environment variable.
+	//
+	// The default order for classical curves is [CurveP384], [CurveP521],
+	// [X25519], then [CurveP256].
+	// In the initial TLS 1.3 ClientHello, clients using the default
+	// CurvePreferences send a [CurveP384] key share alongside [X25519MLKEM768],
+	// or on its own if post-quantum key exchanges are disabled.
+	// Set GODEBUG=tlsdemote256ecc=0 to restore the previous order and key shares.
 	CurvePreferences []CurveID
 
 	// DynamicRecordSizingDisabled disables adaptive sizing of TLS records.
