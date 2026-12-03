@@ -7544,36 +7544,6 @@ func rewriteValue_OpRISCV64OR(v *ssa.Value) bool {
 		}
 		break
 	}
-	// match: (OR (CZEROEQZ <t> x cond) (CZERONEZ <t> (SUBW x y) cond))
-	// result: (SUBW x (CZERONEZ <t> y cond))
-	for {
-		for _i0 := 0; _i0 <= 1; _i0, v_0, v_1 = _i0+1, v_1, v_0 {
-			if v_0.Op != ssaop.OpRISCV64CZEROEQZ {
-				continue
-			}
-			t := v_0.Type
-			cond := v_0.Args[1]
-			x := v_0.Args[0]
-			if v_1.Op != ssaop.OpRISCV64CZERONEZ || v_1.Type != t {
-				continue
-			}
-			_ = v_1.Args[1]
-			v_1_0 := v_1.Args[0]
-			if v_1_0.Op != ssaop.OpRISCV64SUBW {
-				continue
-			}
-			y := v_1_0.Args[1]
-			if x != v_1_0.Args[0] || cond != v_1.Args[1] {
-				continue
-			}
-			v.Reset(ssaop.OpRISCV64SUBW)
-			v0 := b.NewValue0(v.Pos, ssaop.OpRISCV64CZERONEZ, t)
-			v0.AddArg2(y, cond)
-			v.AddArg2(x, v0)
-			return true
-		}
-		break
-	}
 	// match: (OR (CZEROEQZ <t> (ADD x y) cond) (CZERONEZ <t> x cond))
 	// result: (ADD x (CZEROEQZ <t> y cond))
 	for {
@@ -7706,36 +7676,6 @@ func rewriteValue_OpRISCV64OR(v *ssa.Value) bool {
 				v.AddArg2(x, v0)
 				return true
 			}
-		}
-		break
-	}
-	// match: (OR (CZEROEQZ <t> (SUBW x y) cond) (CZERONEZ <t> x cond))
-	// result: (SUBW x (CZEROEQZ <t> y cond))
-	for {
-		for _i0 := 0; _i0 <= 1; _i0, v_0, v_1 = _i0+1, v_1, v_0 {
-			if v_0.Op != ssaop.OpRISCV64CZEROEQZ {
-				continue
-			}
-			t := v_0.Type
-			cond := v_0.Args[1]
-			v_0_0 := v_0.Args[0]
-			if v_0_0.Op != ssaop.OpRISCV64SUBW {
-				continue
-			}
-			y := v_0_0.Args[1]
-			x := v_0_0.Args[0]
-			if v_1.Op != ssaop.OpRISCV64CZERONEZ || v_1.Type != t {
-				continue
-			}
-			_ = v_1.Args[1]
-			if x != v_1.Args[0] || cond != v_1.Args[1] {
-				continue
-			}
-			v.Reset(ssaop.OpRISCV64SUBW)
-			v0 := b.NewValue0(v.Pos, ssaop.OpRISCV64CZEROEQZ, t)
-			v0.AddArg2(y, cond)
-			v.AddArg2(x, v0)
-			return true
 		}
 		break
 	}

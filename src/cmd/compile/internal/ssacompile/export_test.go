@@ -14,6 +14,7 @@ import (
 	"cmd/compile/internal/types"
 	"cmd/internal/obj"
 	"cmd/internal/obj/arm64"
+	"cmd/internal/obj/riscv"
 	"cmd/internal/obj/s390x"
 	"cmd/internal/obj/x86"
 	"cmd/internal/src"
@@ -26,9 +27,10 @@ var Deadcode = deadcode
 var Copyelim = copyelim
 
 var testCtxts = map[string]*obj.Link{
-	"amd64": obj.Linknew(&x86.Linkamd64),
-	"s390x": obj.Linknew(&s390x.Links390x),
-	"arm64": obj.Linknew(&arm64.Linkarm64),
+	"amd64":   obj.Linknew(&x86.Linkamd64),
+	"s390x":   obj.Linknew(&s390x.Links390x),
+	"arm64":   obj.Linknew(&arm64.Linkarm64),
+	"riscv64": obj.Linknew(&riscv.LinkRISCV64),
 }
 
 func testConfig(tb testing.TB) *Conf      { return testConfigArch(tb, "amd64") }
