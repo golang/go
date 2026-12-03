@@ -66,7 +66,7 @@ func RunDriver(workerExe, workDir string, trials, workers int, cfg *Config, std 
 	}
 
 	// Monitor workers and reassign shards as-needed.
-	ticker := time.NewTicker(250 * time.Millisecond)
+	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
 
 	acc := &Output{}
