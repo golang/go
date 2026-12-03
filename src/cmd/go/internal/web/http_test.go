@@ -36,7 +36,7 @@ func TestUserAgent(t *testing.T) {
 	setTestTransport(t, ts.Client())
 	res, err := Get(Insecure, url.MustParse("https://example.tld/"))
 	if err != nil {
-		t.Error("http get:", err)
+		t.Fatalf("http get: %v", err)
 	}
 	defer res.Body.Close()
 	if got, want := reqs, 2; got != want {
