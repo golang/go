@@ -97,6 +97,7 @@ func main() {
 		if err != nil {
 			log.Fatalf("couldn't encode output: %v", err)
 		}
+		data = append(data, '\n')
 		if err := os.WriteFile(*outPath, data, 0644); err != nil {
 			log.Fatalf("couldn't write output to %q: %v", *outPath, err)
 		}
