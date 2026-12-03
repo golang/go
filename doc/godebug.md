@@ -156,6 +156,13 @@ and the [go command documentation](/cmd/go#hdr-Build_and_test_caching).
 
 ### Go 1.28
 
+Go 1.28 moved P-384 and P-521 ahead of X25519 and P-256 in the TLS group preference order.
+By default, TLS 1.3 clients send key shares for X25519MLKEM768 and P-384 in
+the initial ClientHello, or just P-384 when post-quantum key exchanges are
+disabled. This applies even when the main module declares an older Go version.
+Setting [`tlsdemote256ecc=0`](/pkg/crypto/tls/#Config.CurvePreferences) restores
+the previous group order and key shares.
+
 Go 1.28 changed the long-deprecated
 [`net/http.Transport.CancelRequest`](/pkg/net/http#Transport.CancelRequest) method
 to do nothing. The `httptransportcancelrequest=1` setting restores its previous behavior.
