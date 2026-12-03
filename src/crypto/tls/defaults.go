@@ -16,21 +16,26 @@ import (
 var tlsmlkem = godebug.New("tlsmlkem")
 var tlssecpmlkem = godebug.New("tlssecpmlkem")
 
+// With tlsdemote256ecc=0, X25519 and P-256 precede P-384 and P-521, and
+// the default client sends an initial X25519 key share.
+var tlsdemote256ecc = godebug.New("tlsdemote256ecc")
+
 // defaultCurvePreferences is the default set of supported key exchanges, as
 // well as the preference order.
 func defaultCurvePreferences() []CurveID {
+	classical := []CurveID{CurveP384, CurveP521, X25519, CurveP256}
+	if tlsdemote256ecc.Value() == "0" {
+		classical = []CurveID{X25519, CurveP256, CurveP384, CurveP521}
+	}
 	switch {
-	// tlsmlkem=0 restores the pre-Go 1.24 default.
+	// tlsmlkem=0 disables the hybrid groups added since Go 1.24.
 	case tlsmlkem.Value() == "0":
-		return []CurveID{X25519, CurveP256, CurveP384, CurveP521}
-	// tlssecpmlkem=0 restores the pre-Go 1.26 default.
+		return classical
+	// tlssecpmlkem=0 disables the hybrid groups added in Go 1.26.
 	case tlssecpmlkem.Value() == "0":
-		return []CurveID{X25519MLKEM768, X25519, CurveP256, CurveP384, CurveP521}
+		return slices.Concat([]CurveID{X25519MLKEM768}, classical)
 	default:
-		return []CurveID{
-			X25519MLKEM768, SecP256r1MLKEM768, SecP384r1MLKEM1024,
-			X25519, CurveP256, CurveP384, CurveP521,
-		}
+		return slices.Concat([]CurveID{X25519MLKEM768, SecP256r1MLKEM768, SecP384r1MLKEM1024}, classical)
 	}
 }
 
