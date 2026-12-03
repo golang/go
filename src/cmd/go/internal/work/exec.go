@@ -1024,6 +1024,13 @@ func (b *Builder) buildObject(ctx context.Context, a *Action) error {
 		if err := BuildToolchain.pack(b, a, objpkg, objects); err != nil {
 			return err
 		}
+		if !cfg.BuildWork && !cfg.BuildN {
+			// We don't need the objects anymore now that they have been packed
+			// into the archive. Remove them to reduce filesystem pressure.
+			for _, f := range ep.objects {
+				os.Remove(f)
+			}
+		}
 	}
 
 	if err := b.updateBuildID(a, objpkg); err != nil {
