@@ -61,7 +61,7 @@ var List = []OSArch{
 }
 
 var distInfo = map[OSArch]osArchInfo{
-	{"aix", "ppc64"}:       {CgoSupported: true},
+	{"aix", "ppc64"}:       {CgoSupported: true, Broken: true},
 	{"android", "386"}:     {CgoSupported: true},
 	{"android", "amd64"}:   {CgoSupported: true},
 	{"android", "arm"}:     {CgoSupported: true},
