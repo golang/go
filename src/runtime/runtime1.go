@@ -316,7 +316,6 @@ var debug struct {
 	gctrace                  int32
 	invalidptr               int32
 	madvdontneed             int32 // for Linux; issue 28466
-	memoryprofile            int32 // set to 0 to disable the memory profile's GC work
 	scavtrace                int32
 	scheddetail              int32
 	schedtrace               int32
@@ -329,6 +328,7 @@ var debug struct {
 	tracefpunwindoff         int32
 	traceadvanceperiod       int32
 	traceCheckStackOwnership int32
+	procmemprofile           int32 // set to 0 to disable the procmem profile's GC work
 	profstackdepth           int32
 	dataindependenttiming    int32
 
@@ -377,8 +377,8 @@ var dbgvars = []*dbgVar{
 	{name: "inittrace", value: &debug.inittrace},
 	{name: "invalidptr", value: &debug.invalidptr},
 	{name: "madvdontneed", value: &debug.madvdontneed},
-	{name: "memoryprofile", value: &debug.memoryprofile, def: 1},
 	{name: "panicnil", atomic: &debug.panicnil},
+	{name: "procmemprofile", value: &debug.procmemprofile, def: 1},
 	{name: "profstackdepth", value: &debug.profstackdepth, def: 128},
 	{name: "sbrk", value: &debug.sbrk},
 	{name: "scavtrace", value: &debug.scavtrace},

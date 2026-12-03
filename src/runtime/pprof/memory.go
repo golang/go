@@ -14,7 +14,7 @@ import (
 	"slices"
 )
 
-// rssVirtualFrame is a virtual frame name used in the memory profile to represent
+// rssVirtualFrame is a virtual frame name used in the procmem profile to represent
 // memory categories. The bracketed names cannot collide with real Go function names.
 type rssVirtualFrame string
 
@@ -44,26 +44,26 @@ const (
 	rssFrameFreeHeap         rssVirtualFrame = "[Free Heap]"
 )
 
-var memoryProfile = &Profile{
-	name:  "memory",
-	count: countMemory,
-	write: writeMemory,
+var procmemProfile = &Profile{
+	name:  "procmem",
+	count: countProcmem,
+	write: writeProcmem,
 }
 
-func countMemory() int { return 0 }
+func countProcmem() int { return 0 }
 
-func writeMemory(w io.Writer, debug int) error {
+func writeProcmem(w io.Writer, debug int) error {
 	if debug != 0 {
-		return fmt.Errorf("memory profile: only debug=0 is supported")
+		return fmt.Errorf("procmem profile: only debug=0 is supported")
 	}
-	if !pprof_memoryProfileEnabled() {
-		return errors.New("memory profile: disabled by GODEBUG=memoryprofile=0")
+	if !pprof_procmemProfileEnabled() {
+		return errors.New("procmem profile: disabled by GODEBUG=procmemprofile=0")
 	}
 	p, metrics := readMemProfileWithMetrics()
 	if err := validateRSSMetrics(&metrics); err != nil {
-		return fmt.Errorf("memory profile: %w", err)
+		return fmt.Errorf("procmem profile: %w", err)
 	}
-	return writeMemoryProto(w, p, int64(runtime.MemProfileRate), &metrics)
+	return writeProcmemProto(w, p, int64(runtime.MemProfileRate), &metrics)
 }
 
 func readMemProfileWithMetrics() ([]profilerecord.MemProfileRecord, profilerecord.MemProfileMetrics) {
@@ -96,7 +96,7 @@ func validateRSSMetrics(m *profilerecord.MemProfileMetrics) error {
 	return nil
 }
 
-func writeMemoryProto(w io.Writer, p []profilerecord.MemProfileRecord, rate int64, m *profilerecord.MemProfileMetrics) error {
+func writeProcmemProto(w io.Writer, p []profilerecord.MemProfileRecord, rate int64, m *profilerecord.MemProfileMetrics) error {
 	b := newProfileBuilder(w)
 	b.pbValueType(tagProfile_PeriodType, "space", "bytes")
 	b.pb.int64Opt(tagProfile_Period, 1)
@@ -135,7 +135,7 @@ func writeMemoryProto(w io.Writer, p []profilerecord.MemProfileRecord, rate int6
 		b.pb.uint64Opt(tagFunction_ID, funcID)
 		b.pb.int64Opt(tagFunction_Name, b.stringIndex(name))
 		b.pb.int64Opt(tagFunction_SystemName, b.stringIndex(name))
-		b.pb.int64Opt(tagFunction_Filename, b.stringIndex("[memory profile]"))
+		b.pb.int64Opt(tagFunction_Filename, b.stringIndex("[procmem profile]"))
 		b.pb.endMessage(tagProfile_Function, fStart)
 		locID := b.reserveLocID()
 		lStart := b.pb.startMessage()

@@ -19,30 +19,30 @@ import (
 	"testing"
 )
 
-func TestMemoryProfileRSSUnsupported(t *testing.T) {
+func TestProcmemProfileRSSUnsupported(t *testing.T) {
 	if runtime.GOOS == "linux" || runtime.GOOS == "darwin" {
 		return
 	}
 	var buf bytes.Buffer
-	if err := Lookup("memory").WriteTo(&buf, 0); err != nil {
-		t.Fatalf("writing memory profile: %v", err)
+	if err := Lookup("procmem").WriteTo(&buf, 0); err != nil {
+		t.Fatalf("writing procmem profile: %v", err)
 	}
 	p, err := profile.Parse(&buf)
 	if err != nil {
-		t.Fatalf("parsing memory profile: %v", err)
+		t.Fatalf("parsing procmem profile: %v", err)
 	}
 	if !slices.Contains(p.Comments, "RSS is unavailable on this system") {
-		t.Error("memory profile does not report unavailable RSS")
+		t.Error("procmem profile does not report unavailable RSS")
 	}
 }
 
-func TestMemoryProfileDisabled(t *testing.T) {
-	if os.Getenv("GO_TEST_MEMORYPROFILE_DISABLED") == "" {
-		// GODEBUG=memoryprofile is read at startup, so re-run this test
+func TestProcmemProfileDisabled(t *testing.T) {
+	if os.Getenv("GO_TEST_PROCMEMPROFILE_DISABLED") == "" {
+		// GODEBUG=procmemprofile is read at startup, so re-run this test
 		// in a subprocess with the setting applied.
 		cmd := testenv.CleanCmdEnv(testenv.Command(t, testenv.Executable(t),
 			"-test.run=^"+t.Name()+"$", "-test.v"))
-		cmd.Env = append(cmd.Env, "GO_TEST_MEMORYPROFILE_DISABLED=1", "GODEBUG=memoryprofile=0")
+		cmd.Env = append(cmd.Env, "GO_TEST_PROCMEMPROFILE_DISABLED=1", "GODEBUG=procmemprofile=0")
 		out, err := cmd.CombinedOutput()
 		if err != nil || !bytes.Contains(out, []byte("--- PASS: "+t.Name())) {
 			t.Fatalf("subprocess failed: %v\n%s", err, out)
@@ -50,12 +50,12 @@ func TestMemoryProfileDisabled(t *testing.T) {
 		return
 	}
 
-	err := Lookup("memory").WriteTo(io.Discard, 0)
-	if err == nil || !strings.Contains(err.Error(), "memoryprofile=0") {
-		t.Errorf("writing memory profile: got error %v, want error mentioning memoryprofile=0", err)
+	err := Lookup("procmem").WriteTo(io.Discard, 0)
+	if err == nil || !strings.Contains(err.Error(), "procmemprofile=0") {
+		t.Errorf("writing procmem profile: got error %v, want error mentioning procmemprofile=0", err)
 	}
 
-	// The heap profile does not depend on the memory profile metrics.
+	// The heap profile does not depend on the procmem profile metrics.
 	var buf bytes.Buffer
 	if err := Lookup("heap").WriteTo(&buf, 0); err != nil {
 		t.Fatalf("writing heap profile: %v", err)
@@ -65,17 +65,17 @@ func TestMemoryProfileDisabled(t *testing.T) {
 	}
 }
 
-func TestMemoryProfileStructure(t *testing.T) {
+func TestProcmemProfileStructure(t *testing.T) {
 	// Do a GC so we have heap metrics
 	runtime.GC()
 	var buf bytes.Buffer
-	if err := Lookup("memory").WriteTo(&buf, 0); err != nil {
-		t.Fatalf("writing memory profile: %v", err)
+	if err := Lookup("procmem").WriteTo(&buf, 0); err != nil {
+		t.Fatalf("writing procmem profile: %v", err)
 	}
 
 	p, err := profile.Parse(&buf)
 	if err != nil {
-		t.Fatalf("parsing memory profile: %v", err)
+		t.Fatalf("parsing procmem profile: %v", err)
 	}
 	t.Logf("%v", p)
 	if len(p.SampleType) != 1 {
@@ -142,7 +142,7 @@ func TestMemoryProfileStructure(t *testing.T) {
 			}
 		}
 		if prefix == "" {
-			t.Errorf("memory profile traceback %q does not start with an expected virtual memory prefix", traceback)
+			t.Errorf("procmem profile traceback %q does not start with an expected virtual memory prefix", traceback)
 			continue
 		}
 		seenPrefixes[prefix] = true
@@ -201,7 +201,7 @@ func allocateRSSProfileLatest() {
 	rssProfileCycleSink = make([]byte, rssProfileCycleAllocationSize)
 }
 
-func TestMemoryProfileHeapSamples(t *testing.T) {
+func TestProcmemProfileHeapSamples(t *testing.T) {
 	// Disable automatic GC so reading a profile cannot change which GC it describes.
 	oldGCPercent := debug.SetGCPercent(-1)
 	defer debug.SetGCPercent(oldGCPercent)
@@ -214,7 +214,7 @@ func TestMemoryProfileHeapSamples(t *testing.T) {
 	live := allocateRSSProfileLive()
 	runtime.GC()
 
-	// The memory profile should show the state of the heap as of the latest
+	// The procmem profile should show the state of the heap as of the latest
 	// complete garbage collection, so we shouldn't see these.
 	for range 3 {
 		allocateRSSProfileStale()
@@ -232,12 +232,12 @@ func TestMemoryProfileHeapSamples(t *testing.T) {
 	checkProfile := func(wantDead bool) {
 		t.Helper()
 		var buf bytes.Buffer
-		if err := Lookup("memory").WriteTo(&buf, 0); err != nil {
-			t.Fatalf("writing memory profile: %v", err)
+		if err := Lookup("procmem").WriteTo(&buf, 0); err != nil {
+			t.Fatalf("writing procmem profile: %v", err)
 		}
 		p, err := profile.Parse(&buf)
 		if err != nil {
-			t.Fatalf("parsing memory profile: %v", err)
+			t.Fatalf("parsing procmem profile: %v", err)
 		}
 		t.Logf("%v", p)
 
@@ -286,7 +286,7 @@ func TestMemoryProfileHeapSamples(t *testing.T) {
 	runtime.KeepAlive(live)
 }
 
-func TestMemoryProfileRuntimeLeafFrames(t *testing.T) {
+func TestProcmemProfileRuntimeLeafFrames(t *testing.T) {
 	oldGCPercent := debug.SetGCPercent(-1)
 	defer debug.SetGCPercent(oldGCPercent)
 
@@ -300,7 +300,7 @@ func TestMemoryProfileRuntimeLeafFrames(t *testing.T) {
 
 	runtime.GC()
 	var buf bytes.Buffer
-	if err := Lookup("memory").WriteTo(&buf, 0); err != nil {
+	if err := Lookup("procmem").WriteTo(&buf, 0); err != nil {
 		t.Fatalf("writing profile: %v", err)
 	}
 	p, err := profile.Parse(&buf)
@@ -346,7 +346,7 @@ func rssSampleHasFrame(sample *profile.Sample, name string) bool {
 	return false
 }
 
-func TestMemoryProfileNonGoBreakdown(t *testing.T) {
+func TestProcmemProfileNonGoBreakdown(t *testing.T) {
 	// Go memory is 100 bytes: 60 bytes of heap objects (40 live, 20 dead)
 	// and 40 bytes of other runtime memory.
 	goMetrics := profilerecord.MemProfileMetrics{
@@ -403,12 +403,12 @@ func TestMemoryProfileNonGoBreakdown(t *testing.T) {
 			m := goMetrics
 			m.RSS, m.RSSShared, m.RSSHasShared = tc.rss, tc.shared, tc.hasShared
 			var buf bytes.Buffer
-			if err := writeMemoryProto(&buf, nil, 1, &m); err != nil {
-				t.Fatalf("writing memory profile: %v", err)
+			if err := writeProcmemProto(&buf, nil, 1, &m); err != nil {
+				t.Fatalf("writing procmem profile: %v", err)
 			}
 			p, err := profile.Parse(&buf)
 			if err != nil {
-				t.Fatalf("parsing memory profile: %v", err)
+				t.Fatalf("parsing procmem profile: %v", err)
 			}
 			got := make(map[string]int64)
 			for _, s := range p.Sample {

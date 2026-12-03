@@ -105,7 +105,7 @@ import (
 //
 // Each Profile has a unique name. A few profiles are predefined:
 //
-//	memory         - a breakdown of process memory usage
+//	procmem        - a breakdown of process memory usage
 //	heap           - a sampling of memory allocations of live objects
 //	allocs         - a sampling of all past memory allocations
 //
@@ -124,9 +124,9 @@ import (
 // the [StartCPUProfile] and [StopCPUProfile] functions, because it streams
 // output to a writer during profiling.
 //
-// # Memory profile
+// # Procmem profile
 //
-// The memory profile breaks down the process's resident set size (RSS) into Go
+// The procmem profile breaks down the process's resident set size (RSS) into Go
 // and non-Go memory. Go memory is further split into the heap, stacks, and
 // runtime metadata, using the runtime's memory metrics (see [runtime/metrics]).
 // The heap includes sampled live objects, as well as dead objects the most
@@ -164,7 +164,7 @@ import (
 // flags select which to display, defaulting to -inuse_space (live objects,
 // scaled by size).
 //
-// For most uses, prefer the memory profile, which includes the same live heap
+// For most uses, prefer the procmem profile, which includes the same live heap
 // samples along with the rest of the process's memory usage.
 //
 // # Allocs profile
@@ -288,7 +288,7 @@ func lockProfiles() {
 	if profiles.m == nil {
 		// Initial built-in profiles.
 		profiles.m = map[string]*Profile{
-			"memory":        memoryProfile,
+			"procmem":       procmemProfile,
 			"heap":          heapProfile,
 			"allocs":        allocsProfile,
 			"goroutine":     goroutineProfile,
@@ -689,7 +689,7 @@ func writeHeapInternal(w io.Writer, debug int, defaultSampleType string) error {
 		}
 		// Profile grew; try again.
 	}
-	_ = metrics // reserved for future use by the memory profile
+	_ = metrics // reserved for future use by the procmem profile
 
 	if debug == 0 {
 		return writeHeapProto(w, p, int64(runtime.MemProfileRate), defaultSampleType)
@@ -1076,8 +1076,8 @@ func pprof_cyclesPerSecond() int64
 //go:linknamestd pprof_memProfileInternal
 func pprof_memProfileInternal(p []profilerecord.MemProfileRecord, inuseZero bool, metrics *profilerecord.MemProfileMetrics) (n int, ok bool)
 
-//go:linknamestd pprof_memoryProfileEnabled
-func pprof_memoryProfileEnabled() bool
+//go:linknamestd pprof_procmemProfileEnabled
+func pprof_procmemProfileEnabled() bool
 
 //go:linkname pprof_blockProfileInternal runtime.pprof_blockProfileInternal
 func pprof_blockProfileInternal(p []profilerecord.BlockProfileRecord) (n int, ok bool)

@@ -406,7 +406,7 @@ func mProf_AdvanceCycle(heapStats *heapStatsDelta) {
 	// current cycle, which is now ready to publish, describes the previous
 	// mark termination.
 	mProfCycle.increment()
-	if !memoryProfileEnabled() {
+	if !procmemProfileEnabled() {
 		return
 	}
 	memstats.heapStats.unsafeRead(heapStats)
@@ -435,7 +435,7 @@ func mProf_Publish() {
 // with the heap profile into out. Heap-related fields of out are derived from
 // the provided heapStats and mcacheStats collected during mark termination.
 func captureMProfMetrics(out *profilerecord.MemProfileMetrics, heapStats *heapStatsDelta, mcacheStats uint64) {
-	if !memoryProfileEnabled() {
+	if !procmemProfileEnabled() {
 		return
 	}
 	*out = profilerecord.MemProfileMetrics{}
@@ -973,12 +973,12 @@ var MemProfileRate int = 512 * 1024
 // We check if the runtime.memProfileInternal symbol is present.
 var disableMemoryProfiling bool
 
-// memoryProfileEnabled reports whether the runtime collects the RSS and
-// runtime metrics that the runtime/pprof memory profile reports. This work is
+// procmemProfileEnabled reports whether the runtime collects the RSS and
+// runtime metrics that the runtime/pprof procmem profile reports. This work is
 // done during GC, so it is skipped if memory profiling is disabled by the linker
-// or by GODEBUG=memoryprofile=0.
-func memoryProfileEnabled() bool {
-	return !disableMemoryProfiling && debug.memoryprofile != 0
+// or by GODEBUG=procmemprofile=0.
+func procmemProfileEnabled() bool {
+	return !disableMemoryProfiling && debug.procmemprofile != 0
 }
 
 // A MemProfileRecord describes the live objects allocated
@@ -1158,12 +1158,12 @@ func pprof_memProfileInternal(p []profilerecord.MemProfileRecord, inuseZero bool
 	}, metrics)
 }
 
-// pprof_memoryProfileEnabled reports whether the runtime collects the
-// metrics needed by the runtime/pprof memory profile.
+// pprof_procmemProfileEnabled reports whether the runtime collects the
+// metrics needed by the runtime/pprof procmem profile.
 //
-//go:linknamestd pprof_memoryProfileEnabled runtime/pprof.pprof_memoryProfileEnabled
-func pprof_memoryProfileEnabled() bool {
-	return memoryProfileEnabled()
+//go:linknamestd pprof_procmemProfileEnabled runtime/pprof.pprof_procmemProfileEnabled
+func pprof_procmemProfileEnabled() bool {
+	return procmemProfileEnabled()
 }
 
 func iterate_memprof(fn func(*bucket, uintptr, *uintptr, uintptr, uintptr, uintptr)) {
