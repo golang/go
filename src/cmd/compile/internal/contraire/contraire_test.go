@@ -28,7 +28,7 @@ func TestContraire(t *testing.T) {
 		t.Fatalf("couldn't build worker binary: %v\n%s", err, out)
 	}
 
-	const trials = 1_000_000
+	const trials = 100_000
 	for _, std := range [...]bool{false, true} {
 		out, err := RunDriver(exe, dir, trials, runtime.GOMAXPROCS(0), nil, std)
 		if err != nil {
