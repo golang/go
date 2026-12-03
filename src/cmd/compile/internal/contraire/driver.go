@@ -20,7 +20,7 @@ import (
 
 // RunDriver manages workers that generate and type-check programs. It returns a
 // summary of the workers' outputs (or an error).
-func RunDriver(workerExe, workDir string, trials, workers int, cfg *Config, std bool) (*Output, error) {
+func RunDriver(workerExe, workDir string, trials, workers int, timeout time.Duration, cfg *Config, std bool) (*Output, error) {
 	if trials < 1 {
 		return nil, errors.New("trials must be positive")
 	}
@@ -28,6 +28,9 @@ func RunDriver(workerExe, workDir string, trials, workers int, cfg *Config, std 
 		return nil, errors.New("workers must be positive")
 	}
 	workers = min(workers, trials)
+	if timeout < 1 {
+		return nil, errors.New("timeout must be positive")
+	}
 
 	// Recreate the driver directory in case a prior run didn't exit cleanly.
 	driverDir := filepath.Join(workDir, "contraire")
@@ -66,7 +69,7 @@ func RunDriver(workerExe, workDir string, trials, workers int, cfg *Config, std 
 	}
 
 	// Monitor workers and reassign shards as-needed.
-	ticker := time.NewTicker(time.Second)
+	ticker := time.NewTicker(timeout)
 	defer ticker.Stop()
 
 	acc := &Output{}

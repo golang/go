@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"testing"
+	"time"
 )
 
 func TestContraire(t *testing.T) {
@@ -28,9 +29,8 @@ func TestContraire(t *testing.T) {
 		t.Fatalf("couldn't build worker binary: %v\n%s", err, out)
 	}
 
-	const trials = 100_000
 	for _, std := range [...]bool{false, true} {
-		out, err := RunDriver(exe, dir, trials, runtime.GOMAXPROCS(0), nil, std)
+		out, err := RunDriver(exe, dir, 100_000, runtime.GOMAXPROCS(0), 1*time.Second, nil, std)
 		if err != nil {
 			t.Fatal(err)
 		}

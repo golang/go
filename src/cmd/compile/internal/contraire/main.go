@@ -14,6 +14,7 @@ import (
 	"log"
 	"os"
 	"runtime"
+	"time"
 )
 
 var (
@@ -22,6 +23,10 @@ var (
 	// (Optional) Sets the number of workers that will generate programs in
 	// parallel; each worker gets a process.
 	workers = flag.Int("workers", runtime.GOMAXPROCS(0), "number of worker processes")
+
+	// (Optional) Sets the timeout for a worker to make progress before the
+	// driver assumes it to be hanging.
+	timeout = flag.Duration("timeout", 100*time.Millisecond, "worker progress timeout")
 
 	// ============================= Shared Flags =============================
 
@@ -81,7 +86,7 @@ func main() {
 		}
 	}
 
-	out, err := contraire.RunDriver(exe, os.TempDir(), *trials, *workers, cfg, *std)
+	out, err := contraire.RunDriver(exe, os.TempDir(), *trials, *workers, *timeout, cfg, *std)
 	if err != nil {
 		log.Fatal(err)
 	}
