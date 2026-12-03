@@ -11,7 +11,7 @@ require (
 	golang.org/x/sys v0.50.1-0.20261120131340-d4690d67735d
 	golang.org/x/telemetry v0.0.0-20261124234621-1402bdb29cb5
 	golang.org/x/term v0.48.0
-	golang.org/x/tools v0.53.1-0.20261126161324-9b1bd87ef490
+	golang.org/x/tools v0.53.1-0.20261203184735-823cb7eae328
 )
 
 require (

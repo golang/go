@@ -74,7 +74,7 @@ golang.org/x/text/internal/tag
 golang.org/x/text/language
 golang.org/x/text/transform
 golang.org/x/text/unicode/norm
-# golang.org/x/tools v0.53.1-0.20261126161324-9b1bd87ef490
+# golang.org/x/tools v0.53.1-0.20261203184735-823cb7eae328
 ## explicit; go 1.26.0
 golang.org/x/tools/cmd/bisect
 golang.org/x/tools/cover

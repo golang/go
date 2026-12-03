@@ -41,7 +41,6 @@ var Suite = []*analysis.Analyzer{
 	MapsLoopAnalyzer,
 	MinMaxAnalyzer,
 	NewExprAnalyzer,
-	OmitZeroAnalyzer,
 	PlusBuildAnalyzer,
 	RangeIntAnalyzer,
 	reflectTypeAssertAnalyzer, // awaiting public symbol
@@ -64,6 +63,7 @@ var Suite = []*analysis.Analyzer{
 	// AppendClippedAnalyzer, 	// not nil-preserving
 	// BLoopAnalyzer, 		// may skew benchmark results, see golang/go#74967
 	// FmtAppendfAnalyzer, 		// makes code less clear, see golang/go#77581
+	// OmitZeroAnalyzer, 		// other packages may read the omitempty tag, see golang/go#83236
 	// SlicesDeleteAnalyzer, 	// not nil-preserving
 }
 
