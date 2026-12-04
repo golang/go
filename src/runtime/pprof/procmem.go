@@ -14,34 +14,34 @@ import (
 	"slices"
 )
 
-// rssVirtualFrame is a virtual frame name used in the procmem profile to represent
+// procmemVirtualFrame is a virtual frame name used in the procmem profile to represent
 // memory categories. The bracketed names cannot collide with real Go function names.
-type rssVirtualFrame string
+type procmemVirtualFrame string
 
 const (
-	rssFrameGoMemory         rssVirtualFrame = "[Go Memory]"
-	rssFrameNonGoMemory      rssVirtualFrame = "[Non-Go Memory]"
-	rssFrameFileShared       rssVirtualFrame = "[File & Shared]"
-	rssFrameAnonymous        rssVirtualFrame = "[Anonymous]"
-	rssFrameStacks           rssVirtualFrame = "[Stacks]"
-	rssFrameGoroutineStacks  rssVirtualFrame = "[Goroutine Stacks]"
-	rssFrameOSStacks         rssVirtualFrame = "[OS Stacks]"
-	rssFrameRuntime          rssVirtualFrame = "[Runtime]"
-	rssFrameMetadata         rssVirtualFrame = "[Metadata]"
-	rssFrameMSpan            rssVirtualFrame = "[MSpan]"
-	rssFrameInUseMSpans      rssVirtualFrame = "[In-Use MSpans]"
-	rssFrameFreeMSpans       rssVirtualFrame = "[Free MSpans]"
-	rssFrameMCache           rssVirtualFrame = "[MCache]"
-	rssFrameInUseMCaches     rssVirtualFrame = "[In-Use MCaches]"
-	rssFrameFreeMCaches      rssVirtualFrame = "[Free MCaches]"
-	rssFrameOtherMetadata    rssVirtualFrame = "[Other Metadata]"
-	rssFrameProfilingBuckets rssVirtualFrame = "[Profiling Buckets]"
-	rssFrameOtherRuntime     rssVirtualFrame = "[Other Runtime]"
-	rssFrameHeap             rssVirtualFrame = "[Heap]"
-	rssFrameLiveHeap         rssVirtualFrame = "[Live Heap]"
-	rssFrameDeadHeap         rssVirtualFrame = "[Dead Heap]"
-	rssFrameUnusedHeap       rssVirtualFrame = "[Unused Heap]"
-	rssFrameFreeHeap         rssVirtualFrame = "[Free Heap]"
+	procmemFrameGoMemory         procmemVirtualFrame = "[Go Memory]"
+	procmemFrameNonGoMemory      procmemVirtualFrame = "[Non-Go Memory]"
+	procmemFrameFileShared       procmemVirtualFrame = "[File & Shared]"
+	procmemFrameAnonymous        procmemVirtualFrame = "[Anonymous]"
+	procmemFrameStacks           procmemVirtualFrame = "[Stacks]"
+	procmemFrameGoroutineStacks  procmemVirtualFrame = "[Goroutine Stacks]"
+	procmemFrameOSStacks         procmemVirtualFrame = "[OS Stacks]"
+	procmemFrameRuntime          procmemVirtualFrame = "[Runtime]"
+	procmemFrameMetadata         procmemVirtualFrame = "[Metadata]"
+	procmemFrameMSpan            procmemVirtualFrame = "[MSpan]"
+	procmemFrameInUseMSpans      procmemVirtualFrame = "[In-Use MSpans]"
+	procmemFrameFreeMSpans       procmemVirtualFrame = "[Free MSpans]"
+	procmemFrameMCache           procmemVirtualFrame = "[MCache]"
+	procmemFrameInUseMCaches     procmemVirtualFrame = "[In-Use MCaches]"
+	procmemFrameFreeMCaches      procmemVirtualFrame = "[Free MCaches]"
+	procmemFrameOtherMetadata    procmemVirtualFrame = "[Other Metadata]"
+	procmemFrameProfilingBuckets procmemVirtualFrame = "[Profiling Buckets]"
+	procmemFrameOtherRuntime     procmemVirtualFrame = "[Other Runtime]"
+	procmemFrameHeap             procmemVirtualFrame = "[Heap]"
+	procmemFrameLiveHeap         procmemVirtualFrame = "[Live Heap]"
+	procmemFrameDeadHeap         procmemVirtualFrame = "[Dead Heap]"
+	procmemFrameUnusedHeap       procmemVirtualFrame = "[Unused Heap]"
+	procmemFrameFreeHeap         procmemVirtualFrame = "[Free Heap]"
 )
 
 var procmemProfile = &Profile{
@@ -60,7 +60,7 @@ func writeProcmem(w io.Writer, debug int) error {
 		return errors.New("procmem profile: disabled by GODEBUG=procmemprofile=0")
 	}
 	p, metrics := readMemProfileWithMetrics()
-	if err := validateRSSMetrics(&metrics); err != nil {
+	if err := validateProcmemMetrics(&metrics); err != nil {
 		return fmt.Errorf("procmem profile: %w", err)
 	}
 	return writeProcmemProto(w, p, int64(runtime.MemProfileRate), &metrics)
@@ -79,7 +79,7 @@ func readMemProfileWithMetrics() ([]profilerecord.MemProfileRecord, profilerecor
 	}
 }
 
-func validateRSSMetrics(m *profilerecord.MemProfileMetrics) error {
+func validateProcmemMetrics(m *profilerecord.MemProfileMetrics) error {
 	leafSum := m.MemoryClassesHeapStacks + m.MemoryClassesOSStacks +
 		m.MemoryClassesMetadataMSpanInuse + m.MemoryClassesMetadataMSpanFree +
 		m.MemoryClassesMetadataMCacheInuse + m.MemoryClassesMetadataMCacheFree +
@@ -118,16 +118,16 @@ func writeProcmemProto(w io.Writer, p []profilerecord.MemProfileRecord, rate int
 		}
 	}
 
-	frames := []rssVirtualFrame{
-		rssFrameGoMemory, rssFrameNonGoMemory, rssFrameFileShared, rssFrameAnonymous,
-		rssFrameStacks, rssFrameGoroutineStacks, rssFrameOSStacks,
-		rssFrameRuntime, rssFrameMetadata,
-		rssFrameMSpan, rssFrameInUseMSpans, rssFrameFreeMSpans,
-		rssFrameMCache, rssFrameInUseMCaches, rssFrameFreeMCaches,
-		rssFrameOtherMetadata, rssFrameProfilingBuckets, rssFrameOtherRuntime,
-		rssFrameHeap, rssFrameLiveHeap, rssFrameDeadHeap, rssFrameUnusedHeap, rssFrameFreeHeap,
+	frames := []procmemVirtualFrame{
+		procmemFrameGoMemory, procmemFrameNonGoMemory, procmemFrameFileShared, procmemFrameAnonymous,
+		procmemFrameStacks, procmemFrameGoroutineStacks, procmemFrameOSStacks,
+		procmemFrameRuntime, procmemFrameMetadata,
+		procmemFrameMSpan, procmemFrameInUseMSpans, procmemFrameFreeMSpans,
+		procmemFrameMCache, procmemFrameInUseMCaches, procmemFrameFreeMCaches,
+		procmemFrameOtherMetadata, procmemFrameProfilingBuckets, procmemFrameOtherRuntime,
+		procmemFrameHeap, procmemFrameLiveHeap, procmemFrameDeadHeap, procmemFrameUnusedHeap, procmemFrameFreeHeap,
 	}
-	vLoc := make(map[rssVirtualFrame]uint64, len(frames))
+	vLoc := make(map[procmemVirtualFrame]uint64, len(frames))
 	for _, frame := range frames {
 		name := string(frame)
 		funcID := b.reserveFuncID()
@@ -146,7 +146,7 @@ func writeProcmemProto(w io.Writer, p []profilerecord.MemProfileRecord, rate int
 	}
 
 	var sampleLocs []uint64
-	emitSample := func(value int64, vpath []rssVirtualFrame, realLocs []uint64, size int64) {
+	emitSample := func(value int64, vpath []procmemVirtualFrame, realLocs []uint64, size int64) {
 		if value == 0 {
 			return
 		}
@@ -164,24 +164,24 @@ func writeProcmemProto(w io.Writer, p []profilerecord.MemProfileRecord, rate int
 
 	fixed := []struct {
 		value uint64
-		path  []rssVirtualFrame
+		path  []procmemVirtualFrame
 	}{
-		{m.MemoryClassesHeapStacks, []rssVirtualFrame{rssFrameGoMemory, rssFrameStacks, rssFrameGoroutineStacks}},
-		{m.MemoryClassesOSStacks, []rssVirtualFrame{rssFrameGoMemory, rssFrameStacks, rssFrameOSStacks}},
-		{m.MemoryClassesMetadataMSpanInuse, []rssVirtualFrame{rssFrameGoMemory, rssFrameRuntime, rssFrameMetadata, rssFrameMSpan, rssFrameInUseMSpans}},
-		{m.MemoryClassesMetadataMSpanFree, []rssVirtualFrame{rssFrameGoMemory, rssFrameRuntime, rssFrameMetadata, rssFrameMSpan, rssFrameFreeMSpans}},
-		{m.MemoryClassesMetadataMCacheInuse, []rssVirtualFrame{rssFrameGoMemory, rssFrameRuntime, rssFrameMetadata, rssFrameMCache, rssFrameInUseMCaches}},
-		{m.MemoryClassesMetadataMCacheFree, []rssVirtualFrame{rssFrameGoMemory, rssFrameRuntime, rssFrameMetadata, rssFrameMCache, rssFrameFreeMCaches}},
-		{m.MemoryClassesMetadataOther, []rssVirtualFrame{rssFrameGoMemory, rssFrameRuntime, rssFrameMetadata, rssFrameOtherMetadata}},
-		{m.MemoryClassesProfilingBuckets, []rssVirtualFrame{rssFrameGoMemory, rssFrameRuntime, rssFrameProfilingBuckets}},
-		{m.MemoryClassesOther, []rssVirtualFrame{rssFrameGoMemory, rssFrameRuntime, rssFrameOtherRuntime}},
+		{m.MemoryClassesHeapStacks, []procmemVirtualFrame{procmemFrameGoMemory, procmemFrameStacks, procmemFrameGoroutineStacks}},
+		{m.MemoryClassesOSStacks, []procmemVirtualFrame{procmemFrameGoMemory, procmemFrameStacks, procmemFrameOSStacks}},
+		{m.MemoryClassesMetadataMSpanInuse, []procmemVirtualFrame{procmemFrameGoMemory, procmemFrameRuntime, procmemFrameMetadata, procmemFrameMSpan, procmemFrameInUseMSpans}},
+		{m.MemoryClassesMetadataMSpanFree, []procmemVirtualFrame{procmemFrameGoMemory, procmemFrameRuntime, procmemFrameMetadata, procmemFrameMSpan, procmemFrameFreeMSpans}},
+		{m.MemoryClassesMetadataMCacheInuse, []procmemVirtualFrame{procmemFrameGoMemory, procmemFrameRuntime, procmemFrameMetadata, procmemFrameMCache, procmemFrameInUseMCaches}},
+		{m.MemoryClassesMetadataMCacheFree, []procmemVirtualFrame{procmemFrameGoMemory, procmemFrameRuntime, procmemFrameMetadata, procmemFrameMCache, procmemFrameFreeMCaches}},
+		{m.MemoryClassesMetadataOther, []procmemVirtualFrame{procmemFrameGoMemory, procmemFrameRuntime, procmemFrameMetadata, procmemFrameOtherMetadata}},
+		{m.MemoryClassesProfilingBuckets, []procmemVirtualFrame{procmemFrameGoMemory, procmemFrameRuntime, procmemFrameProfilingBuckets}},
+		{m.MemoryClassesOther, []procmemVirtualFrame{procmemFrameGoMemory, procmemFrameRuntime, procmemFrameOtherRuntime}},
 	}
 	for _, f := range fixed {
 		emitSample(int64(f.value), f.path, nil, 0)
 	}
 
-	livePath := []rssVirtualFrame{rssFrameGoMemory, rssFrameHeap, rssFrameLiveHeap}
-	deadPath := []rssVirtualFrame{rssFrameGoMemory, rssFrameHeap, rssFrameDeadHeap}
+	livePath := []procmemVirtualFrame{procmemFrameGoMemory, procmemFrameHeap, procmemFrameLiveHeap}
+	deadPath := []procmemVirtualFrame{procmemFrameGoMemory, procmemFrameHeap, procmemFrameDeadHeap}
 	goMemory := m.MemoryClassesTotal - m.MemoryClassesHeapReleased
 	heapLive := int64(m.HeapLive)
 	if heapLive == 0 {
@@ -204,8 +204,8 @@ func writeProcmemProto(w io.Writer, p []profilerecord.MemProfileRecord, rate int
 		emitSample(heapDead, deadPath, nil, 0)
 	}
 
-	emitSample(int64(m.MemoryClassesHeapUnused), []rssVirtualFrame{rssFrameGoMemory, rssFrameHeap, rssFrameUnusedHeap}, nil, 0)
-	emitSample(int64(m.MemoryClassesHeapFree), []rssVirtualFrame{rssFrameGoMemory, rssFrameHeap, rssFrameFreeHeap}, nil, 0)
+	emitSample(int64(m.MemoryClassesHeapUnused), []procmemVirtualFrame{procmemFrameGoMemory, procmemFrameHeap, procmemFrameUnusedHeap}, nil, 0)
+	emitSample(int64(m.MemoryClassesHeapFree), []procmemVirtualFrame{procmemFrameGoMemory, procmemFrameHeap, procmemFrameFreeHeap}, nil, 0)
 
 	// Distribute each heap total in proportion to the sampled weights.
 	// In words: The sampled values sum to W, and we want to scale them to
@@ -256,16 +256,16 @@ func writeProcmemProto(w io.Writer, p []profilerecord.MemProfileRecord, rate int
 		// mapped but that may not be resident, so the estimate can come
 		// out negative. As in the RSS < goMemory case below, we leave a
 		// comment rather than shrink measured values to fit RSS.
-		emitSample(int64(m.RSSShared), []rssVirtualFrame{rssFrameNonGoMemory, rssFrameFileShared}, nil, 0)
+		emitSample(int64(m.RSSShared), []procmemVirtualFrame{procmemFrameNonGoMemory, procmemFrameFileShared}, nil, 0)
 		if anon := m.RSS - m.RSSShared; anon >= goMemory {
-			emitSample(int64(anon-goMemory), []rssVirtualFrame{rssFrameNonGoMemory, rssFrameAnonymous}, nil, 0)
+			emitSample(int64(anon-goMemory), []procmemVirtualFrame{procmemFrameNonGoMemory, procmemFrameAnonymous}, nil, 0)
 		} else {
 			b.pb.int64(tagProfile_Comment, b.stringIndex(fmt.Sprintf("Some Go Memory is not resident: Go Memory (%d bytes) > Anonymous RSS (%d bytes). Anonymous Non-Go Memory not shown.", goMemory, anon)))
 		}
 	case m.RSS < goMemory:
 		b.pb.int64(tagProfile_Comment, b.stringIndex(fmt.Sprintf("Some Go Memory is not resident: Go Memory (%d bytes) > RSS (%d bytes). Non-Go Memory not shown.", goMemory, m.RSS)))
 	default:
-		emitSample(int64(m.RSS-goMemory), []rssVirtualFrame{rssFrameNonGoMemory}, nil, 0)
+		emitSample(int64(m.RSS-goMemory), []procmemVirtualFrame{procmemFrameNonGoMemory}, nil, 0)
 	}
 	return b.build()
 }

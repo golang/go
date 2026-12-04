@@ -94,30 +94,30 @@ func TestProcmemProfileStructure(t *testing.T) {
 
 	// Every traceback in the profile should have one of these prefixes
 	virtualPrefixes := []string{
-		rssPath(rssFrameGoMemory, rssFrameStacks, rssFrameGoroutineStacks),
-		rssPath(rssFrameGoMemory, rssFrameStacks, rssFrameOSStacks),
-		rssPath(rssFrameGoMemory, rssFrameRuntime, rssFrameMetadata, rssFrameMSpan, rssFrameInUseMSpans),
-		rssPath(rssFrameGoMemory, rssFrameRuntime, rssFrameMetadata, rssFrameMSpan, rssFrameFreeMSpans),
-		rssPath(rssFrameGoMemory, rssFrameRuntime, rssFrameMetadata, rssFrameMCache, rssFrameInUseMCaches),
-		rssPath(rssFrameGoMemory, rssFrameRuntime, rssFrameMetadata, rssFrameMCache, rssFrameFreeMCaches),
-		rssPath(rssFrameGoMemory, rssFrameRuntime, rssFrameMetadata, rssFrameOtherMetadata),
-		rssPath(rssFrameGoMemory, rssFrameRuntime, rssFrameProfilingBuckets),
-		rssPath(rssFrameGoMemory, rssFrameRuntime, rssFrameOtherRuntime),
-		rssPath(rssFrameGoMemory, rssFrameHeap, rssFrameLiveHeap),
-		rssPath(rssFrameGoMemory, rssFrameHeap, rssFrameDeadHeap),
-		rssPath(rssFrameGoMemory, rssFrameHeap, rssFrameUnusedHeap),
-		rssPath(rssFrameGoMemory, rssFrameHeap, rssFrameFreeHeap),
+		procmemPath(procmemFrameGoMemory, procmemFrameStacks, procmemFrameGoroutineStacks),
+		procmemPath(procmemFrameGoMemory, procmemFrameStacks, procmemFrameOSStacks),
+		procmemPath(procmemFrameGoMemory, procmemFrameRuntime, procmemFrameMetadata, procmemFrameMSpan, procmemFrameInUseMSpans),
+		procmemPath(procmemFrameGoMemory, procmemFrameRuntime, procmemFrameMetadata, procmemFrameMSpan, procmemFrameFreeMSpans),
+		procmemPath(procmemFrameGoMemory, procmemFrameRuntime, procmemFrameMetadata, procmemFrameMCache, procmemFrameInUseMCaches),
+		procmemPath(procmemFrameGoMemory, procmemFrameRuntime, procmemFrameMetadata, procmemFrameMCache, procmemFrameFreeMCaches),
+		procmemPath(procmemFrameGoMemory, procmemFrameRuntime, procmemFrameMetadata, procmemFrameOtherMetadata),
+		procmemPath(procmemFrameGoMemory, procmemFrameRuntime, procmemFrameProfilingBuckets),
+		procmemPath(procmemFrameGoMemory, procmemFrameRuntime, procmemFrameOtherRuntime),
+		procmemPath(procmemFrameGoMemory, procmemFrameHeap, procmemFrameLiveHeap),
+		procmemPath(procmemFrameGoMemory, procmemFrameHeap, procmemFrameDeadHeap),
+		procmemPath(procmemFrameGoMemory, procmemFrameHeap, procmemFrameUnusedHeap),
+		procmemPath(procmemFrameGoMemory, procmemFrameHeap, procmemFrameFreeHeap),
 	}
 	if runtime.GOOS == "linux" {
 		virtualPrefixes = append(virtualPrefixes,
-			rssPath(rssFrameNonGoMemory, rssFrameFileShared),
-			rssPath(rssFrameNonGoMemory, rssFrameAnonymous))
+			procmemPath(procmemFrameNonGoMemory, procmemFrameFileShared),
+			procmemPath(procmemFrameNonGoMemory, procmemFrameAnonymous))
 	} else {
-		virtualPrefixes = append(virtualPrefixes, rssPath(rssFrameNonGoMemory))
+		virtualPrefixes = append(virtualPrefixes, procmemPath(procmemFrameNonGoMemory))
 	}
 
-	livePrefix := rssPath(rssFrameGoMemory, rssFrameHeap, rssFrameLiveHeap)
-	deadPrefix := rssPath(rssFrameGoMemory, rssFrameHeap, rssFrameDeadHeap)
+	livePrefix := procmemPath(procmemFrameGoMemory, procmemFrameHeap, procmemFrameLiveHeap)
+	deadPrefix := procmemPath(procmemFrameGoMemory, procmemFrameHeap, procmemFrameDeadHeap)
 	seenPrefixes := make(map[string]bool)
 	var goMemory, heap int64
 	for _, s := range p.Sample {
@@ -160,10 +160,10 @@ func TestProcmemProfileStructure(t *testing.T) {
 			}
 			break
 		}
-		if strings.HasPrefix(prefix, rssPath(rssFrameGoMemory)) {
+		if strings.HasPrefix(prefix, procmemPath(procmemFrameGoMemory)) {
 			goMemory += s.Value[0]
 		}
-		if strings.HasPrefix(prefix, rssPath(rssFrameGoMemory, rssFrameHeap)) {
+		if strings.HasPrefix(prefix, procmemPath(procmemFrameGoMemory, procmemFrameHeap)) {
 			heap += s.Value[0]
 		}
 	}
@@ -182,23 +182,23 @@ func TestProcmemProfileStructure(t *testing.T) {
 	}
 }
 
-const rssProfileCycleAllocationSize = 50 << 20
+const procmemProfileCycleAllocationSize = 50 << 20
 
-var rssProfileCycleSink []byte
+var procmemProfileCycleSink []byte
 
 //go:noinline
-func allocateRSSProfileLive() []byte {
-	return make([]byte, rssProfileCycleAllocationSize)
+func allocateProcmemProfileLive() []byte {
+	return make([]byte, procmemProfileCycleAllocationSize)
 }
 
 //go:noinline
-func allocateRSSProfileStale() {
-	rssProfileCycleSink = make([]byte, rssProfileCycleAllocationSize)
+func allocateProcmemProfileStale() {
+	procmemProfileCycleSink = make([]byte, procmemProfileCycleAllocationSize)
 }
 
 //go:noinline
-func allocateRSSProfileLatest() {
-	rssProfileCycleSink = make([]byte, rssProfileCycleAllocationSize)
+func allocateProcmemProfileLatest() {
+	procmemProfileCycleSink = make([]byte, procmemProfileCycleAllocationSize)
 }
 
 func TestProcmemProfileHeapSamples(t *testing.T) {
@@ -211,24 +211,24 @@ func TestProcmemProfileHeapSamples(t *testing.T) {
 	defer func() { runtime.MemProfileRate = oldRate }()
 
 	// Keep a live allocation through the profile snapshot.
-	live := allocateRSSProfileLive()
+	live := allocateProcmemProfileLive()
 	runtime.GC()
 
 	// The procmem profile should show the state of the heap as of the latest
 	// complete garbage collection, so we shouldn't see these.
 	for range 3 {
-		allocateRSSProfileStale()
-		rssProfileCycleSink = nil
+		allocateProcmemProfileStale()
+		procmemProfileCycleSink = nil
 		runtime.GC()
 	}
 
-	allocateRSSProfileLatest()
-	rssProfileCycleSink = nil
+	allocateProcmemProfileLatest()
+	procmemProfileCycleSink = nil
 	runtime.GC()
 
-	const liveName = "runtime/pprof.allocateRSSProfileLive"
-	const stale = "runtime/pprof.allocateRSSProfileStale"
-	const latest = "runtime/pprof.allocateRSSProfileLatest"
+	const liveName = "runtime/pprof.allocateProcmemProfileLive"
+	const stale = "runtime/pprof.allocateProcmemProfileStale"
+	const latest = "runtime/pprof.allocateProcmemProfileLatest"
 	checkProfile := func(wantDead bool) {
 		t.Helper()
 		var buf bytes.Buffer
@@ -243,20 +243,20 @@ func TestProcmemProfileHeapSamples(t *testing.T) {
 
 		var liveSpace, staleDead, latestDead int64
 		for _, sample := range p.Sample {
-			if rssSampleHasFrame(sample, string(rssFrameLiveHeap)) && rssSampleHasFrame(sample, liveName) {
+			if procmemSampleHasFrame(sample, string(procmemFrameLiveHeap)) && procmemSampleHasFrame(sample, liveName) {
 				liveSpace += sample.Value[0]
 			}
-			if rssSampleHasFrame(sample, string(rssFrameDeadHeap)) {
-				if rssSampleHasFrame(sample, stale) {
+			if procmemSampleHasFrame(sample, string(procmemFrameDeadHeap)) {
+				if procmemSampleHasFrame(sample, stale) {
 					staleDead += sample.Value[0]
 				}
-				if rssSampleHasFrame(sample, latest) {
+				if procmemSampleHasFrame(sample, latest) {
 					latestDead += sample.Value[0]
 				}
 			}
 		}
 		if liveSpace == 0 {
-			t.Error("no [Live Heap] space attributed to allocateRSSProfileLive")
+			t.Error("no [Live Heap] space attributed to allocateProcmemProfileLive")
 		}
 		if staleDead != 0 {
 			t.Errorf("[Dead Heap] space attributed to allocations freed in earlier GC cycles = %d, want 0", staleDead)
@@ -335,7 +335,7 @@ func TestProcmemProfileRuntimeLeafFrames(t *testing.T) {
 	}
 }
 
-func rssSampleHasFrame(sample *profile.Sample, name string) bool {
+func procmemSampleHasFrame(sample *profile.Sample, name string) bool {
 	for _, loc := range sample.Location {
 		for _, line := range loc.Line {
 			if line.Function.Name == name {
@@ -355,9 +355,9 @@ func TestProcmemProfileNonGoBreakdown(t *testing.T) {
 		MemoryClassesOther:       40,
 		MemoryClassesTotal:       100,
 	}
-	fileShared := rssPath(rssFrameNonGoMemory, rssFrameFileShared)
-	anonymous := rssPath(rssFrameNonGoMemory, rssFrameAnonymous)
-	nonGo := rssPath(rssFrameNonGoMemory)
+	fileShared := procmemPath(procmemFrameNonGoMemory, procmemFrameFileShared)
+	anonymous := procmemPath(procmemFrameNonGoMemory, procmemFrameAnonymous)
+	nonGo := procmemPath(procmemFrameNonGoMemory)
 
 	for _, tc := range []struct {
 		name        string
@@ -433,7 +433,7 @@ func TestProcmemProfileNonGoBreakdown(t *testing.T) {
 	}
 }
 
-func rssPath(frames ...rssVirtualFrame) string {
+func procmemPath(frames ...procmemVirtualFrame) string {
 	parts := make([]string, len(frames))
 	for i, f := range frames {
 		parts[i] = string(f)
