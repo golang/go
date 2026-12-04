@@ -54,7 +54,7 @@ const (
 // pc should be the program counter of the compiler-generated code that
 // triggered this panic.
 func panicCheck1(pc uintptr, msg string) {
-	if goarch.IsWasm == 0 && stringslite.HasPrefix(funcname(findfunc(pc)), "runtime.") {
+	if (goarch.IsWasm|goarch.IsWasm32) == 0 && stringslite.HasPrefix(funcname(findfunc(pc)), "runtime.") {
 		// Note: wasm can't tail call, so we can't get the original caller's pc.
 		throw(msg)
 	}
@@ -659,7 +659,7 @@ func deferreturn() {
 	var p _panic
 	p.deferreturn = true
 
-	p.start(sys.GetCallerPC(), unsafe.Pointer(sys.GetCallerSP()))
+	p.start(sys.GetCallerPC(), getg().toStackOff(sys.GetCallerSP()))
 	for {
 		fn, ok := p.nextDefer()
 		if !ok {
@@ -685,7 +685,7 @@ func Goexit() {
 	var p _panic
 	p.goexit = true
 
-	p.start(sys.GetCallerPC(), unsafe.Pointer(sys.GetCallerSP()))
+	p.start(sys.GetCallerPC(), getg().toStackOff(sys.GetCallerSP()))
 	for {
 		fn, ok := p.nextDefer()
 		if !ok {
@@ -850,7 +850,7 @@ func gopanic(e any) {
 
 	runningPanicDefers.Add(1)
 
-	p.start(sys.GetCallerPC(), unsafe.Pointer(sys.GetCallerSP()))
+	p.start(sys.GetCallerPC(), getg().toStackOff(sys.GetCallerSP()))
 	for {
 		fn, ok := p.nextDefer()
 		if !ok {
@@ -881,8 +881,14 @@ func gopanic(e any) {
 
 // start initializes a panic to start unwinding the stack.
 //
+// pc and sp are the PC and SP of start's caller's caller. sp is a stackOff
+// so that it remains valid if start's prologue grows the stack, without
+// keeping the stack object at that SP alive (see _panic). Callers must
+// convert their caller's SP with toStackOff without any intervening call
+// that could move the stack (toStackOff itself is nosplit).
+//
 // If p.goexit is true, then start may return multiple times.
-func (p *_panic) start(pc uintptr, sp unsafe.Pointer) {
+func (p *_panic) start(pc uintptr, sp stackOff) {
 	gp := getg()
 
 	// Record the caller's PC and SP, so recovery can identify panics
@@ -890,7 +896,7 @@ func (p *_panic) start(pc uintptr, sp unsafe.Pointer) {
 	// can restart its defer processing loop if a recovered panic tries
 	// to jump past it.
 	p.startPC = sys.GetCallerPC()
-	p.startSP = unsafe.Pointer(sys.GetCallerSP())
+	p.startSP = gp.toStackOff(sys.GetCallerSP())
 
 	if p.deferreturn {
 		p.sp = sp
@@ -902,8 +908,9 @@ func (p *_panic) start(pc uintptr, sp unsafe.Pointer) {
 			gp.param = nil
 
 			p.retpc = s.retpc
-			p.deferBitsPtr = (*byte)(add(sp, s.deferBitsOffset))
-			p.slotsPtr = add(sp, s.slotsOffset)
+			spp := unsafe.Pointer(gp.fromStackOff(sp))
+			p.deferBitsPtr = (*byte)(add(spp, s.deferBitsOffset))
+			p.slotsPtr = add(spp, s.slotsOffset)
 		}
 
 		return
@@ -969,7 +976,7 @@ func (p *_panic) nextDefer() (func(), bool) {
 		}
 
 	Recheck:
-		if d := gp._defer; d != nil && d.sp == uintptr(p.sp) {
+		if d := gp._defer; d != nil && d.sp == gp.fromStackOff(p.sp) {
 			if d.rangefunc {
 				deferconvert(d)
 				popDefer(gp)
@@ -1001,12 +1008,16 @@ func (p *_panic) nextFrame() (ok bool) {
 	gp := getg()
 	systemstack(func() {
 		var limit uintptr
+		var limitFn funcInfo
 		if d := gp._defer; d != nil {
 			limit = d.sp
+			limitFn = findfunc(d.pc)
 		}
 
 		var u unwinder
-		u.initAt(p.pc, uintptr(p.sp), 0, gp, 0)
+		// We're on the system stack, so gp's stack can't move while we
+		// work with absolute addresses from fromStackOff here.
+		u.initAt(p.pc, gp.fromStackOff(p.sp), 0, gp, 0)
 		for {
 			if !u.valid() {
 				p.pc = 0
@@ -1018,7 +1029,7 @@ func (p *_panic) nextFrame() (ok bool) {
 			// then we can simply loop until we find the next frame where
 			// it's non-zero.
 
-			if u.frame.sp == limit {
+			if u.frame.sp == limit && u.frame.fn == limitFn {
 				break // found a frame with linked defers
 			}
 
@@ -1026,7 +1037,7 @@ func (p *_panic) nextFrame() (ok bool) {
 				break // found a frame with open-coded defers
 			}
 
-			if p.link != nil && uintptr(u.frame.sp) == uintptr(p.link.startSP) && uintptr(p.link.sp) > u.frame.sp {
+			if p.link != nil && u.frame.sp == gp.fromStackOff(p.link.startSP) && gp.fromStackOff(p.link.sp) > u.frame.sp {
 				// Skip ahead to where the next panic up the stack was last looking
 				// for defers. See issue 77062.
 				//
@@ -1037,7 +1048,7 @@ func (p *_panic) nextFrame() (ok bool) {
 				//
 				// The final condition is just to make sure that the line below
 				// is actually helpful.
-				u.initAt(p.link.pc, uintptr(p.link.sp), 0, gp, 0)
+				u.initAt(p.link.pc, gp.fromStackOff(p.link.sp), 0, gp, 0)
 				continue
 			}
 
@@ -1045,8 +1056,8 @@ func (p *_panic) nextFrame() (ok bool) {
 		}
 
 		p.pc = u.frame.pc
-		p.sp = unsafe.Pointer(u.frame.sp)
-		p.fp = unsafe.Pointer(u.frame.fp)
+		p.sp = gp.toStackOff(u.frame.sp)
+		p.fp = gp.toStackOff(u.frame.fp)
 
 		ok = true
 	})
@@ -1081,61 +1092,142 @@ func (p *_panic) initOpenCodedDefers(fn funcInfo, varp unsafe.Pointer) bool {
 
 // The implementation of the predeclared function recover.
 func gorecover() any {
+	p := recoverablePanic(3) // skip systemstack_switch, recoverablePanic, gorecover
+	if p == nil {
+		return nil
+	}
+	p.recovered = true
+	return p.arg
+}
+
+// recoverrangefunc is called on entry to a range-over-func loop whose body
+// calls recover. The body runs in a frame of its own, called from the iterator,
+// so a recover there cannot tell that it is, in the source, a call made directly
+// in this function. This does the part of that decision that depends on the frame,
+// while the frame is the current one, and returns the panic the body may recover,
+// or nil if a recover in the body does not take effect.
+//
+// See also ../cmd/compile/internal/rangefunc/rewrite.go.
+func recoverrangefunc() any {
+	p := recoverablePanic(3) // skip systemstack_switch, recoverablePanic, recoverrangefunc
+	if p == nil {
+		// Either nothing is panicking, or this function is not the one the
+		// panic deferred, so nothing in it can recover.
+		return nil
+	}
+	if p.recoverAtToken == nil {
+		p.recoverAtToken = abi.Escape(new(recoverAtToken))
+	}
+	return p.recoverAtToken
+}
+
+// A recoverAtToken identifies a panic to gorecoverat. It is on the heap so
+// that it stays valid when the stack is copied.
+type recoverAtToken struct {
+	_ byte // not zero-sized, so that each token has its own address
+}
+
+// gorecoverat is the implementation of the predeclared function recover
+// when it is called in the body of a range-over-func loop. frame is the
+// token recoverrangefunc returned for the function the loop is written in.
+func gorecoverat(frame any) any {
+	tok, _ := frame.(*recoverAtToken)
+	if tok == nil {
+		return nil
+	}
+	// The frame was the right one to recover in when the loop started. It
+	// still is, as it is still running the loop, but the panic it was going
+	// to recover must still be the one being processed: the body may have
+	// panicked and recovered in the meantime.
+	p := getg()._panic
+	if p == nil || p.recoverAtToken != tok || p.goexit || p.recovered {
+		return nil
+	}
+	p.recovered = true
+	return p.arg
+}
+
+// recoverablePanic returns the panic that a call to recover in the caller
+// of the function that called recoverablePanic would recover, or nil if
+// such a call would not take effect. skip is the number of frames to step
+// over to reach that caller.
+//
+// A recover takes effect when the function it is called in is the one the
+// panicking function deferred.
+//
+// Check to see if the function that called recover() was
+// deferred directly from the panicking function.
+// For code like:
+//
+//	func foo() {
+//	    defer bar()
+//	    panic("panic")
+//	}
+//	func bar() {
+//	    recover()
+//	}
+//
+// Normally the stack would look like this:
+//
+//	foo
+//	runtime.gopanic
+//	bar
+//	runtime.gorecover
+//
+// However, if the function we deferred requires a wrapper
+// of some sort, we need to ignore the wrapper. In that case,
+// the stack looks like:
+//
+//	foo
+//	runtime.gopanic
+//	wrapper
+//	bar
+//	runtime.gorecover
+//
+// And we should also successfully recover.
+//
+// Finally, in the weird case "defer recover()", the stack looks like:
+//
+//	foo
+//	runtime.gopanic
+//	wrapper
+//	runtime.gorecover
+//
+// And we should not recover in that case.
+//
+// So our criteria is, there must be exactly one non-wrapper
+// frame between gopanic and gorecover.
+//
+// We don't recover this:
+//
+//	defer func() { func() { recover() }() }()
+//
+// because there are 2 non-wrapper frames.
+//
+// We don't recover this:
+//
+//	defer recover()
+//
+// because there are 0 non-wrapper frames.
+//
+// It must not be inlined into its callers: they count on its frame being
+// there to skip.
+//
+//go:noinline
+func recoverablePanic(skip int) *_panic {
 	gp := getg()
 	p := gp._panic
 	if p == nil || p.goexit || p.recovered {
 		return nil
 	}
 
-	// Check to see if the function that called recover() was
-	// deferred directly from the panicking function.
-	// For code like:
-	//     func foo() {
-	//         defer bar()
-	//         panic("panic")
-	//     }
-	//     func bar() {
-	//         recover()
-	//     }
-	// Normally the stack would look like this:
-	//     foo
-	//     runtime.gopanic
-	//     bar
-	//     runtime.gorecover
-	//
-	// However, if the function we deferred requires a wrapper
-	// of some sort, we need to ignore the wrapper. In that case,
-	// the stack looks like:
-	//     foo
-	//     runtime.gopanic
-	//     wrapper
-	//     bar
-	//     runtime.gorecover
-	// And we should also successfully recover.
-	//
-	// Finally, in the weird case "defer recover()", the stack looks like:
-	//     foo
-	//     runtime.gopanic
-	//     wrapper
-	//     runtime.gorecover
-	// And we should not recover in that case.
-	//
-	// So our criteria is, there must be exactly one non-wrapper
-	// frame between gopanic and gorecover.
-	//
-	// We don't recover this:
-	//     defer func() { func() { recover() }() }()
-	// because there are 2 non-wrapper frames.
-	//
-	// We don't recover this:
-	//     defer recover()
-	// because there are 0 non-wrapper frames.
 	canRecover := false
 	systemstack(func() {
 		var u unwinder
 		u.init(gp, 0)
-		u.next() // skip systemstack_switch
-		u.next() // skip gorecover
+		for i := 0; i < skip; i++ {
+			u.next()
+		}
 		nonWrapperFrames := 0
 	loop:
 		for ; u.valid(); u.next() {
@@ -1145,7 +1237,7 @@ func gorecover() any {
 				case abi.FuncIDWrapper:
 					continue
 				case abi.FuncID_gopanic:
-					if u.frame.sp == uintptr(p.startSP) && nonWrapperFrames > 0 {
+					if u.frame.sp == gp.fromStackOff(p.startSP) && nonWrapperFrames > 0 {
 						canRecover = true
 					}
 					break loop
@@ -1161,8 +1253,7 @@ func gorecover() any {
 	if !canRecover {
 		return nil
 	}
-	p.recovered = true
-	return p.arg
+	return p
 }
 
 //go:linkname sync_throw sync.throw
@@ -1307,9 +1398,15 @@ var paniclk mutex
 // However, if unwinding the stack would skip over a Goexit call, we
 // return into the Goexit loop instead, so it can continue processing
 // defers instead.
+//
+// recovery runs on the system stack (via mcall), so gp's stack can't move
+// while it runs. That makes it safe to work with absolute stack addresses
+// converted from p's stackOffs.
+//
+//go:systemstack
 func recovery(gp *g) {
 	p := gp._panic
-	pc, sp, fp := p.retpc, uintptr(p.sp), uintptr(p.fp)
+	pc, sp, fp := p.retpc, gp.fromStackOff(p.sp), gp.fromStackOff(p.fp)
 	p0, saveOpenDeferState := p, p.deferBitsPtr != nil && *p.deferBitsPtr != 0
 
 	// The linker records the f-relative address of a call to deferreturn in f's funcInfo.
@@ -1322,7 +1419,7 @@ func recovery(gp *g) {
 	gotoPc := f.entry() + uintptr(f.deferreturn)
 
 	// Unwind the panic stack.
-	for ; p != nil && uintptr(p.startSP) < sp; p = p.link {
+	for ; p != nil && gp.fromStackOff(p.startSP) < sp; p = p.link {
 		// Don't allow jumping past a pending Goexit.
 		// Instead, have its _panic.start() call return again.
 		//
@@ -1343,7 +1440,7 @@ func recovery(gp *g) {
 		// With how subtle defer handling is, this might not actually be
 		// worthwhile though.
 		if p.goexit {
-			gotoPc, sp = p.startPC, uintptr(p.startSP)
+			gotoPc, sp = p.startPC, gp.fromStackOff(p.startSP)
 			saveOpenDeferState = false // goexit is unwinding the stack anyway
 			break
 		}
@@ -1369,8 +1466,8 @@ func recovery(gp *g) {
 			// We need to save deferBitsPtr and slotsPtr too, but those are
 			// stack pointers. To avoid issues around heap objects pointing
 			// to the stack, save them as offsets from SP.
-			deferBitsOffset: uintptr(unsafe.Pointer(p0.deferBitsPtr)) - uintptr(p0.sp),
-			slotsOffset:     uintptr(p0.slotsPtr) - uintptr(p0.sp),
+			deferBitsOffset: uintptr(unsafe.Pointer(p0.deferBitsPtr)) - gp.fromStackOff(p0.sp),
+			slotsOffset:     uintptr(p0.slotsPtr) - gp.fromStackOff(p0.sp),
 		})
 	}
 
@@ -1399,15 +1496,14 @@ func recovery(gp *g) {
 	// binaries. (Admittedly, both of these are modest savings.)
 
 	// Ensure we're recovering within the appropriate stack.
-	if sp != 0 && (sp < gp.stack.lo || gp.stack.hi < sp) {
+	if sp < gp.stack.lo || gp.stack.hi < sp {
 		print("recover: ", hex(sp), " not in [", hex(gp.stack.lo), ", ", hex(gp.stack.hi), "]\n")
 		throw("bad recovery")
 	}
 
 	// branch directly to the deferreturn
 	gp.sched.sp = sp
-	gp.sched.pc = gotoPc
-	gp.sched.lr = 0
+	gobufSetPC(&gp.sched, gotoPc)
 	// Restore the bp on platforms that support frame pointers.
 	// N.B. It's fine to not set anything for platforms that don't
 	// support frame pointers, since nothing consumes them.
@@ -1542,7 +1638,7 @@ func startpanic_m() bool {
 
 	switch gp.m.dying {
 	case 0:
-		// Setting dying >0 has the side-effect of disabling this G's writebuf.
+		// Setting dying >0 has the side-effect of disabling this M's writebuf.
 		gp.m.dying = 1
 		panicking.Add(1)
 		lock(&paniclk)
@@ -1731,8 +1827,8 @@ func dumpPanicDeferState(where string, gp *g) {
 			// Print frame.
 			println("  frame sp=", hex(u.frame.sp), "fp=", hex(u.frame.fp), "pc=", pcName(u.frame.pc), "+", pcOff(u.frame.pc))
 			// Print panic.
-			for p != nil && uintptr(p.sp) == u.frame.sp {
-				println("    panic", p, "sp=", p.sp, "fp=", p.fp, "arg=", p.arg, "recovered=", p.recovered, "pc=", pcName(p.pc), "+", pcOff(p.pc), "retpc=", pcName(p.retpc), "+", pcOff(p.retpc), "startsp=", p.startSP, "startPC=", hex(p.startPC), pcName(p.startPC), "+", pcOff(p.startPC))
+			for p != nil && gp.fromStackOff(p.sp) == u.frame.sp {
+				println("    panic", p, "sp=", hex(gp.fromStackOff(p.sp)), "fp=", hex(gp.fromStackOff(p.fp)), "arg=", p.arg, "recovered=", p.recovered, "pc=", pcName(p.pc), "+", pcOff(p.pc), "retpc=", pcName(p.retpc), "+", pcOff(p.retpc), "startsp=", hex(gp.fromStackOff(p.startSP)), "startPC=", hex(p.startPC), pcName(p.startPC), "+", pcOff(p.startPC))
 				p = p.link
 			}
 
@@ -1785,5 +1881,5 @@ func pcOff(pc uintptr) hex {
 	return hex(pc - fn.entry())
 }
 func fnName(fn func()) string {
-	return pcName(**(**uintptr)(unsafe.Pointer(&fn)))
+	return pcName(abi.FuncPCABIInternal(fn))
 }

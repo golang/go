@@ -99,9 +99,9 @@ func TestLoadSpecNameTmpl(t *testing.T) {
 	for _, f := range pkg.Funcs {
 		if f.Name == "MaskFromBits" {
 			found = true
-			want := "{z}FromBits"
-			if f.NameTmpl.tmpl != want {
-				t.Errorf("MaskFromBits: expected NameTmpl.tmpl %q, got %q", want, f.NameTmpl.tmpl)
+			want := "{{.z}}FromBits"
+			if f.NameTmpl.raw != want {
+				t.Errorf("MaskFromBits: expected NameTmpl.raw %q, got %q", want, f.NameTmpl.raw)
 			}
 			break
 		}
@@ -111,86 +111,38 @@ func TestLoadSpecNameTmpl(t *testing.T) {
 	}
 }
 
-func TestNewSpecTemplate(t *testing.T) {
-	tests := []struct {
-		tmpl    string
-		want    specTemplate
-		wantErr bool
-	}{
-		{
-			tmpl: "",
-			want: specTemplate{tmpl: "", fields: nil},
-		},
-		{
-			tmpl: "Convert",
-			want: specTemplate{tmpl: "Convert", fields: nil},
-		},
-		{
-			tmpl: "Convert{zL}To{zB}{zN}",
-			want: specTemplate{
-				tmpl:   "Convert{zL}To{zB}{zN}",
-				fields: [][2]int{{7, 11}, {13, 17}, {17, 21}},
-			},
-		},
-		{
-			tmpl:    "Convert{zL",
-			wantErr: true,
-		},
-		{
-			tmpl:    "Convert}",
-			wantErr: true,
-		},
-		{
-			tmpl:    "Convert{a{b}}",
-			wantErr: true,
-		},
-	}
-
-	for _, tc := range tests {
-		got, err := newSpecTemplate(tc.tmpl)
-		if (err != nil) != tc.wantErr {
-			t.Errorf("newSpecTemplate(%q) returned error: %v, wantErr: %v", tc.tmpl, err, tc.wantErr)
-			continue
-		}
-		if tc.wantErr {
-			continue
-		}
-		if got.tmpl != tc.want.tmpl {
-			t.Errorf("newSpecTemplate(%q) tmpl = %q, want %q", tc.tmpl, got.tmpl, tc.want.tmpl)
-		}
-		if len(got.fields) != len(tc.want.fields) {
-			t.Errorf("newSpecTemplate(%q) fields len = %d, want %d", tc.tmpl, len(got.fields), len(tc.want.fields))
-		} else {
-			for i := range got.fields {
-				if got.fields[i] != tc.want.fields[i] {
-					t.Errorf("newSpecTemplate(%q) fields[%d] = %v, want %v", tc.tmpl, i, got.fields[i], tc.want.fields[i])
-				}
-			}
-		}
-	}
-}
-
-func TestSpecTemplateExpand(t *testing.T) {
-	tmpl, err := newSpecTemplate("Convert{zL}To{zB}{zN}")
+func TestLoadTypes(t *testing.T) {
+	idx, err := LoadIndex("../../../internal/spec", nil)
 	if err != nil {
-		t.Fatalf("unexpected error parsing template: %v", err)
+		t.Fatalf("LoadIndex: %v", err)
 	}
 
-	lookup := func(name string) string {
-		switch name {
-		case "zL":
-			return "4"
-		case "zB":
-			return "Float"
-		case "zN":
-			return "32"
+	// 10 element types and 4 mask types, each in 3 fixed widths plus scalable.
+	if got, want := len(idx.Types()), (10+4)*4; got != want {
+		t.Errorf("got %d API types, want %d", got, want)
+	}
+	for _, td := range idx.Types() {
+		if td.Name != td.Shape.String() {
+			t.Errorf("type %s has shape %s", td.Name, td.Shape)
 		}
-		return ""
+		if len(td.Doc) == 0 || !strings.HasPrefix(td.Doc[0].Text, td.Name+" ") {
+			t.Errorf("type %s doc does not start with its name: %q", td.Name, td.Doc)
+		}
 	}
 
-	got := tmpl.expand(lookup)
-	want := "Convert4ToFloat32"
-	if got != want {
-		t.Errorf("expected expanded string %q, got %q", want, got)
+	for name, want := range map[string]string{
+		"Int32x4":  "Int32x4 is a 128-bit SIMD vector of 4 int32s.",
+		"Uint8s":   "Uint8s is a scalable SIMD vector of uint8s.",
+		"Mask64x8": "Mask64x8 is a mask for a SIMD vector of 8 64-bit elements.",
+		"Mask16s":  "Mask16s is a mask for a scalable SIMD vector of 16-bit elements.",
+	} {
+		td := idx.LookupType(name)
+		if td == nil {
+			t.Errorf("type %s not found", name)
+			continue
+		}
+		if len(td.Doc) == 0 || td.Doc[0].Text != want {
+			t.Errorf("type %s doc = %q, want first paragraph %q", name, td.Doc, want)
+		}
 	}
 }

@@ -176,6 +176,7 @@ func groupOf(ktyp, etyp Type) Type {
 var stringType = rtypeOf("")
 
 // MapIndex returns the value associated with key in the map v.
+// The returned value is not addressable.
 // It panics if v's Kind is not [Map].
 // It returns the zero Value if key is not found in the map or if v represents a nil map.
 // As in Go, the key's value must be assignable to the map's key type.
@@ -185,11 +186,10 @@ func (v Value) MapIndex(key Value) Value {
 
 	// Do not require key to be exported, so that DeepEqual
 	// and other programs can use all the keys returned by
-	// MapKeys as arguments to MapIndex. If either the map
-	// or the key is unexported, though, the result will be
-	// considered unexported. This is consistent with the
-	// behavior for structs, which allow read but not write
-	// of unexported fields.
+	// MapKeys as arguments to MapIndex. The returned value is
+	// unexported only if the map itself is unexported.
+	// This is consistent with the behavior for structs,
+	// which allow read but not write of unexported fields.
 
 	var e unsafe.Pointer
 	if (tt.Key == stringType || key.kind() == String) && tt.Key == key.typ() && tt.Elem.Size() <= abi.MapMaxElemBytes {
@@ -209,8 +209,7 @@ func (v Value) MapIndex(key Value) Value {
 		return Value{}
 	}
 	typ := tt.Elem
-	fl := (v.flag | key.flag).ro()
-	fl |= flag(typ.Kind())
+	fl := flag(typ.Kind()) | v.flag.ro()
 	return copyVal(typ, fl, e)
 }
 
@@ -323,9 +322,13 @@ func (v Value) SetIterKey(iter *MapIter) {
 	ktype := t.Key
 
 	iter.m.mustBeExported() // do not let unexported m leak
-	key := Value{ktype, iterkey, iter.m.flag | flag(ktype.Kind()) | flagIndir}
+	key := Value{ktype, iterkey, flag(ktype.Kind()) | flagIndir | flagAddr}
 	key = key.assignTo("reflect.MapIter.SetKey", v.typ(), target)
-	typedmemmove(v.typ(), v.ptr, key.ptr)
+	if key.flag&flagIndir != 0 {
+		typedmemmove(v.typ(), v.ptr, key.ptr)
+	} else {
+		*(*unsafe.Pointer)(v.ptr) = key.ptr
+	}
 }
 
 // Value returns the value of iter's current map entry.
@@ -367,9 +370,13 @@ func (v Value) SetIterValue(iter *MapIter) {
 	vtype := t.Elem
 
 	iter.m.mustBeExported() // do not let unexported m leak
-	elem := Value{vtype, iterelem, iter.m.flag | flag(vtype.Kind()) | flagIndir}
+	elem := Value{vtype, iterelem, flag(vtype.Kind()) | flagIndir | flagAddr}
 	elem = elem.assignTo("reflect.MapIter.SetValue", v.typ(), target)
-	typedmemmove(v.typ(), v.ptr, elem.ptr)
+	if elem.flag&flagIndir != 0 {
+		typedmemmove(v.typ(), v.ptr, elem.ptr)
+	} else {
+		*(*unsafe.Pointer)(v.ptr) = elem.ptr
+	}
 }
 
 // Next advances the map iterator and reports whether there is another

@@ -11,7 +11,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"go/build"
 	"go/scanner"
 	"go/token"
 	"internal/godebug"
@@ -33,6 +32,7 @@ import (
 	"cmd/internal/objabi"
 
 	"cmd/go/internal/base"
+	"cmd/go/internal/build"
 	"cmd/go/internal/cfg"
 	"cmd/go/internal/fips140"
 	"cmd/go/internal/fsys"
@@ -679,9 +679,6 @@ const (
 	// cmdlinePkgLiteral is for a package mentioned on the command line
 	// without using any wildcards or meta-patterns.
 	cmdlinePkgLiteral
-
-	// allow simd/internal/bridge
-	allowSimdInternalBridge
 )
 
 // LoadPackage does Load import, but without a parent package load context
@@ -785,12 +782,10 @@ func loadImport(ld *modload.Loader, ctx context.Context, opts PackageOpts, pre *
 		}
 	}
 
-	if mode&allowSimdInternalBridge == 0 || path != SimdBridgePkg { // Special case for just this import.
-		// Checked on every import because the rules depend on the code doing the importing.
-		if perr := disallowInternal(ld, ctx, srcDir, parent, parentPath, p, stk); perr != nil {
-			perr.setPos(importPos)
-			return p, perr
-		}
+	// Checked on every import because the rules depend on the code doing the importing.
+	if perr := disallowInternal(ld, ctx, srcDir, parent, parentPath, p, stk); perr != nil {
+		perr.setPos(importPos)
+		return p, perr
 	}
 	if mode&ResolveImport != 0 {
 		if perr := disallowVendor(srcDir, path, parentPath, p, stk); perr != nil {
@@ -1778,25 +1773,6 @@ func (p *Package) DefaultExecName() string {
 	return p.exeFromImportPath()
 }
 
-// The package used for rewriting "simd"
-const SimdBridgePkg = "simd/internal/bridge"
-
-// hasSimd encodes the conditions under which the presence/absence of
-// imports of "simd" is interesting, i.e., if there is intrinsic
-// support, and hence some rewriting of AST to use the intrinsics.
-// This is used for both build and test (and perhaps in other contexts to
-// be discovered later).
-func hasSimd(imports []string) (hasSimd bool) {
-	if cfg.BuildContext.GOARCH == "wasm" || cfg.BuildContext.GOARCH == "amd64" || cfg.BuildContext.GOARCH == "arm64" {
-		for _, imp := range imports {
-			if imp == "simd" {
-				hasSimd = true
-			}
-		}
-	}
-	return
-}
-
 // load populates p using information from bp, err, which should
 // be the result of calling build.Context.Import.
 // stk contains the import stack, not including path itself.
@@ -1927,12 +1903,6 @@ func (p *Package) load(ld *modload.Loader, ctx context.Context, opts PackageOpts
 		}
 	}
 
-	allowInternalSimdImport := 0
-	if hasSimd := hasSimd(p.Imports); hasSimd {
-		addImport(SimdBridgePkg, true)
-		allowInternalSimdImport = allowSimdInternalBridge
-	}
-
 	if !opts.IgnoreImports {
 		// Cgo translation adds imports of "unsafe", "runtime/cgo" and "syscall",
 		// except for certain packages, to avoid circular dependencies.
@@ -1947,7 +1917,7 @@ func (p *Package) load(ld *modload.Loader, ctx context.Context, opts PackageOpts
 		}
 
 		// SWIG adds imports of some standard packages.
-		if p.UsesSwig() {
+		if p.UsesSwig() && cfg.BuildContext.CgoEnabled == build.CgoEnabled && !p.UsesCgoBinding() {
 			addImport("unsafe", true)
 			if cfg.BuildContext.Compiler != "gccgo" {
 				addImport("runtime/cgo", true)
@@ -2056,7 +2026,7 @@ func (p *Package) load(ld *modload.Loader, ctx context.Context, opts PackageOpts
 		if path == "C" {
 			continue
 		}
-		p1, err := loadImport(ld, ctx, opts, nil, path, p.Dir, p, stk, p.Internal.Build.ImportPos[path], ResolveImport|allowInternalSimdImport)
+		p1, err := loadImport(ld, ctx, opts, nil, path, p.Dir, p, stk, p.Internal.Build.ImportPos[path], ResolveImport)
 		if err != nil && p.Error == nil {
 			p.Error = err
 			p.Incomplete = true
@@ -2084,7 +2054,9 @@ func (p *Package) load(ld *modload.Loader, ctx context.Context, opts PackageOpts
 
 	// If cgo is not enabled, ignore cgo supporting sources
 	// just as we ignore go files containing import "C".
-	if !cfg.BuildContext.CgoEnabled {
+	// Keep them for packages using cgo bindings, which may not
+	// contain them; see below.
+	if cfg.BuildContext.CgoEnabled != build.CgoEnabled && !p.UsesCgoBinding() {
 		p.CFiles = nil
 		p.CXXFiles = nil
 		p.MFiles = nil
@@ -2094,6 +2066,11 @@ func (p *Package) load(ld *modload.Loader, ctx context.Context, opts PackageOpts
 		// and HFiles are okay (they might be used by the SFiles).
 		// Also Sysofiles are okay (they might not contain object
 		// code; see issue #16050).
+	}
+
+	if cfg.RestrictedBuild() && !p.Standard && len(p.SysoFiles) > 0 {
+		setError(fmt.Errorf(".syso files not allowed when GORESTRICTEDBUILD=1: %s", strings.Join(p.SysoFiles, " ")))
+		return
 	}
 
 	// The gc toolchain only permits C source files with cgo or SWIG.
@@ -2115,6 +2092,25 @@ func (p *Package) load(ld *modload.Loader, ctx context.Context, opts PackageOpts
 	if len(p.FFiles) > 0 && !p.UsesCgo() && !p.UsesSwig() {
 		setError(fmt.Errorf("Fortran source files not allowed when not using cgo or SWIG: %s", strings.Join(p.FFiles, " ")))
 		return
+	}
+
+	// A package using cgo binding pragmas is built without a C compiler,
+	// so it may not also contain sources that need one: C, C++,
+	// Objective-C, Fortran, C-preprocessed assembly, or SWIG files.
+	if p.UsesCgoBinding() {
+		var files []string
+		for _, list := range [][]string{p.CFiles, p.CXXFiles, p.MFiles, p.FFiles, p.SwigFiles, p.SwigCXXFiles} {
+			files = append(files, list...)
+		}
+		for _, f := range p.SFiles {
+			if strings.HasSuffix(f, ".S") || strings.HasSuffix(f, ".sx") {
+				files = append(files, f)
+			}
+		}
+		if len(files) > 0 {
+			setError(fmt.Errorf("source files requiring a C compiler not allowed in a package using cgo binding pragmas: %s", strings.Join(files, " ")))
+			return
+		}
 	}
 }
 
@@ -2495,8 +2491,11 @@ func (p *Package) setBuildInfo(ctx context.Context, f *modfetch.Fetcher, autoVCS
 		appendSetting("DefaultGODEBUG", p.DefaultGODEBUG)
 	}
 	cgo := "0"
-	if cfg.BuildContext.CgoEnabled {
+	switch cfg.BuildContext.CgoEnabled {
+	case build.CgoEnabled:
 		cgo = "1"
+	case build.CgoBindings:
+		cgo = "bindings"
 	}
 	appendSetting("CGO_ENABLED", cgo)
 	// https://go.dev/issue/52372: only include CGO flags if -trimpath is not set.
@@ -2506,9 +2505,14 @@ func (p *Package) setBuildInfo(ctx context.Context, f *modfetch.Fetcher, autoVCS
 	//
 	// TODO(bcmills): perhaps we could at least parse the flags and stamp the
 	// subset of flags that are known not to be paths?
-	if cfg.BuildContext.CgoEnabled && !cfg.BuildTrimpath {
-		for _, name := range []string{"CGO_CFLAGS", "CGO_CPPFLAGS", "CGO_CXXFLAGS", "CGO_LDFLAGS"} {
-			appendSetting(name, cfg.Getenv(name))
+	if !cfg.BuildTrimpath {
+		switch cfg.BuildContext.CgoEnabled {
+		case build.CgoEnabled:
+			for _, name := range []string{"CGO_CFLAGS", "CGO_CPPFLAGS", "CGO_CXXFLAGS", "CGO_LDFLAGS"} {
+				appendSetting(name, cfg.Getenv(name))
+			}
+		case build.CgoBindings:
+			appendSetting("CGO_LDFLAGS", cfg.Getenv("CGO_LDFLAGS"))
 		}
 	}
 	appendSetting("GOARCH", cfg.BuildContext.GOARCH)
@@ -2683,7 +2687,10 @@ func LinkerDeps(s *modload.Loader, p *Package) ([]string, error) {
 
 	// External linking mode forces an import of runtime/cgo.
 	if what := externalLinkingReason(s, p); what != "" && cfg.BuildContext.Compiler != "gccgo" {
-		if !cfg.BuildContext.CgoEnabled {
+		if cfg.RestrictedBuild() {
+			return nil, fmt.Errorf("%s requires external linking, which is not allowed when GORESTRICTEDBUILD=1", what)
+		}
+		if cfg.BuildContext.CgoEnabled == build.CgoDisabled {
 			return nil, fmt.Errorf("%s requires external (cgo) linking, but cgo is not enabled", what)
 		}
 		deps = append(deps, "runtime/cgo")
@@ -2724,7 +2731,7 @@ func externalLinkingReason(s *modload.Loader, p *Package) (what string) {
 	// Some build modes always require external linking.
 	switch cfg.BuildBuildmode {
 	case "c-shared":
-		if cfg.BuildContext.GOARCH == "wasm" {
+		if cfg.BuildContext.GOARCH == "wasm" || cfg.BuildContext.GOARCH == "wasm32" {
 			break
 		}
 		fallthrough
@@ -2812,6 +2819,12 @@ func (p *Package) UsesSwig() bool {
 // UsesCgo reports whether the package needs to run cgo
 func (p *Package) UsesCgo() bool {
 	return len(p.CgoFiles) > 0
+}
+
+// UsesCgoBinding reports whether the package's cgo files are processed
+// with cmd/cgo -binding, without a C compiler.
+func (p *Package) UsesCgoBinding() bool {
+	return p.UsesCgo() && cfg.BuildContext.Compiler == "gc" && cfg.Experiment != nil && cfg.Experiment.CgoBindings && p.Internal.Build != nil && p.Internal.Build.CgoBindings
 }
 
 // PackageList returns the list of packages in the dag rooted at roots

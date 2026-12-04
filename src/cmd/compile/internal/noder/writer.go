@@ -18,6 +18,7 @@ import (
 
 	"cmd/compile/internal/base"
 	"cmd/compile/internal/ir"
+	"cmd/compile/internal/midway"
 	"cmd/compile/internal/syntax"
 	"cmd/compile/internal/types"
 	"cmd/compile/internal/types2"
@@ -73,6 +74,7 @@ type pkgWriter struct {
 	curpkg                *types2.Package
 	info                  *types2.Info
 	rangeFuncBodyClosures map[*syntax.FuncLit]bool // non-public information, e.g., which functions are closures range function bodies?
+	midwayOriginals       []string                 // package-level declarations to export but not compile; see midway.RewriteWrapper
 
 	// Indices for previously written syntax and types2 things.
 
@@ -917,6 +919,14 @@ func (w *writer) doObj(wext *writer, obj types2.Object) pkgbits.CodeObj {
 		named := obj.Type().(*types2.Named)
 		assert(named.TypeArgs() == nil)
 
+		// Record method indices before encoding anything else, as
+		// encoding the underlying type may transitively encode one of
+		// named's generic methods (e.g., via a function body that
+		// calls it), which needs its index.
+		for i := range named.NumMethods() {
+			w.p.methodIdx[named.Method(i)] = i
+		}
+
 		w.pos(obj)
 		w.typeParamNames(named.TypeParams())
 		wext.typeExt(obj)
@@ -926,7 +936,6 @@ func (w *writer) doObj(wext *writer, obj types2.Object) pkgbits.CodeObj {
 		var methods, gmethods []*types2.Func
 		for i := range named.NumMethods() {
 			m := named.Method(i)
-			w.p.methodIdx[m] = i
 			if isGenericMethod(m.Type()) {
 				gmethods = append(gmethods, m)
 			} else {
@@ -1203,7 +1212,7 @@ func (w *writer) funcExt(obj *types2.Func) {
 	w.pragmaFlag(pragma)
 	w.linkname(obj)
 
-	if buildcfg.GOARCH == "wasm" {
+	if buildcfg.GOARCH == "wasm" || buildcfg.GOARCH == "wasm32" {
 		if wi != nil {
 			w.String(wi.Module)
 			w.String(wi.Name)
@@ -1482,7 +1491,7 @@ func (w *writer) stmt1(stmt syntax.Stmt) {
 		w.selectStmt(stmt)
 
 	case *syntax.SendStmt:
-		chanType := types2.CoreType(w.p.typeOf(stmt.Chan)).(*types2.Chan)
+		chanType := types2.CommonUnderlying(w.p.typeOf(stmt.Chan)).(*types2.Chan)
 
 		w.Code(stmtSend)
 		w.pos(stmt)
@@ -1540,7 +1549,11 @@ func (w *writer) declStmt(decl syntax.Decl) {
 	case *syntax.ConstDecl, *syntax.TypeDecl:
 
 	case *syntax.VarDecl:
-		w.assignStmt(decl, namesAsExpr(decl.NameList), decl.Values)
+		var pos poser = decl
+		if n := len(decl.NameList); decl.Values != nil && n > 1 && decl.NameList[n-1].Pos().Line() > decl.Pos().Line() {
+			pos = decl.NameList[n-1]
+		}
+		w.assignStmt(pos, namesAsExpr(decl.NameList), decl.Values)
 	}
 }
 
@@ -1599,7 +1612,7 @@ func (w *writer) forStmt(stmt *syntax.ForStmt) {
 		w.expr(rang.X)
 
 		xtyp := w.p.typeOf(rang.X)
-		if _, isMap := types2.CoreType(xtyp).(*types2.Map); isMap {
+		if _, isMap := types2.CommonUnderlying(xtyp).(*types2.Map); isMap {
 			w.rtype(xtyp)
 		}
 		{
@@ -2017,7 +2030,7 @@ func (w *writer) expr(expr syntax.Expr) {
 		xtyp := w.p.typeOf(expr.X)
 
 		var keyType types2.Type
-		if mapType, ok := types2.CoreType(xtyp).(*types2.Map); ok {
+		if mapType, ok := types2.CommonUnderlying(xtyp).(*types2.Map); ok {
 			keyType = mapType.Key()
 		}
 
@@ -2100,7 +2113,7 @@ func (w *writer) expr(expr syntax.Expr) {
 				w.exprs(expr.ArgList[1:])
 
 				typ := w.p.typeOf(expr)
-				switch coreType := types2.CoreType(typ).(type) {
+				switch coreType := types2.CommonUnderlying(typ).(type) {
 				default:
 					w.p.fatalf(expr, "unexpected core type: %v", coreType)
 				case *types2.Chan:
@@ -2209,7 +2222,7 @@ func (w *writer) expr(expr syntax.Expr) {
 			w.expr(fun)
 		}
 
-		sigType := types2.CoreType(tv.Type).(*types2.Signature)
+		sigType := types2.CommonUnderlying(tv.Type).(*types2.Signature)
 		paramTypes := sigType.Params()
 
 		w.Code(exprCall)
@@ -2232,7 +2245,7 @@ func (w *writer) expr(expr syntax.Expr) {
 }
 
 func sliceElem(typ types2.Type) types2.Type {
-	return types2.CoreType(typ).(*types2.Slice).Elem()
+	return types2.CommonUnderlying(typ).(*types2.Slice).Elem()
 }
 
 func (w *writer) optExpr(expr syntax.Expr) {
@@ -2481,12 +2494,12 @@ func (w *writer) compLit(lit *syntax.CompositeLit) {
 	w.pos(lit)
 	w.typ(typ)
 
-	if ptr, ok := types2.CoreType(typ).(*types2.Pointer); ok {
+	if ptr, ok := types2.CommonUnderlying(typ).(*types2.Pointer); ok {
 		typ = ptr.Elem()
 	}
 
 	if w.Version().Has(pkgbits.CompactCompLiterals) {
-		switch typ0 := typ; typ := types2.CoreType(typ).(type) {
+		switch typ0 := typ; typ := types2.CommonUnderlying(typ).(type) {
 		default:
 			w.p.fatalf(lit, "unexpected composite literal type: %v", typ)
 		case *types2.Array:
@@ -2505,7 +2518,7 @@ func (w *writer) compLit(lit *syntax.CompositeLit) {
 	// old format
 	var keyType, elemType types2.Type
 	var structType *types2.Struct
-	switch typ0 := typ; typ := types2.CoreType(typ).(type) {
+	switch typ0 := typ; typ := types2.CommonUnderlying(typ).(type) {
 	default:
 		w.p.fatalf(lit, "unexpected composite literal type: %v", typ)
 	case *types2.Array:
@@ -2970,6 +2983,7 @@ func (w *writer) pkgInit(noders []*noder) {
 	w.pkgInitOrder()
 
 	w.Sync(pkgbits.SyncDecls)
+	w.Strings(w.p.midwayOriginals)
 	for _, p := range noders {
 		for _, decl := range p.file.DeclList {
 			w.pkgDecl(decl)
@@ -3045,8 +3059,25 @@ func (w *writer) pkgDecl(decl syntax.Decl) {
 		w.pkgObjs(decl.Name)
 
 	case *syntax.VarDecl:
+		names := decl.NameList
+		if buildcfg.Experiment.SIMDStable {
+			// Init proxies exist only to carry specialized initializers through
+			// types2; they are rewritten onto the real variable in the IR reader
+			// and should not allocate storage or appear in package declarations.
+			var filtered []*syntax.Name
+			for _, name := range names {
+				if midway.IsSimdInitProxy(name.Value) {
+					continue
+				}
+				filtered = append(filtered, name)
+			}
+			if len(filtered) == 0 {
+				break
+			}
+			names = filtered
+		}
 		w.Code(declVar)
-		w.pkgObjs(decl.NameList...)
+		w.pkgObjs(names...)
 
 		var embeds []pragmaEmbed
 		if p, ok := decl.Pragma.(*pragmas); ok {

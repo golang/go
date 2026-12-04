@@ -246,12 +246,14 @@ loop:
 		return true
 	}
 
-	check.cycleError(cycle, firstInSrc(cycle))
+	check.cycleError(cycle, true)
 	return false
 }
 
-// cycleError reports a declaration cycle starting with the object at cycle[start].
-func (check *Checker) cycleError(cycle []Object, start int) {
+// cycleError reports a declaration cycle; cycle must not be empty.
+// If firstInSrc is set, the reported cycle starts with the object
+// with the "smallest" source position; otherwise it starts with cycle[0].
+func (check *Checker) cycleError(cycle []Object, firstInSrc bool) {
 	// name returns the (possibly qualified) object name.
 	// This is needed because with generic types, cycles
 	// may refer to imported types. See go.dev/issue/50788.
@@ -262,6 +264,17 @@ func (check *Checker) cycleError(cycle []Object, start int) {
 			return TypeString(n, check.qualifier)
 		}
 		return packagePrefix(obj.Pkg(), check.qualifier) + obj.Name()
+	}
+
+	// Determine start index.
+	start := 0
+	if firstInSrc {
+		pos := cycle[0].Pos()
+		for i, t := range cycle[1:] {
+			if cmpPos(t.Pos(), pos) < 0 {
+				start, pos = i+1, t.Pos()
+			}
+		}
 	}
 
 	// If obj is a type alias, mark it as valid (not broken) in order to avoid follow-on errors.
@@ -296,18 +309,6 @@ func (check *Checker) cycleError(cycle []Object, start int) {
 		obj = next
 	}
 	err.report()
-}
-
-// firstInSrc reports the index of the object with the "smallest"
-// source position in path. path must not be empty.
-func firstInSrc(path []Object) int {
-	fst, pos := 0, path[0].Pos()
-	for i, t := range path[1:] {
-		if cmpPos(t.Pos(), pos) < 0 {
-			fst, pos = i+1, t.Pos()
-		}
-	}
-	return fst
 }
 
 type (
@@ -502,11 +503,11 @@ func (check *Checker) typeDecl(obj *TypeName, tdecl *ast.TypeSpec) {
 	var rhs Type
 	check.later(func() {
 		if t := asNamed(obj.typ); t != nil { // type may be invalid
-			check.validType(t)
+			check.isBoundedType(t)
 		}
 		// If typ is local, an error was already reported where typ is specified/defined.
 		_ = !versionErr && check.isImportedConstraint(rhs) && check.verifyVersionf(tdecl.Type, go1_18, "using type constraint %s", rhs)
-	}).describef(obj, "validType(%s)", obj.Name())
+	}).describef(obj, "isBoundedType(%s)", obj.Name())
 
 	// First type parameter, or nil.
 	var tparam0 *ast.Field
@@ -517,8 +518,8 @@ func (check *Checker) typeDecl(obj *TypeName, tdecl *ast.TypeSpec) {
 	// alias declaration
 	if tdecl.Assign.IsValid() {
 		// Report highest version requirement first so that fixing a version issue
-		// avoids possibly two -lang changes (first to Go 1.9 and then to Go 1.23).
-		if !versionErr && tparam0 != nil && !check.verifyVersionf(tparam0, go1_23, "generic type alias") {
+		// avoids possibly two -lang changes (first to Go 1.9 and then to Go 1.24).
+		if !versionErr && tparam0 != nil && !check.verifyVersionf(tparam0, go1_24, "generic type alias") {
 			versionErr = true
 		}
 		if !versionErr && !check.verifyVersionf(atPos(tdecl.Assign), go1_9, "type alias") {
@@ -648,7 +649,7 @@ func (check *Checker) bound(x ast.Expr) Type {
 		wrap = op.Op == token.OR
 	}
 	if wrap {
-		x = &ast.InterfaceType{Methods: &ast.FieldList{List: []*ast.Field{{Type: x}}}}
+		x = &ast.InterfaceType{Interface: x.Pos() /* for correct trace output */, Methods: &ast.FieldList{List: []*ast.Field{{Type: x}}}}
 		t := check.typ(x)
 		// mark t as implicit interface if all went well
 		if t, _ := t.(*Interface); t != nil {
@@ -813,6 +814,12 @@ func (check *Checker) declStmt(d ast.Decl) {
 
 				check.constDecl(obj, d.typ, init, d.inherited)
 			}
+			if !d.inherited && len(d.init) > len(d.spec.Names) {
+				prev := check.iota
+				check.iota = constant.MakeInt64(int64(d.iota))
+				check.use(d.init[len(d.spec.Names):]...)
+				check.iota = prev
+			}
 
 			// process function literals in init expressions before scope changes
 			check.processDelayed(top)
@@ -865,6 +872,9 @@ func (check *Checker) declStmt(d ast.Decl) {
 					}
 					break
 				}
+			}
+			if len(d.spec.Values) > len(d.spec.Names) {
+				check.use(d.spec.Values[len(d.spec.Names):]...)
 			}
 
 			// process function literals in init expressions before scope changes

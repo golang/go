@@ -16,6 +16,7 @@ import (
 
 	"simd/archsimd/_gen/sgutil"
 	"simd/archsimd/_gen/simdgen/types"
+	"simd/archsimd/_gen/specgen"
 	"simd/archsimd/_gen/specgen/specexpr"
 )
 
@@ -87,13 +88,21 @@ func (x simdType) Size() int {
 	return int(x.Shape.Width.(specexpr.Int))
 }
 
-// VectorCounterpart returns the counterpart vector type name for a mask type.
-func (x simdType) VectorCounterpart() string {
+func (x simdType) String() string {
+	return x.Name()
+}
+
+// VectorCounterpart returns the counterpart vector type for a mask type.
+func (x simdType) VectorCounterpart() simdType {
 	v := specexpr.Vector{
 		Elem:  specexpr.Basic{Base: "int", Bits: x.Shape.Elem.Bits},
 		Width: x.Shape.Width,
 	}
-	return v.String()
+	return simdType{
+		Shape:  v,
+		Fields: structFields(v),
+		HasNot: x.HasNot,
+	}
 }
 
 // ReshapedVectorWithAndOr returns the 32-bit-element vector type name with matching width.
@@ -103,13 +112,6 @@ func (x simdType) ReshapedVectorWithAndOr() string {
 		Width: x.Shape.Width,
 	}
 	return v.String()
-}
-
-// PredUint16s is the number of uint16s that hold a whole SVE predicate: one bit
-// per vector byte, at the maximum vector length. It bounds the scratch buffer a
-// mask's String needs to read its own bits.
-func (x simdType) PredUint16s() int {
-	return (types.MaxVectorBits/8 + 15) / 16
 }
 
 // IsScalable reports whether this vector type's length is only known at run time.
@@ -172,6 +174,15 @@ func (x simdType) MaskedLoadStoreFilter() bool {
 	return x.Size() == 512 || (x.ElemBits() >= 32 && !x.IsMask())
 }
 
+// MaskedOpSuffix returns the generic SSA op suffix for Masked and IfElse on x.
+func (x simdType) MaskedOpSuffix() string {
+	// AVX1/2 need different operations for masking integer and floating-point vectors.
+	if x.Shape.Elem.Base == "float" {
+		return fmt.Sprintf("Float%d", x.ElemBits())
+	}
+	return fmt.Sprintf("%d", x.ElemBits())
+}
+
 func (x simdType) IntelSizeSuffix() string {
 	switch x.ElemBits() {
 	case 8:
@@ -190,7 +201,7 @@ func (x simdType) MaskedLoadDoc() string {
 	if x.Size() == 512 || x.ElemBits() < 32 {
 		return fmt.Sprintf("// Asm: VMOVDQU%d.Z, CPU Feature: AVX512", x.ElemBits())
 	} else {
-		return fmt.Sprintf("// Asm: VMASKMOV%s, CPU Feature: AVX2", x.IntelSizeSuffix())
+		return fmt.Sprintf("// Asm: %s, CPU Feature: AVX", x.avxMaskMov())
 	}
 }
 
@@ -198,8 +209,22 @@ func (x simdType) MaskedStoreDoc() string {
 	if x.Size() == 512 || x.ElemBits() < 32 {
 		return fmt.Sprintf("// Asm: VMOVDQU%d, CPU Feature: AVX512", x.ElemBits())
 	} else {
-		return fmt.Sprintf("// Asm: VMASKMOV%s, CPU Feature: AVX2", x.IntelSizeSuffix())
+		return fmt.Sprintf("// Asm: %s, CPU Feature: AVX", x.avxMaskMov())
 	}
+}
+
+// avxMaskMov returns the AVX vector-masked move instruction for 32- and
+// 64-bit elements. The compiler uses the floating-point forms for all element
+// types because they move bits without interpreting them and, unlike
+// VPMASKMOVD/Q, require only AVX.
+func (x simdType) avxMaskMov() string {
+	switch x.ElemBits() {
+	case 32:
+		return "VMASKMOVPS"
+	case 64:
+		return "VMASKMOVPD"
+	}
+	panic("no AVX masked move for element size")
 }
 
 func (x simdType) ToBitsDoc() string {
@@ -207,7 +232,7 @@ func (x simdType) ToBitsDoc() string {
 		panic("ToBitsDoc is not supported for scalable types")
 	}
 	if x.Size() == 512 || x.ElemBits() == 16 {
-		return fmt.Sprintf("// Asm: KMOV%s, CPU Features: AVX512", x.IntelSizeSuffix())
+		return fmt.Sprintf("// Asm: KMOV%s, CPU Feature: AVX512", x.IntelSizeSuffix())
 	}
 	// 128/256 bit vectors with 8, 32, 64 bit elements
 	var asm string
@@ -229,7 +254,7 @@ func (x simdType) ToBitsDoc() string {
 	default:
 		panic("unexpected ElemBits")
 	}
-	return fmt.Sprintf("// Asm: %s, CPU Features: %s", asm, feat)
+	return fmt.Sprintf("// Asm: %s, CPU Feature: %s", asm, feat)
 }
 
 func compareWidths(a, b specexpr.Num) int {
@@ -279,11 +304,17 @@ func compareSimdTypePairs(x, y simdTypePair) int {
 }
 
 func simdPackageHeader() string {
+	return simdPackageHeaderFor(apiPhase().Experiment())
+}
+
+// simdPackageHeaderFor returns the header for a generated archsimd file that is
+// enabled by GOEXPERIMENT=experiment (either "simd" or "simdstable").
+func simdPackageHeaderFor(experiment string) string {
 	// A shared-package target's Go API files (SVE: types_sve.go, ops_sve.go) carry a
 	// "sve" name suffix, which is not a GOARCH, so unlike types_arm64.go they get
 	// no implicit build constraint. Add the GOARCH explicitly so they only build
 	// on their host arch and don't clash with other arches' tag types (e.g. v256).
-	constraint := "goexperiment.simd"
+	constraint := "goexperiment." + experiment
 	if a := CurrentArch(); a.sharesBackendPackage() {
 		constraint += " && " + a.Arch
 	}
@@ -294,19 +325,55 @@ package archsimd
 `
 }
 
+func (x simdType) CPUFeature() string {
+	switch {
+	case CurrentArch().isSVE():
+		return "SVE"
+	case CurrentArch().Arch == "amd64":
+		switch x.Size() {
+		case 128:
+			return "AVX"
+		case 256:
+			// Loading, storing, and reinterpreting 256-bit vectors requires
+			// only AVX, even for integer elements. Most integer operations
+			// require AVX2, which they document individually.
+			return "AVX"
+		case 512:
+			return "AVX512"
+		default:
+			panic(fmt.Errorf("unexpected amd64 vector size %d", x.Size()))
+		}
+	default:
+		return ""
+	}
+}
+
 const simdTypesTemplates = `
 {{define "sizeTmpl"}}
 // v{{.}} is a tag type that tells the compiler that this is really {{.}}-bit SIMD
 type v{{.}} struct {
-	_{{.}} [0]func() // uncomparable
+	// _align gives the tag, and so the vector types that start with it,
+	// the 8-byte alignment that the compiler gives SIMD types. Unlike
+	// the compiler, go/types and types2 compute the alignment from the
+	// fields.
+	_align [0]uint64
+}
+{{end}}
+
+{{define "scalableSizeTmpl"}}
+// v{{.}} is a tag type that tells the compiler that this is really scalable SIMD
+// of at most {{.}} bits.
+type v{{.}} struct {
+	// The bytes of a scalable vector above the vector length are undefined, so
+	// == can't compare its fields. Make it uncomparable for now.
+	_{{.}} [0]func()
 }
 {{end}}
 
 {{define "typeTmpl"}}
-{{- if eq .Type "mask"}}
-// {{.Name}} is a mask for a SIMD vector of {{.Lanes}} {{.ElemBits}}-bit elements.
-{{- else}}
-// {{.Name}} is a {{.Size}}-bit SIMD vector of {{.Lanes}} {{.Base}}s.
+{{- /* The leading doc paragraph comes from spec (see specdoc.Fill). */}}
+{{- if .CPUFeature}}
+// CPU Feature: {{.CPUFeature}}
 {{- end}}
 type {{.Name}} struct {
 {{.Fields}}
@@ -315,14 +382,20 @@ type {{.Name}} struct {
 {{end}}
 
 {{define "scalableTypeTmpl"}}
+{{- /* The leading doc paragraph comes from spec (see specdoc.Fill). */}}
 {{- if eq .Type "mask"}}
-// {{.Name}} is a scalable mask for a SIMD vector of {{.ElemBits}}-bit elements.
-//
-// An SVE predicate holds one bit per byte of the vector it governs, so a
+// Note: An SVE predicate holds one bit per byte of the vector it governs, so a
 // {{.Name}} carries one bit for each byte of the runtime vector length, and
 // lane i is governed by bit {{if gt .ElemBytes 1}}{{.ElemBytes}}*i. The bits in between are ignored{{else}}i{{end}}.
-{{- else}}
-// {{.Name}} is a scalable SIMD vector of {{.Base}}s.
+// In memory a {{.Name}} is a uint64 holding those bits, bit 0 first; the bits
+// beyond the runtime vector length are zero. So the bits of m can be read with
+// *(*uint64)(unsafe.Pointer(&m)).
+{{- if .CPUFeature}}
+//
+{{- end}}
+{{- end}}
+{{- if .CPUFeature}}
+// CPU Feature: {{.CPUFeature}}
 {{- end}}
 type {{.Name}} struct {
 {{.Fields}}
@@ -330,43 +403,73 @@ type {{.Name}} struct {
 
 {{end}}
 
-{{define "sveMaskLoadStore"}}
-// Load{{.Name}} loads a {{.Name}} from the predicate bits packed into bits.
-// The bits are concatenated in little-endian order: bit i of bits[j] governs
-// vector byte 16*j+i, and so lane k is governed by bit {{if gt .ElemBytes 1}}{{.ElemBytes}}*k{{else}}k{{end}}.
+{{define "sveMaskTmpl"}}
+// {{.Name}}AllTrue returns a mask with every lane true.
 //
-// One uint16 covers 16 bytes of vector, the length of the smallest vector SVE
-// defines, so bits must hold one uint16 per 16 bytes of the runtime vector
-// length. Load{{.Name}} panics if bits is shorter than that.
+// Asm: PWHILELT, CPU Feature: SVE
+func {{.Name}}AllTrue() {{.Name}}
+
+// {{.Name}}FromCount returns a mask whose first count lanes are true and the
+// rest false. A count of 0 or less gives no true lanes, and a count of the
+// vector length or more gives all true lanes.
 //
-// Asm: Emulated (a length check that can panic, then PLDR (predicate)).
-func Load{{.Name}}(bits []uint16) {{.Name}} {
-	if len(bits) < (vl()+15)/16 {
-		panic("simd: Load{{.Name}}: bits is too short to hold the predicate")
-	}
-	return load{{.Name}}(bits)
+// Asm: PWHILELT, CPU Feature: SVE
+func {{.Name}}FromCount(count int) {{.Name}}
+
+// First returns a mask with only the first active lane of x active, or no
+// lanes active if x has none.
+//
+// Asm: PNEXT, CPU Feature: SVE
+func (x {{.Name}}) First() {{.Name}}
+
+// Next returns a mask with only the first active lane of x that follows
+// the last active lane of cursor active, or no lanes active if x has no
+// such lane. If cursor has no active lanes, it returns the first active
+// lane of x.
+//
+// Asm: PNEXT, CPU Feature: SVE
+func (x {{.Name}}) Next(cursor {{.Name}}) {{.Name}}
+
+// All reports whether every lane of x is active.
+//
+// Asm: BICS (predicate), CPU Feature: SVE
+func (x {{.Name}}) All() bool
+
+// None reports whether no lane of x is active.
+//
+// Asm: PTEST, CPU Feature: SVE
+func (x {{.Name}}) None() bool
+
+// Any reports whether some lane of x is active.
+//
+// Asm: PTEST, CPU Feature: SVE
+func (x {{.Name}}) Any() bool
+
+// Asm: AND (predicate), CPU Feature: SVE
+func (x {{.Name}}) And(y {{.Name}}) {{.Name}}
+
+// Asm: BIC (predicate), CPU Feature: SVE
+func (x {{.Name}}) AndNot(y {{.Name}}) {{.Name}}
+
+// Asm: ORR (predicate), CPU Feature: SVE
+func (x {{.Name}}) Or(y {{.Name}}) {{.Name}}
+
+// Asm: EOR (predicate), CPU Feature: SVE
+func (x {{.Name}}) Xor(y {{.Name}}) {{.Name}}
+
+// Asm: NOT (predicate), CPU Feature: SVE
+func (x {{.Name}}) Not() {{.Name}}
+
+// To{{.VectorCounterpart}} converts the mask to a vector, where element i is set to ^0 (all bits
+// set, e.g., -1) if mask element i is "true", and 0 otherwise.
+//
+// Asm: ZCPY, CPU Feature: SVE
+func (x {{.Name}}) To{{.VectorCounterpart}}() {{.VectorCounterpart}} {
+	return Broadcast{{.VectorCounterpart}}(-1).Masked(x)
 }
 
-//go:noescape
-func load{{.Name}}(bits []uint16) {{.Name}}
-
-// Store stores m's predicate bits into bits, concatenated in little-endian
-// order: bit i of bits[j] governs vector byte 16*j+i, and so lane k is
-// governed by bit {{if gt .ElemBytes 1}}{{.ElemBytes}}*k{{else}}k{{end}}.
-//
-// bits must hold one uint16 per 16 bytes of the runtime vector length; Store
-// panics if it is shorter.
-//
-// Asm: Emulated (a length check that can panic, then PSTR (predicate)).
-func (m {{.Name}}) Store(bits []uint16) {
-	if len(bits) < (vl()+15)/16 {
-		panic("simd: {{.Name}}.Store: bits is too short to hold the predicate")
-	}
-	m.store(bits)
-}
-
-//go:noescape
-func (m {{.Name}}) store(bits []uint16)
+// Asm: Emulated (BRKB + CNTP), CPU Feature: SVE
+func (x {{.Name}}) TrailingZeros() int
 {{end}}
 
 {{define "sveIfElseTmpl"}}
@@ -386,22 +489,40 @@ func (x {{.Name}}) Masked(mask Mask{{.ElemBits}}s) {{.Name}} {
 }
 {{end}}
 
+{{define "sveBroadcastTmpl"}}
+// Broadcast{{.Name}} returns a vector with the input x assigned to all
+// elements of the output.
+//
+// Asm: ZDUP, CPU Feature: SVE
+func Broadcast{{.Name}}(x {{.Base}}) {{.Name}}
+{{end}}
+
+{{define "sveToMaskTmpl"}}
+// ToMask returns a mask indicating which elements of x are non-zero.
+//
+//	z[i] = x[i] != 0
+//
+// Asm: ZCMPNE, CPU Feature: SVE
+func (x {{.Name}}) ToMask() Mask{{.ElemBits}}s {
+	return x.NotEqual({{.Name}}{})
+}
+{{end}}
+
 {{define "sveStringTmpl"}}
 {{- if eq .Type "mask"}}
-// String returns a string representation of SIMD mask m: 1 for an active lane,
+// String returns a string representation of SIMD mask x: 1 for an active lane,
 // 0 for an inactive one. Only the {{.LenExpr}} lanes that exist at the runtime
 // vector length are shown.
-func (m {{.Name}}) String() string {
-	var bits [{{.PredUint16s}}]uint16
-	m.Store(bits[:])
+func (x {{.Name}}) String() string {
+	bits := *(*uint64)(unsafe.Pointer(&x))
 	var s [{{.MaxLanes}}]{{.Base}}
 	n := {{.LenExpr}}
 	for i := range n {
-		if b := i{{if gt .ElemBytes 1}} * {{.ElemBytes}}{{end}}; bits[b/16]>>(b%16)&1 != 0 {
+		if bits>>{{if gt .ElemBytes 1}}(i*{{.ElemBytes}}){{else}}i{{end}}&1 != 0 {
 			s[i] = 1
 		}
 	}
-	return sliceToString(s[:n])
+	return simdfmt.SliceToString(s[:n])
 }
 {{- else}}
 // String returns a string representation of SIMD vector x. Only the x.Len()
@@ -410,7 +531,7 @@ func (x {{.Name}}) String() string {
 	var s [{{.MaxLanes}}]{{.Base}}
 	n := x.Len()
 	x.Store(s[:])
-	return sliceToString(s[:n])
+	return simdfmt.SliceToString(s[:n])
 }
 {{- end}}
 {{end}}
@@ -418,22 +539,24 @@ func (x {{.Name}}) String() string {
 
 const simdFeaturesTemplate = `
 import "internal/cpu"
-
+{{if .DeclareVar}}
 type X86Features struct {}
 
 var X86 X86Features
-
-{{range .}}
+{{end}}
+{{range .Features}}
 {{$f := .}}
+// {{.Feature}} returns whether the CPU supports {{.Doc}}.
+{{- if ne .CPUIDDoc ""}}
+//
+// {{.CPUIDDoc}}
+{{- end}}
 {{- if eq .Feature "AVX512"}}
-// {{.Feature}} returns whether the CPU supports the AVX512F+CD+BW+DQ+VL features.
 //
 // These five CPU features are bundled together, and no use of AVX-512
 // is allowed unless all of these features are supported together.
 // Nearly every CPU that has shipped with any support for AVX-512 has
 // supported all five of these features.
-{{- else -}}
-// {{.Feature}} returns whether the CPU supports the {{.Feature}} feature.
 {{- end}}
 {{- if ne .ImpliesAll ""}}
 //
@@ -444,7 +567,7 @@ var X86 X86Features
 // GOARCH {{.GoArch}}.
 func ({{.FeatureVar}}Features) {{.Feature}}() bool {
 {{- if .Virtual}}
-	return {{range $i, $dep := .Implies}}{{if $i}} && {{end}}cpu.{{$f.FeatureVar}}.Has{{$dep}}{{end}}
+	return {{range $i, $dep := .Virtual}}{{if $i}} && {{end}}cpu.{{$f.FeatureVar}}.Has{{$dep}}{{end}}
 {{- else}}
 	return cpu.{{.FeatureVar}}.Has{{.Feature}}
 {{- end}}
@@ -459,7 +582,7 @@ func (x {{.Name}}) Len() int { return {{.LenExpr}} }
 // Load{{.Name}}Array loads {{.Article}} {{.Name}} from an array.
 //
 //go:noescape
-func Load{{.Name}}Array(y *[{{.Lanes}}]{{.Base}}) {{.Name}}
+func Load{{.Name}}Array(x *[{{.Lanes}}]{{.Base}}) {{.Name}}
 
 // StoreArray stores {{.Article}} {{.Name}} to an array.
 //
@@ -473,6 +596,7 @@ func (x {{.Name}}) StoreArray(y *[{{.Lanes}}]{{.Base}})
 // move — min(len(s), Len()), and nothing for an empty or nil slice — and call the
 // unexported raw predicated load/store intrinsic. Keeping the length logic in Go
 // (rather than in the intrinsic) makes the bounds behavior explicit and safe.
+// Elem and SetElem check their index against Len() in Go the same way.
 const simdScalableLoadStoreTemplate = `
 // Len returns the number of elements in {{.Article}} {{.Name}}.
 func (x {{.Name}}) Len() int { return {{.LenExpr}} }
@@ -482,8 +606,8 @@ func (x {{.Name}}) Len() int { return {{.LenExpr}} }
 //
 // Asm: Emulated (a length check that can panic, then ZLDR).
 func Load{{.Name}}(s []{{.Base}}) {{.Name}} {
-	var z {{.Name}}
-	if len(s) < z.Len() {
+	var v {{.Name}}
+	if len(s) < v.Len() {
 		panic("simd: Load{{.Name}}: slice shorter than the vector")
 	}
 	return load{{.Name}}(s)
@@ -535,16 +659,35 @@ func (x {{.Name}}) StorePart(s []{{.Base}}) int {
 
 //go:noescape
 func (x {{.Name}}) storePart(s []{{.Base}})
+
+// Asm: Emulated (a bounds check that can panic, then ZLASTB), CPU Feature: SVE
+func (x {{.Name}}) Elem(i uint8) {{.Base}} {
+	if int(i) >= x.Len() {
+		panic("simd: {{.Name}}.Elem: index out of range")
+	}
+	return x.elem(i)
+}
+
+func (x {{.Name}}) elem(i uint8) {{.Base}}
+
+// Asm: Emulated (a bounds check that can panic, then PNEXT and ZCPY), CPU Feature: SVE
+func (x {{.Name}}) SetElem(i uint8, y {{.Base}}) {{.Name}} {
+	if int(i) >= x.Len() {
+		panic("simd: {{.Name}}.SetElem: index out of range")
+	}
+	lane := Mask{{.ElemBits}}sAllTrue().Next(Mask{{.ElemBits}}sFromCount(int(i)))
+	return Broadcast{{.Name}}(y).IfElse(lane, x)
+}
 `
 
 const simdMaskFromValTemplate = `
 // {{.Name}}FromBits constructs a {{.Name}} from a bitmap value, where 1 means set for the indexed element, 0 means unset.
 {{- if ne .Lanes .LanesContainer}}
-// Only the lower {{.Lanes}} bits of y are used.
+// Only the lower {{.Lanes}} bits of x are used.
 {{- end}}
 //
 // Asm: KMOV{{.IntelSizeSuffix}}, CPU Feature: AVX512
-func {{.Name}}FromBits(y uint{{.LanesContainer}}) {{.Name}}
+func {{.Name}}FromBits(x uint{{.LanesContainer}}) {{.Name}}
 
 // ToBits constructs a bitmap from a {{.Name}}, where 1 means set for the indexed element, 0 means unset.
 {{- if ne .Lanes .LanesContainer}}
@@ -556,6 +699,17 @@ func (x {{.Name}}) ToBits() uint{{.LanesContainer}}
 `
 
 const simdMaskedLoadStoreTemplate = `
+// load{{.Name}}ArrayMasked loads {{.Article}} {{.Name}} from an array,
+// at those elements enabled by mask, and zeroes the other elements.
+// The memory of the elements that are not enabled need not be
+// accessible: the load does not fault on it. The Part loads use this to
+// avoid reading past the end of a slice shorter than the vector.
+//
+{{.MaskedLoadDoc}}
+//
+//go:noescape
+func load{{.Name}}ArrayMasked(y *[{{.Lanes}}]{{.Base}}, mask Mask{{.ElemBits}}x{{.Lanes}}) {{.Name}}
+
 // StoreArrayMasked stores {{.Article}} {{.Name}} to an array,
 // at those elements enabled by mask.
 //
@@ -589,106 +743,107 @@ func init() {
 
 	st.Add("op1", `{{if .Documentation}}{{.Documentation}}
 //{{end}}
-// Asm: {{.Asm}}, CPU Feature: {{.CPUFeature}}
+// Asm: {{.Asm}}{{if .CPUFeature}}, CPU Feature: {{.CPUFeature}}{{end}}
 func ({{.Op0NameAndType "x"}}) {{.Go}}() {{.GoType}}`)
 
 	st.Add("op2", `{{if .Documentation}}{{.Documentation}}
 //{{end}}
-// Asm: {{.Asm}}, CPU Feature: {{.CPUFeature}}
+// Asm: {{.Asm}}{{if .CPUFeature}}, CPU Feature: {{.CPUFeature}}{{end}}
 func ({{.Op0NameAndType "x"}}) {{.Go}}({{.Op1NameAndType "y"}}) {{.GoType}}`)
 
 	st.Add("op2_21", `{{if .Documentation}}{{.Documentation}}
 //{{end}}
-// Asm: {{.Asm}}, CPU Feature: {{.CPUFeature}}
+// Asm: {{.Asm}}{{if .CPUFeature}}, CPU Feature: {{.CPUFeature}}{{end}}
 func ({{.Op1NameAndType "x"}}) {{.Go}}({{.Op0NameAndType "y"}}) {{.GoType}}`)
 
 	st.Add("op2_21Type1", `{{if .Documentation}}{{.Documentation}}
 //{{end}}
-// Asm: {{.Asm}}, CPU Feature: {{.CPUFeature}}
+// Asm: {{.Asm}}{{if .CPUFeature}}, CPU Feature: {{.CPUFeature}}{{end}}
 func ({{.Op1NameAndType "x"}}) {{.Go}}({{.Op0NameAndType "y"}}) {{.GoType}}`)
 
 	st.Add("op3", `{{if .Documentation}}{{.Documentation}}
 //{{end}}
-// Asm: {{.Asm}}, CPU Feature: {{.CPUFeature}}
+// Asm: {{.Asm}}{{if .CPUFeature}}, CPU Feature: {{.CPUFeature}}{{end}}
 func ({{.Op0NameAndType "x"}}) {{.Go}}({{.Op1NameAndType "y"}}, {{.Op2NameAndType "z"}}) {{.GoType}}`)
 
 	st.Add("op3_31Zero3", `{{if .Documentation}}{{.Documentation}}
 //{{end}}
-// Asm: {{.Asm}}, CPU Feature: {{.CPUFeature}}
+// Asm: {{.Asm}}{{if .CPUFeature}}, CPU Feature: {{.CPUFeature}}{{end}}
 func ({{.Op2NameAndType "x"}}) {{.Go}}({{.Op1NameAndType "y"}}) {{.GoType}}`)
 
 	st.Add("op3_21", `{{if .Documentation}}{{.Documentation}}
 //{{end}}
-// Asm: {{.Asm}}, CPU Feature: {{.CPUFeature}}
+// Asm: {{.Asm}}{{if .CPUFeature}}, CPU Feature: {{.CPUFeature}}{{end}}
 func ({{.Op1NameAndType "x"}}) {{.Go}}({{.Op0NameAndType "y"}}, {{.Op2NameAndType "z"}}) {{.GoType}}`)
 
 	st.Add("op3_21Type1", `{{if .Documentation}}{{.Documentation}}
 //{{end}}
-// Asm: {{.Asm}}, CPU Feature: {{.CPUFeature}}
+// Asm: {{.Asm}}{{if .CPUFeature}}, CPU Feature: {{.CPUFeature}}{{end}}
 func ({{.Op1NameAndType "x"}}) {{.Go}}({{.Op0NameAndType "y"}}, {{.Op2NameAndType "z"}}) {{.GoType}}`)
 
 	st.Add("op3_231Type1", `{{if .Documentation}}{{.Documentation}}
 //{{end}}
-// Asm: {{.Asm}}, CPU Feature: {{.CPUFeature}}
+// Asm: {{.Asm}}{{if .CPUFeature}}, CPU Feature: {{.CPUFeature}}{{end}}
 func ({{.Op1NameAndType "x"}}) {{.Go}}({{.Op2NameAndType "y"}}, {{.Op0NameAndType "z"}}) {{.GoType}}`)
 
 	st.Add("op2VecAsScalar", `{{if .Documentation}}{{.Documentation}}
 //{{end}}
-// Asm: {{.Asm}}, CPU Feature: {{.CPUFeature}}
+// Asm: {{.Asm}}{{if .CPUFeature}}, CPU Feature: {{.CPUFeature}}{{end}}
 func ({{.Op0NameAndType "x"}}) {{.Go}}({{.Op1Name "y"}} uint{{(index .In 1).TreatLikeAScalarOfSize}}) {{(index .Out 0).Go}}`)
 
 	st.Add("op2ImmVecAsScalar", `{{if .Documentation}}{{.Documentation}}
 //{{end}}
-// {{.ImmName}} results in better performance when it's a constant, a non-constant value will be translated into a jump table.
-// Asm: {{.Asm}}, CPU Feature: {{.CPUFeature}}
-func ({{.Op2NameAndType "x"}}) {{.Go}}({{.ImmName}} {{.ImmType}}, v float{{(index .In 3).ElemBits}}) {{(index .Out 0).Go}}`)
+// Performance: {{.ImmName}} results in better performance when it's a constant, a non-constant value will be translated into a jump table.
+//
+// Asm: {{.Asm}}{{if .CPUFeature}}, CPU Feature: {{.CPUFeature}}{{end}}
+func ({{.Op2NameAndType "x"}}) {{.Go}}({{.ImmName}} {{.ImmType}}, {{.Op3Name "y"}} float{{(index .In 3).ElemBits}}) {{(index .Out 0).Go}}`)
 
 	st.Add("op3VecAsScalar", `{{if .Documentation}}{{.Documentation}}
 //{{end}}
-// Asm: {{.Asm}}, CPU Feature: {{.CPUFeature}}
+// Asm: {{.Asm}}{{if .CPUFeature}}, CPU Feature: {{.CPUFeature}}{{end}}
 func ({{.Op0NameAndType "x"}}) {{.Go}}({{.Op1Name "y"}} uint{{(index .In 1).TreatLikeAScalarOfSize}}, {{.Op2NameAndType "z"}}) {{(index .Out 0).Go}}`)
 
 	st.Add("op4", `{{if .Documentation}}{{.Documentation}}
 //{{end}}
-// Asm: {{.Asm}}, CPU Feature: {{.CPUFeature}}
+// Asm: {{.Asm}}{{if .CPUFeature}}, CPU Feature: {{.CPUFeature}}{{end}}
 func ({{.Op0NameAndType "x"}}) {{.Go}}({{.Op1NameAndType "y"}}, {{.Op2NameAndType "z"}}, {{.Op3NameAndType "u"}}) {{.GoType}}`)
 
 	st.Add("op4_231Type1", `{{if .Documentation}}{{.Documentation}}
 //{{end}}
-// Asm: {{.Asm}}, CPU Feature: {{.CPUFeature}}
+// Asm: {{.Asm}}{{if .CPUFeature}}, CPU Feature: {{.CPUFeature}}{{end}}
 func ({{.Op1NameAndType "x"}}) {{.Go}}({{.Op2NameAndType "y"}}, {{.Op0NameAndType "z"}}, {{.Op3NameAndType "u"}}) {{.GoType}}`)
 
 	st.Add("op4_31", `{{if .Documentation}}{{.Documentation}}
 //{{end}}
-// Asm: {{.Asm}}, CPU Feature: {{.CPUFeature}}
+// Asm: {{.Asm}}{{if .CPUFeature}}, CPU Feature: {{.CPUFeature}}{{end}}
 func ({{.Op2NameAndType "x"}}) {{.Go}}({{.Op1NameAndType "y"}}, {{.Op0NameAndType "z"}}, {{.Op3NameAndType "u"}}) {{.GoType}}`)
 
 	st.Add("op1Imm", `{{if .Documentation}}{{.Documentation}}
 //{{end}}
-// A non-constant value of {{.ImmName}} may result in significantly worse performance for this operation.
+// Performance: A non-constant value of {{.ImmName}} may result in significantly worse performance for this operation.
 //
-// Asm: {{.Asm}}, CPU Feature: {{.CPUFeature}}
+// Asm: {{.Asm}}{{if .CPUFeature}}, CPU Feature: {{.CPUFeature}}{{end}}
 func ({{.Op1NameAndType "x"}}) {{.Go}}({{.ImmName}} {{.ImmType}}) {{.GoType}}`)
 
 	st.Add("op1Imm8", `{{if .Documentation}}{{.Documentation}}
 //{{end}}
-// A non-constant value of {{.ImmName}} may result in significantly worse performance for this operation.
+// Performance: A non-constant value of {{.ImmName}} may result in significantly worse performance for this operation.
 //
-// Asm: {{.Asm}}, CPU Feature: {{.CPUFeature}}
+// Asm: {{.Asm}}{{if .CPUFeature}}, CPU Feature: {{.CPUFeature}}{{end}}
 func ({{.Op1NameAndType "x"}}) {{.Go}}({{.ImmName}} {{.ImmType}}) {{.GoType}}`)
 
 	st.Add("op2Imm", `{{if .Documentation}}{{.Documentation}}
 //{{end}}
-// A non-constant value of {{.ImmName}} may result in significantly worse performance for this operation.
+// Performance: A non-constant value of {{.ImmName}} may result in significantly worse performance for this operation.
 //
-// Asm: {{.Asm}}, CPU Feature: {{.CPUFeature}}
+// Asm: {{.Asm}}{{if .CPUFeature}}, CPU Feature: {{.CPUFeature}}{{end}}
 func ({{.Op1NameAndType "x"}}) {{.Go}}({{.ImmName}} {{.ImmType}}, {{.Op2NameAndType "y"}}) {{.GoType}}`)
 
 	st.Add("op2Imm8", `{{if .Documentation}}{{.Documentation}}
 //{{end}}
-// A non-constant value of {{.ImmName}} may result in significantly worse performance for this operation.
+// Performance: A non-constant value of {{.ImmName}} may result in significantly worse performance for this operation.
 //
-// Asm: {{.Asm}}, CPU Feature: {{.CPUFeature}}
+// Asm: {{.Asm}}{{if .CPUFeature}}, CPU Feature: {{.CPUFeature}}{{end}}
 func ({{.Op1NameAndType "x"}}) {{.Go}}({{.ImmName}} {{.ImmType}}, {{.Op2NameAndType "y"}}) {{.GoType}}`)
 
 	// Special case for the instruction (in some versions at least) takes an immediate but treat it as a regular operand
@@ -699,67 +854,97 @@ func ({{.Op1NameAndType "x"}}) {{.Go}}(dist uint64) {{.GoType}}`)
 
 	st.Add("op2Imm8_2I", `{{if .Documentation}}{{.Documentation}}
 //{{end}}
-// A non-constant value of {{.ImmName}} may result in significantly worse performance for this operation.
+// Performance: A non-constant value of {{.ImmName}} may result in significantly worse performance for this operation.
 //
-// Asm: {{.Asm}}, CPU Feature: {{.CPUFeature}}
+// Asm: {{.Asm}}{{if .CPUFeature}}, CPU Feature: {{.CPUFeature}}{{end}}
 func ({{.Op1NameAndType "x"}}) {{.Go}}({{.Op2NameAndType "y"}}, {{.ImmName}} {{.ImmType}}) {{.GoType}}`)
 
 	st.Add("op2Imm_2I", `{{if .Documentation}}{{.Documentation}}
 //{{end}}
-// A non-constant value of {{.ImmName}} may result in significantly worse performance for this operation.
+// Performance: A non-constant value of {{.ImmName}} may result in significantly worse performance for this operation.
 //
-// Asm: {{.Asm}}, CPU Feature: {{.CPUFeature}}
+// Asm: {{.Asm}}{{if .CPUFeature}}, CPU Feature: {{.CPUFeature}}{{end}}
 func ({{.Op1NameAndType "x"}}) {{.Go}}({{.Op2NameAndType "y"}}, {{.ImmName}} {{.ImmType}}) {{.GoType}}`)
+
+	// The _21I templates are like _2I, but the receiver is the instruction's
+	// second vector operand and the argument is its first.
+	st.Add("op2Imm8_21I", `{{if .Documentation}}{{.Documentation}}
+//{{end}}
+// Performance: A non-constant value of {{.ImmName}} may result in significantly worse performance for this operation.
+//
+// Asm: {{.Asm}}{{if .CPUFeature}}, CPU Feature: {{.CPUFeature}}{{end}}
+func ({{.Op2NameAndType "x"}}) {{.Go}}({{.Op1NameAndType "y"}}, {{.ImmName}} {{.ImmType}}) {{.GoType}}`)
+
+	st.Add("op2Imm_21I", `{{if .Documentation}}{{.Documentation}}
+//{{end}}
+// Performance: A non-constant value of {{.ImmName}} may result in significantly worse performance for this operation.
+//
+// Asm: {{.Asm}}{{if .CPUFeature}}, CPU Feature: {{.CPUFeature}}{{end}}
+func ({{.Op2NameAndType "x"}}) {{.Go}}({{.Op1NameAndType "y"}}, {{.ImmName}} {{.ImmType}}) {{.GoType}}`)
 
 	st.Add("op2Imm8_II", `{{if .Documentation}}{{.Documentation}}
 //{{end}}
 // {{.ImmName}} should be between 0 and 3, inclusive; other values may result in a runtime panic.
 //
-// A non-constant value of {{.ImmName}} may result in significantly worse performance for this operation.
+// Performance: A non-constant value of {{.ImmName}} may result in significantly worse performance for this operation.
 //
-// Asm: {{.Asm}}, CPU Feature: {{.CPUFeature}}
+// Asm: {{.Asm}}{{if .CPUFeature}}, CPU Feature: {{.CPUFeature}}{{end}}
 func ({{.Op1NameAndType "x"}}) {{.Go}}({{.ImmName}} {{.ImmType}}, {{.Op2NameAndType "y"}}) {{.GoType}}`)
 
 	st.Add("op2Imm8_SHA1RNDS4", `{{if .Documentation}}{{.Documentation}}
 //{{end}}
-// A non-constant value of {{.ImmName}} may result in significantly worse performance for this operation.
+// Performance: A non-constant value of {{.ImmName}} may result in significantly worse performance for this operation.
 //
-// Asm: {{.Asm}}, CPU Feature: {{.CPUFeature}}
+// Asm: {{.Asm}}{{if .CPUFeature}}, CPU Feature: {{.CPUFeature}}{{end}}
 func ({{.Op1NameAndType "x"}}) {{.Go}}({{.ImmName}} {{.ImmType}}, {{.Op2NameAndType "y"}}) {{.GoType}}`)
 
 	st.Add("op3Imm8", `{{if .Documentation}}{{.Documentation}}
 //{{end}}
-// A non-constant value of {{.ImmName}} may result in significantly worse performance for this operation.
+// Performance: A non-constant value of {{.ImmName}} may result in significantly worse performance for this operation.
 //
-// Asm: {{.Asm}}, CPU Feature: {{.CPUFeature}}
+// Asm: {{.Asm}}{{if .CPUFeature}}, CPU Feature: {{.CPUFeature}}{{end}}
 func ({{.Op1NameAndType "x"}}) {{.Go}}({{.ImmName}} {{.ImmType}}, {{.Op2NameAndType "y"}}, {{.Op3NameAndType "z"}}) {{.GoType}}`)
 
 	st.Add("op3Imm8_2I", `{{if .Documentation}}{{.Documentation}}
 //{{end}}
-// A non-constant value of {{.ImmName}} may result in significantly worse performance for this operation.
+// Performance: A non-constant value of {{.ImmName}} may result in significantly worse performance for this operation.
 //
-// Asm: {{.Asm}}, CPU Feature: {{.CPUFeature}}
+// Asm: {{.Asm}}{{if .CPUFeature}}, CPU Feature: {{.CPUFeature}}{{end}}
 func ({{.Op1NameAndType "x"}}) {{.Go}}({{.Op2NameAndType "y"}}, {{.ImmName}} {{.ImmType}}, {{.Op3NameAndType "z"}}) {{.GoType}}`)
 
 	st.Add("op4Imm8", `{{if .Documentation}}{{.Documentation}}
 //{{end}}
-// A non-constant value of {{.ImmName}} may result in significantly worse performance for this operation.
+// Performance: A non-constant value of {{.ImmName}} may result in significantly worse performance for this operation.
 //
-// Asm: {{.Asm}}, CPU Feature: {{.CPUFeature}}
+// Asm: {{.Asm}}{{if .CPUFeature}}, CPU Feature: {{.CPUFeature}}{{end}}
 func ({{.Op1NameAndType "x"}}) {{.Go}}({{.ImmName}} {{.ImmType}}, {{.Op2NameAndType "y"}}, {{.Op3NameAndType "z"}}, {{.Op4NameAndType "u"}}) {{.GoType}}`)
 
 	st.Add("mask", `// To{{.VectorCounterpart}} converts from {{.Name}} to {{.VectorCounterpart}}.
 // If element i in the mask is "true", all bits in element i of the resulting
 // vector will be set.
-func (from {{.Name}}) To{{.VectorCounterpart}}() (to {{.VectorCounterpart}})
+func (x {{.Name}}) To{{.VectorCounterpart}}() (z {{.VectorCounterpart}})
 
 // asMask converts from {{.VectorCounterpart}} to {{.Name}}.
 func (from {{.VectorCounterpart}}) asMask() (to {{.Name}})
 
+{{if .CPUFeature}}// CPU Feature: {{.CPUFeature}}
+{{end -}}
 func (x {{.Name}}) And(y {{.Name}}) {{.Name}}
 
+{{if .CPUFeature}}// CPU Feature: {{.CPUFeature}}
+{{end -}}
+func (x {{.Name}}) AndNot(y {{.Name}}) {{.Name}}
+
+{{if .CPUFeature}}// CPU Feature: {{.CPUFeature}}
+{{end -}}
 func (x {{.Name}}) Or(y {{.Name}}) {{.Name}}
+
+{{if .CPUFeature}}// CPU Feature: {{.CPUFeature}}
+{{end -}}
+func (x {{.Name}}) Xor(y {{.Name}}) {{.Name}}
 {{if .HasNot}}
+{{if .CPUFeature}}// CPU Feature: {{.CPUFeature}}
+{{end -}}
 func (x {{.Name}}) Not() {{.Name}}
 {{end}}`)
 
@@ -767,7 +952,7 @@ func (x {{.Name}}) Not() {{.Name}}
 
 func structFields(shape specexpr.Vector) string {
 	if shape.Elem.Base == "mask" && CurrentArch().isSVE() {
-		return fmt.Sprintf("\t%s psve\n\tvals uint%d", strings.ToLower(shape.String()), types.MaxVectorBits/8)
+		return fmt.Sprintf("\t%s psve\n\tvals uint64", strings.ToLower(shape.String()))
 	}
 	elemBits := int(shape.Elem.Bits)
 	base := strings.ToLower(shape.Elem.Base)
@@ -780,7 +965,14 @@ func structFields(shape specexpr.Vector) string {
 		width = int(shape.Width.(specexpr.Int))
 		lanes = width / elemBits
 	}
-	tagFieldNameS := fmt.Sprintf("%sx%d", elemBase, lanes)
+	tagBase := elemBase
+	if shape.Elem.Base == "mask" {
+		// Name the tag field after the mask, so that the compiler can tell
+		// a mask from the vector of the same shape (see
+		// types.Type.SIMDShape).
+		tagBase = fmt.Sprintf("mask%d", elemBits)
+	}
+	tagFieldNameS := fmt.Sprintf("%sx%d", tagBase, lanes)
 	tagFieldS := fmt.Sprintf("%s v%d", tagFieldNameS, width)
 	valFieldS := fmt.Sprintf("vals%s[%d]%s", strings.Repeat(" ", len(tagFieldNameS)-3), lanes, elemBase)
 	return fmt.Sprintf("\t%s\n\t%s", tagFieldS, valFieldS)
@@ -793,8 +985,8 @@ func parseSIMDTypes(ops []Operation) simdTypeMap {
 	ret := map[specexpr.Num][]simdType{}
 	seen := map[string]struct{}{}
 	processArg := func(arg types.Operand) {
-		if arg.Class == "immediate" || arg.Class == "greg" {
-			// Immediates and general-purpose registers are not encoded as vector types.
+		if arg.Class == "immediate" || arg.Class == "greg" || arg.Class == "fpreg" {
+			// Immediates and scalar registers are not encoded as vector types.
 			return
 		}
 		if arg.Lanes != nil && *arg.Lanes <= 1 {
@@ -814,7 +1006,7 @@ func parseSIMDTypes(ops []Operation) simdTypeMap {
 			Base: base,
 			Bits: specexpr.Int(*arg.ElemBits),
 		}
-		width := arg.Bits.Num()
+		width := arg.GoWidth().Num()
 		shape := specexpr.Vector{Elem: elem, Width: width}
 
 		fields := structFields(shape)
@@ -903,9 +1095,16 @@ func writeSIMDTypes(buffer *bytes.Buffer, typeMap simdTypeMap) {
 		// SVE predicates are represented as-is (a P register), not as data vectors,
 		// so their Go types are tagged with psve rather than a v<N> vector tag.
 		buffer.WriteString(`
+import (
+	"simd/internal/simdfmt"
+	"unsafe"
+)
+
 // psve is a tag type that tells the compiler that this is an SVE predicate.
 type psve struct {
-	_sve [0]func() // uncomparable
+	// Only some bits of an SVE predicate are significant, so == can't
+	// compare its fields. Make it uncomparable for now.
+	_sve [0]func()
 }
 `)
 	}
@@ -918,7 +1117,7 @@ type psve struct {
 				panic(fmt.Errorf("failed to execute size template for size %d: %w", wInt, err))
 			}
 		} else if CurrentArch().isSVE() {
-			if err := t.ExecuteTemplate(buffer, "sizeTmpl", types.MaxVectorBits); err != nil {
+			if err := t.ExecuteTemplate(buffer, "scalableSizeTmpl", types.MaxVectorBits); err != nil {
 				panic(fmt.Errorf("failed to execute size template for size %d: %w", types.MaxVectorBits, err))
 			}
 		}
@@ -947,10 +1146,8 @@ type psve struct {
 					}
 				}
 			} else if CurrentArch().isSVE() {
-				// SVE predicates expose raw-bit memory APIs: exported wrappers that
-				// bounds-check (and may panic) around unexported PLDR/PSTR intrinsics.
-				if err := t.ExecuteTemplate(buffer, "sveMaskLoadStore", typeDef); err != nil {
-					panic(fmt.Errorf("failed to execute sveMaskLoadStore template for type %s: %w", typeDef.Name(), err))
+				if err := t.ExecuteTemplate(buffer, "sveMaskTmpl", typeDef); err != nil {
+					panic(fmt.Errorf("failed to execute sveMaskTmpl template for type %s: %w", typeDef.Name(), err))
 				}
 			} else {
 				// ARM64 NEON comparisons produce all-0/all-1 per lane, so
@@ -966,6 +1163,14 @@ type psve struct {
 			if typeDef.IsScalable() && typeDef.Type() != "mask" {
 				if err := t.ExecuteTemplate(buffer, "sveIfElseTmpl", typeDef); err != nil {
 					panic(fmt.Errorf("failed to execute sveIfElseTmpl template for type %s: %w", typeDef.Name(), err))
+				}
+				if err := t.ExecuteTemplate(buffer, "sveBroadcastTmpl", typeDef); err != nil {
+					panic(fmt.Errorf("failed to execute sveBroadcastTmpl template for type %s: %w", typeDef.Name(), err))
+				}
+				if typeDef.Shape.Elem.Base == "int" {
+					if err := t.ExecuteTemplate(buffer, "sveToMaskTmpl", typeDef); err != nil {
+						panic(fmt.Errorf("failed to execute sveToMaskTmpl template for type %s: %w", typeDef.Name(), err))
+					}
 				}
 			}
 			if typeDef.IsScalable() {
@@ -984,19 +1189,41 @@ type goarchFeatures struct {
 
 	// features records per-feature information.
 	features map[string]featureInfo
+
+	// flagCPUID maps internal/cpu flags to the CPUID features they check, for
+	// documentation. Flags not in this map check the CPUID feature with the
+	// same name as the flag.
+	flagCPUID map[cpuFlag][]string
 }
 
+// A cpuFlag names an internal/cpu feature flag, without the "Has" prefix (for
+// example, "AVX2" for cpu.X86.HasAVX2). Many SIMD features are named after the
+// internal/cpu flag they check, but the two are separate namespaces.
+type cpuFlag string
+
 type featureInfo struct {
-	// Implies is a list of other CPU features that are required for this
-	// feature. These are allowed to chain.
+	// Implies is a list of other features that are required for this
+	// feature. These are SIMD feature names, like this feature's name, and
+	// must name features that have their own feature checks. These are
+	// allowed to chain.
 	//
 	// For example, if the Frob feature lists "Baz", then if X.Frob() returns
-	// true, it must also be true that the CPU has feature Baz.
+	// true, it must also be true that X.Baz() returns true.
 	Implies []string
 
-	// Virtual means this feature is not represented directly in internal/cpu,
-	// but is instead the logical AND of the features in Implies.
-	Virtual bool
+	// Virtual, if non-empty, means this feature is not represented directly
+	// by an internal/cpu flag, but is instead the logical AND of these
+	// internal/cpu flags. Virtual must be at least as strict as every feature
+	// in Implies.
+	//
+	// If Virtual is empty, this feature's check is the internal/cpu flag with
+	// the same name as the feature.
+	Virtual []cpuFlag
+
+	// Doc, if non-empty, describes what this feature supports, completing the
+	// sentence "X returns whether the CPU supports ...". The default is "the X
+	// feature".
+	Doc string
 }
 
 // goarchFeatureInfo maps from GOARCH to CPU feature to additional information
@@ -1007,22 +1234,83 @@ func registerFeatureInfo(goArch string, features goarchFeatures) {
 	goarchFeatureInfo[goArch] = features
 }
 
-func featureImplies(goarch string, base string) string {
-	// Compute the transitive closure of base.
+func featureImpliesList(goarch string, base string) []string {
+	// Compute the transitive closure of base, in dependency order.
 	var list []string
+	seen := map[string]bool{base: true}
 	var visit func(f string)
 	visit = func(f string) {
-		list = append(list, f)
 		for _, dep := range goarchFeatureInfo[goarch].features[f].Implies {
-			visit(dep)
+			if !seen[dep] {
+				seen[dep] = true
+				visit(dep)
+				list = append(list, dep)
+			}
 		}
 	}
 	visit(base)
-	// Drop base
-	list = list[1:]
-	// Put in "nice" order
-	slices.Reverse(list)
-	// Combine into a comment-ready form
+	return list
+}
+
+func featureImplies(goarch string, base string) string {
+	return andList(featureImpliesList(goarch, base))
+}
+
+// combineCPUFeatures returns the minimal set of CPU features for goarch that
+// implies every feature in sets, dropping any feature implied by another.
+func combineCPUFeatures(goarch string, sets ...[]string) []string {
+	var all []string
+	for _, set := range sets {
+		for _, f := range set {
+			if !slices.Contains(all, f) {
+				all = append(all, f)
+			}
+		}
+	}
+	implied := make(map[string]bool)
+	for _, f := range all {
+		for _, dep := range featureImpliesList(goarch, f) {
+			implied[dep] = true
+		}
+	}
+	return slices.DeleteFunc(all, func(f string) bool { return implied[f] })
+}
+
+// featureCPUIDDoc returns a sentence documenting the CPUID features checked by
+// feature, or "" if feature checks just the CPUID feature of the same name.
+func featureCPUIDDoc(goarch, feature string) string {
+	info := goarchFeatureInfo[goarch]
+	flags := info.features[feature].Virtual
+	if len(flags) == 0 {
+		// A non-virtual feature checks the internal/cpu flag of the same name.
+		flags = []cpuFlag{cpuFlag(feature)}
+	}
+	// Collect the CPUID features checked by all of these internal/cpu flags.
+	var cpuid []string
+	for _, flag := range flags {
+		flagCPUID := info.flagCPUID[flag]
+		if flagCPUID == nil {
+			// The CPUID feature name matches the internal/cpu flag name.
+			flagCPUID = []string{string(flag)}
+		}
+		for _, c := range flagCPUID {
+			if !slices.Contains(cpuid, c) {
+				cpuid = append(cpuid, c)
+			}
+		}
+	}
+	if len(cpuid) == 1 && cpuid[0] == feature {
+		return ""
+	}
+	noun := "feature"
+	if len(cpuid) > 1 {
+		noun = "features"
+	}
+	return fmt.Sprintf("This corresponds to the %s CPUID %s.", andList(cpuid), noun)
+}
+
+// andList combines list into a comment-ready form, such as "A, B, and C".
+func andList(list []string) string {
 	switch len(list) {
 	case 0:
 		return ""
@@ -1031,27 +1319,32 @@ func featureImplies(goarch string, base string) string {
 	case 2:
 		return list[0] + " and " + list[1]
 	default:
-		list[len(list)-1] = "and " + list[len(list)-1]
-		return strings.Join(list, ", ")
+		return strings.Join(list[:len(list)-1], ", ") + ", and " + list[len(list)-1]
 	}
 }
 
-func writeSIMDFeatures(buffer *bytes.Buffer, ops []Operation) {
+// writeSIMDFeatures writes the CPU feature checks required by ops. Each
+// feature check goes in the file for the most stable phase of any op that
+// requires it, and the feature check type and variable go in the
+// [sgutil.PhaseStable] file. files maps from each phase to its file.
+func writeSIMDFeatures(files map[sgutil.Phase]*bytes.Buffer, ops []Operation, specIdx *specgen.Index) {
 	// Gather all features
 	type featureKey struct {
 		GoArch  string
 		Feature string
 	}
-	featureSet := make(map[featureKey]struct{})
+	// featurePhase maps each feature to the most stable phase of an op that
+	// requires it.
+	featurePhase := make(map[featureKey]sgutil.Phase)
 	for _, op := range ops {
-		// Generate a feature check for each independant feature in a
-		// composite feature.
-		for feature := range strings.SplitSeq(op.CPUFeature, ",") {
-			feature = strings.TrimSpace(feature)
-			featureSet[featureKey{op.GOARCH, feature}] = struct{}{}
+		if op.CPUFeature == "" {
+			continue
 		}
+		p := opPhase(op, specIdx)
+		k := featureKey{op.GOARCH, op.CPUFeature}
+		featurePhase[k] = max(featurePhase[k], p)
 	}
-	featureKeys := slices.SortedFunc(maps.Keys(featureSet), func(a, b featureKey) int {
+	featureKeys := slices.SortedFunc(maps.Keys(featurePhase), func(a, b featureKey) int {
 		if c := cmp.Compare(a.GoArch, b.GoArch); c != 0 {
 			return c
 		}
@@ -1064,19 +1357,35 @@ func writeSIMDFeatures(buffer *bytes.Buffer, ops []Operation) {
 	type feature struct {
 		featureKey
 		FeatureVar string
-		Virtual    bool
-		Implies    []string
+		Virtual    []cpuFlag
+		Doc        string
+		CPUIDDoc   string
 		ImpliesAll string
 	}
-	var features []feature
+	features := make(map[sgutil.Phase][]feature)
 	for _, k := range featureKeys {
+		p := featurePhase[k]
 		featureVar := goarchFeatureInfo[k.GoArch].featureVar
 		fi := goarchFeatureInfo[k.GoArch].features[k.Feature]
-		features = append(features, feature{
+		for _, dep := range fi.Implies {
+			depPhase := featurePhase[featureKey{k.GoArch, dep}]
+			if depPhase == 0 {
+				panic(fmt.Errorf("feature %s implies %s, which has no feature check", k.Feature, dep))
+			}
+			if depPhase < p {
+				panic(fmt.Errorf("feature %s is in %s, but implies %s, which is in %s", k.Feature, p, dep, depPhase))
+			}
+		}
+		doc := fi.Doc
+		if doc == "" {
+			doc = "the " + k.Feature + " feature"
+		}
+		features[p] = append(features[p], feature{
 			featureKey: k,
 			FeatureVar: featureVar,
 			Virtual:    fi.Virtual,
-			Implies:    fi.Implies,
+			Doc:        doc,
+			CPUIDDoc:   featureCPUIDDoc(k.GoArch, k.Feature),
 			ImpliesAll: featureImplies(k.GoArch, k.Feature),
 		})
 	}
@@ -1085,77 +1394,100 @@ func writeSIMDFeatures(buffer *bytes.Buffer, ops []Operation) {
 	// to be more careful about this.
 	t := templateOf(simdFeaturesTemplate, "features")
 
-	buffer.WriteString(simdPackageHeader())
-
-	if err := t.Execute(buffer, features); err != nil {
-		panic(fmt.Errorf("failed to execute features template: %w", err))
+	type data struct {
+		DeclareVar bool
+		Features   []feature
+	}
+	for p := range features {
+		if files[p] == nil {
+			panic(fmt.Errorf("no feature check file for %s", p))
+		}
+	}
+	for _, p := range slices.Sorted(maps.Keys(files)) {
+		f := files[p]
+		f.WriteString(simdPackageHeaderFor(p.Experiment()))
+		if err := t.Execute(f, data{p == sgutil.PhaseStable, features[p]}); err != nil {
+			panic(fmt.Errorf("failed to execute features template: %w", err))
+		}
 	}
 }
 
-// writeSIMDStubs returns two bytes.Buffers containing the declarations for the public
-// and internal-use vector intrinsics.
-func writeSIMDStubs(f, fI *bytes.Buffer, ops []Operation, typeMap simdTypeMap, doDeprecatedPuns bool) {
+// opStub returns the Go stub declaration for op, or false if op has no Go
+// declaration.
+func opStub(op Operation) ([]byte, bool) {
+	if op.NoTypes != nil && *op.NoTypes == "true" {
+		return nil, false
+	}
+	if op.SkipMaskedMethod() {
+		return nil, false
+	}
+	idxVecAsScalar, err := checkVecAsScalar(op)
+	if err != nil {
+		panic(err)
+	}
+	s, op, err := classifyOp(op)
+	if err != nil {
+		panic(fmt.Errorf("failed to classify op %v: %w", op.Go, err))
+	}
+	if op.NoGenericOps != nil && *op.NoGenericOps == "true" {
+		return nil, false
+	}
+	if idxVecAsScalar != -1 {
+		if s == "op2" || s == "op3" || s == "op2Imm" {
+			s += "VecAsScalar"
+		} else {
+			panic(fmt.Errorf("simdgen only supports op2, op2Imm or op3, not %s with TreatLikeAScalarOfSize", s))
+		}
+	}
+	tpl := stubTemplates.Get(s)
+	if tpl == nil {
+		panic(fmt.Errorf("template %s not found", s))
+	}
+	var buf bytes.Buffer
+	if err := tpl.Execute(&buf, op); err != nil {
+		panic(fmt.Errorf("failed to execute template %s for op %v: %w", s, op, err))
+	}
+	return buf.Bytes(), true
+}
+
+// writeSIMDStubs writes the declarations for the public vector intrinsics to
+// f, the experimental public vector intrinsics to fExp, and the internal-use
+// vector intrinsics to fI. If fExp is nil, the experimental public vector
+// intrinsics go to f.
+func writeSIMDStubs(f, fExp, fI *bytes.Buffer, ops []Operation, typeMap simdTypeMap, specIdx *specgen.Index) {
 	f.WriteString(simdPackageHeader())
+	if fExp != nil {
+		fExp.WriteString(simdPackageHeaderFor(sgutil.PhaseExperiment.Experiment()))
+	}
 	fI.WriteString(simdPackageHeader())
 
 	slices.SortFunc(ops, compareOperations)
 
-	for i, op := range ops {
-		if op.NoTypes != nil && *op.NoTypes == "true" {
+	// We write an /* op */ header above the first instance of each op in
+	// each file. lastGo records the last op written to each file.
+	lastGo := make(map[*bytes.Buffer]string)
+	for _, op := range ops {
+		stub, ok := opStub(op)
+		if !ok {
 			continue
 		}
-		if op.SkipMaskedMethod() {
-			continue
+		out := fI
+		if unicode.IsUpper([]rune(op.Go)[0]) {
+			out = f
+			if fExp != nil && opPhase(op, specIdx) == sgutil.PhaseExperiment {
+				out = fExp
+			}
 		}
-		idxVecAsScalar, err := checkVecAsScalar(op)
-		if err != nil {
-			panic(err)
+		if op.Go != lastGo[out] {
+			fmt.Fprintf(out, "\n/* %s */\n", op.Go)
+			lastGo[out] = op.Go
 		}
-		if s, op, err := classifyOp(op); err == nil {
-			if op.NoGenericOps != nil && *op.NoGenericOps == "true" {
-				continue
-			}
-			if idxVecAsScalar != -1 {
-				if s == "op2" || s == "op3" || s == "op2Imm" {
-					s += "VecAsScalar"
-				} else {
-					panic(fmt.Errorf("simdgen only supports op2, op2Imm or op3, not %s with TreatLikeAScalarOfSize", s))
-				}
-			}
-			if i == 0 || op.Go != ops[i-1].Go {
-				if unicode.IsUpper([]rune(op.Go)[0]) {
-					fmt.Fprintf(f, "\n/* %s */\n", op.Go)
-				} else {
-					fmt.Fprintf(fI, "\n/* %s */\n", op.Go)
-				}
-			}
-			tpl := stubTemplates.Get(s)
-			if tpl == nil {
-				panic(fmt.Errorf("template %s not found", s))
-			}
-			if unicode.IsUpper([]rune(op.Go)[0]) {
-				if err := tpl.Execute(f, op); err != nil {
-					panic(fmt.Errorf("failed to execute template %s for op %v: %w", s, op, err))
-				}
-			} else {
-				if err := tpl.Execute(fI, op); err != nil {
-					panic(fmt.Errorf("failed to execute template %s for op %v: %w", s, op, err))
-				}
-			}
-		} else {
-			panic(fmt.Errorf("failed to classify op %v: %w", op.Go, err))
-		}
+		out.Write(stub)
 	}
 
 	vectorConversions := vConvertFromTypeMap(typeMap)
 	for _, conv := range vectorConversions {
 		from, to := &conv.Tsrc, &conv.Tdst
-
-		if doDeprecatedPuns {
-			if err := sgutil.AsOp.Execute(f, sgutil.Conversion(from, to)); err != nil {
-				panic(fmt.Errorf("failed to execute vectorConversion template: %w", err))
-			}
-		}
 
 		// New style factored conversion intrinsics
 		if from.Name()[0] != 'U' && to.Name()[0] != 'U' {

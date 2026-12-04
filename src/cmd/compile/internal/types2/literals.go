@@ -8,6 +8,7 @@ package types2
 
 import (
 	"cmd/compile/internal/syntax"
+	"go/constant"
 	. "internal/types/errors"
 	"strings"
 )
@@ -131,7 +132,7 @@ func (check *Checker) compositeLit(T *target, x *operand, e *syntax.CompositeLit
 		typ = T.typ
 		base = typ
 		// *T implies &T{}
-		u, _ := commonUnder(base, nil)
+		u := CommonUnderlying(base)
 		if b, ok := deref(u); ok {
 			base = b
 		}
@@ -152,7 +153,7 @@ func (check *Checker) compositeLit(T *target, x *operand, e *syntax.CompositeLit
 		return
 	}
 
-	switch u, _ := commonUnder(base, nil); utyp := u.(type) {
+	switch utyp := CommonUnderlying(base).(type) {
 	case *Struct:
 		if len(e.ElemList) == 0 {
 			break
@@ -168,6 +169,7 @@ func (check *Checker) compositeLit(T *target, x *operand, e *syntax.CompositeLit
 				kv, _ := e.(*syntax.KeyValueExpr)
 				if kv == nil {
 					check.error(e, MixedStructLit, "mixture of field:value and value elements in struct literal")
+					check.use(e)
 					continue
 				}
 				key, _ := kv.Key.(*syntax.Name)
@@ -219,6 +221,7 @@ func (check *Checker) compositeLit(T *target, x *operand, e *syntax.CompositeLit
 			for i, e := range e.ElemList {
 				if kv, _ := e.(*syntax.KeyValueExpr); kv != nil {
 					check.error(kv, MixedStructLit, "mixture of field:value and value elements in struct literal")
+					check.use(kv.Value)
 					continue
 				}
 				if i >= len(fields) {
@@ -283,6 +286,7 @@ func (check *Checker) compositeLit(T *target, x *operand, e *syntax.CompositeLit
 			kv, _ := e.(*syntax.KeyValueExpr)
 			if kv == nil {
 				check.error(e, MissingLitKey, "missing key in map literal")
+				check.use(e)
 				continue
 			}
 			check.genericExpr(newHint(utyp.key, "map key"), x, kv.Key)
@@ -391,4 +395,46 @@ func (check *Checker) indexedElts(elts []syntax.Expr, typ Type, length int64) in
 		check.assignment(&x, typ, "array or slice literal")
 	}
 	return max
+}
+
+// keyVal maps a complex, float, integer, string or boolean constant value
+// to the corresponding complex128, float64, int64, uint64, string, or bool
+// Go value if possible; otherwise it returns x.
+// A complex constant that can be represented as a float (such as 1.2 + 0i)
+// is returned as a floating point value; if a floating point value can be
+// represented as an integer (such as 1.0) it is returned as an integer value.
+// This ensures that constants of different kind but equal value (such as
+// 1.0 + 0i, 1.0, 1) result in the same value.
+func keyVal(x constant.Value) any {
+	switch x.Kind() {
+	case constant.Complex:
+		f := constant.ToFloat(x)
+		if f.Kind() != constant.Float {
+			r, _ := constant.Float64Val(constant.Real(x))
+			i, _ := constant.Float64Val(constant.Imag(x))
+			return complex(r, i)
+		}
+		x = f
+		fallthrough
+	case constant.Float:
+		i := constant.ToInt(x)
+		if i.Kind() != constant.Int {
+			v, _ := constant.Float64Val(x)
+			return v
+		}
+		x = i
+		fallthrough
+	case constant.Int:
+		if v, ok := constant.Int64Val(x); ok {
+			return v
+		}
+		if v, ok := constant.Uint64Val(x); ok {
+			return v
+		}
+	case constant.String:
+		return constant.StringVal(x)
+	case constant.Bool:
+		return constant.BoolVal(x)
+	}
+	return x
 }

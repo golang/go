@@ -234,8 +234,8 @@ const (
 	// typeIsFullyInstantiated reports whether a type is fully instantiated generic type; i.e.
 	// an instantiated generic type where all type arguments are non-generic or fully instantiated generic types.
 	typeIsFullyInstantiated
-	typeIsSIMDTag // type is the SIMD marker type
-	typeIsSIMD    // type contains the SIMD marker type
+	typeIsSIMDTag // type is a SIMD marker (tag) type
+	typeIsSIMD    // type is a SIMD type: a SIMD vector or mask
 	typeMethodsComputed
 )
 
@@ -1691,9 +1691,9 @@ func (t *Type) SetUnderlying(underlying *Type) {
 	if underlying.HasShape() {
 		t.SetHasShape(true)
 	}
-	if underlying.flags&typeIsSIMD != 0 {
-		simdify(t, underlying.flags&typeIsSIMDTag != 0)
-	}
+	// A type defined in terms of a SIMD type or tag is one too. Its layout,
+	// copied above, already reflects that.
+	t.flags |= underlying.flags & (typeIsSIMD | typeIsSIMDTag)
 
 	// spec: "The declared type does not inherit any methods bound
 	// to the existing type, but the method set of an interface
@@ -1975,12 +1975,7 @@ func TypeSymLookup(name string) *Sym {
 }
 
 func TypeSymName(t *Type) string {
-	name := t.LinkString()
-	// Use a separate symbol name for Noalg types for #17752.
-	if TypeHasNoAlg(t) {
-		name = "noalg." + name
-	}
-	return name
+	return t.LinkString()
 }
 
 // Fake package for runtime type info (headers)
@@ -1994,7 +1989,3 @@ var SimType [NTYPE]Kind
 
 // Fake package for shape types (see typecheck.Shapify()).
 var ShapePkg = NewPkg("go.shape", "go.shape")
-
-func (t *Type) IsSIMD() bool {
-	return t.flags&typeIsSIMD != 0
-}

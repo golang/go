@@ -10,7 +10,6 @@ import (
 	"context"
 	"flag"
 	"fmt"
-	"go/build"
 	"go/token"
 	"io"
 	"log"
@@ -21,6 +20,7 @@ import (
 	"strings"
 
 	"cmd/go/internal/base"
+	"cmd/go/internal/build"
 	"cmd/go/internal/cfg"
 	"cmd/go/internal/load"
 	"cmd/go/internal/modload"
@@ -507,7 +507,15 @@ func parseArgs(ctx context.Context, flagSet *flag.FlagSet, args []string) (pkg *
 			if version == "" {
 				version = v
 			}
-			pkg, err := loadVersioned(ctx, loader, pkgPath, version)
+			// Loading a package at a version needs a rootless loader, the same
+			// as an argument that spells the version out. The loader above was
+			// initialized for the module in the working directory, if any, and
+			// modload.Init does nothing the second time, so this needs its own.
+			vloader := modload.NewLoader()
+			vloader.ForceUseModules = true
+			vloader.RootMode = modload.NoRoot
+			modload.Init(vloader)
+			pkg, err := loadVersioned(ctx, vloader, pkgPath, version)
 			if err == nil {
 				return pkg, pkgPath, "", false
 			}

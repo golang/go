@@ -21,6 +21,7 @@ import (
 )
 
 func TestIssue5770(t *testing.T) {
+	t.Parallel()
 	_, err := typecheck(`package p; type S struct{T}`, nil, nil)
 	const want = "undefined: T"
 	if err == nil || !strings.Contains(err.Error(), want) {
@@ -29,6 +30,7 @@ func TestIssue5770(t *testing.T) {
 }
 
 func TestIssue5849(t *testing.T) {
+	t.Parallel()
 	src := `
 package p
 var (
@@ -71,6 +73,7 @@ var (
 }
 
 func TestIssue6413(t *testing.T) {
+	t.Parallel()
 	src := `
 package p
 func f() int {
@@ -87,7 +90,7 @@ func f() int {
 	for x, tv := range types {
 		if _, ok := x.(*ast.CallExpr); ok {
 			if tv.Type != want {
-				t.Errorf("%s: got %s; want %s", fset.Position(x.Pos()), tv.Type, want)
+				t.Errorf("%s: got %s; want %s", testFSet.Position(x.Pos()), tv.Type, want)
 			}
 			n++
 		}
@@ -99,25 +102,26 @@ func f() int {
 }
 
 func TestIssue7245(t *testing.T) {
+	t.Parallel()
 	src := `
 package p
 func (T) m() (res bool) { return }
 type T struct{} // receiver type after method declaration
 `
-	f := mustParse(fset, src)
-
-	var conf Config
 	defs := make(map[*ast.Ident]Object)
-	_, err := conf.Check(f.Name.Name, fset, []*ast.File{f}, &Info{Defs: defs})
-	if err != nil {
-		t.Fatal(err)
+	mustTypecheck(src, nil, &Info{Defs: defs})
+
+	var res1, res2 *Var
+	for id, obj := range defs {
+		switch id.Name {
+		case "m":
+			res1 = obj.(*Func).Signature().Results().At(0)
+		case "res":
+			res2 = obj.(*Var)
+		}
 	}
 
-	m := f.Decls[0].(*ast.FuncDecl)
-	res1 := defs[m.Name].(*Func).Signature().Results().At(0)
-	res2 := defs[m.Type.Results.List[0].Names[0]].(*Var)
-
-	if res1 != res2 {
+	if res1 == nil || res1 != res2 {
 		t.Errorf("got %s (%p) != %s (%p)", res1, res2, res1, res2)
 	}
 }
@@ -126,6 +130,7 @@ type T struct{} // receiver type after method declaration
 // are Uses, not Defs; and also that the (illegal) use of a non-var on
 // the LHS of an assignment is a Use nonetheless.
 func TestIssue7827(t *testing.T) {
+	t.Parallel()
 	const src = `
 package p
 func _() {
@@ -259,6 +264,7 @@ func main() {
 }
 
 func TestIssue22525(t *testing.T) {
+	t.Parallel()
 	const src = `package p; func f() { var a, b, c, d, e int }`
 
 	got := "\n"
@@ -276,6 +282,7 @@ func TestIssue22525(t *testing.T) {
 }
 
 func TestIssue25627(t *testing.T) {
+	t.Parallel()
 	const prefix = `package p; import "unsafe"; type P *struct{}; type I interface{}; type T `
 	// The src strings (without prefix) are constructed such that the number of semicolons
 	// plus one corresponds to the number of fields expected in the respective struct.
@@ -288,32 +295,23 @@ func TestIssue25627(t *testing.T) {
 		`struct { *I }`,
 		`struct { a int; b Missing; *Missing }`,
 	} {
-		f := mustParse(fset, prefix+src)
-
-		cfg := Config{Importer: defaultImporter(fset), Error: func(err error) {}}
-		info := &Info{Types: make(map[ast.Expr]TypeAndValue)}
-		_, err := cfg.Check(f.Name.Name, fset, []*ast.File{f}, info)
+		pkg, err := typecheck(prefix+src, nil, nil)
 		if err != nil {
 			if _, ok := err.(Error); !ok {
 				t.Fatal(err)
 			}
 		}
 
-		ast.Inspect(f, func(n ast.Node) bool {
-			if spec, _ := n.(*ast.TypeSpec); spec != nil {
-				if tv, ok := info.Types[spec.Type]; ok && spec.Name.Name == "T" {
-					want := strings.Count(src, ";") + 1
-					if got := tv.Type.(*Struct).NumFields(); got != want {
-						t.Errorf("%s: got %d fields; want %d", src, got, want)
-					}
-				}
-			}
-			return true
-		})
+		typ := pkg.Scope().Lookup("T").Type().Underlying()
+		want := strings.Count(src, ";") + 1
+		if got := typ.(*Struct).NumFields(); got != want {
+			t.Errorf("%s: got %d fields; want %d", src, got, want)
+		}
 	}
 }
 
 func TestIssue28005(t *testing.T) {
+	t.Parallel()
 	// method names must match defining interface name for this test
 	// (see last comment in this function)
 	sources := [...]string{
@@ -325,7 +323,7 @@ func TestIssue28005(t *testing.T) {
 	// compute original file ASTs
 	var orig [len(sources)]*ast.File
 	for i, src := range sources {
-		orig[i] = mustParse(fset, src)
+		orig[i] = mustParse(testFSet, src)
 	}
 
 	// run the test for all order permutations of the incoming files
@@ -346,7 +344,7 @@ func TestIssue28005(t *testing.T) {
 		// type-check package with given file order permutation
 		var conf Config
 		info := &Info{Defs: make(map[*ast.Ident]Object)}
-		_, err := conf.Check("", fset, files, info)
+		_, err := conf.Check("", testFSet, files, info)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -377,6 +375,7 @@ func TestIssue28005(t *testing.T) {
 }
 
 func TestIssue28282(t *testing.T) {
+	t.Parallel()
 	// create type interface { error }
 	et := Universe.Lookup("error").Type()
 	it := NewInterfaceType(nil, []Type{et})
@@ -399,8 +398,9 @@ func TestIssue28282(t *testing.T) {
 }
 
 func TestIssue29029(t *testing.T) {
-	f1 := mustParse(fset, `package p; type A interface { M() }`)
-	f2 := mustParse(fset, `package p; var B interface { A }`)
+	t.Parallel()
+	f1 := mustParse(testFSet, `package p; type A interface { M() }`)
+	f2 := mustParse(testFSet, `package p; var B interface { A }`)
 
 	// printInfo prints the *Func definitions recorded in info, one *Func per line.
 	printInfo := func(info *Info) string {
@@ -420,7 +420,7 @@ func TestIssue29029(t *testing.T) {
 	// type-check together
 	var conf Config
 	info := &Info{Defs: make(map[*ast.Ident]Object)}
-	check := NewChecker(&conf, fset, NewPackage("", "p"), info)
+	check := NewChecker(&conf, testFSet, NewPackage("", "p"), info)
 	if err := check.Files([]*ast.File{f1, f2}); err != nil {
 		t.Fatal(err)
 	}
@@ -428,7 +428,7 @@ func TestIssue29029(t *testing.T) {
 
 	// type-check incrementally
 	info = &Info{Defs: make(map[*ast.Ident]Object)}
-	check = NewChecker(&conf, fset, NewPackage("", "p"), info)
+	check = NewChecker(&conf, testFSet, NewPackage("", "p"), info)
 	if err := check.Files([]*ast.File{f1}); err != nil {
 		t.Fatal(err)
 	}
@@ -443,6 +443,7 @@ func TestIssue29029(t *testing.T) {
 }
 
 func TestIssue34151(t *testing.T) {
+	t.Parallel()
 	const asrc = `package a; type I interface{ M() }; type T struct { F interface { I } }`
 	const bsrc = `package b; import "a"; type T struct { F interface { a.I } }; var _ = a.T(T{})`
 
@@ -474,6 +475,7 @@ func (h importHelper) Import(path string) (*Package, error) {
 // a race condition if package b is imported elsewhere, in a package that is
 // concurrently type-checked.
 func TestIssue34921(t *testing.T) {
+	t.Parallel()
 	defer func() {
 		if r := recover(); r != nil {
 			t.Error(r)
@@ -493,6 +495,7 @@ func TestIssue34921(t *testing.T) {
 }
 
 func TestIssue43088(t *testing.T) {
+	t.Parallel()
 	// type T1 struct {
 	//         _ T2
 	// }
@@ -518,6 +521,7 @@ func TestIssue43088(t *testing.T) {
 }
 
 func TestIssue44515(t *testing.T) {
+	t.Parallel()
 	typ := Unsafe.Scope().Lookup("Pointer").Type()
 
 	got := TypeString(typ, nil)
@@ -610,6 +614,7 @@ var _ T = template /* ERRORx "cannot use.*text/template.* as T value" */.Templat
 }
 
 func TestIssue50646(t *testing.T) {
+	t.Parallel()
 	anyType := Universe.Lookup("any").Type().Underlying()
 	comparableType := Universe.Lookup("comparable").Type()
 
@@ -636,6 +641,7 @@ func TestIssue50646(t *testing.T) {
 }
 
 func TestIssue55030(t *testing.T) {
+	t.Parallel()
 	// makeSig makes the signature func(typ...)
 	// If valid is not set, making that signature is expected to panic.
 	makeSig := func(typ Type, valid bool) {
@@ -674,13 +680,14 @@ func TestIssue55030(t *testing.T) {
 		makeSig(NewTypeParam(P, NewInterfaceType(nil, []Type{NewSlice(Typ[Int])})), true)
 	}
 
-	// P where P's type set contains strings and []byte
+	// P where P's type set contains strings and []byte, in either order
 	{
 		t1 := NewTerm(true, Typ[String])          // ~string
 		t2 := NewTerm(false, NewSlice(Typ[Byte])) // []byte
-		u := NewUnion([]*Term{t1, t2})            // ~string | []byte
-		P := NewTypeName(nopos, nil, "P", nil)    // [P ~string | []byte]
-		makeSig(NewTypeParam(P, NewInterfaceType(nil, []Type{u})), true)
+		for _, terms := range [][]*Term{{t1, t2}, {t2, t1}} {
+			P := NewTypeName(nopos, nil, "P", nil) // [P ~string | []byte], [P []byte | ~string]
+			makeSig(NewTypeParam(P, NewInterfaceType(nil, []Type{NewUnion(terms)})), true)
+		}
 	}
 
 	// makeSig must panic for the following (example) types:
@@ -698,9 +705,21 @@ func TestIssue55030(t *testing.T) {
 		P := NewTypeName(nopos, nil, "P", nil) // [P any]
 		makeSig(NewTypeParam(P, NewInterfaceType(nil, []Type{Typ[Int]})), false)
 	}
+
+	// P where P's type set contains a slice type and a non-slice,
+	// non-string type, in either order
+	{
+		t1 := NewTerm(true, Typ[Int])            // ~int
+		t2 := NewTerm(true, NewSlice(Typ[Byte])) // ~[]byte
+		for _, terms := range [][]*Term{{t1, t2}, {t2, t1}} {
+			P := NewTypeName(nopos, nil, "P", nil) // [P ~int | ~[]byte], [P ~[]byte | ~int]
+			makeSig(NewTypeParam(P, NewInterfaceType(nil, []Type{NewUnion(terms)})), false)
+		}
+	}
 }
 
 func TestIssue51093(t *testing.T) {
+	t.Parallel()
 	// Each test stands for a conversion of the form P(val)
 	// where P is a type parameter with typ as constraint.
 	// The test ensures that P(val) has the correct type P
@@ -754,6 +773,7 @@ func TestIssue51093(t *testing.T) {
 }
 
 func TestIssue54258(t *testing.T) {
+	t.Parallel()
 
 	tests := []struct{ main, b, want string }{
 		{ //---------------------------------------------------------------
@@ -855,13 +875,11 @@ func (S) M5(struct {S;t}) {}
 .*want M5[(]struct{b[.]S; t}[)]`},
 	}
 
-	fset := token.NewFileSet()
 	test := func(main, b, want string) {
 		re := regexp.MustCompile(want)
 		bpkg := mustTypecheck(b, nil, nil)
-		mast := mustParse(fset, main)
 		conf := Config{Importer: importHelper{pkg: bpkg}}
-		_, err := conf.Check(mast.Name.Name, fset, []*ast.File{mast}, nil)
+		_, err := typecheck(main, &conf, nil)
 		if err == nil {
 			t.Error("Expected failure, but it did not")
 		} else if got := err.Error(); !re.MatchString(got) {
@@ -939,6 +957,7 @@ func _cgoCheckResult(interface{})
 }
 
 func TestIssue61931(t *testing.T) {
+	t.Parallel()
 	const src = `
 package p
 
@@ -960,6 +979,7 @@ func _() {
 }
 
 func TestIssue61938(t *testing.T) {
+	t.Parallel()
 	const src = `
 package p
 
@@ -976,6 +996,7 @@ func _()        { f() }
 }
 
 func TestIssue63260(t *testing.T) {
+	t.Parallel()
 	const src = `
 package p
 
@@ -1020,6 +1041,7 @@ func f[I *T, T any]() {
 }
 
 func TestIssue44410(t *testing.T) {
+	t.Parallel()
 	const src = `
 package p
 
@@ -1042,6 +1064,7 @@ type S struct{ A }
 }
 
 func TestIssue59831(t *testing.T) {
+	t.Parallel()
 	// Package a exports a type S with an unexported method m;
 	// the tests check the error messages when m is not found.
 	const asrc = `package a; type S struct{}; func (S) m() {}`
@@ -1115,6 +1138,7 @@ func TestIssue59831(t *testing.T) {
 }
 
 func TestIssue64759(t *testing.T) {
+	t.Parallel()
 	const src = `
 //go:build go1.18
 package p
@@ -1132,6 +1156,7 @@ func _() {
 }
 
 func TestIssue68334(t *testing.T) {
+	t.Parallel()
 	const src = `
 package p
 
@@ -1161,6 +1186,7 @@ func f(x int) {
 }
 
 func TestIssue68877(t *testing.T) {
+	t.Parallel()
 	const src = `
 package p
 
@@ -1180,6 +1206,7 @@ type (
 }
 
 func TestIssue69092(t *testing.T) {
+	t.Parallel()
 	const src = `
 package p
 
@@ -1207,6 +1234,7 @@ var _ = T{{x}}
 }
 
 func TestIssue72978(t *testing.T) {
+	t.Parallel()
 	const src = `
 package p
 
@@ -1234,5 +1262,45 @@ var f = genericF[string, float64]
 				t.Errorf("%s[bool, int]: got %q, want %q", name, err.Error(), want)
 			}
 		}()
+	}
+}
+
+func TestIssue47410(t *testing.T) {
+	t.Parallel()
+	const src = `
+package p
+
+func _() {
+	var s int
+	_ = s << 1
+	_ = s << 2.
+}
+`
+
+	info := Info{Types: make(map[ast.Expr]TypeAndValue)}
+	mustTypecheck(src, nil, &info)
+
+	for _, test := range []struct {
+		expr string
+		typ  Type
+	}{
+		{"s", Typ[Int]},
+		{"s << 1", Typ[Int]},
+		{"s << 2.", Typ[Int]},
+		{"1", Typ[UntypedInt]},
+		{"2.", Typ[UntypedFloat]},
+	} {
+		found := false
+		for e, tv := range info.Types {
+			if ExprString(e) == test.expr {
+				if tv.Type != test.typ {
+					t.Errorf("%s: got %s; want %s", test.expr, tv.Type, test.typ)
+				}
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("no type found for %s", test.expr)
+		}
 	}
 }

@@ -54,6 +54,20 @@ exists -exec src.test$GOEXE
 go clean
 ! exists src.test$GOEXE
 
+# --------------------- clean darwin split DWARF -------------------------
+
+[GOOS:darwin] go build -ldflags=-splitdwarf
+[GOOS:darwin] exists -exec src$GOEXE
+[GOOS:darwin] exists src$GOEXE.dSYM
+[GOOS:darwin] go test -c -ldflags=-splitdwarf
+[GOOS:darwin] exists -exec src.test$GOEXE
+[GOOS:darwin] exists src.test$GOEXE.dSYM
+[GOOS:darwin] go clean
+[GOOS:darwin] ! exists src$GOEXE
+[GOOS:darwin] ! exists src$GOEXE.dSYM
+[GOOS:darwin] ! exists src.test$GOEXE
+[GOOS:darwin] ! exists src.test$GOEXE.dSYM
+
 -- main.go --
 package main
 

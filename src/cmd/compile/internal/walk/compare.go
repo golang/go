@@ -83,7 +83,7 @@ func (w *walkState) walkCompare(n *ir.BinaryExpr, init *ir.Nodes) ir.Node {
 		// compare against the itab address directly?
 		var eqtype ir.Node
 		tab := ir.NewUnaryExpr(base.Pos, ir.OITAB, l)
-		rtyp := reflectdata.CompareRType(base.Pos, n)
+		rtyp := reflectdata.CompareRType(w.curfunc, base.Pos, n)
 		if l.Type().IsEmptyInterface() {
 			tab.SetType(types.NewPtr(types.Types[types.TUINT8]))
 			tab.SetTypecheck(1)
@@ -105,6 +105,11 @@ func (w *walkState) walkCompare(n *ir.BinaryExpr, init *ir.Nodes) ir.Node {
 	// While we're here, decide whether to
 	// inline or call an eq alg.
 	t := n.X.Type()
+
+	// The back end compares SIMD vectors and masks directly.
+	if t.IsSIMD() {
+		return n
+	}
 	var inline bool
 
 	maxcmpsize := int64(4)
@@ -192,18 +197,18 @@ func (w *walkState) walkCompare(n *ir.BinaryExpr, init *ir.Nodes) ir.Node {
 		// is handled by walkCompare.
 		fn, needsLength := reflectdata.EqFor(t)
 		call := ir.NewCallExpr(base.Pos, ir.OCALL, fn, nil)
-		addrCmpL := typecheck.NodAddr(cmpl)
-		addrCmpR := typecheck.NodAddr(cmpr)
+		addrCmpL := typecheck.NodAddr(w.curfunc, cmpl)
+		addrCmpR := typecheck.NodAddr(w.curfunc, cmpr)
 		if !types.IsNoRacePkg(types.LocalPkg) && base.Flag.Race {
-			ptrL := typecheck.Conv(typecheck.Conv(addrCmpL, types.Types[types.TUNSAFEPTR]), types.Types[types.TUINTPTR])
-			ptrR := typecheck.Conv(typecheck.Conv(addrCmpR, types.Types[types.TUNSAFEPTR]), types.Types[types.TUINTPTR])
+			ptrL := typecheck.Conv(w.curfunc, typecheck.Conv(w.curfunc, addrCmpL, types.Types[types.TUNSAFEPTR]), types.Types[types.TUINTPTR])
+			ptrR := typecheck.Conv(w.curfunc, typecheck.Conv(w.curfunc, addrCmpR, types.Types[types.TUNSAFEPTR]), types.Types[types.TUINTPTR])
 			raceFn := typecheck.LookupRuntime("racereadrange")
 			size := ir.NewInt(base.Pos, t.Size())
 			call.PtrInit().Append(w.mkcall1(raceFn, nil, init, ptrL, size))
 			call.PtrInit().Append(w.mkcall1(raceFn, nil, init, ptrR, size))
 		}
-		call.Args.Append(typecheck.Conv(addrCmpL, types.Types[types.TUNSAFEPTR]))
-		call.Args.Append(typecheck.Conv(addrCmpR, types.Types[types.TUNSAFEPTR]))
+		call.Args.Append(typecheck.Conv(w.curfunc, addrCmpL, types.Types[types.TUNSAFEPTR]))
+		call.Args.Append(typecheck.Conv(w.curfunc, addrCmpR, types.Types[types.TUNSAFEPTR]))
 		if needsLength {
 			call.Args.Append(ir.NewInt(base.Pos, t.Size()))
 		}
@@ -238,7 +243,7 @@ func (w *walkState) walkCompare(n *ir.BinaryExpr, init *ir.Nodes) ir.Node {
 	cmpl = w.safeExpr(cmpl, init)
 	cmpr = w.safeExpr(cmpr, init)
 	if t.IsStruct() {
-		conds, _ := compare.EqStruct(t, cmpl, cmpr)
+		conds, _ := compare.EqStruct(w.curfunc, t, cmpl, cmpr)
 		if n.Op() == ir.OEQ {
 			for _, cond := range conds {
 				and(cond)
@@ -280,22 +285,22 @@ func (w *walkState) walkCompare(n *ir.BinaryExpr, init *ir.Nodes) ir.Node {
 			} else {
 				elemType := t.Elem().ToUnsigned()
 				cmplw := ir.Node(ir.NewIndexExpr(base.Pos, cmpl, ir.NewInt(base.Pos, i)))
-				cmplw = typecheck.Conv(cmplw, elemType) // convert to unsigned
-				cmplw = typecheck.Conv(cmplw, convType) // widen
+				cmplw = typecheck.Conv(w.curfunc, cmplw, elemType) // convert to unsigned
+				cmplw = typecheck.Conv(w.curfunc, cmplw, convType) // widen
 				cmprw := ir.Node(ir.NewIndexExpr(base.Pos, cmpr, ir.NewInt(base.Pos, i)))
-				cmprw = typecheck.Conv(cmprw, elemType)
-				cmprw = typecheck.Conv(cmprw, convType)
+				cmprw = typecheck.Conv(w.curfunc, cmprw, elemType)
+				cmprw = typecheck.Conv(w.curfunc, cmprw, convType)
 				// For code like this:  uint32(s[0]) | uint32(s[1])<<8 | uint32(s[2])<<16 ...
 				// ssa will generate a single large load.
 				for offset := int64(1); offset < step; offset++ {
 					lb := ir.Node(ir.NewIndexExpr(base.Pos, cmpl, ir.NewInt(base.Pos, i+offset)))
-					lb = typecheck.Conv(lb, elemType)
-					lb = typecheck.Conv(lb, convType)
+					lb = typecheck.Conv(w.curfunc, lb, elemType)
+					lb = typecheck.Conv(w.curfunc, lb, convType)
 					lb = ir.NewBinaryExpr(base.Pos, ir.OLSH, lb, ir.NewInt(base.Pos, 8*t.Elem().Size()*offset))
 					cmplw = ir.NewBinaryExpr(base.Pos, ir.OOR, cmplw, lb)
 					rb := ir.Node(ir.NewIndexExpr(base.Pos, cmpr, ir.NewInt(base.Pos, i+offset)))
-					rb = typecheck.Conv(rb, elemType)
-					rb = typecheck.Conv(rb, convType)
+					rb = typecheck.Conv(w.curfunc, rb, elemType)
+					rb = typecheck.Conv(w.curfunc, rb, convType)
 					rb = ir.NewBinaryExpr(base.Pos, ir.OLSH, rb, ir.NewInt(base.Pos, 8*t.Elem().Size()*offset))
 					cmprw = ir.NewBinaryExpr(base.Pos, ir.OOR, cmprw, rb)
 				}
@@ -309,8 +314,8 @@ func (w *walkState) walkCompare(n *ir.BinaryExpr, init *ir.Nodes) ir.Node {
 		expr = ir.NewBool(base.Pos, n.Op() == ir.OEQ)
 		// We still need to use cmpl and cmpr, in case they contain
 		// an expression which might panic. See issue 23837.
-		a1 := typecheck.Stmt(ir.NewAssignStmt(base.Pos, ir.BlankNode, cmpl))
-		a2 := typecheck.Stmt(ir.NewAssignStmt(base.Pos, ir.BlankNode, cmpr))
+		a1 := typecheck.Stmt(w.curfunc, ir.NewAssignStmt(base.Pos, ir.BlankNode, cmpl))
+		a2 := typecheck.Stmt(w.curfunc, ir.NewAssignStmt(base.Pos, ir.BlankNode, cmpr))
 		init.Append(a1, a2)
 	}
 	return w.finishCompare(n, expr, init)
@@ -328,7 +333,7 @@ func (w *walkState) walkCompareInterface(n *ir.BinaryExpr, init *ir.Nodes) ir.No
 		n.X, n.Y = n.Y, n.X
 	}
 
-	eqtab, eqdata := compare.EqInterface(n.X, n.Y)
+	eqtab, eqdata := compare.EqInterface(w.curfunc, n.X, n.Y)
 	var cmp ir.Node
 	if n.Op() == ir.OEQ {
 		cmp = ir.NewLogicalExpr(base.Pos, ir.OANDAND, eqtab, eqdata)
@@ -425,13 +430,13 @@ func (w *walkState) walkCompareString(n *ir.BinaryExpr, init *ir.Nodes) ir.Node 
 					convType = types.Types[types.TUINT16]
 					step = 2
 				}
-				ncsubstr := typecheck.Conv(ir.NewIndexExpr(base.Pos, ncs, ir.NewInt(base.Pos, int64(i))), convType)
+				ncsubstr := typecheck.Conv(w.curfunc, ir.NewIndexExpr(base.Pos, ncs, ir.NewInt(base.Pos, int64(i))), convType)
 				csubstr := int64(s[i])
 				// Calculate large constant from bytes as sequence of shifts and ors.
 				// Like this:  uint32(s[0]) | uint32(s[1])<<8 | uint32(s[2])<<16 ...
 				// ssa will combine this into a single large load.
 				for offset := 1; offset < step; offset++ {
-					b := typecheck.Conv(ir.NewIndexExpr(base.Pos, ncs, ir.NewInt(base.Pos, int64(i+offset))), convType)
+					b := typecheck.Conv(w.curfunc, ir.NewIndexExpr(base.Pos, ncs, ir.NewInt(base.Pos, int64(i+offset))), convType)
 					b = ir.NewBinaryExpr(base.Pos, ir.OLSH, b, ir.NewInt(base.Pos, int64(8*offset)))
 					ncsubstr = ir.NewBinaryExpr(base.Pos, ir.OOR, ncsubstr, b)
 					csubstr |= int64(s[i+offset]) << uint8(8*offset)
@@ -451,7 +456,7 @@ func (w *walkState) walkCompareString(n *ir.BinaryExpr, init *ir.Nodes) ir.Node 
 		// prepare for rewrite below
 		n.X = w.cheapExpr(n.X, init)
 		n.Y = w.cheapExpr(n.Y, init)
-		eqlen, eqmem := compare.EqString(n.X, n.Y)
+		eqlen, eqmem := compare.EqString(w.curfunc, n.X, n.Y)
 		// quick check of len before full compare for == or !=.
 		// memequal then tests equality up to length len.
 		if n.Op() == ir.OEQ {
@@ -464,7 +469,7 @@ func (w *walkState) walkCompareString(n *ir.BinaryExpr, init *ir.Nodes) ir.Node 
 		}
 	} else {
 		// sys_cmpstring(s1, s2) :: 0
-		r = w.mkcall("cmpstring", types.Types[types.TINT], init, typecheck.Conv(n.X, types.Types[types.TSTRING]), typecheck.Conv(n.Y, types.Types[types.TSTRING]))
+		r = w.mkcall("cmpstring", types.Types[types.TINT], init, typecheck.Conv(w.curfunc, n.X, types.Types[types.TSTRING]), typecheck.Conv(w.curfunc, n.Y, types.Types[types.TSTRING]))
 		r = ir.NewBinaryExpr(base.Pos, n.Op(), r, ir.NewInt(base.Pos, 0))
 	}
 
@@ -475,8 +480,8 @@ func (w *walkState) walkCompareString(n *ir.BinaryExpr, init *ir.Nodes) ir.Node 
 //
 //	n.Left = finishCompare(n.Left, x, r, init)
 func (w *walkState) finishCompare(n *ir.BinaryExpr, r ir.Node, init *ir.Nodes) ir.Node {
-	r = typecheck.Expr(r)
-	r = typecheck.Conv(r, n.Type())
+	r = typecheck.Expr(w.curfunc, r)
+	r = typecheck.Conv(w.curfunc, r, n.Type())
 	r = w.walkExpr(r, init)
 	return r
 }
@@ -529,5 +534,5 @@ func (w *walkState) tracecmpArg(n ir.Node, t *types.Type, init *ir.Nodes) ir.Nod
 		n = w.copyExpr(n, n.Type(), init)
 	}
 
-	return typecheck.Conv(n, t)
+	return typecheck.Conv(w.curfunc, n, t)
 }

@@ -8,6 +8,8 @@ import "cmd/compile/internal/ssa"
 
 func RewriteValue(v *ssa.Value) bool {
 	switch v.Op {
+	case ssaop.OpLOONG64ANDconst:
+		return rewriteValue_OpLOONG64ANDconst(v)
 	case ssaop.OpLOONG64MOVBUreg:
 		return rewriteValue_OpLOONG64MOVBUreg(v)
 	case ssaop.OpLOONG64MOVBreg:
@@ -28,6 +30,76 @@ func RewriteValue(v *ssa.Value) bool {
 		return rewriteValue_OpLOONG64MOVWreg(v)
 	case ssaop.OpLOONG64SLLVconst:
 		return rewriteValue_OpLOONG64SLLVconst(v)
+	}
+	return false
+}
+func rewriteValue_OpLOONG64ANDconst(v *ssa.Value) bool {
+	v_0 := v.Args[0]
+	b := v.Block
+	typ := &b.Func.Config.Types
+	// match: (ANDconst [c] x)
+	// cond: !ssa.IsU12Bit(c) && ssa.IsContiguousZeros(uint64(c))
+	// result: (BSTRINSV [ssa.GetLoong64BSTRINSVAuxInt(uint64(c))] x (ZERO <typ.UInt64>))
+	for {
+		c := ssa.AuxIntToInt64(v.AuxInt)
+		x := v_0
+		if !(!ssa.IsU12Bit(c) && ssa.IsContiguousZeros(uint64(c))) {
+			break
+		}
+		v.Reset(ssaop.OpLOONG64BSTRINSV)
+		v.AuxInt = ssa.Int64ToAuxInt(ssa.GetLoong64BSTRINSVAuxInt(uint64(c)))
+		v0 := b.NewValue0(v.Pos, ssaop.OpLOONG64ZERO, typ.UInt64)
+		v.AddArg2(x, v0)
+		return true
+	}
+	// match: (ANDconst [c] x)
+	// cond: !ssa.IsU12Bit(c) && ssa.IsContiguousOnes(uint64(c)) && ssa.GetContiguousOnesLSB(uint64(c)) != 0
+	// result: (SLLVconst [ssa.GetContiguousOnesLSB(uint64(c))] (BSTRPICKV [ssa.GetLoong64BSTRPICKVAuxInt(uint64(c))] <typ.UInt64> x))
+	for {
+		c := ssa.AuxIntToInt64(v.AuxInt)
+		x := v_0
+		if !(!ssa.IsU12Bit(c) && ssa.IsContiguousOnes(uint64(c)) && ssa.GetContiguousOnesLSB(uint64(c)) != 0) {
+			break
+		}
+		v.Reset(ssaop.OpLOONG64SLLVconst)
+		v.AuxInt = ssa.Int64ToAuxInt(ssa.GetContiguousOnesLSB(uint64(c)))
+		v0 := b.NewValue0(v.Pos, ssaop.OpLOONG64BSTRPICKV, typ.UInt64)
+		v0.AuxInt = ssa.Int64ToAuxInt(ssa.GetLoong64BSTRPICKVAuxInt(uint64(c)))
+		v0.AddArg(x)
+		v.AddArg(v0)
+		return true
+	}
+	// match: (ANDconst [c] x)
+	// cond: !ssa.IsU12Bit(c) && ssa.IsContiguousOnes(uint64(c)) && ssa.GetContiguousOnesLSB(uint64(c)) == 0
+	// result: (BSTRPICKV [ssa.GetLoong64BSTRPICKVAuxInt(uint64(c))] x)
+	for {
+		c := ssa.AuxIntToInt64(v.AuxInt)
+		x := v_0
+		if !(!ssa.IsU12Bit(c) && ssa.IsContiguousOnes(uint64(c)) && ssa.GetContiguousOnesLSB(uint64(c)) == 0) {
+			break
+		}
+		v.Reset(ssaop.OpLOONG64BSTRPICKV)
+		v.AuxInt = ssa.Int64ToAuxInt(ssa.GetLoong64BSTRPICKVAuxInt(uint64(c)))
+		v.AddArg(x)
+		return true
+	}
+	// match: (ANDconst [c] (SRLVconst [sc] x))
+	// cond: c != -1 && ssa.IsContiguousOnes(uint64(c)) && ssa.GetContiguousOnesLSB(uint64(c)) == 0 && sc + ssa.Log64u(uint64(c)+1) <= 64
+	// result: (BSTRPICKV [ssa.GetLoong64BSTRPICKVAuxInt(uint64(c) << uint64(sc))] x)
+	for {
+		c := ssa.AuxIntToInt64(v.AuxInt)
+		if v_0.Op != ssaop.OpLOONG64SRLVconst {
+			break
+		}
+		sc := ssa.AuxIntToInt64(v_0.AuxInt)
+		x := v_0.Args[0]
+		if !(c != -1 && ssa.IsContiguousOnes(uint64(c)) && ssa.GetContiguousOnesLSB(uint64(c)) == 0 && sc+ssa.Log64u(uint64(c)+1) <= 64) {
+			break
+		}
+		v.Reset(ssaop.OpLOONG64BSTRPICKV)
+		v.AuxInt = ssa.Int64ToAuxInt(ssa.GetLoong64BSTRPICKVAuxInt(uint64(c) << uint64(sc)))
+		v.AddArg(x)
+		return true
 	}
 	return false
 }
@@ -631,6 +703,7 @@ func rewriteValue_OpLOONG64SLLVconst(v *ssa.Value) bool {
 	return false
 }
 func RewriteBlock(b *ssa.Block) bool {
+	typ := &b.Func.Config.Types
 	switch b.Kind {
 	case block.BlockLOONG64EQZ:
 		// match: (EQZ (XOR x y) yes no)
@@ -647,6 +720,23 @@ func RewriteBlock(b *ssa.Block) bool {
 				return true
 			}
 		}
+		// match: (EQZ (SLLVconst [c] bstr:(BSTRPICKV [aux] <typ.UInt64> x)) yes no)
+		// cond: (aux>>6)-(aux&0x3f) < 64-c
+		// result: (EQZ bstr yes no)
+		for b.Controls[0].Op == ssaop.OpLOONG64SLLVconst {
+			v_0 := b.Controls[0]
+			c := ssa.AuxIntToInt64(v_0.AuxInt)
+			bstr := v_0.Args[0]
+			if bstr.Op != ssaop.OpLOONG64BSTRPICKV || bstr.Type != typ.UInt64 {
+				break
+			}
+			aux := ssa.AuxIntToInt64(bstr.AuxInt)
+			if !((aux>>6)-(aux&0x3f) < 64-c) {
+				break
+			}
+			b.ResetWithControl(block.BlockLOONG64EQZ, bstr)
+			return true
+		}
 	case block.BlockLOONG64NEZ:
 		// match: (NEZ (XOR x y) yes no)
 		// result: (BNE x y yes no)
@@ -661,6 +751,23 @@ func RewriteBlock(b *ssa.Block) bool {
 				b.ResetWithControl2(block.BlockLOONG64BNE, x, y)
 				return true
 			}
+		}
+		// match: (NEZ (SLLVconst [c] bstr:(BSTRPICKV [aux] <typ.UInt64> x)) yes no)
+		// cond: (aux>>6)-(aux&0x3f) < 64-c
+		// result: (NEZ bstr yes no)
+		for b.Controls[0].Op == ssaop.OpLOONG64SLLVconst {
+			v_0 := b.Controls[0]
+			c := ssa.AuxIntToInt64(v_0.AuxInt)
+			bstr := v_0.Args[0]
+			if bstr.Op != ssaop.OpLOONG64BSTRPICKV || bstr.Type != typ.UInt64 {
+				break
+			}
+			aux := ssa.AuxIntToInt64(bstr.AuxInt)
+			if !((aux>>6)-(aux&0x3f) < 64-c) {
+				break
+			}
+			b.ResetWithControl(block.BlockLOONG64NEZ, bstr)
+			return true
 		}
 	}
 	return false

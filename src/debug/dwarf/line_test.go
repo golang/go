@@ -6,6 +6,7 @@ package dwarf_test
 
 import (
 	. "debug/dwarf"
+	"encoding/binary"
 	"io"
 	"strings"
 	"testing"
@@ -153,6 +154,99 @@ func TestLineELFClang(t *testing.T) {
 	files := [][]*LineFile{{nil, file1C, file1H}, {nil, file2C}}
 
 	testLineTable(t, want, files, elfData(t, "testdata/line-clang.elf"))
+}
+
+func TestLineELFClangDwarf5(t *testing.T) {
+	cfile1C := &LineFile{Name: "/usr/local/google/home/iant/go/src/debug/dwarf/testdata/line1.c"}
+	cfile1H := &LineFile{Name: "/usr/local/google/home/iant/go/src/debug/dwarf/testdata/line1.h"}
+	cfile2C := &LineFile{Name: "/usr/local/google/home/iant/go/src/debug/dwarf/testdata/line2.c"}
+
+	want := []LineEntry{
+		{Address: 0x401130, File: cfile1C, Line: 6, IsStmt: true},
+		{Address: 0x401134, File: cfile1C, Line: 7, Column: 2, IsStmt: true, PrologueEnd: true},
+		{Address: 0x401139, File: cfile1C, Line: 8, Column: 2, IsStmt: true},
+		{Address: 0x401142, File: cfile1C, Line: 9, Column: 1, IsStmt: true},
+		{Address: 0x401150, File: cfile1H, Line: 2, IsStmt: true},
+		{Address: 0x401154, File: cfile1H, Line: 5, Column: 8, IsStmt: true, PrologueEnd: true},
+		{Address: 0x40115b, File: cfile1H, Line: 5, Column: 15, IsStmt: false},
+		{Address: 0x40115f, File: cfile1H, Line: 5, Column: 2, IsStmt: false},
+		{Address: 0x401165, File: cfile1H, Line: 6, Column: 3, IsStmt: true},
+		{Address: 0x401169, File: cfile1H, Line: 6, Column: 10, IsStmt: false},
+		{Address: 0x40116e, File: cfile1H, Line: 5, Column: 22, IsStmt: true},
+		{Address: 0x401177, File: cfile1H, Line: 5, Column: 2, IsStmt: false},
+		{Address: 0x40117c, File: cfile1H, Line: 7, Column: 1, IsStmt: true},
+		{Address: 0x40117e, EndSequence: true},
+
+		{Address: 0x401180, File: cfile2C, Line: 4, IsStmt: true},
+		{Address: 0x401184, File: cfile2C, Line: 5, Column: 2, IsStmt: true, PrologueEnd: true},
+		{Address: 0x401195, File: cfile2C, Line: 6, Column: 1, IsStmt: true},
+		{Address: 0x401197, EndSequence: true},
+	}
+	files := [][]*LineFile{{cfile1C, cfile1H}, {cfile2C}}
+
+	testLineTable(t, want, files, elfData(t, "testdata/line-clang-dwarf5.elf"))
+}
+
+func TestLineDWARF5Paths(t *testing.T) {
+	// DWARF 5 §6.2.4 puts the compilation directory in directory 0,
+	// resolves additional relative directories against it, and leaves
+	// full file path names unprefixed.
+	dirs := []string{"/work/build", "../include", "/opt/inc"}
+	files := []struct {
+		name string
+		dir  byte
+		want string
+	}{
+		{name: "main.c", dir: 0, want: "/work/build/main.c"},
+		{name: "a.h", dir: 1, want: "/work/include/a.h"},
+		{name: "b.h", dir: 2, want: "/opt/inc/b.h"},
+		{name: "/abs/c.h", dir: 0, want: "/abs/c.h"},
+		{name: "/abs/d.h", dir: 1, want: "/abs/d.h"},
+		{name: `C:\abs\e.h`, dir: 1, want: `C:\abs\e.h`},
+	}
+
+	hdr := []byte{
+		1, 1, 1, 0xfb, 14, // min_inst_length, max_ops, default_is_stmt, line_base, line_range
+		13, 0, 1, 1, 1, 1, 0, 0, 0, 1, 0, 0, 1, // opcode_base, standard_opcode_lengths
+		1, 0x01, 0x08, byte(len(dirs)), // DW_LNCT_path, DW_FORM_string
+	}
+	for _, d := range dirs {
+		hdr = append(append(hdr, d...), 0)
+	}
+	hdr = append(hdr, 2, 0x01, 0x08, 0x02, 0x0f, byte(len(files))) // +DW_LNCT_directory_index, DW_FORM_udata
+	for _, f := range files {
+		hdr = append(append(hdr, f.name...), 0, f.dir)
+	}
+	unit := []byte{5, 0, 8, 0} // version 5, address_size, seg_sel_size
+	unit = binary.LittleEndian.AppendUint32(unit, uint32(len(hdr)))
+	line := binary.LittleEndian.AppendUint32(nil, uint32(len(unit)+len(hdr)))
+	line = append(append(line, unit...), hdr...)
+
+	// Omit DW_AT_comp_dir so directories are resolved against entry 0.
+	abbrev := []byte{1, 0x11, 0, 0x10, 0x17, 0, 0, 0}
+	info := []byte{13, 0, 0, 0, 5, 0, 1, 8, 0, 0, 0, 0, 1, 0, 0, 0, 0}
+
+	d, err := New(abbrev, nil, nil, info, line, nil, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cu, err := d.Reader().Next()
+	if err != nil {
+		t.Fatal(err)
+	}
+	lr, err := d.LineReader(cu)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := lr.Files()
+	if len(got) != len(files) {
+		t.Fatalf("len(Files()) = %d, want %d", len(got), len(files))
+	}
+	for i, f := range files {
+		if got[i].Name != f.want {
+			t.Errorf("Files()[%d] (%q, dir %d) = %q, want %q", i, f.name, f.dir, got[i].Name, f.want)
+		}
+	}
 }
 
 func TestLineRnglists(t *testing.T) {

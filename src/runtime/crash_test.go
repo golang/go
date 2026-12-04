@@ -427,6 +427,17 @@ func TestGoexitCrash(t *testing.T) {
 	}
 }
 
+// A frame that Goexit unwinds must not keep its own dead stack objects alive
+// through the panic record. See issue 82394.
+func TestGCPanicFramePointer(t *testing.T) {
+	t.Parallel()
+	output := runTestProg(t, "testprog", "GCPanicFramePointer")
+	want := "OK\n"
+	if output != want {
+		t.Fatalf("output:\n%s\n\nwant output:\n%s", output, want)
+	}
+}
+
 func TestGoexitDefer(t *testing.T) {
 	c := make(chan struct{})
 	go func() {
@@ -633,6 +644,7 @@ func TestPanicLoop(t *testing.T) {
 
 func TestMemPprof(t *testing.T) {
 	testenv.MustHaveGoRun(t)
+	t.Parallel()
 
 	exe, err := buildTestProg(t, "testprog")
 	if err != nil {
@@ -726,6 +738,7 @@ func TestConcurrentMapWritesIssue69447(t *testing.T) {
 	if race.Enabled {
 		t.Skip("skipping test: -race will catch the race, this test is for the built-in race detection")
 	}
+	t.Parallel()
 	exe, err := buildTestProg(t, "testprog")
 	if err != nil {
 		t.Fatal(err)
@@ -849,6 +862,7 @@ func TestTimePprof(t *testing.T) {
 	if race.Enabled || asan.Enabled || msan.Enabled {
 		t.Skip("skipping on sanitizers because the sanitizer runtime is external code")
 	}
+	t.Parallel()
 
 	// Pass GOTRACEBACK for issue #41120 to try to get more
 	// information on timeout.
@@ -1010,6 +1024,9 @@ func TestCrashWhileTracing(t *testing.T) {
 	cmd := testenv.CleanCmdEnv(testenv.Command(t, testenv.Executable(t)))
 	cmd.Env = append(cmd.Env, "TEST_CRASH_WHILE_TRACING=1")
 	stdOut, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatalf("could not create stdout pipe: %v", err)
+	}
 	var errOut bytes.Buffer
 	cmd.Stderr = &errOut
 

@@ -77,3 +77,15 @@ func sequentialAddresses(x, y *ssa.Value, n int64) bool {
 func validVal(val int64) bool {
 	return val == int64(int32(val))
 }
+
+// hasAVX2 reports whether the cpufeatures pass proved that v's block only runs
+// on CPUs with AVX2, possibly because GOAMD64 requires it.
+func hasAVX2(v *ssa.Value) bool {
+	return v.Block.CPUfeatures.HasFeature(ssa.CPUavx2)
+}
+
+// hasAVX512 reports whether the cpufeatures pass proved that v's block only
+// runs on CPUs with AVX-512, possibly because GOAMD64 requires it.
+func hasAVX512(v *ssa.Value) bool {
+	return v.Block.CPUfeatures.HasFeature(ssa.CPUavx512)
+}

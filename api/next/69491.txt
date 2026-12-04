@@ -1,0 +1,9 @@
+pkg go/types/exportdata, func Decode(*token.FileSet, string, []uint8, func([]PackageRef) ([]*types.Package, error), DecodeOptions) (*types.Package, error) #69491
+pkg go/types/exportdata, func Encode(*token.FileSet, *types.Package, EncodeOptions) ([]uint8, error) #69491
+pkg go/types/exportdata, func PackagesFromMap(map[string]*types.Package) func([]PackageRef) ([]*types.Package, error) #69491
+pkg go/types/exportdata, type DecodeOptions struct #69491
+pkg go/types/exportdata, type EncodeOptions struct #69491
+pkg go/types/exportdata, type EncodeOptions struct, Shallow bool #69491
+pkg go/types/exportdata, type PackageRef struct #69491
+pkg go/types/exportdata, type PackageRef struct, Name string #69491
+pkg go/types/exportdata, type PackageRef struct, Path string #69491

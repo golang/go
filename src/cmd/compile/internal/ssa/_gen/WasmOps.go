@@ -163,6 +163,7 @@ func init() {
 		{name: "LoweredTailCallInter", argLength: 2, reg: regInfo{inputs: []regMask{gp}, clobbers: callerSave}, aux: "CallOff", call: true, tailCall: true}, // tail call fn by pointer. arg0=codeptr, arg1=mem, auxint=argsize, returns mem
 		{name: "LoweredClosureCall", argLength: 3, reg: regInfo{inputs: []regMask{gp, gp, regMask{}}, clobbers: callerSave}, aux: "CallOff", call: true},    // call function via closure. arg0=codeptr, arg1=closure, arg2=mem, auxint=argsize, returns mem
 		{name: "LoweredInterCall", argLength: 2, reg: regInfo{inputs: []regMask{gp}, clobbers: callerSave}, aux: "CallOff", call: true},                     // call fn by pointer. arg0=codeptr, arg1=mem, auxint=argsize, returns mem
+		{name: "LoweredPanicExtend", argLength: 4, reg: regInfo{inputs: []regMask{gp, gp, gp}, clobbers: callerSave}, aux: "Int64", typ: "Mem", call: true}, // arg0=idxHi, arg1=idxLo, arg2=len, arg3=mem, auxint=BoundsKind
 
 		{name: "LoweredAddr", argLength: 1, reg: gp11, aux: "SymOff", rematerializeable: true, symEffect: "Addr", earlyOk: true},           // returns base+aux+auxint, arg0=base
 		{name: "LoweredMove", argLength: 3, reg: regInfo{inputs: []regMask{gp, gp}}, aux: "Int64", addrSinkArg0: true, addrSinkArg1: true}, // large move. arg0=dst, arg1=src, arg2=mem, auxint=len, returns mem
@@ -259,12 +260,16 @@ func init() {
 		{name: "F32Sub", asm: "F32Sub", argLength: 2, reg: fp32_21, typ: "Float32", earlyOk: true}, // arg0 - arg1
 		{name: "F32Mul", asm: "F32Mul", argLength: 2, reg: fp32_21, typ: "Float32", earlyOk: true}, // arg0 * arg1
 		{name: "F32Div", asm: "F32Div", argLength: 2, reg: fp32_21, typ: "Float32", earlyOk: true}, // arg0 / arg1
+		{name: "F32Min", asm: "F32Min", argLength: 2, reg: fp32_21, typ: "Float32", earlyOk: true}, // min(arg0, arg1)
+		{name: "F32Max", asm: "F32Max", argLength: 2, reg: fp32_21, typ: "Float32", earlyOk: true}, // max(arg0, arg1)
 
 		{name: "F64Neg", asm: "F64Neg", argLength: 1, reg: fp64_11, typ: "Float64", earlyOk: true}, // -arg0
 		{name: "F64Add", asm: "F64Add", argLength: 2, reg: fp64_21, typ: "Float64", earlyOk: true}, // arg0 + arg1
 		{name: "F64Sub", asm: "F64Sub", argLength: 2, reg: fp64_21, typ: "Float64", earlyOk: true}, // arg0 - arg1
 		{name: "F64Mul", asm: "F64Mul", argLength: 2, reg: fp64_21, typ: "Float64", earlyOk: true}, // arg0 * arg1
 		{name: "F64Div", asm: "F64Div", argLength: 2, reg: fp64_21, typ: "Float64", earlyOk: true}, // arg0 / arg1
+		{name: "F64Min", asm: "F64Min", argLength: 2, reg: fp64_21, typ: "Float64", earlyOk: true}, // min(arg0, arg1)
+		{name: "F64Max", asm: "F64Max", argLength: 2, reg: fp64_21, typ: "Float64", earlyOk: true}, // max(arg0, arg1)
 
 		{name: "I64TruncSatF64S", asm: "I64TruncSatF64S", argLength: 1, reg: regInfo{inputs: []regMask{fp64}, outputs: []regMask{gp}}, typ: "Int64", earlyOk: true}, // truncates the float arg0 to a signed integer (saturating)
 		{name: "I64TruncSatF64U", asm: "I64TruncSatF64U", argLength: 1, reg: regInfo{inputs: []regMask{fp64}, outputs: []regMask{gp}}, typ: "Int64", earlyOk: true}, // truncates the float arg0 to an unsigned integer (saturating)

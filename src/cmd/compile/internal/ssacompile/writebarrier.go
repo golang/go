@@ -170,22 +170,7 @@ func writebarrier(f *ssa.Func) {
 	var sset, sset2 *ssa.SparseSet
 	var storeNumber []int32
 
-	// Compute map from a value to the SelectN [1] value that uses it.
-	select1 := f.Cache.AllocValueSlice(f.NumValues())
-	defer func() { f.Cache.FreeValueSlice(select1) }()
-	for _, b := range f.Blocks {
-		for _, v := range b.Values {
-			if v.Op != ssaop.OpSelectN {
-				continue
-			}
-			if v.AuxInt != 1 {
-				continue
-			}
-			select1[v.Args[0].ID] = v
-		}
-	}
-
-	zeroes := f.ComputeZeroMap(select1)
+	zeroes := f.ComputeZeroMap()
 	for _, b := range f.Blocks { // range loop is safe since the blocks we added contain no stores to expand
 		// first, identify all the stores that need to insert a write barrier.
 		// mark them with WB ops temporarily. record presence of WB ops.

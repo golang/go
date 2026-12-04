@@ -13,7 +13,6 @@ import (
 	"fmt"
 	"go/types"
 	"log"
-	"maps"
 	"os"
 	"slices"
 	"strings"
@@ -39,7 +38,7 @@ func main() {
 	}
 	specDir := specgen.MustFindSpecDir(genOpts.GOROOT)
 
-	funcs, err := specgen.Load(specDir, nil)
+	funcs, apiTypes, err := specgen.Load(specDir, nil)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "%s\n", err.Error())
 		os.Exit(1)
@@ -59,13 +58,11 @@ import "simd/internal/spec"
 `)
 
 	// Define all vector types
-	vecTypeSet := make(map[specexpr.Vector]bool)
-	for _, fn := range funcs {
-		if fn.Recv.Type != nil {
-			vecTypeSet[fn.Recv.Type.(specexpr.Vector)] = true
-		}
+	var vecTypes []specexpr.Vector
+	for _, t := range apiTypes {
+		vecTypes = append(vecTypes, t.Shape)
 	}
-	vecTypes := slices.SortedFunc(maps.Keys(vecTypeSet), func(a, b specexpr.Vector) int {
+	slices.SortFunc(vecTypes, func(a, b specexpr.Vector) int {
 		if a.Elem != b.Elem {
 			return cmp.Compare(a.Elem.String(), b.Elem.String())
 		}
@@ -90,6 +87,16 @@ import "simd/internal/spec"
 		fmt.Fprintf(src, "\t%s struct { v []%s }\n", vec.String(), elem)
 	}
 	fmt.Fprintf(src, ")\n\n")
+
+	fmt.Fprintf(src, `func canonVec[E spec.EltOrMask, W spec.Width](v spec.Vec[spec.Variation[E], W]) []E {
+	z := make([]E, len(v))
+	for i := range v {
+		z[i] = v[i].Canon()
+	}
+	return z
+}
+
+`)
 
 	// Define functions
 	var args []string
@@ -238,8 +245,16 @@ func fromSpec(t specexpr.Type, tt types.Type, val string, src *srcWriter) string
 
 	switch t := t.(type) {
 	case specexpr.Vector:
+		if elem, ok := isVariation(tt.(*types.Named).TypeArgs().At(0)); ok {
+			val = fmt.Sprintf("canonVec(%s)", val)
+			tt = elem
+		}
 		return fmt.Sprintf("%s{%s}", t, val)
 	case specexpr.Basic:
+		if elem, ok := isVariation(tt); ok {
+			val = fmt.Sprintf("(%s).Canon()", val)
+			tt = elem
+		}
 		switch tt := tt.(type) {
 		case *types.Named:
 			if tt.Obj().Name() == "UintN" {
@@ -268,4 +283,11 @@ func fromSpec(t specexpr.Type, tt types.Type, val string, src *srcWriter) string
 	}
 	log.Fatalf("unexpected specexpr type %s (%T)", t, t)
 	panic("not reachable")
+}
+
+func isVariation(t types.Type) (types.Type, bool) {
+	if n, ok := t.(*types.Named); ok && n.Obj().Name() == "Variation" && n.Obj().Pkg().Path() == "simd/internal/spec" {
+		return n.TypeArgs().At(0), true
+	}
+	return nil, false
 }

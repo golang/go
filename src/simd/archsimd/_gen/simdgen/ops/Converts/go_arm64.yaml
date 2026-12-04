@@ -3,6 +3,9 @@
 - go: TruncToInt8
   asm: "VXTN"
   hiHalfAsm: "VXTN2"
+  peepholeRules:
+  - !string "(%h (VUSHR%a [c] x)) && uint64(c) >= 1 && uint64(c)*2 <= %b => (VSHRN%a [c] x)"
+  - !string "(%h (VSSHR%a [c] x)) && uint64(c) >= 1 && uint64(c)*2 <= %b => (VSHRN%a [c] x)"
   in:
     - base: int
       elemBits: 16
@@ -13,6 +16,9 @@
 - go: TruncToUint8
   asm: "VXTN"
   hiHalfAsm: "VXTN2"
+  peepholeRules:
+  - !string "(%h (VUSHR%a [c] x)) && uint64(c) >= 1 && uint64(c)*2 <= %b => (VSHRN%a [c] x)"
+  - !string "(%h (VSSHR%a [c] x)) && uint64(c) >= 1 && uint64(c)*2 <= %b => (VSHRN%a [c] x)"
   in:
     - base: uint
       elemBits: 16
@@ -23,6 +29,9 @@
 - go: TruncToInt16
   asm: "VXTN"
   hiHalfAsm: "VXTN2"
+  peepholeRules:
+  - !string "(%h (VUSHR%a [c] x)) && uint64(c) >= 1 && uint64(c)*2 <= %b => (VSHRN%a [c] x)"
+  - !string "(%h (VSSHR%a [c] x)) && uint64(c) >= 1 && uint64(c)*2 <= %b => (VSHRN%a [c] x)"
   in:
     - base: int
       elemBits: 32
@@ -33,6 +42,9 @@
 - go: TruncToUint16
   asm: "VXTN"
   hiHalfAsm: "VXTN2"
+  peepholeRules:
+  - !string "(%h (VUSHR%a [c] x)) && uint64(c) >= 1 && uint64(c)*2 <= %b => (VSHRN%a [c] x)"
+  - !string "(%h (VSSHR%a [c] x)) && uint64(c) >= 1 && uint64(c)*2 <= %b => (VSHRN%a [c] x)"
   in:
     - base: uint
       elemBits: 32
@@ -43,6 +55,9 @@
 - go: TruncToInt32
   asm: "VXTN"
   hiHalfAsm: "VXTN2"
+  peepholeRules:
+  - !string "(%h (VUSHR%a [c] x)) && uint64(c) >= 1 && uint64(c)*2 <= %b => (VSHRN%a [c] x)"
+  - !string "(%h (VSSHR%a [c] x)) && uint64(c) >= 1 && uint64(c)*2 <= %b => (VSHRN%a [c] x)"
   in:
     - base: int
       elemBits: 64
@@ -53,6 +68,9 @@
 - go: TruncToUint32
   asm: "VXTN"
   hiHalfAsm: "VXTN2"
+  peepholeRules:
+  - !string "(%h (VUSHR%a [c] x)) && uint64(c) >= 1 && uint64(c)*2 <= %b => (VSHRN%a [c] x)"
+  - !string "(%h (VSSHR%a [c] x)) && uint64(c) >= 1 && uint64(c)*2 <= %b => (VSHRN%a [c] x)"
   in:
     - base: uint
       elemBits: 64
@@ -166,7 +184,7 @@
       bits: 128
 
 # float32 -> float64 widen
-- go: ConvertLo2ToFloat64
+- go: ConvertToFloat64
   asm: "VFCVTL"
   hiHalfAsm: "VFCVTL2"
   in:
@@ -177,9 +195,15 @@
       elemBits: 64
       bits: 128
 
+# TODO: ExtendTo, TruncTo and SaturateTo are only provided for a 2:1 element
+# size ratio here, which is what NEON does in one instruction, but the spec
+# defines every ratio. Add the 4:1 and 8:1 forms as sequences of 2:1
+# instructions, and perhaps peephole chains of 2:1 conversions into those
+# sequences.
+
 # Integer extend (widen) — signed
 # int8 -> int16
-- go: ExtendLo8ToInt16
+- go: ExtendToInt16
   asm: "VSXTL"
   hiHalfAsm: "VSXTL2"
   in:
@@ -191,7 +215,7 @@
       bits: 128
 
 # int16 -> int32
-- go: ExtendLo4ToInt32
+- go: ExtendToInt32
   asm: "VSXTL"
   hiHalfAsm: "VSXTL2"
   in:
@@ -203,7 +227,7 @@
       bits: 128
 
 # int32 -> int64
-- go: ExtendLo2ToInt64
+- go: ExtendToInt64
   asm: "VSXTL"
   hiHalfAsm: "VSXTL2"
   in:
@@ -216,7 +240,7 @@
 
 # Integer extend (widen) — unsigned
 # uint8 -> uint16
-- go: ExtendLo8ToUint16
+- go: ExtendToUint16
   asm: "VUXTL"
   hiHalfAsm: "VUXTL2"
   in:
@@ -228,7 +252,7 @@
       bits: 128
 
 # uint16 -> uint32
-- go: ExtendLo4ToUint32
+- go: ExtendToUint32
   asm: "VUXTL"
   hiHalfAsm: "VUXTL2"
   in:
@@ -240,7 +264,7 @@
       bits: 128
 
 # uint32 -> uint64
-- go: ExtendLo2ToUint64
+- go: ExtendToUint64
   asm: "VUXTL"
   hiHalfAsm: "VUXTL2"
   in:

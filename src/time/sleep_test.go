@@ -149,7 +149,7 @@ func TestAfterFuncStarvation(t *testing.T) {
 	// Even if GOMAXPROCS=1, we expect the runtime to eventually schedule
 	// the AfterFunc goroutine instead of the runnable channel goroutine.
 	// However, in https://go.dev/issue/65178 this was observed to live-lock
-	// on wasip1/wasm and js/wasm after <10000 runs.
+	// on wasip1 and js/wasm after <10000 runs.
 	defer runtime.GOMAXPROCS(runtime.GOMAXPROCS(1))
 
 	var (
@@ -229,6 +229,72 @@ func BenchmarkAfter(b *testing.B) {
 	benchmark(b, func(pb *testing.PB) {
 		for pb.Next() {
 			<-After(1)
+		}
+	})
+}
+
+func BenchmarkTimerFuture(b *testing.B) {
+	// A single receive case plus default exercises the non-blocking receive path.
+	b.ReportAllocs()
+	benchmark(b, func(pb *testing.PB) {
+		timer := NewTimer(Hour)
+		defer timer.Stop()
+		for pb.Next() {
+			select {
+			case <-timer.C:
+				b.Error("timer fired early")
+				return
+			default:
+			}
+		}
+	})
+}
+
+func BenchmarkTimerStopped(b *testing.B) {
+	b.ReportAllocs()
+	benchmark(b, func(pb *testing.PB) {
+		timer := NewTimer(Hour)
+		timer.Stop()
+		for pb.Next() {
+			select {
+			case <-timer.C:
+				b.Error("stopped timer fired")
+				return
+			default:
+			}
+		}
+	})
+}
+
+func BenchmarkTimerDrained(b *testing.B) {
+	b.ReportAllocs()
+	benchmark(b, func(pb *testing.PB) {
+		timer := NewTimer(0)
+		<-timer.C
+		for pb.Next() {
+			select {
+			case <-timer.C:
+				b.Error("drained timer fired again")
+				return
+			default:
+			}
+		}
+	})
+}
+
+func BenchmarkTimerExpired(b *testing.B) {
+	b.ReportAllocs()
+	benchmark(b, func(pb *testing.PB) {
+		timer := NewTimer(Hour)
+		defer timer.Stop()
+		for pb.Next() {
+			timer.Reset(0)
+			select {
+			case <-timer.C:
+			default:
+				b.Error("expired timer not ready")
+				return
+			}
 		}
 	})
 }

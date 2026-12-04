@@ -9,10 +9,12 @@ import (
 	"cmd/internal/obj"
 	"cmd/internal/obj/wasm"
 	"cmd/internal/objabi"
+	"cmd/internal/sys"
 	"cmd/link/internal/ld"
 	"cmd/link/internal/loader"
 	"cmd/link/internal/sym"
 	"fmt"
+	"internal/abi"
 	"internal/buildcfg"
 	"io"
 	"regexp"
@@ -24,6 +26,11 @@ const (
 	F32  = 0x7D
 	F64  = 0x7C
 	V128 = 0x7B
+
+	// contRef is a sentinel value in wasmFuncType.Params and Results standing for
+	// the nullable continuation reference (ref null $ContinuationTypeIndex)
+	// under GOWASM=stackswitch.
+	contRef = 0x00
 )
 
 const (
@@ -33,6 +40,7 @@ const (
 	sectionFunction = 3
 	sectionTable    = 4
 	sectionMemory   = 5
+	sectionTag      = 13
 	sectionGlobal   = 6
 	sectionExport   = 7
 	sectionStart    = 8
@@ -41,7 +49,88 @@ const (
 	sectionData     = 11
 )
 
-func gentext(ctxt *ld.Link, ldr *loader.Loader) {
+// wasm32State holds function-table state for one linker invocation.
+// assignAddress maps each text symbol to its call_indirect handle in funcIndex.
+// Handle 0 denotes nil. archreloc and asmb2 use funcIndex for R_WASMFCALL
+// relocations. Parallel relocations only read funcIndex.
+//
+// In asmb2, funcIndexes maps entry PCs to ctxt.Textp indices; direct calls
+// add the import count. writeElementSec maps handle h to module function index
+// numImports+h-1.
+//
+// gentext creates runtime.wasmFuncEntry, a uint32 table of entry PCs indexed
+// by handle. assignAddress fills it with relocations in PC order; entry 0 is
+// zero. At runtime, funcValuePC and funcHandle use this table to convert
+// between handles and PCs (see runtime/gobuf_wasm32.go).
+type wasm32State struct {
+	funcIndex         map[loader.Sym]uint32
+	funcEntries       loader.Sym
+	unreachableMethod loader.Sym
+}
+
+func (st *wasm32State) gentext(ctxt *ld.Link, ldr *loader.Loader) {
+	if ctxt.Arch.PtrSize != 4 {
+		return
+	}
+
+	setWasm32TextAddr(ctxt, ldr)
+
+	st.funcIndex = make(map[loader.Sym]uint32, len(ctxt.Textp))
+	abiVersion := sym.SymVerABIInternal
+	if !buildcfg.Experiment.RegabiWrappers {
+		abiVersion = 0
+	}
+	st.unreachableMethod = ldr.Lookup("runtime.unreachableMethod", abiVersion)
+	entries := ldr.CreateSymForUpdate("runtime.wasmFuncEntry", 0)
+	entries.SetType(sym.SRODATA)
+	entries.SetAlign(4)
+	// Reserve handle 0 for nil. assignAddress fills the remaining slots
+	// after text ordering, using relocations to the final function PCs.
+	entries.SetSize(int64(len(ctxt.Textp)+1) * 4)
+	entries.Grow(entries.Size())
+	st.funcEntries = entries.Sym()
+
+	count := ldr.CreateSymForUpdate("runtime.wasmFuncCountData", 0)
+	count.SetType(sym.SRODATA)
+	count.SetAlign(4)
+	count.AddUint32(ctxt.Arch, uint32(len(ctxt.Textp)))
+
+	addHandle := func(name, target string) {
+		s := ldr.CreateSymForUpdate(name, 0)
+		s.SetType(sym.SRODATA)
+		s.SetAlign(4)
+		s.AddSymRef(ctxt.Arch, ldr.Lookup(target, 0), 0, objabi.R_WASMFCALL, 4)
+	}
+	addHandle("runtime.wasmMstartF", "runtime.mstart")
+	addHandle("runtime.wasmSystemstackSwitchF", "runtime.systemstack_switch")
+	addHandle("runtime.wasmGoexitF", "runtime.goexit")
+}
+
+func (st *wasm32State) archreloc(target *ld.Target, ldr *loader.Loader, _ *ld.ArchSyms, r loader.Reloc, s loader.Sym, val int64) (int64, int, bool) {
+	if r.Type() != objabi.R_WASMFCALL {
+		return val, 0, false
+	}
+	if target.Arch.PtrSize != 4 {
+		ldr.Errorf(s, "R_WASMFCALL used on non-wasm32 target")
+		return val, 0, true
+	}
+	rs := r.Sym()
+	if r.Weak() && !ldr.AttrReachable(rs) {
+		rs = st.unreachableMethod
+	}
+	handle, ok := st.funcIndex[rs]
+	if !ok {
+		ldr.Errorf(s, "R_WASMFCALL target is not a defined WebAssembly function: %s", ldr.SymName(rs))
+		return val, 0, true
+	}
+	return int64(handle), 0, true
+}
+
+func extreloc(_ *ld.Target, _ *loader.Loader, r loader.Reloc, _ loader.Sym) (loader.ExtReloc, bool) {
+	if r.Type() == objabi.R_WASMFCALL {
+		return loader.ExtReloc{}, false
+	}
+	panic("unexpected external WebAssembly relocation")
 }
 
 type wasmFunc struct {
@@ -54,6 +143,8 @@ type wasmFunc struct {
 type wasmFuncType struct {
 	Params  []byte
 	Results []byte
+	isCont  bool // the entry represent a continuation type.
+	contOf  uint32
 }
 
 func readWasmImport(ldr *loader.Loader, s loader.Sym) obj.WasmImport {
@@ -62,7 +153,12 @@ func readWasmImport(ldr *loader.Loader, s loader.Sym) obj.WasmImport {
 	return wi
 }
 
+// wasmFuncTypes gives the Wasm signatures of functions that do not use the
+// Go calling convention. Keep in sync with notUsePC_B and the special cases
+// in assemble in cmd/internal/obj/wasm.
 var wasmFuncTypes = map[string]*wasmFuncType{
+	"_rt0_wasm32_wasip1":      {Params: []byte{}},
+	"_rt0_wasm32_wasip1_lib":  {Params: []byte{}},
 	"_rt0_wasm_js":            {Params: []byte{}},                                         //
 	"_rt0_wasm_wasip1":        {Params: []byte{}},                                         //
 	"_rt0_wasm_wasip1_lib":    {Params: []byte{}},                                         //
@@ -71,7 +167,7 @@ var wasmFuncTypes = map[string]*wasmFuncType{
 	"wasm_export_resume":      {Params: []byte{}},                                         //
 	"wasm_export_getsp":       {Results: []byte{I32}},                                     // sp
 	"wasm_pc_f_loop":          {Params: []byte{}},                                         //
-	"wasm_pc_f_loop_export":   {Params: []byte{I32}},                                      // pc_f
+	"wasm_pc_f_loop_export":   {Params: []byte{I32}},                                      // stop PC_F or logical PC token
 	"runtime.wasmDiv":         {Params: []byte{I64, I64}, Results: []byte{I64}},           // x, y -> x/y
 	"runtime.wasmTruncS":      {Params: []byte{F64}, Results: []byte{I64}},                // x -> int(x)
 	"runtime.wasmTruncU":      {Params: []byte{F64}, Results: []byte{I64}},                // x -> uint(x)
@@ -89,29 +185,110 @@ var wasmFuncTypes = map[string]*wasmFuncType{
 	"memeqbody":               {Params: []byte{I64, I64, I64}, Results: []byte{I64}},      // a, b, len -> 0/1
 	"memcmp":                  {Params: []byte{I32, I32, I32}, Results: []byte{I32}},      // a, b, len -> <0/0/>0
 	"memchr":                  {Params: []byte{I32, I32, I32}, Results: []byte{I32}},      // s, c, len -> index
+	"wasm_scheduler_loop":     {Params: []byte{}},                                         //
+	"wasm_resume":             {Params: []byte{I32}, Results: []byte{contRef}},            // slot -> cont
+	"runtime.wasm_goentry":    {Params: []byte{}},                                         //
+	"runtime.wasm_g0entry":    {Params: []byte{}},                                         //
 }
 
-// pcBase is the base value for PCs on Wasm.
+// pcBase is the base value for PCs on GOARCH=wasm.
 // We set the highest bit, so PCs are distinct from data addresses.
 const pcBase = -1 << 63
 
-func assignAddress(ldr *loader.Loader, sect *sym.Section, n int, s loader.Sym, va uint64, isTramp bool) (*sym.Section, int, uint64) {
+const (
+	wasmPageSize    = 64 << 10
+	wasm32AddrLimit = 1 << 32
+)
+
+func wasm32FuncSize(size int64) uint64 {
+	return uint64(max(size, abi.MINFUNC))
+}
+
+func setWasm32TextAddr(ctxt *ld.Link, ldr *loader.Loader) {
+	const maxPC = wasm32AddrLimit - 1
+	// Include the padding after runtime.etext. Round the start down so
+	// linear memory can end on a Wasm page boundary below the PCs.
+	span := uint64(ctxt.Arch.MinLC)
+	for _, s := range ctxt.Textp {
+		size := wasm32FuncSize(ldr.SymSize(s))
+		if size > maxPC-span {
+			ld.Exitf("wasm32 logical PC space exhausted")
+		}
+		span += size
+	}
+	align := uint64(max(wasmPageSize, ld.Funcalign))
+	start := (maxPC - span) &^ (align - 1)
+	if *ld.FlagTextAddr != -1 {
+		start = uint64(ld.Rnd(*ld.FlagTextAddr, int64(ld.Funcalign)))
+	}
+	if start < wasmPageSize || start > maxPC-span {
+		ld.Exitf("wasm32 logical PC range does not fit at %#x", start)
+	}
+	*ld.FlagTextAddr = int64(start)
+}
+
+func nextFuncAddress(arch *sys.Arch, pc uint64, size int64) (uint64, bool) {
+	if arch.PtrSize == 8 {
+		return pc + 1<<16, true
+	}
+	next := pc + wasm32FuncSize(size)
+	if next < pc || next >= wasm32AddrLimit {
+		return 0, false
+	}
+	return next, true
+}
+
+func wasmRelocValue(entry, add int64, size uint8) int64 {
+	value := entry + add
+	if size == 4 {
+		return int64(int32(value))
+	}
+	return value
+}
+
+// wasmPCRelocValue returns the SLEB value for a continuation relocation. A
+// wasm32 continuation occupies an 8-byte PC slot: its low word is
+// the logical PC token and its high word is the PC_F table handle.
+func wasmPCRelocValue(arch *sys.Arch, entry, add int64, size uint8, handle uint32) int64 {
+	value := entry + add
+	if arch.PtrSize == 4 && size == 8 {
+		return int64(uint64(handle)<<32 | uint64(uint32(value)))
+	}
+	return wasmRelocValue(entry, add, size)
+}
+
+func (st *wasm32State) assignAddress(arch *sys.Arch, ldr *loader.Loader, sect *sym.Section, n int, s loader.Sym, va uint64, isTramp bool) (*sym.Section, int, uint64) {
 	// WebAssembly functions do not live in the same address space as the linear memory.
-	// Instead, WebAssembly automatically assigns indices. Imported functions (section "import")
-	// have indices 0 to n. They are followed by native functions (sections "function" and "code")
-	// with indices n+1 and following.
+	// Instead, WebAssembly assigns function indices: n imported functions have
+	// indices [0, n), followed by the functions defined in the module.
 	//
-	// The following rules describe how wasm handles function indices and addresses:
-	//   PC_F = WebAssembly function index (not including the imports)
-	//   s.Value = PC = pcBase + PC_F<<16 + PC_B
+	// On GOARCH=wasm, s.Value is 1<<63 + PC_F<<16. On wasm32, s.Value
+	// is a logical PC. Each function has SymSize(s) consecutive PC tokens,
+	// so s.Value+PC_B identifies a resume point. A separate
+	// PC_F identifies the function's call_indirect table entry.
+	// See wasm32State for the mappings between these representations.
 	//
 	// The field "s.Value" corresponds to the concept of PC at runtime.
 	// However, there is no PC register, only PC_F and PC_B. PC_F denotes the function,
 	// PC_B the resume point inside of that function. The entry of the function has PC_B = 0.
+	next, ok := nextFuncAddress(arch, va, ldr.SymSize(s))
+	if !ok {
+		ldr.Errorf(s, "wasm32 logical PC space exhausted")
+		return sect, n, va
+	}
 	ldr.SetSymSect(s, sect)
-	ldr.SetSymValue(s, int64(va)) // va already includes pcBase (through FlagTextAddr)
-	va += 1 << 16                 // increment PC_F
-	return sect, n, va
+	ldr.SetSymValue(s, int64(va))
+	if arch.PtrSize == 4 {
+		// Address assignment may revisit a function. Preserve its handle
+		// and let the entry relocation resolve to its final PC.
+		if _, ok := st.funcIndex[s]; !ok {
+			handle := uint32(len(st.funcIndex) + 1)
+			st.funcIndex[s] = handle
+			entries := ldr.MakeSymbolUpdater(st.funcEntries)
+			entries.SetAddr(arch, int64(handle)*4, s)
+		}
+	}
+	return sect, n, next
 }
 
 type wasmDataSect struct {
@@ -141,13 +318,17 @@ func asmb(ctxt *ld.Link, ldr *loader.Loader) {
 
 // asmb writes the final WebAssembly module binary.
 // Spec: https://webassembly.github.io/spec/core/binary/modules.html
-func asmb2(ctxt *ld.Link, ldr *loader.Loader) {
+func (st *wasm32State) asmb2(ctxt *ld.Link, ldr *loader.Loader) {
 	types := []*wasmFuncType{
 		// For normal Go functions, the single parameter is PC_B,
 		// the return value is
 		// 0 if the function returned normally or
 		// 1 if the stack needs to be unwound.
 		{Params: []byte{I32}, Results: []byte{I32}},
+	}
+
+	if buildcfg.GOWASM.StackSwitch {
+		initStackSwitchingTypes(&types)
 	}
 
 	// collect host imports (functions that get imported from the WebAssembly host, usually JavaScript)
@@ -182,6 +363,21 @@ func asmb2(ctxt *ld.Link, ldr *loader.Loader) {
 	// collect functions with WebAssembly body
 	var buildid []byte
 	fns := make([]*wasmFunc, len(ctxt.Textp))
+	funcIndexes := make(map[int64]uint32, len(ctxt.Textp))
+	for i, fn := range ctxt.Textp {
+		funcIndexes[ldr.SymValue(fn)] = uint32(i)
+	}
+	// Resolve aliases through the same PC index used for direct calls.
+	funcHandle := func(s loader.Sym) (uint32, bool) {
+		if handle, ok := st.funcIndex[s]; ok {
+			return handle, true
+		}
+		if index, ok := funcIndexes[ldr.SymValue(s)]; ok {
+			handle, ok := st.funcIndex[ctxt.Textp[index]]
+			return handle, ok
+		}
+		return 0, false
+	}
 	for i, fn := range ctxt.Textp {
 		wfn := new(bytes.Buffer)
 		if ldr.SymName(fn) == "go:buildid" {
@@ -204,9 +400,32 @@ func asmb2(ctxt *ld.Link, ldr *loader.Loader) {
 				rs := r.Sym()
 				switch r.Type() {
 				case objabi.R_ADDR:
-					writeSleb128(wfn, ldr.SymValue(rs)+r.Add())
+					writeSleb128(wfn, wasmRelocValue(ldr.SymValue(rs), r.Add(), r.Siz()))
+				case objabi.R_WASMPC:
+					var handle uint32
+					if ctxt.Arch.PtrSize == 4 {
+						var ok bool
+						handle, ok = funcHandle(rs)
+						if !ok {
+							ldr.Errorf(fn, "continuation target is not a defined WebAssembly function: %s", ldr.SymName(rs))
+							continue
+						}
+					}
+					writeSleb128(wfn, wasmPCRelocValue(ctxt.Arch, ldr.SymValue(rs), r.Add(), r.Siz(), handle))
+				case objabi.R_WASMFCALL:
+					handle, ok := funcHandle(rs)
+					if !ok {
+						ldr.Errorf(fn, "function handle target is not a defined WebAssembly function: %s", ldr.SymName(rs))
+						continue
+					}
+					writeSleb128(wfn, int64(handle))
 				case objabi.R_CALL:
-					writeSleb128(wfn, int64(len(hostImports))+int64(uint32(uint64(ldr.SymValue(rs))>>16)))
+					idx, ok := funcIndexes[ldr.SymValue(rs)]
+					if !ok {
+						ldr.Errorf(fn, "direct call target is not a defined WebAssembly function: %s", ldr.SymName(rs))
+						continue
+					}
+					writeSleb128(wfn, int64(len(hostImports))+int64(idx))
 				case objabi.R_WASMIMPORT:
 					writeSleb128(wfn, hostImportMap[rs])
 				default:
@@ -246,11 +465,16 @@ func asmb2(ctxt *ld.Link, ldr *loader.Loader) {
 	writeTypeSec(ctxt, types)
 	writeImportSec(ctxt, hostImports)
 	writeFunctionSec(ctxt, fns)
-	writeTableSec(ctxt, fns)
+	tableOffset := uint32(0)
+	if ctxt.Arch.PtrSize == 4 {
+		tableOffset = 1 // zero is the nil function handle
+	}
+	writeTableSec(ctxt, fns, tableOffset)
 	writeMemorySec(ctxt, ldr)
+	writeTagSec(ctxt)
 	writeGlobalSec(ctxt)
-	writeExportSec(ctxt, ldr, len(hostImports))
-	writeElementSec(ctxt, uint64(len(hostImports)), uint64(len(fns)))
+	writeExportSec(ctxt, ldr, len(hostImports), funcIndexes)
+	writeElementSec(ctxt, uint64(len(hostImports)), tableOffset, uint64(len(fns)))
 	writeCodeSec(ctxt, fns)
 	writeDataSec(ctxt)
 	writeProducerSec(ctxt)
@@ -261,12 +485,28 @@ func asmb2(ctxt *ld.Link, ldr *loader.Loader) {
 
 func lookupType(sig *wasmFuncType, types *[]*wasmFuncType) uint32 {
 	for i, t := range *types {
-		if bytes.Equal(sig.Params, t.Params) && bytes.Equal(sig.Results, t.Results) {
+		if !t.isCont && bytes.Equal(sig.Params, t.Params) && bytes.Equal(sig.Results, t.Results) {
 			return uint32(i)
 		}
 	}
 	*types = append(*types, sig)
 	return uint32(len(*types) - 1)
+}
+
+// contTableInitialSize is the initial capacity of the continuation table.
+const contTableInitialSize = 1024
+
+// initStackSwitchingTypes registers the fixed-index WasmFX continuation types
+// at the top of types so their indices remain constant across all Go programs.
+func initStackSwitchingTypes(types *[]*wasmFuncType) {
+	// Force () -> () function type to be at index 1.
+	emptyFuncType := lookupType(&wasmFuncType{Params: []byte{}, Results: []byte{}}, types)
+
+	// Continuation type (cont $emptyFuncType) at index 2 (wasm.ContinuationTypeIndex).
+	if uint32(len(*types)) != wasm.ContinuationTypeIndex {
+		panic("wasm: ContinuationTypeIndex is not at the expected index")
+	}
+	*types = append(*types, &wasmFuncType{isCont: true, contOf: emptyFuncType})
 }
 
 func writeSecHeader(ctxt *ld.Link, id uint8) int64 {
@@ -291,25 +531,44 @@ func writeBuildID(ctxt *ld.Link, buildid []byte) {
 }
 
 // writeTypeSec writes the section that declares all function types
-// so they can be referenced by index.
+// (and, under GOWASM=stackswitch, continuation types) so they can be
+// referenced by index.
 func writeTypeSec(ctxt *ld.Link, types []*wasmFuncType) {
 	sizeOffset := writeSecHeader(ctxt, sectionType)
 
 	writeUleb128(ctxt.Out, uint64(len(types)))
 
 	for _, t := range types {
+		if t.isCont {
+			ctxt.Out.WriteByte(0x5d)                // conttype
+			writeSleb128(ctxt.Out, int64(t.contOf)) // underlying functype index (s33)
+			continue
+		}
 		ctxt.Out.WriteByte(0x60) // functype
-		writeUleb128(ctxt.Out, uint64(len(t.Params)))
-		for _, v := range t.Params {
-			ctxt.Out.WriteByte(v)
-		}
-		writeUleb128(ctxt.Out, uint64(len(t.Results)))
-		for _, v := range t.Results {
-			ctxt.Out.WriteByte(v)
-		}
+		writeValTypes(ctxt.Out, t.Params)
+		writeValTypes(ctxt.Out, t.Results)
 	}
 
 	writeSecSize(ctxt, sizeOffset)
+}
+
+// writeContRefType writes the Wasm reference type (ref null $ContinuationTypeIndex).
+func writeContRefType(w io.ByteWriter) {
+	w.WriteByte(0x63)                           // ref null
+	writeSleb128(w, wasm.ContinuationTypeIndex) // heaptype $ContinuationTypeIndex (s33)
+}
+
+// writeValTypes writes a Wasm resulttype vector, expanding the contRef sentinel
+// into the nullable concrete reference type (ref null $ContinuationTypeIndex).
+func writeValTypes(w io.ByteWriter, vs []byte) {
+	writeUleb128(w, uint64(len(vs)))
+	for _, v := range vs {
+		if v == contRef {
+			writeContRefType(w)
+			continue
+		}
+		w.WriteByte(v)
+	}
 }
 
 // writeImportSec writes the section that lists the functions that get
@@ -345,17 +604,29 @@ func writeFunctionSec(ctxt *ld.Link, fns []*wasmFunc) {
 	writeSecSize(ctxt, sizeOffset)
 }
 
-// writeTableSec writes the section that declares tables. Currently there is only a single table
-// that is used by the CallIndirect operation to dynamically call any function.
-// The contents of the table get initialized by the "element" section.
-func writeTableSec(ctxt *ld.Link, fns []*wasmFunc) {
+// writeTableSec writes the section that declares tables. Table 0 holds funcrefs
+// used by CallIndirect; under GOWASM=stackswitch, Table 1 holds
+// (ref null $ContinuationTypeIndex) entries for suspended goroutine continuations.
+func writeTableSec(ctxt *ld.Link, fns []*wasmFunc, tableOffset uint32) {
 	sizeOffset := writeSecHeader(ctxt, sectionTable)
+	numElements := uint64(len(fns)) + uint64(tableOffset)
 
-	numElements := uint64(len(fns))
-	writeUleb128(ctxt.Out, 1)           // number of tables
-	ctxt.Out.WriteByte(0x70)            // type: anyfunc
+	numTables := uint64(1)
+	if buildcfg.GOWASM.StackSwitch {
+		numTables = 2
+	}
+	writeUleb128(ctxt.Out, numTables) // number of tables
+
+	ctxt.Out.WriteByte(0x70)            // type: funcref
 	ctxt.Out.WriteByte(0x00)            // no max
 	writeUleb128(ctxt.Out, numElements) // min
+
+	if buildcfg.GOWASM.StackSwitch {
+		// Table 1: nullable continuation references initialized to null.
+		writeContRefType(ctxt.Out)
+		ctxt.Out.WriteByte(0x00)                     // limits: no max
+		writeUleb128(ctxt.Out, contTableInitialSize) // initial capacity
+	}
 
 	writeSecSize(ctxt, sizeOffset)
 }
@@ -363,16 +634,41 @@ func writeTableSec(ctxt *ld.Link, fns []*wasmFunc) {
 // writeMemorySec writes the section that declares linear memories. Currently one linear memory is being used.
 // Linear memory always starts at address zero. More memory can be requested with the GrowMemory instruction.
 func writeMemorySec(ctxt *ld.Link, ldr *loader.Loader) {
+	dataEnd := uint64(ldr.SymValue(ldr.Lookup("runtime.end", 0)))
+	initialPages := (dataEnd + 1<<20) / wasmPageSize // 1 MB for runtime init
 	sizeOffset := writeSecHeader(ctxt, sectionMemory)
 
-	dataEnd := uint64(ldr.SymValue(ldr.Lookup("runtime.end", 0)))
-	var initialSize = dataEnd + 1<<20 // 1 MB, for runtime init allocating a few pages
+	writeUleb128(ctxt.Out, 1) // number of memories
+	if ctxt.Arch.PtrSize == 4 {
+		// Keep linear memory below the logical PCs, including when a
+		// memory.grow instruction extends it.
+		text := uint64(ldr.SymValue(ldr.Lookup("runtime.text", 0)))
+		maxPages := text / wasmPageSize
+		if initialPages > maxPages {
+			ld.Exitf("wasm32 initial linear memory needs %d pages, only %d fit below logical PCs", initialPages, maxPages)
+		}
+		ctxt.Out.WriteByte(0x01) // minimum and maximum memory size
+		writeUleb128(ctxt.Out, initialPages)
+		writeUleb128(ctxt.Out, maxPages)
+	} else {
+		ctxt.Out.WriteByte(0x00) // no maximum memory size
+		writeUleb128(ctxt.Out, initialPages)
+	}
 
-	const wasmPageSize = 64 << 10 // 64KB
+	writeSecSize(ctxt, sizeOffset)
+}
 
-	writeUleb128(ctxt.Out, 1)                        // number of memories
-	ctxt.Out.WriteByte(0x00)                         // no maximum memory size
-	writeUleb128(ctxt.Out, initialSize/wasmPageSize) // minimum (initial) memory size
+// writeTagSec writes the Wasm Tag section (ID 13) declaring effect tags
+// used to implement goroutines with stack-switching instructions (suspend/resume).
+func writeTagSec(ctxt *ld.Link) {
+	if !buildcfg.GOWASM.StackSwitch {
+		return
+	}
+	sizeOffset := writeSecHeader(ctxt, sectionTag)
+
+	writeUleb128(ctxt.Out, 1) // number of tags
+	ctxt.Out.WriteByte(0x00)  // A tag we will call $yield, index 0
+	ctxt.Out.WriteByte(0x01)  // the tag's function type (forced at index 1 by initStackSwitchingTypes)
 
 	writeSecSize(ctxt, sizeOffset)
 }
@@ -412,8 +708,15 @@ func writeGlobalSec(ctxt *ld.Link) {
 // writeExportSec writes the section that declares exports.
 // Exports can be accessed by the WebAssembly host, usually JavaScript.
 // The wasm_export_* functions and the linear memory get exported.
-func writeExportSec(ctxt *ld.Link, ldr *loader.Loader, lenHostImports int) {
+func writeExportSec(ctxt *ld.Link, ldr *loader.Loader, lenHostImports int, funcIndexes map[int64]uint32) {
 	sizeOffset := writeSecHeader(ctxt, sectionExport)
+	funcIndex := func(s loader.Sym) uint32 {
+		idx, ok := funcIndexes[ldr.SymValue(s)]
+		if !ok {
+			ldr.Errorf(s, "export is not a defined WebAssembly function")
+		}
+		return uint32(lenHostImports) + idx
+	}
 
 	switch buildcfg.GOOS {
 	case "wasip1":
@@ -421,22 +724,22 @@ func writeExportSec(ctxt *ld.Link, ldr *loader.Loader, lenHostImports int) {
 		var entry, entryExpName string
 		switch ctxt.BuildMode {
 		case ld.BuildModeExe:
-			entry = "_rt0_wasm_wasip1"
+			entry = "_rt0_" + ctxt.Arch.Name + "_wasip1"
 			entryExpName = "_start"
 		case ld.BuildModeCShared:
-			entry = "_rt0_wasm_wasip1_lib"
+			entry = "_rt0_" + ctxt.Arch.Name + "_wasip1_lib"
 			entryExpName = "_initialize"
 		}
 		s := ldr.Lookup(entry, 0)
 		if s == 0 {
 			ld.Errorf("export symbol %s not defined", entry)
 		}
-		idx := uint32(lenHostImports) + uint32(uint64(ldr.SymValue(s))>>16)
+		idx := funcIndex(s)
 		writeName(ctxt.Out, entryExpName)   // the wasi entrypoint
 		ctxt.Out.WriteByte(0x00)            // func export
 		writeUleb128(ctxt.Out, uint64(idx)) // funcidx
 		for _, s := range ldr.WasmExports {
-			idx := uint32(lenHostImports) + uint32(uint64(ldr.SymValue(s))>>16)
+			idx := funcIndex(s)
 			writeName(ctxt.Out, ldr.SymName(s))
 			ctxt.Out.WriteByte(0x00)            // func export
 			writeUleb128(ctxt.Out, uint64(idx)) // funcidx
@@ -451,13 +754,13 @@ func writeExportSec(ctxt *ld.Link, ldr *loader.Loader, lenHostImports int) {
 			if s == 0 {
 				ld.Errorf("export symbol %s not defined", "wasm_export_"+name)
 			}
-			idx := uint32(lenHostImports) + uint32(uint64(ldr.SymValue(s))>>16)
+			idx := funcIndex(s)
 			writeName(ctxt.Out, name)           // inst.exports.run/resume/getsp in wasm_exec.js
 			ctxt.Out.WriteByte(0x00)            // func export
 			writeUleb128(ctxt.Out, uint64(idx)) // funcidx
 		}
 		for _, s := range ldr.WasmExports {
-			idx := uint32(lenHostImports) + uint32(uint64(ldr.SymValue(s))>>16)
+			idx := funcIndex(s)
 			writeName(ctxt.Out, ldr.SymName(s))
 			ctxt.Out.WriteByte(0x00)            // func export
 			writeUleb128(ctxt.Out, uint64(idx)) // funcidx
@@ -474,14 +777,14 @@ func writeExportSec(ctxt *ld.Link, ldr *loader.Loader, lenHostImports int) {
 
 // writeElementSec writes the section that initializes the tables declared by the "table" section.
 // The table for CallIndirect gets initialized in a very simple way so that each table index (PC_F value)
-// maps linearly to the function index (numImports + PC_F).
-func writeElementSec(ctxt *ld.Link, numImports, numFns uint64) {
+// maps linearly to the function index (numImports + PC_F - tableOffset).
+func writeElementSec(ctxt *ld.Link, numImports uint64, tableOffset uint32, numFns uint64) {
 	sizeOffset := writeSecHeader(ctxt, sectionElement)
 
 	writeUleb128(ctxt.Out, 1) // number of element segments
 
 	writeUleb128(ctxt.Out, 0) // tableidx
-	writeI32Const(ctxt.Out, 0)
+	writeI32Const(ctxt.Out, int32(tableOffset))
 	ctxt.Out.WriteByte(0x0b) // end
 
 	writeUleb128(ctxt.Out, numFns) // number of entries

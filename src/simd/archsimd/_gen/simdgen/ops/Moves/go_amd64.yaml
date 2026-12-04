@@ -5,7 +5,7 @@
   - class: immediate
     immOffset: 0
     immMax: 15
-    name: index
+    name: i
   - &t
     class: vreg
     base: $b
@@ -20,7 +20,7 @@
   - class: immediate
     immOffset: 0
     immMax: 7
-    name: index
+    name: i
   - &t
     class: vreg
     base: $b
@@ -35,7 +35,7 @@
   - class: immediate
     immOffset: 0
     immMax: 3
-    name: index
+    name: i
   - &t
     class: vreg
     base: $b
@@ -50,7 +50,7 @@
   - class: immediate
     immOffset: 0
     immMax: 1
-    name: index
+    name: i
   - &t
     class: vreg
     base: $b
@@ -66,7 +66,7 @@
   - class: immediate
     immOffset: 0
     immMax: 3
-    name: index
+    name: i
   - &t
     class: vreg
     base: int
@@ -83,7 +83,7 @@
   - class: immediate
     immOffset: 0
     immMax: 1
-    name: index
+    name: i
   - &t
     class: vreg
     base: int
@@ -95,13 +95,13 @@
   out:
   - *t
 
-- go: GetElem # VPEXTRB 128 bit
+- go: Elem # VPEXTRB 128 bit
   asm: VPEXTRB
   in:
   - class: immediate
     immOffset: 0
     immMax: 15
-    name: index
+    name: i
   - bits: 128
     base: $b
     class: vreg
@@ -112,13 +112,13 @@
       class: greg
       overwriteBits: 8 # The XED data specification is wrong, correct it to the right bits
 
-- go: GetElem # VPEXTRW 128 bit
+- go: Elem # VPEXTRW 128 bit
   asm: VPEXTRW
   in:
   - class: immediate
     immOffset: 0
     immMax: 7
-    name: index
+    name: i
   - bits: 128
     base: $b
     class: vreg
@@ -129,13 +129,13 @@
       class: greg
       overwriteBits: 16 # The XED data specification is wrong, correct it to the right bits
 
-- go: GetElem
+- go: Elem
   asm: "VPEXTRD"
   in:
   - class: immediate
     immOffset: 0
     immMax: 3
-    name: index
+    name: i
   - class: vreg
     base: $b
     elemBits: $e
@@ -144,13 +144,13 @@
     base: $b
     bits: $e
 
-- go: GetElem
+- go: Elem
   asm: "VPEXTRQ"
   in:
   - class: immediate
     immOffset: 0
     immMax: 1
-    name: index
+    name: i
   - class: vreg
     base: $b
     elemBits: $e
@@ -159,13 +159,13 @@
     base: $b
     bits: $e
 
-- go: GetElem
+- go: Elem
   asm: "VPEXTRD"
   in:
   - class: immediate
     immOffset: 0
     immMax: 3
-    name: index
+    name: i
   - class: vreg
     base: int
     elemBits: $e
@@ -176,13 +176,13 @@
     bits: $e
     overwriteBase: float
 
-- go: GetElem
+- go: Elem
   asm: "VPEXTRQ"
   in:
   - class: immediate
     immOffset: 0
     immMax: 1
-    name: index
+    name: i
   - class: vreg
     base: int
     elemBits: $e
@@ -195,13 +195,13 @@
 
 - go: "SetHi|SetLo"
   regexpTag: "move"
-  asm: "VINSERTI128|VINSERTI64X4"
+  asm: "VINSERTI64X4"
   inVariant: []
   in:
   - &imm01 # This immediate should be only 0 or 1
     class: immediate
     const: 0 # place holder
-    name: index
+    name: i
   - &i8x2N
     class: vreg
     base: $t
@@ -213,8 +213,8 @@
   out:
   - *i8x2N
 
-- go: "GetHi|GetLo"
-  asm: "VEXTRACTI128|VEXTRACTI64X4"
+- go: "Hi|Lo"
+  asm: "VEXTRACTI64X4"
   regexpTag: "move"
   inVariant: []
   in:
@@ -224,7 +224,7 @@
   - *i8xN
 
 - go: "SetHi|SetLo"
-  asm: "VINSERTI128|VINSERTI64X4"
+  asm: "VINSERTI64X4"
   regexpTag: "move"
   inVariant: []
   in:
@@ -240,9 +240,9 @@
   out:
   - *i16x2N
 
-- go: "GetHi|GetLo"
+- go: "Hi|Lo"
   regexpTag: "move"
-  asm: "VEXTRACTI128|VEXTRACTI64X4"
+  asm: "VEXTRACTI64X4"
   inVariant: []
   in:
   - *imm01
@@ -252,7 +252,7 @@
 
 - go: "SetHi|SetLo"
   regexpTag: "move"
-  asm: "VINSERTI128|VINSERTI64X4"
+  asm: "VINSERTI64X4"
   inVariant: []
   in:
   - *imm01
@@ -267,9 +267,9 @@
   out:
   - *i32x2N
 
-- go: "GetHi|GetLo"
+- go: "Hi|Lo"
   regexpTag: "move"
-  asm: "VEXTRACTI128|VEXTRACTI64X4"
+  asm: "VEXTRACTI64X4"
   inVariant: []
   in:
   - *imm01
@@ -279,7 +279,7 @@
 
 - go: "SetHi|SetLo"
   regexpTag: "move"
-  asm: "VINSERTI128|VINSERTI64X4"
+  asm: "VINSERTI64X4"
   inVariant: []
   in:
   - *imm01
@@ -294,15 +294,286 @@
   out:
   - *i64x2N
 
-- go: "GetHi|GetLo"
+- go: "Hi|Lo"
   regexpTag: "move"
-  asm: "VEXTRACTI128|VEXTRACTI64X4"
+  asm: "VEXTRACTI64X4"
   inVariant: []
   in:
   - *imm01
   - *i64x2N
   out:
   - *i64xN
+
+# For 256-bit integer vectors, use VINSERTF128 and VEXTRACTF128, which move the
+# same bits as VINSERTI128 and VEXTRACTI128, but require only AVX. The XED
+# operands are floating-point, so override them to each integer type.
+- go: "SetHi|SetLo"
+  regexpTag: "move"
+  asm: "VINSERTF128"
+  inVariant: []
+  in:
+  - *imm01
+  - &avxint8x2N
+    class: vreg
+    base: $t
+    overwriteElementBits: 8
+    overwriteBase: int
+  - &avxint8xN
+    class: vreg
+    base: $t
+    overwriteElementBits: 8
+    overwriteBase: int
+  out:
+  - *avxint8x2N
+
+- go: "Hi|Lo"
+  regexpTag: "move"
+  asm: "VEXTRACTF128"
+  inVariant: []
+  in:
+  - *imm01
+  - *avxint8x2N
+  out:
+  - *avxint8xN
+
+- go: "SetHi|SetLo"
+  regexpTag: "move"
+  asm: "VINSERTF128"
+  inVariant: []
+  in:
+  - *imm01
+  - &avxuint8x2N
+    class: vreg
+    base: $t
+    overwriteElementBits: 8
+    overwriteBase: uint
+  - &avxuint8xN
+    class: vreg
+    base: $t
+    overwriteElementBits: 8
+    overwriteBase: uint
+  out:
+  - *avxuint8x2N
+
+- go: "Hi|Lo"
+  regexpTag: "move"
+  asm: "VEXTRACTF128"
+  inVariant: []
+  in:
+  - *imm01
+  - *avxuint8x2N
+  out:
+  - *avxuint8xN
+
+- go: "SetHi|SetLo"
+  regexpTag: "move"
+  asm: "VINSERTF128"
+  inVariant: []
+  in:
+  - *imm01
+  - &avxint16x2N
+    class: vreg
+    base: $t
+    overwriteElementBits: 16
+    overwriteBase: int
+  - &avxint16xN
+    class: vreg
+    base: $t
+    overwriteElementBits: 16
+    overwriteBase: int
+  out:
+  - *avxint16x2N
+
+- go: "Hi|Lo"
+  regexpTag: "move"
+  asm: "VEXTRACTF128"
+  inVariant: []
+  in:
+  - *imm01
+  - *avxint16x2N
+  out:
+  - *avxint16xN
+
+- go: "SetHi|SetLo"
+  regexpTag: "move"
+  asm: "VINSERTF128"
+  inVariant: []
+  in:
+  - *imm01
+  - &avxuint16x2N
+    class: vreg
+    base: $t
+    overwriteElementBits: 16
+    overwriteBase: uint
+  - &avxuint16xN
+    class: vreg
+    base: $t
+    overwriteElementBits: 16
+    overwriteBase: uint
+  out:
+  - *avxuint16x2N
+
+- go: "Hi|Lo"
+  regexpTag: "move"
+  asm: "VEXTRACTF128"
+  inVariant: []
+  in:
+  - *imm01
+  - *avxuint16x2N
+  out:
+  - *avxuint16xN
+
+- go: "SetHi|SetLo"
+  regexpTag: "move"
+  asm: "VINSERTF128"
+  inVariant: []
+  in:
+  - *imm01
+  - &avxint32x2N
+    class: vreg
+    base: $t
+    overwriteElementBits: 32
+    overwriteBase: int
+  - &avxint32xN
+    class: vreg
+    base: $t
+    overwriteElementBits: 32
+    overwriteBase: int
+  out:
+  - *avxint32x2N
+
+- go: "Hi|Lo"
+  regexpTag: "move"
+  asm: "VEXTRACTF128"
+  inVariant: []
+  in:
+  - *imm01
+  - *avxint32x2N
+  out:
+  - *avxint32xN
+
+- go: "SetHi|SetLo"
+  regexpTag: "move"
+  asm: "VINSERTF128"
+  inVariant: []
+  in:
+  - *imm01
+  - &avxuint32x2N
+    class: vreg
+    base: $t
+    overwriteElementBits: 32
+    overwriteBase: uint
+  - &avxuint32xN
+    class: vreg
+    base: $t
+    overwriteElementBits: 32
+    overwriteBase: uint
+  out:
+  - *avxuint32x2N
+
+- go: "Hi|Lo"
+  regexpTag: "move"
+  asm: "VEXTRACTF128"
+  inVariant: []
+  in:
+  - *imm01
+  - *avxuint32x2N
+  out:
+  - *avxuint32xN
+
+- go: "SetHi|SetLo"
+  regexpTag: "move"
+  asm: "VINSERTF128"
+  inVariant: []
+  in:
+  - *imm01
+  - &avxint64x2N
+    class: vreg
+    base: $t
+    overwriteElementBits: 64
+    overwriteBase: int
+  - &avxint64xN
+    class: vreg
+    base: $t
+    overwriteElementBits: 64
+    overwriteBase: int
+  out:
+  - *avxint64x2N
+
+- go: "Hi|Lo"
+  regexpTag: "move"
+  asm: "VEXTRACTF128"
+  inVariant: []
+  in:
+  - *imm01
+  - *avxint64x2N
+  out:
+  - *avxint64xN
+
+- go: "SetHi|SetLo"
+  regexpTag: "move"
+  asm: "VINSERTF128"
+  inVariant: []
+  in:
+  - *imm01
+  - &avxuint64x2N
+    class: vreg
+    base: $t
+    overwriteElementBits: 64
+    overwriteBase: uint
+  - &avxuint64xN
+    class: vreg
+    base: $t
+    overwriteElementBits: 64
+    overwriteBase: uint
+  out:
+  - *avxuint64x2N
+
+- go: "Hi|Lo"
+  regexpTag: "move"
+  asm: "VEXTRACTF128"
+  inVariant: []
+  in:
+  - *imm01
+  - *avxuint64x2N
+  out:
+  - *avxuint64xN
+
+# VINSERTI128 and VEXTRACTI128 move the same bits as VINSERTF128 and
+# VEXTRACTF128, but require AVX2. They keep integer data in the integer domain,
+# so the AMD64 rules use them for 256-bit integer vectors when AVX2 is
+# available.
+- go: insertInt128
+  asm: "VINSERTI128"
+  inVariant: []
+  in:
+  - class: immediate
+    immOffset: 0
+    name: i
+  - &avx2int256
+    class: vreg
+    base: int
+    bits: 256
+  - class: vreg
+    base: int
+    bits: 128
+  out:
+  - *avx2int256
+
+- go: extractInt128
+  asm: "VEXTRACTI128"
+  inVariant: []
+  in:
+  - class: immediate
+    immOffset: 0
+    name: i
+  - class: vreg
+    base: int
+    bits: 256
+  out:
+  - class: vreg
+    base: int
+    bits: 128
 
 - go: "SetHi|SetLo"
   regexpTag: "move"
@@ -321,7 +592,7 @@
   out:
   - *f32x2N
 
-- go: "GetHi|GetLo"
+- go: "Hi|Lo"
   regexpTag: "move"
   asm: "VEXTRACTF128|VEXTRACTF64X4"
   inVariant: []
@@ -348,7 +619,7 @@
   out:
   - *f64x2N
 
-- go: "GetHi|GetLo"
+- go: "Hi|Lo"
   regexpTag: "move"
   asm: "VEXTRACTF128|VEXTRACTF64X4"
   inVariant: []
@@ -358,7 +629,67 @@
   out:
   - *f64xN
 
-- go: Permute
+# Enlarge is a register-to-register move of x to a register the width of x. A
+# VEX-encoded instruction zeroes the bits of the destination above the register
+# it writes, which is exactly the upper half of the result, so the result takes
+# its Go width from goBits. This relies on the VEX encoding: a legacy SSE move
+# preserves the upper bits, and an EVEX move would let the register allocator
+# pick a register VEX can't encode. VMOVDQA matches only the VEX instruction (the
+# EVEX ones are VMOVDQA32/64), and inVariant: [] excludes the masked (EVEX) forms
+# of VMOVAPS/VMOVAPD.
+#
+# XED gives VMOVDQA's operands no element type, which simdgen reads as 32 bits,
+# so the int entries set each element width with overwriteElementBits.
+#
+# The int entries can't be compacted: in and out must agree on
+# overwriteElementBits (and goBits must be twice bits), which takes a shared
+# variable, but nothing here can restrict a variable to a set of values like
+# 8|16|32|64. A !sum in each field would make independent choices, as would
+# YAML aliases of one !sum.
+- go: Enlarge
+  asm: VMOVDQA
+  in:  [{go: $t, bits: 128, overwriteElementBits: 8}]
+  out: [{go: $t, bits: 128, overwriteElementBits: 8, goBits: 256}]
+- go: Enlarge
+  asm: VMOVDQA
+  in:  [{go: $t, bits: 128, overwriteElementBits: 16}]
+  out: [{go: $t, bits: 128, overwriteElementBits: 16, goBits: 256}]
+- go: Enlarge
+  asm: VMOVDQA
+  in:  [{go: $t, bits: 128, overwriteElementBits: 32}]
+  out: [{go: $t, bits: 128, overwriteElementBits: 32, goBits: 256}]
+- go: Enlarge
+  asm: VMOVDQA
+  in:  [{go: $t, bits: 128, overwriteElementBits: 64}]
+  out: [{go: $t, bits: 128, overwriteElementBits: 64, goBits: 256}]
+- go: Enlarge
+  asm: VMOVDQA
+  in:  [{go: $t, bits: 256, overwriteElementBits: 8}]
+  out: [{go: $t, bits: 256, overwriteElementBits: 8, goBits: 512}]
+- go: Enlarge
+  asm: VMOVDQA
+  in:  [{go: $t, bits: 256, overwriteElementBits: 16}]
+  out: [{go: $t, bits: 256, overwriteElementBits: 16, goBits: 512}]
+- go: Enlarge
+  asm: VMOVDQA
+  in:  [{go: $t, bits: 256, overwriteElementBits: 32}]
+  out: [{go: $t, bits: 256, overwriteElementBits: 32, goBits: 512}]
+- go: Enlarge
+  asm: VMOVDQA
+  in:  [{go: $t, bits: 256, overwriteElementBits: 64}]
+  out: [{go: $t, bits: 256, overwriteElementBits: 64, goBits: 512}]
+- go: Enlarge
+  asm: VMOVAP[SD]
+  inVariant: []
+  in:  [{go: $t, bits: 128}]
+  out: [{go: $t, bits: 128, goBits: 256}]
+- go: Enlarge
+  asm: VMOVAP[SD]
+  inVariant: []
+  in:  [{go: $t, bits: 256}]
+  out: [{go: $t, bits: 256, goBits: 512}]
+
+- go: LookupMod
   asm: "VPERM[BWDQ]|VPERMP[SD]"
   operandOrder: "21Type1"
   in:
@@ -370,7 +701,7 @@
   out:
   - go: $t
 
-- go: ConcatPermute
+- go: ConcatLookupMod
   asm: "VPERMI2[BWDQ]|VPERMI2P[SD]"
   # Because we are overwriting the receiver's type, we
   # have to move the receiver to be a parameter so that
@@ -385,6 +716,7 @@
 
 - go: Compress
   asm: "VPCOMPRESS[BWDQ]|VCOMPRESSP[SD]"
+  falseDep: true # on AMD Zen 4 and Zen 5, see go.dev/issue/81609
   in:
     # The mask in Compress is a control mask rather than a write mask, so it's not optional.
   - go: $t
@@ -392,18 +724,14 @@
   out:
   - go: $t
 
-# For now a non-public method because
-# (1) [OverwriteClass] must be set together with [OverwriteBase]
-# (2) "simdgen does not support [OverwriteClass] in inputs".
-# That means the signature is wrong.
 - go: blend
-  asm: VPBLENDVB
+  asm: VPBLENDVB|VBLENDVP[SD]
   zeroing: false
   in:
   - &v
     go: $t
     class: vreg
-    base: int
+    base: int|float
   - *v
   -
     class: vreg
@@ -419,7 +747,6 @@
   in:
   - &v
     go: $t
-    bits: 512
     class: vreg
     base: int
   - *v
@@ -446,6 +773,7 @@
 
 - go: Expand
   asm: "VPEXPAND[BWDQ]|VEXPANDP[SD]"
+  falseDep: true # on AMD Zen 4 and Zen 5, see go.dev/issue/81609
   in:
     # The mask in Expand is a control mask rather than a write mask, so it's not optional.
   - go: $t
@@ -571,7 +899,7 @@
     base: float
 
 # VPSHUFB for 128-bit byte shuffles will be picked with higher priority than VPERMB, given its lower CPU feature requirement. (It's AVX)
-- go: PermuteOrZero
+- go: LookupModOrZero
   asm: VPSHUFB
   in:
   - &128any
@@ -583,7 +911,7 @@
   out:
   - *128any
 
-- go: PermuteOrZeroGrouped
+- go: LookupModOrZeroGrouped
   asm: VPSHUFB
   in:
   - &256Or512any
@@ -761,7 +1089,7 @@
   out:
   - *128any
 
-- go: InterleaveHiGrouped
+- go: interleaveHiGrouped
   asm: VPUNPCKH(QDQ|DQ|WD|BW)
   in:
   - *256Or512any
@@ -770,7 +1098,7 @@
   out:
   - *256Or512any
 
-- go: InterleaveLoGrouped
+- go: interleaveLoGrouped
   asm: VPUNPCKL(QDQ|DQ|WD|BW)
   in:
   - *256Or512any
@@ -986,7 +1314,12 @@
   out:
   - *v
 
-- go: ConcatPermute128Scalars
+# All of the ConcatPermute128Scalars entries below also define
+# concatPermute128Scalars, an unexported duplicate of ConcatPermute128Scalars,
+# which isn't generally available, for use in generally available emulations.
+# The duplicate can be removed once those emulations have moved to exported
+# generally available APIs (see the concatPermute128Scalars category).
+- go: !sum [ConcatPermute128Scalars, concatPermute128Scalars]
   asm: VPERM2F128
   operandOrder: II
   addDoc: !string |-
@@ -1009,7 +1342,7 @@
   out:
   - *v
 
-- go: ConcatPermute128Scalars
+- go: !sum [ConcatPermute128Scalars, concatPermute128Scalars]
   asm: VPERM2F128
   operandOrder: II
   addDoc: !string |-
@@ -1033,7 +1366,7 @@
   out:
   - *v
 
-- go: ConcatPermute128Scalars
+- go: !sum [ConcatPermute128Scalars, concatPermute128Scalars]
   asm: VPERM2I128
   operandOrder: II
   addDoc: !string |-
@@ -1057,7 +1390,7 @@
   out:
   - *v
 
-- go: ConcatPermute128Scalars
+- go: !sum [ConcatPermute128Scalars, concatPermute128Scalars]
   asm: VPERM2I128
   operandOrder: II
   addDoc: !string |-
@@ -1081,7 +1414,7 @@
   out:
   - *v
 
-- go: ConcatPermute128Scalars
+- go: !sum [ConcatPermute128Scalars, concatPermute128Scalars]
   asm: VPERM2I128
   operandOrder: II
   addDoc: !string |-
@@ -1106,7 +1439,7 @@
   out:
   - *v
 
-- go: ConcatPermute128Scalars
+- go: !sum [ConcatPermute128Scalars, concatPermute128Scalars]
   asm: VPERM2I128
   operandOrder: II
   addDoc: !string |-
@@ -1131,13 +1464,15 @@
   out:
   - *v
 
-- go: ConcatShiftBytesRight
+- go: ConcatWindow
   asm: VPALIGNR
-  operandOrder: 2I
+  # VPALIGNR takes the high half of the concatenation as its first operand and
+  # the low half as its second. The receiver of ConcatWindow is the low half.
+  operandOrder: 21I
   in:
   - class: immediate
     immOffset: 0
-    name: shift
+    name: start
   - &uint128
     go: $t
     base: uint
@@ -1146,13 +1481,14 @@
   out:
   - *uint128
 
-- go: ConcatShiftBytesRightGrouped
+- go: ConcatWindowGrouped
   asm: VPALIGNR
-  operandOrder: 2I
+  # As for ConcatWindow, the receiver is the low half.
+  operandOrder: 21I
   in:
   - class: immediate
     immOffset: 0
-    name: shift
+    name: start
   - &uint256512
     go: $t
     base: uint

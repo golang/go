@@ -99,6 +99,18 @@ func notetsleep(n *note, ns int64) bool {
 	return false
 }
 
+//go:nosplit
+func semacreate(mp *m) {}
+
+func semasleep(ns int64) int32 {
+	throw("semasleep not supported by js")
+	return 0
+}
+
+func semawakeup(mp *m) {
+	throw("semawakeup not supported by js")
+}
+
 // same as runtime·notetsleep, but called on user g (not g0)
 func notetsleepg(n *note, ns int64) bool {
 	gp := getg()
@@ -311,3 +323,5 @@ var eventHandler func() bool
 func setEventHandler(fn func() bool) {
 	eventHandler = fn
 }
+func stealRunnextSleep(ns int64) {}
+func stealRunnextWake()          {}

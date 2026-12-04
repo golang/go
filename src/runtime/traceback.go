@@ -8,6 +8,8 @@ import (
 	"internal/abi"
 	"internal/bytealg"
 	"internal/goarch"
+	"internal/goexperiment"
+	"internal/runtime/atomic"
 	"internal/runtime/pprof/label"
 	"internal/runtime/sys"
 	"internal/stringslite"
@@ -23,6 +25,12 @@ import (
 // In this file, the return PC is always called LR, no matter how it was found.
 
 const usesLR = sys.MinFrameSize > 0
+
+// retPCSize is the size of the return-PC slot between stack frames on
+// architectures without a link register. It is pointer-sized on x86 and
+// 8 bytes on wasm and wasm32.
+// The linker describes the same slot using the target's register size.
+const retPCSize = goarch.PtrSize + (8-goarch.PtrSize)*goarch.IsWasm32
 
 const (
 	// tracebackInnerFrames is the number of innermost frames to print in a
@@ -187,7 +195,7 @@ func (u *unwinder) initAt(pc0, sp0, lr0 uintptr, gp *g, flags unwindFlags) {
 			frame.lr = 0
 		} else {
 			frame.pc = *(*uintptr)(unsafe.Pointer(frame.sp))
-			frame.sp += goarch.PtrSize
+			frame.sp += retPCSize
 		}
 	}
 
@@ -223,7 +231,7 @@ func (u *unwinder) initAt(pc0, sp0, lr0 uintptr, gp *g, flags unwindFlags) {
 	*u = unwinder{
 		frame:        frame,
 		g:            gp.guintptr(),
-		cgoCtxt:      len(gp.cgoCtxt) - 1,
+		cgoCtxt:      gp.cgoCtxtTop(),
 		calleeFuncID: abi.FuncIDNormal,
 		flags:        flags,
 	}
@@ -307,9 +315,13 @@ func (u *unwinder) resolveInternal(innermost, isSyscall bool) {
 				frame.fn = findfunc(frame.pc)
 				f = frame.fn
 				flag = f.flag
-				frame.lr = gp.sched.lr
+				if usesLR {
+					frame.lr = gp.sched.lr
+				} else {
+					frame.lr = 0
+				}
 				frame.sp = gp.sched.sp
-				u.cgoCtxt = len(gp.cgoCtxt) - 1
+				u.cgoCtxt = gp.cgoCtxtTop()
 			case abi.FuncID_systemstack:
 				// systemstack returns normally, so just follow the
 				// stack transition.
@@ -327,14 +339,14 @@ func (u *unwinder) resolveInternal(innermost, isSyscall bool) {
 				gp = gp.m.curg
 				u.g.set(gp)
 				frame.sp = gp.sched.sp
-				u.cgoCtxt = len(gp.cgoCtxt) - 1
+				u.cgoCtxt = gp.cgoCtxtTop()
 				flag &^= abi.FuncFlagSPWrite
 			}
 		}
 		frame.fp = frame.sp + uintptr(funcspdelta(f, frame.pc))
 		if !usesLR {
 			// On x86, call instruction pushes return PC before entering new function.
-			frame.fp += goarch.PtrSize
+			frame.fp += retPCSize
 		}
 	}
 
@@ -382,7 +394,7 @@ func (u *unwinder) resolveInternal(innermost, isSyscall bool) {
 			}
 		} else {
 			if frame.lr == 0 {
-				lrPtr = frame.fp - goarch.PtrSize
+				lrPtr = frame.fp - retPCSize
 				frame.lr = *(*uintptr)(unsafe.Pointer(lrPtr))
 			}
 		}
@@ -391,7 +403,7 @@ func (u *unwinder) resolveInternal(innermost, isSyscall bool) {
 	frame.varp = frame.fp
 	if !usesLR {
 		// On x86, call instruction pushes return PC before entering new function.
-		frame.varp -= goarch.PtrSize
+		frame.varp -= retPCSize
 	}
 
 	// For architectures with frame pointers, if there's
@@ -622,7 +634,7 @@ func (u *unwinder) cgoCallers(pcBuf []uintptr) int {
 		return 0
 	}
 
-	ctxt := u.g.ptr().cgoCtxt[u.cgoCtxt]
+	ctxt := (*u.g.ptr().cgoCtxt)[u.cgoCtxt]
 	u.cgoCtxt--
 	cgoContextPCs(ctxt, pcBuf)
 	for i, pc := range pcBuf {
@@ -1481,6 +1493,13 @@ func tracebackHexdump(stk stack, frame *stkframe, bad uintptr) {
 
 	// Print the hex dump.
 	print("stack: frame={sp:", hex(frame.sp), ", fp:", hex(frame.fp), "} stack=[", hex(stk.lo), ",", hex(stk.hi), ")\n")
+	if hi <= lo {
+		// The frame is not on stk, so there is nothing to dump.
+		// This happens, for example, when a signal arrives while
+		// the goroutine is running on the system stack without
+		// having switched g, as in racecall, msancall, and asancall.
+		return
+	}
 	hexdumpWords(lo, hi-lo, func(p uintptr, m hexdumpMarker) {
 		if p == frame.fp {
 			m.start()
@@ -1710,11 +1729,16 @@ func SetCgoTraceback(version int, traceback, context, symbolizer unsafe.Pointer)
 		panic("call SetCgoTraceback only once")
 	}
 
-	cgoTraceback = traceback
 	cgoContext = context
 	cgoSymbolizer = symbolizer
+	// Publish cgoTraceback with a release store after cgoContext and
+	// cgoSymbolizer; cgoSigtramp reads it without synchronization from a
+	// signal handler.
+	atomic.StorepNoWB(unsafe.Pointer(&cgoTraceback), traceback)
 
-	if _cgo_set_traceback_functions != nil {
+	if goexperiment.RuntimeCgoPurego && cgoSetContextFunction != nil {
+		cgoSetContextFunction(uintptr(context))
+	} else if _cgo_set_traceback_functions != nil {
 		type cgoSetTracebackFunctionsArg struct {
 			traceback  unsafe.Pointer
 			context    unsafe.Pointer
@@ -1735,14 +1759,16 @@ var cgoSymbolizer unsafe.Pointer
 
 func cgoTracebackAvailable() bool {
 	// - The traceback function must be registered via SetCgoTraceback.
-	// - This must be a cgo binary (providing _cgo_call_traceback_function).
-	return cgoTraceback != nil && _cgo_call_traceback_function != nil
+	// - This must be a cgo binary (providing _cgo_call_traceback_function,
+	//   or iscgo when using RuntimeCgoPurego).
+	return cgoTraceback != nil && (_cgo_call_traceback_function != nil || (goexperiment.RuntimeCgoPurego && iscgo))
 }
 
 func cgoSymbolizerAvailable() bool {
 	// - The symbolizer function must be registered via SetCgoTraceback.
-	// - This must be a cgo binary (providing _cgo_call_symbolizer_function).
-	return cgoSymbolizer != nil && _cgo_call_symbolizer_function != nil
+	// - This must be a cgo binary (providing _cgo_call_symbolizer_function,
+	//   or iscgo when using RuntimeCgoPurego).
+	return cgoSymbolizer != nil && (_cgo_call_symbolizer_function != nil || (goexperiment.RuntimeCgoPurego && iscgo))
 }
 
 // cgoTracebackArg is the type passed to cgoTraceback.
@@ -1827,35 +1853,66 @@ func printOneCgoTraceback(pc uintptr, commitFrame func() (pr, stop bool), arg *c
 	}
 }
 
+// callCgoTracebackFunc calls a SetCgoTraceback callback fn(arg), wrapping it
+// in TSAN acquire/release when GOEXPERIMENT=runtimecgopurego and C/C++ TSAN
+// are active.
+func callCgoTracebackFunc(fn, arg unsafe.Pointer) {
+	sysStack := panicking.Load() > 0 || getg().m.curg != getg()
+	if goexperiment.RuntimeCgoPurego && iscgo {
+		if acq := atomic.Loadp(unsafe.Pointer(cgo_tsan_acquire_fn)); acq != nil {
+			rel := atomic.Loadp(unsafe.Pointer(cgo_tsan_release_fn))
+			sync := unsafe.Pointer(cgo_sync)
+			if sysStack {
+				asmcgocall(acq, sync)
+				asmcgocall(fn, arg)
+				asmcgocall(rel, sync)
+			} else {
+				lockOSThread()
+				asmcgocall(acq, sync)
+				cgocall(fn, arg)
+				asmcgocall(rel, sync)
+				unlockOSThread()
+			}
+			return
+		}
+	}
+	if sysStack {
+		// We do not want to call into the scheduler when panicking
+		// or when on the system stack.
+		asmcgocall(fn, arg)
+	} else {
+		cgocall(fn, arg)
+	}
+}
+
 // callCgoSymbolizer calls the cgoSymbolizer function.
 //
 // Preconditions: cgoSymbolizerAvailable returns true.
 func callCgoSymbolizer(arg *cgoSymbolizerArg) {
-	call := cgocall
-	if panicking.Load() > 0 || getg().m.curg != getg() {
-		// We do not want to call into the scheduler when panicking
-		// or when on the system stack.
-		call = asmcgocall
-	}
 	if msanenabled {
 		msanwrite(unsafe.Pointer(arg), unsafe.Sizeof(cgoSymbolizerArg{}))
 	}
 	if asanenabled {
 		asanwrite(unsafe.Pointer(arg), unsafe.Sizeof(cgoSymbolizerArg{}))
 	}
-	call(_cgo_call_symbolizer_function, noescape(unsafe.Pointer(arg)))
+	fn := _cgo_call_symbolizer_function
+	if goexperiment.RuntimeCgoPurego && fn == nil {
+		callCgoTracebackFunc(cgoSymbolizer, noescape(unsafe.Pointer(arg)))
+		return
+	}
+	if panicking.Load() > 0 || getg().m.curg != getg() {
+		// We do not want to call into the scheduler when panicking
+		// or when on the system stack.
+		asmcgocall(fn, noescape(unsafe.Pointer(arg)))
+	} else {
+		cgocall(fn, noescape(unsafe.Pointer(arg)))
+	}
 }
 
 // cgoContextPCs gets the PC values from a cgo traceback.
 //
 // Preconditions: cgoTracebackAvailable returns true.
 func cgoContextPCs(ctxt uintptr, buf []uintptr) {
-	call := cgocall
-	if panicking.Load() > 0 || getg().m.curg != getg() {
-		// We do not want to call into the scheduler when panicking
-		// or when on the system stack.
-		call = asmcgocall
-	}
 	arg := cgoTracebackArg{
 		context: ctxt,
 		buf:     (*uintptr)(noescape(unsafe.Pointer(&buf[0]))),
@@ -1867,5 +1924,16 @@ func cgoContextPCs(ctxt uintptr, buf []uintptr) {
 	if asanenabled {
 		asanwrite(unsafe.Pointer(&arg), unsafe.Sizeof(arg))
 	}
-	call(_cgo_call_traceback_function, noescape(unsafe.Pointer(&arg)))
+	fn := _cgo_call_traceback_function
+	if goexperiment.RuntimeCgoPurego && fn == nil {
+		callCgoTracebackFunc(cgoTraceback, noescape(unsafe.Pointer(&arg)))
+		return
+	}
+	if panicking.Load() > 0 || getg().m.curg != getg() {
+		// We do not want to call into the scheduler when panicking
+		// or when on the system stack.
+		asmcgocall(fn, noescape(unsafe.Pointer(&arg)))
+	} else {
+		cgocall(fn, noescape(unsafe.Pointer(&arg)))
+	}
 }

@@ -220,6 +220,7 @@ var opTests = []string{
 	`1 * 0.1 = 0.1`,
 	`1 * 0.1i = 0.1i`,
 	`1i * 1i = -1`,
+	`-9223372036854775808 * -1 = 9223372036854775808`,
 	`? * 0 = ?`,
 	`0 * ? = ?`,
 	`0 * 1e+1000000000 = ?`,
@@ -231,6 +232,10 @@ var opTests = []string{
 	`? / 0 = ?`,
 	`0 / ? = ?`,
 	`0 * 1e+1000000000i = ?`,
+
+	`10 /= 3 = 3`,
+	`-10 /= 3 = -3`,
+	`-9223372036854775808 /= -1 = 9223372036854775808`, // issue #83522
 
 	`0 % 0 = "runtime_error:_integer_divide_by_zero"`, // TODO(gri) should be the same as for /
 	`10 % 3 = 1`,
@@ -458,6 +463,34 @@ func TestStringLen(t *testing.T) {
 	}
 }
 
+// StringLen must not walk the operands of a concatenation:
+// shared operands make the number of paths exponential in the depth.
+func TestStringLenShared(t *testing.T) {
+	x := MakeString("x")
+	for range 60 {
+		x = BinaryOp(x, token.ADD, x)
+	}
+	if got, want := StringLen(x), int64(1)<<60; got != want {
+		t.Errorf("StringLen: got %d; want %d", got, want)
+	}
+}
+
+func BenchmarkStringLen(b *testing.B) {
+	for _, size := range []int{1000, 10000} {
+		b.Run(fmt.Sprint(size), func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				x := MakeString("ab")
+				y := x
+				for range size - 1 {
+					y = BinaryOp(y, token.ADD, x)
+					StringLen(y)
+				}
+			}
+		})
+	}
+}
+
 // ----------------------------------------------------------------------------
 // Support functions
 
@@ -508,6 +541,8 @@ var optab = map[string]token.Token{
 	"*": token.MUL,
 	"/": token.QUO,
 	"%": token.REM,
+
+	"/=": token.QUO_ASSIGN, // integer division
 
 	"<<": token.SHL,
 	">>": token.SHR,

@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"go/token"
 	"go/types"
+	typesexportdata "go/types/exportdata"
 	"internal/exportdata"
 	"internal/pkgbits"
 	"io"
@@ -70,7 +71,20 @@ func Import(fset *token.FileSet, packages map[string]*types.Package, path, srcDi
 	defer rc.Close()
 
 	buf := bufio.NewReader(rc)
-	// TODO(mark): Check for "i" format.
+	peek, err := buf.Peek(1)
+	if err != nil {
+		return
+	}
+	if peek[0] == 'i' {
+		// Indexed export data, produced by cmd/export (go list -export).
+		var data []byte
+		data, err = io.ReadAll(buf)
+		if err != nil {
+			return
+		}
+		pkg, err = typesexportdata.Decode(fset, path, data, typesexportdata.PackagesFromMap(packages), typesexportdata.DecodeOptions{})
+		return
+	}
 	data, err := exportdata.ReadUnified(buf, false)
 	if err != nil {
 		err = fmt.Errorf("import %q: %v", path, err)

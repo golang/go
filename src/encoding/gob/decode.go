@@ -714,8 +714,7 @@ func (dec *Decoder) decodeInterface(ityp reflect.Type, state *decoderState, valu
 	if concreteId < 0 {
 		error_(dec.err)
 	}
-	// Byte count of value is next; we don't care what it is (it's there
-	// in case we want to ignore the value by skipping it completely).
+	// Byte count of value is next; we don't care what it is.
 	state.decodeUint()
 	// Read the concrete value.
 	v := allocValue(typ)
@@ -748,12 +747,16 @@ func (dec *Decoder) ignoreInterface(state *decoderState) {
 	if id < 0 {
 		error_(dec.err)
 	}
-	// At this point, the decoder buffer contains a delimited value. Just toss it.
-	n, ok = state.getLength()
+	// The byte count is not the length of the value if the value defines
+	// types, so parse the value, which also records those types.
+	_, ok = state.getLength()
 	if !ok {
 		errorf("bad interface encoding: data length too large for buffer")
 	}
-	state.b.Drop(n)
+	dec.decodeIgnoredValue(id)
+	if dec.err != nil {
+		error_(dec.err)
+	}
 }
 
 // decodeGobDecoder decodes something implementing the GobDecoder interface.
@@ -1124,14 +1127,15 @@ func (dec *Decoder) compileSingle(remoteId typeId, ut *userTypeInfo) (engine *de
 }
 
 // compileIgnoreSingle compiles the decoder engine for a non-struct top-level value that will be discarded.
-func (dec *Decoder) compileIgnoreSingle(remoteId typeId) *decEngine {
-	engine := new(decEngine)
+func (dec *Decoder) compileIgnoreSingle(remoteId typeId) (engine *decEngine, err error) {
+	defer catchError(&err)
+	engine = new(decEngine)
 	engine.instr = make([]decInstr, 1) // one item
 	op := dec.decIgnoreOpFor(remoteId, make(map[typeId]*decOp))
 	ovfl := overflow(dec.typeString(remoteId))
 	engine.instr[0] = decInstr{*op, 0, nil, ovfl}
 	engine.numInstr = 1
-	return engine
+	return
 }
 
 // compileDec compiles the decoder engine for a value. If the value is not a struct,
@@ -1222,7 +1226,7 @@ func (dec *Decoder) getIgnoreEnginePtr(wireId typeId) (enginePtr **decEngine, er
 		if wire != nil && wire.StructT != nil {
 			*enginePtr, err = dec.compileDec(wireId, userType(emptyStructType))
 		} else {
-			*enginePtr = dec.compileIgnoreSingle(wireId)
+			*enginePtr, err = dec.compileIgnoreSingle(wireId)
 		}
 		if err != nil {
 			delete(dec.ignorerCache, wireId)

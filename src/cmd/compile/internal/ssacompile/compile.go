@@ -433,6 +433,10 @@ var passes = [...]ssa.Pass{
 	{Name: "early fuse", Fn: fuseEarly},
 	{Name: "expand calls", Fn: expandCalls, Required: true},
 	{Name: "decompose builtin", Fn: postExpandCallsDecompose, Required: true},
+	{Name: "decompose deadcode", Fn: deadcode}, // dead uses of a local's address left by earlier passes would otherwise disqualify it in decompose addr and mem2reg
+	{Name: "decompose addr", Fn: decomposeAddr},
+	{Name: "mem2reg", Fn: mem2reg},
+	{Name: "ptr stats", Fn: ptrStats},
 	{Name: "softfloat", Fn: softfloat, Required: true},
 	{Name: "branchelim", Fn: branchelim},
 	{Name: "late opt", Fn: opt, Required: true},
@@ -446,8 +450,10 @@ var passes = [...]ssa.Pass{
 	{Name: "writebarrier", Fn: writebarrier, Required: true}, // expand write barrier ops
 	{Name: "insert resched checks", Fn: insertLoopReschedChecks,
 		Disabled: !buildcfg.Experiment.PreemptibleLoops}, // insert resched checks in loops.
-	{Name: "cpufeatures", Fn: cpufeatures, Required: buildcfg.Experiment.SIMD, Disabled: !buildcfg.Experiment.SIMD},
-	{Name: "rewrite tern", Fn: rewriteTern, Required: false, Disabled: !buildcfg.Experiment.SIMD},
+	{Name: "cpufeatures", Fn: cpufeatures, Required: buildcfg.Experiment.SIMDStable, Disabled: !buildcfg.Experiment.SIMDStable},
+	{Name: "fold cpu features", Fn: foldCPUFeatures},
+	{Name: "rewrite tern", Fn: rewriteTern, Required: false, Disabled: !buildcfg.Experiment.SIMDStable},
+	{Name: "simd enlarge", Fn: simdEnlarge, Required: false, Disabled: !buildcfg.Experiment.SIMDStable},
 	{Name: "lower", Fn: lower, Required: true},
 	{Name: "addressing modes", Fn: addressingModes, Required: false},
 	{Name: "late lower", Fn: lateLower, Required: true},
@@ -561,6 +567,12 @@ var passOrder = [...]constraint{
 	{"branchelim", "lower"},
 	// lower needs cpu feature information (for SIMD)
 	{"cpufeatures", "lower"},
+	// simd enlarge rewrites generic ops, which lower consumes.
+	{"simd enlarge", "lower"},
+	// folding the CPU feature checks must not hide them from the analysis.
+	{"cpufeatures", "fold cpu features"},
+	// lowering would hide the checks.
+	{"fold cpu features", "lower"},
 	// known bits is an arch-independent pass.
 	{"known bits", "lower"},
 	// known bits does very little except some fancy constant folding and we need opt to clean it up.

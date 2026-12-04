@@ -376,6 +376,9 @@ func mayberemoveoutfile() {
 		return
 	}
 	os.Remove(*flagOutfile)
+	if *flagOutfile != "" {
+		os.RemoveAll(*flagOutfile + ".dSYM")
+	}
 }
 
 func libinit(ctxt *Link) {
@@ -500,6 +503,9 @@ func (ctxt *Link) extld() []string {
 // findLibPathCmd uses cmd command to find gcc library libname.
 // It returns library full path if found, or "none" if not found.
 func (ctxt *Link) findLibPathCmd(cmd, libname string) string {
+	if restrictedBuild() {
+		return "none"
+	}
 	extld := ctxt.extld()
 	name, args := extld[0], extld[1:]
 	args = append(args, hostlinkArchArgs(ctxt.Arch)...)
@@ -868,6 +874,19 @@ func (ctxt *Link) linksetup() {
 		}
 		ctxt.loader.SetAttrReachable(tlsg, true)
 		ctxt.Tlsg = tlsg
+
+		if ctxt.IsWindows() && ctxt.IsExternal() {
+			ctxt.loader.SetAttrNotInSymbolTable(tlsg, false)
+			tlsOffset := ctxt.loader.Lookup("runtime.tls_g", 0)
+			if tlsOffset == 0 {
+				Errorf("missing runtime.tls_g")
+			} else {
+				rel, _ := ctxt.loader.MakeSymbolUpdater(tlsOffset).AddRel(objabi.R_ADDROFF)
+				rel.SetOff(0)
+				rel.SetSiz(4)
+				rel.SetSym(tlsg)
+			}
+		}
 	}
 
 	var moduledata loader.Sym
@@ -1180,6 +1199,7 @@ var internalpkg = []string{
 	"crypto/internal/boring",
 	"crypto/internal/boring/syso",
 	"crypto/x509",
+	"internal/runtime/cgobench", // for cmd/go tests
 	"net",
 	"os/user",
 	"runtime/cgo",
@@ -1241,6 +1261,7 @@ func hostobjs(ctxt *Link) {
 		f.MustSeek(h.off, 0)
 		if h.ld == nil {
 			Errorf("%s: unrecognized object file format", h.pn)
+			f.Close()
 			continue
 		}
 		h.ld(ctxt, f, h.pkg, h.length, h.pn)
@@ -1378,6 +1399,9 @@ func (ctxt *Link) archive() {
 	if ctxt.BuildMode != BuildModeCArchive {
 		return
 	}
+	if restrictedBuild() {
+		Exitf("c-archive build mode is not allowed when GORESTRICTEDBUILD=1")
+	}
 
 	exitIfErrors()
 
@@ -1385,7 +1409,7 @@ func (ctxt *Link) archive() {
 		const printProgName = "--print-prog-name=ar"
 		cc := ctxt.extld()
 		*flagExtar = "ar"
-		if linkerFlagSupported(ctxt.Arch, cc[0], "", printProgName) {
+		if linkerFlagSupported(ctxt.Arch, cc, "", printProgName) {
 			*flagExtar = ctxt.findExtLinkTool("ar")
 		}
 	}
@@ -1436,6 +1460,9 @@ func (ctxt *Link) hostlink() {
 	if ctxt.LinkMode != LinkExternal || nerrors > 0 {
 		return
 	}
+	if restrictedBuild() {
+		Exitf("external linking is not allowed when GORESTRICTEDBUILD=1")
+	}
 	if ctxt.BuildMode == BuildModeCArchive {
 		return
 	}
@@ -1458,9 +1485,11 @@ func (ctxt *Link) hostlink() {
 		}
 	}
 
-	// On darwin, whether to combine DWARF into executable.
+	// On darwin, whether to generate DWARF with dsymutil, and whether to
+	// combine it into the executable.
 	// Only macOS supports unmapped segments such as our __DWARF segment.
-	combineDwarf := ctxt.IsDarwin() && !*FlagW && machoPlatform == PLATFORM_MACOS
+	machoDwarf := ctxt.IsDarwin() && !*FlagW && (*FlagSplitDWARF || machoPlatform == PLATFORM_MACOS)
+	combineDwarf := machoDwarf && !*FlagSplitDWARF
 
 	var isMSVC, isLLD bool // used on Windows
 	wlPrefix := "-Wl,--"
@@ -1479,8 +1508,16 @@ func (ctxt *Link) hostlink() {
 			// resolving a lazy binding. See issue 38824.
 			// Force eager resolution to work around.
 			argv = append(argv, "-Wl,-flat_namespace", "-Wl,-bind_at_load")
+			if combineDwarf && linkerFlagSupported(ctxt.Arch, ctxt.extld(), "", "-Wl,-no_fixup_chains") {
+				// As of macOS 27, the dynamic linker checks the number of segments
+				// in recorded in LC_DYLD_CHAINED_FIXUPS and reject the shared object
+				// with a mismatch. When combining DWARF, we add a segment but
+				// currently don't fix up the recorded number. Pass -no_fixup_chains to
+				// the C linker as a workaround. See issue 81793.
+				argv = append(argv, "-Wl,-no_fixup_chains")
+			}
 		}
-		if !combineDwarf {
+		if !machoDwarf {
 			argv = append(argv, "-Wl,-S") // suppress STAB (symbolic debugging) symbols
 			if debug_s {
 				// We are generating a binary with symbol table suppressed.
@@ -1500,10 +1537,7 @@ func (ctxt *Link) hostlink() {
 		}
 	case objabi.Hopenbsd:
 		argv = append(argv, "-pthread")
-		if ctxt.BuildMode != BuildModePIE {
-			argv = append(argv, "-Wl,-nopie")
-		}
-		if linkerFlagSupported(ctxt.Arch, argv[0], "", "-Wl,-z,nobtcfi") {
+		if linkerFlagSupported(ctxt.Arch, ctxt.extld(), "", "-Wl,-z,nobtcfi") {
 			// -Wl,-z,nobtcfi is only supported on OpenBSD 7.4+, remove guard
 			// when OpenBSD 7.5 is released and 7.3 is no longer supported.
 			argv = append(argv, "-Wl,-z,nobtcfi")
@@ -1542,7 +1576,7 @@ func (ctxt *Link) hostlink() {
 			peMajorVersion := PeMinimumTargetMajorVersion
 			peMinorVersion := PeMinimumTargetMinorVersion
 			if peMajorVersion >= 10 && !isLLD &&
-				!peHasLoadConfigDirectorySupport(ctxt.Arch, argv[0]) {
+				!peHasLoadConfigDirectorySupport(ctxt.Arch, ctxt.extld()) {
 				// The external linker doesn't support wiring up
 				// _load_config_used to the PE Load Configuration
 				// Directory. Windows 10+ validates this directory,
@@ -1571,7 +1605,7 @@ func (ctxt *Link) hostlink() {
 	// PC relative relocations might be generated by Go. Only targets compiling ELF
 	// binaries might generate these relocations.
 	if ctxt.IsPPC64() && ctxt.IsElf() && buildcfg.GOPPC64 >= 10 {
-		if !linkerFlagSupported(ctxt.Arch, argv[0], "", "-mcpu=power10") {
+		if !linkerFlagSupported(ctxt.Arch, ctxt.extld(), "", "-mcpu=power10") {
 			Exitf("The external toolchain does not support -mcpu=power10. " +
 				" This is required to externally link GOPPC64 >= power10")
 		}
@@ -1610,7 +1644,7 @@ func (ctxt *Link) hostlink() {
 			heopt = heon
 		} else {
 			// Test to see whether "--disable-dynamicbase" works.
-			newer := linkerFlagSupported(ctxt.Arch, argv[0], "", dboff)
+			newer := linkerFlagSupported(ctxt.Arch, ctxt.extld(), "", dboff)
 			if newer {
 				// Newer compiler, which supports both on/off options.
 				dbopt = dboff
@@ -1784,7 +1818,7 @@ func (ctxt *Link) hostlink() {
 		argv = append(argv, "-fuse-ld="+altLinker)
 	}
 
-	if ctxt.IsELF && linkerFlagSupported(ctxt.Arch, argv[0], "", "-Wl,--build-id=0x1234567890abcdef") { // Solaris ld doesn't support --build-id.
+	if ctxt.IsELF && linkerFlagSupported(ctxt.Arch, ctxt.extld(), "", "-Wl,--build-id=0x1234567890abcdef") { // Solaris ld doesn't support --build-id.
 		if len(buildinfo) > 0 {
 			argv = append(argv, fmt.Sprintf("-Wl,--build-id=0x%x", buildinfo))
 		} else if *flagHostBuildid == "none" {
@@ -1810,22 +1844,29 @@ func (ctxt *Link) hostlink() {
 	}
 
 	if *flagInterpreter != "" {
+		if strings.Contains(*flagInterpreter, ",") {
+			Exitf("invalid dynamic linker path %q", *flagInterpreter)
+		}
 		// Many linkers support both -I and the --dynamic-linker flags
 		// to set the ELF interpreter, but lld only supports
 		// --dynamic-linker so prefer that (ld on very old Solaris only
 		// supports -I but that seems less important).
-		argv = append(argv, fmt.Sprintf("-Wl,--dynamic-linker,%s", *flagInterpreter))
+		argv = append(argv, fmt.Sprintf("-Wl,--dynamic-linker=%s", *flagInterpreter))
 	}
 
 	// Force global symbols to be exported for dlopen, etc.
 	switch {
 	case ctxt.IsELF:
-		if ctxt.DynlinkingGo() || ctxt.BuildMode == BuildModeCShared || !linkerFlagSupported(ctxt.Arch, argv[0], altLinker, "-Wl,--export-dynamic-symbol=main") {
+		if ctxt.DynlinkingGo() || ctxt.BuildMode == BuildModeCShared || !linkerFlagSupported(ctxt.Arch, ctxt.extld(), altLinker, "-Wl,--export-dynamic-symbol=main") {
 			argv = append(argv, "-rdynamic")
 		} else {
 			var exports []string
 			ctxt.loader.ForAllCgoExportDynamic(func(s loader.Sym) {
-				exports = append(exports, "-Wl,--export-dynamic-symbol="+ctxt.loader.SymExtname(s))
+				extname := ctxt.loader.SymExtname(s)
+				if strings.Contains(extname, ",") {
+					Exitf("invalid exported symbol name %q", extname)
+				}
+				exports = append(exports, "-Wl,--export-dynamic-symbol="+extname)
 			})
 			sort.Strings(exports)
 			argv = append(argv, exports...)
@@ -1843,7 +1884,7 @@ func (ctxt *Link) hostlink() {
 	}
 
 	const unusedArguments = "-Qunused-arguments"
-	if linkerFlagSupported(ctxt.Arch, argv[0], altLinker, unusedArguments) {
+	if linkerFlagSupported(ctxt.Arch, ctxt.extld(), altLinker, unusedArguments) {
 		argv = append(argv, unusedArguments)
 	}
 
@@ -1853,13 +1894,13 @@ func (ctxt *Link) hostlink() {
 		// linked binaries that are otherwise identical other than
 		// the date/time they were linked.
 		const noTimeStamp = "-Wl,--no-insert-timestamp"
-		if linkerFlagSupported(ctxt.Arch, argv[0], altLinker, noTimeStamp) {
+		if linkerFlagSupported(ctxt.Arch, ctxt.extld(), altLinker, noTimeStamp) {
 			argv = append(argv, noTimeStamp)
 		}
 	}
 
 	const compressDWARF = "-Wl,--compress-debug-sections=zlib"
-	if ctxt.compressDWARF && linkerFlagSupported(ctxt.Arch, argv[0], altLinker, compressDWARF) {
+	if ctxt.compressDWARF && linkerFlagSupported(ctxt.Arch, ctxt.extld(), altLinker, compressDWARF) {
 		argv = append(argv, compressDWARF)
 	}
 
@@ -1882,6 +1923,9 @@ func (ctxt *Link) hostlink() {
 			args := append(args, "-maix64", "--print-file-name="+file)
 			out, err := exec.Command(name, args...).CombinedOutput()
 			if err != nil {
+				if buildcfg.Experiment.RuntimeCgoPurego && iscgo && len(hostobj) == 0 {
+					Exitf("cgo on %s/%s requires an external linker (C toolchain); set CC or use CGO_ENABLED=0: running %s failed: %v\n%s", buildcfg.GOOS, buildcfg.GOARCH, name, err, out)
+				}
 				log.Fatalf("running %s failed: %v\n%s", extld, err, out)
 			}
 			return strings.Trim(string(out), "\n")
@@ -1945,7 +1989,7 @@ func (ctxt *Link) hostlink() {
 	checkStatic := func(arg string) {
 		if ctxt.IsELF && arg == "-static" {
 			for i := range argv {
-				if argv[i] == "-rdynamic" || strings.HasPrefix(argv[i], "-Wl,--dynamic-linker,") {
+				if argv[i] == "-rdynamic" || strings.HasPrefix(argv[i], "-Wl,--dynamic-linker=") {
 					argv[i] = "-static"
 				}
 			}
@@ -1967,7 +2011,7 @@ func (ctxt *Link) hostlink() {
 	if ctxt.BuildMode == BuildModeExe && !ctxt.linkShared && !(ctxt.IsDarwin() && ctxt.IsARM64()) {
 		// GCC uses -no-pie, clang uses -nopie.
 		for _, nopie := range []string{"-no-pie", "-nopie"} {
-			if linkerFlagSupported(ctxt.Arch, argv[0], altLinker, nopie) {
+			if linkerFlagSupported(ctxt.Arch, ctxt.extld(), altLinker, nopie) {
 				argv = append(argv, nopie)
 				break
 			}
@@ -2015,6 +2059,9 @@ func (ctxt *Link) hostlink() {
 	cmd := exec.Command(argv[0], argv[1:]...)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
+		if buildcfg.Experiment.RuntimeCgoPurego && iscgo && len(hostobj) == 0 && (platform.MustLinkExternalWithoutHostObj(buildcfg.GOOS, buildcfg.GOARCH) || buildcfg.GOOS == "ios") {
+			Exitf("cgo on %s/%s requires an external linker (C toolchain); set CC or use CGO_ENABLED=0: running %s failed: %v\n%s\n%s", buildcfg.GOOS, buildcfg.GOARCH, argv[0], err, cmd, out)
+		}
 		Exitf("running %s failed: %v\n%s\n%s", argv[0], err, cmd, out)
 	}
 
@@ -2089,13 +2136,26 @@ func (ctxt *Link) hostlink() {
 		}
 	}
 
-	uuidUpdated := false
-	if combineDwarf {
+	if ctxt.IsDarwin() && !combineDwarf && len(buildinfo) > 0 {
+		// If we're not combining DWARF, update UUID now.
+		// Otherwise the code below takes care of it when combining DWARF.
+		updateMachoOutFile("rewriting uuid",
+			func(ctxt *Link, exef *os.File, exem *macho.File, outexe string) error {
+				return machoRewriteUuid(ctxt, exef, exem, outexe)
+			})
+	}
+	if machoDwarf {
 		// Find "dsymutils" and "strip" tools using CC --print-prog-name.
 		dsymutilCmd := ctxt.findExtLinkTool("dsymutil")
 		stripCmd := ctxt.findExtLinkTool("strip")
 
 		dsym := filepath.Join(*flagTmpdir, "go.dwarf")
+		if *FlagSplitDWARF {
+			dsym = filepath.Join(*flagOutfile+".dSYM", "Contents", "Resources", "DWARF", filepath.Base(*flagOutfile))
+			if err := os.MkdirAll(filepath.Dir(dsym), 0777); err != nil {
+				Exitf("fail to create dSYM dir: %v", err)
+			}
+		}
 		cmd := exec.Command(dsymutilCmd, "-f", *flagOutfile, "-o", dsym)
 		// dsymutil may not clean up its temp directory at exit.
 		// Set DSYMUTIL_REPRODUCER_PATH to work around. see issue 59026.
@@ -2139,20 +2199,25 @@ func (ctxt *Link) hostlink() {
 		if out, err := cmd.CombinedOutput(); err != nil {
 			Exitf("%s: running strip failed: %v\n%s\n%s", os.Args[0], err, cmd, out)
 		}
-		// Skip combining if `dsymutil` didn't generate a file. See #11994.
-		if _, err := os.Stat(dsym); err == nil {
-			updateMachoOutFile("combining dwarf",
-				func(ctxt *Link, exef *os.File, exem *macho.File, outexe string) error {
-					return machoCombineDwarf(ctxt, exef, exem, dsym, outexe)
-				})
-			uuidUpdated = true
+		if combineDwarf {
+			// Skip combining if `dsymutil` didn't generate a file. See #11994.
+			if _, err := os.Stat(dsym); err == nil {
+				updateMachoOutFile("combining dwarf",
+					func(ctxt *Link, exef *os.File, exem *macho.File, outexe string) error {
+						return machoCombineDwarf(ctxt, exef, exem, dsym, outexe)
+					})
+			} else if len(buildinfo) > 0 {
+				updateMachoOutFile("rewriting uuid",
+					func(ctxt *Link, exef *os.File, exem *macho.File, outexe string) error {
+						return machoRewriteUuid(ctxt, exef, exem, outexe)
+					})
+			}
+		} else {
+			// Remove dSYM directory if dsymutil didn't generate a file. See #11994.
+			if _, err := os.Stat(dsym); err != nil {
+				os.RemoveAll(*flagOutfile + ".dSYM")
+			}
 		}
-	}
-	if ctxt.IsDarwin() && !uuidUpdated && len(buildinfo) > 0 {
-		updateMachoOutFile("rewriting uuid",
-			func(ctxt *Link, exef *os.File, exem *macho.File, outexe string) error {
-				return machoRewriteUuid(ctxt, exef, exem, outexe)
-			})
 	}
 	hostlinkfips(ctxt, *flagOutfile, *flagFipso)
 	if ctxt.NeedCodeSign() {
@@ -2180,15 +2245,21 @@ func (ctxt *Link) passLongArgsInResponseFile(argv []string, altLinker string) []
 	if err := os.WriteFile(response, nil, 0644); err != nil {
 		log.Fatalf("failed while testing response file: %v", err)
 	}
-	if !linkerFlagSupported(ctxt.Arch, argv[0], altLinker, "@"+response) {
+	if !linkerFlagSupported(ctxt.Arch, ctxt.extld(), altLinker, "@"+response) {
 		if ctxt.Debugvlog != 0 {
 			ctxt.Logf("not using response file because linker does not support one")
 		}
 		return argv
 	}
 
+	// argv starts with the external linker command, which may carry
+	// arguments of its own (for example CC="ccache gcc"). Keep those on the
+	// command line: they are consumed by the program named by argv[0], which
+	// need not know how to expand a response file. See issue 81164.
+	nextld := len(ctxt.extld())
+
 	var buf bytes.Buffer
-	for _, arg := range argv[1:] {
+	for _, arg := range argv[nextld:] {
 		// The external linker response file supports quoted strings.
 		fmt.Fprintf(&buf, "%q\n", arg)
 	}
@@ -2198,15 +2269,17 @@ func (ctxt *Link) passLongArgsInResponseFile(argv []string, altLinker string) []
 	if ctxt.Debugvlog != 0 {
 		ctxt.Logf("response file %s contents:\n%s", response, buf.Bytes())
 	}
-	return []string{
-		argv[0],
-		"@" + response,
-	}
+	return append(slices.Clone(argv[:nextld]), "@"+response)
 }
 
 var createTrivialCOnce sync.Once
 
-func linkerFlagSupported(arch *sys.Arch, linker, altLinker, flag string) bool {
+// linkerFlagSupported reports whether the external linker command linker
+// (an argv slice, as returned by [Link.extld]) accepts the flag flag.
+func linkerFlagSupported(arch *sys.Arch, linker []string, altLinker, flag string) bool {
+	if restrictedBuild() {
+		Exitf("external linker invocation is not allowed when GORESTRICTEDBUILD=1")
+	}
 	createTrivialCOnce.Do(func() {
 		src := filepath.Join(*flagTmpdir, "trivial.c")
 		if err := os.WriteFile(src, []byte("int main() { return 0; }"), 0666); err != nil {
@@ -2214,7 +2287,10 @@ func linkerFlagSupported(arch *sys.Arch, linker, altLinker, flag string) bool {
 		}
 	})
 
-	flags := hostlinkArchArgs(arch)
+	// The linker command may carry arguments of its own (for example
+	// CC="ccache gcc"); they must be passed along, or the probe may fail
+	// for reasons that have nothing to do with flag. See issue 81164.
+	flags := slices.Concat(linker[1:], hostlinkArchArgs(arch))
 
 	moreFlags := trimLinkerArgv(append(ldflag, flagExtldflags...))
 	flags = append(flags, moreFlags...)
@@ -2226,7 +2302,7 @@ func linkerFlagSupported(arch *sys.Arch, linker, altLinker, flag string) bool {
 	outPath := filepath.Join(*flagTmpdir, "a.out")
 	flags = append(flags, "-o", outPath, flag, trivialPath)
 
-	cmd := exec.Command(linker, flags...)
+	cmd := exec.Command(linker[0], flags...)
 	cmd.Env = append([]string{"LC_ALL=C"}, os.Environ()...)
 	out, err := cmd.CombinedOutput()
 	// GCC says "unrecognized command line option ‘-no-pie’"
@@ -2240,7 +2316,10 @@ func linkerFlagSupported(arch *sys.Arch, linker, altLinker, flag string) bool {
 //
 // GNU ld gained this support in binutils 2.45. MSVC link.exe and
 // LLVM lld-link have always supported it.
-func peHasLoadConfigDirectorySupport(arch *sys.Arch, linker string) bool {
+func peHasLoadConfigDirectorySupport(arch *sys.Arch, linker []string) bool {
+	if restrictedBuild() {
+		return false
+	}
 	src := filepath.Join(*flagTmpdir, "loadcfg_test.c")
 	if err := os.WriteFile(src, []byte(`
 #ifdef _WIN64
@@ -2255,9 +2334,9 @@ int main() { return 0; }
 	}
 
 	outPath := filepath.Join(*flagTmpdir, "loadcfg_test.exe")
-	flags := hostlinkArchArgs(arch)
+	flags := slices.Concat(linker[1:], hostlinkArchArgs(arch))
 	flags = append(flags, "-o", outPath, src)
-	cmd := exec.Command(linker, flags...)
+	cmd := exec.Command(linker[0], flags...)
 	cmd.Env = append([]string{"LC_ALL=C"}, os.Environ()...)
 	if err := cmd.Run(); err != nil {
 		return false
@@ -2478,6 +2557,16 @@ func ldobj(ctxt *Link, f *bio.Reader, lib *sym.Library, length int64, pn string,
 			ctxt.Textp = append(ctxt.Textp, textp...)
 		}
 		return ldhostobj(ldxcoff, ctxt.HeadType, f, pkg, length, pn, file)
+	}
+
+	// .syso files are copied directly into package archives without being
+	// compiled. Reject .syso files that do not match a recognized host
+	// object format above so they cannot be parsed below as Go object files
+	// (which could inject untrusted cgo directives) or fall through to
+	// unknownObjFormat (which would force external linking).
+	if strings.HasSuffix(file, ".syso") || strings.HasSuffix(pn, ".syso") || strings.HasSuffix(pn, ".syso)") {
+		Errorf("%s: unsupported object format in .syso file", pn)
+		return nil
 	}
 
 	if c1 != 'g' || c2 != 'o' || c3 != ' ' || c4 != 'o' {
@@ -3106,6 +3195,35 @@ func AddGotSym(target *Target, ldr *loader.Loader, syms *ArchSyms, s loader.Sym,
 	}
 }
 
+// ElfAddDynAddrReloc emits an 8-byte ELF dynamic data relocation in .rela for r
+// at s+r.Off(): absReloc against targ when targ is SDYNIMPORT, or relReloc
+// (base-relative) otherwise.
+//
+// Symbol addresses have not been assigned yet when this is called (from
+// adddynrel during dodata), so the r_offset and, for relReloc, r_addend
+// fields are written with AddAddrPlus, which creates new R_ADDR relocations
+// that are resolved in the 'reloc' phase. For a relReloc, r is not marked
+// done, so it is still applied statically and the file contents hold the
+// right offset to the relocation target (e.g. for go version).
+func ElfAddDynAddrReloc(target *Target, ldr *loader.Loader, syms *ArchSyms, s loader.Sym, r loader.Reloc, rIdx int, absReloc, relReloc uint32) {
+	targ := r.Sym()
+	rela := ldr.MakeSymbolUpdater(syms.Rela)
+	rela.AddAddrPlus(target.Arch, s, int64(r.Off()))
+	if r.Siz() != 8 {
+		ldr.Errorf(s, "unexpected relocation for dynamic symbol %s", ldr.SymName(targ))
+	}
+	if ldr.SymType(targ) == sym.SDYNIMPORT {
+		Adddynsym(ldr, target, syms, targ)
+		rela.AddUint64(target.Arch, elf.R_INFO(uint32(ldr.SymDynid(targ)), absReloc))
+		rela.AddUint64(target.Arch, uint64(r.Add()))
+		su := ldr.MakeSymbolUpdater(s)
+		su.SetRelocType(rIdx, objabi.ElfRelocOffset)
+		return
+	}
+	rela.AddUint64(target.Arch, elf.R_INFO(0, relReloc))
+	rela.AddAddrPlus(target.Arch, targ, r.Add())
+}
+
 var hostobjcounter int
 
 // captureHostObj writes out the content of a host object (pulled from
@@ -3154,6 +3272,9 @@ func captureHostObj(h *Hostobj) {
 // passing the name of the tool we're interested in, such as "strip",
 // "ar", or "dsymutil", and returns the path passed back from the command.
 func (ctxt *Link) findExtLinkTool(toolname string) string {
+	if restrictedBuild() {
+		Exitf("external linker tool %s is not allowed when GORESTRICTEDBUILD=1", toolname)
+	}
 	var cc []string
 	cc = append(cc, ctxt.extld()...)
 	cc = append(cc, hostlinkArchArgs(ctxt.Arch)...)
@@ -3169,6 +3290,9 @@ func (ctxt *Link) findExtLinkTool(toolname string) string {
 // isMSVC reports whether the C toolchain is clang with a -msvc target,
 // e.g. the clang bundled in MSVC.
 func (ctxt *Link) isMSVC() bool {
+	if restrictedBuild() {
+		return false
+	}
 	extld := ctxt.extld()
 	name, args := extld[0], extld[1:]
 	args = append(args, trimLinkerArgv(flagExtldflags)...)
@@ -3184,6 +3308,9 @@ func (ctxt *Link) isMSVC() bool {
 
 // isLLD reports whether the C toolchain is using LLD as the linker.
 func (ctxt *Link) isLLD() bool {
+	if restrictedBuild() {
+		return false
+	}
 	extld := ctxt.extld()
 	name, args := extld[0], extld[1:]
 	args = append(args, trimLinkerArgv(flagExtldflags)...)

@@ -6,6 +6,7 @@ package token
 
 import (
 	"fmt"
+	"math"
 	"math/rand"
 	"slices"
 	"strings"
@@ -502,6 +503,9 @@ func TestIssue57490(t *testing.T) {
 	if got := f.Offset(Pos(-1)); got != 0 {
 		t.Errorf("offset = %d, want %d", got, 0)
 	}
+	if got := f.Offset(Pos(math.MinInt)); got != 0 { // p - base must not wrap around
+		t.Errorf("offset = %d, want %d", got, 0)
+	}
 	if got := f.Offset(Pos(base + fsize + 1)); got != fsize {
 		t.Errorf("offset = %d, want %d", got, fsize)
 	}
@@ -517,6 +521,9 @@ func TestIssue57490(t *testing.T) {
 	// out-of-bounds Pos values must not lead to a panic when calling f.Position
 	want := fmt.Sprintf("%s:1:1", f.Name())
 	if got := f.Position(Pos(-1)).String(); got != want {
+		t.Errorf("position = %s, want %s", got, want)
+	}
+	if got := f.Position(Pos(math.MinInt)).String(); got != want {
 		t.Errorf("position = %s, want %s", got, want)
 	}
 	want = fmt.Sprintf("%s:1:%d", f.Name(), fsize+1)

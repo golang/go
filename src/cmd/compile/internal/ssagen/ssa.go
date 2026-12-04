@@ -186,6 +186,8 @@ func InitConfig(config *ssa.Config) {
 	ir.Syms.Loong64HasLAM_BH = typecheck.LookupRuntimeVar("loong64HasLAM_BH")         // bool
 	ir.Syms.Loong64HasDBAR_HINTS = typecheck.LookupRuntimeVar("loong64HasDBAR_HINTS") // bool
 	ir.Syms.Loong64HasLSX = typecheck.LookupRuntimeVar("loong64HasLSX")               // bool
+	ir.Syms.Loong64HasLASX = typecheck.LookupRuntimeVar("loong64HasLASX")             // bool
+	ir.Syms.RISCV64HasV = typecheck.LookupRuntimeVar("riscv64HasV")                   // bool
 	ir.Syms.RISCV64HasZbb = typecheck.LookupRuntimeVar("riscv64HasZbb")               // bool
 	ir.Syms.Staticuint64s = typecheck.LookupRuntimeVar("staticuint64s")
 	ir.Syms.Typedmemmove = typecheck.LookupRuntimeFunc("typedmemmove")
@@ -344,7 +346,7 @@ func buildssa(compiler ssa.Compiler, fn *ir.Func, worker int, isPgoHot bool) (*s
 	}
 	s.checkPtrEnabled = ir.ShouldCheckPtr(fn, 1)
 
-	if base.Flag.Cfg.Instrumenting && fn.Pragma&ir.Norace == 0 && !fn.Linksym().ABIWrapper() {
+	if base.Flag.Cfg.Instrumenting && fn.Pragma&ir.Norace == 0 && !fn.ABIWrapper() {
 		if !base.Flag.Race || !objabi.LookupPkgSpecial(fn.Sym().Pkg.Path).NoRaceFunc {
 			s.instrumentMemory = true
 			if base.Flag.Race {
@@ -1880,6 +1882,13 @@ func (s *state) stmt(n ir.Node) {
 				if !ir.SameSafeExpr(n.X, rhs.Args[0]) || base.Flag.N != 0 {
 					break
 				}
+				// The in-place path writes the new length to n.X before
+				// storing the new elements. If an element can hold n.X
+				// itself, the element store can overwrite that header,
+				// so use the general path (issue 83501).
+				if containsSliceType(n.X.Type().Elem(), n.X.Type()) {
+					break
+				}
 				// If the slice can be SSA'd, it'll be on the stack,
 				// so there will be no write barriers,
 				// so there's no need to attempt to prevent them.
@@ -2047,7 +2056,14 @@ func (s *state) stmt(n ir.Node) {
 		}
 
 		b := s.endBlock()
-		b.Pos = s.lastPos.WithIsStmt() // Do this even if b is an empty block.
+		if n.Pos().IsStmt() == src.PosNotStmt {
+			// the front end generated this branch, and it is
+			// not a statement in the source (for example, the
+			// implicit default case of a switch). See issue 81705.
+			b.Pos = s.lastPos.WithNotStmt()
+		} else {
+			b.Pos = s.lastPos.WithIsStmt() // Do this even if b is an empty block.
+		}
 		b.AddEdgeTo(to)
 
 	case ir.OFOR:
@@ -2147,6 +2163,20 @@ func (s *state) stmt(n ir.Node) {
 			// labeled
 			lab = s.label(sym)
 			lab.breakTarget = bEnd
+		}
+
+		// End the current block at the position of the switch or select
+		// statement. The jump at the end of the block gives the statement
+		// an instruction that executes before any case is evaluated. In
+		// optimized builds, the empty block is fused away. Without this, a
+		// switch with no tag has no such instruction, and a breakpoint on
+		// the switch line stops only after all cases fail. See issue 81705.
+		if s.curBlock != nil && n.Pos().IsStmt() != src.PosNotStmt {
+			b := s.endBlock()
+			b.Pos = n.Pos().WithIsStmt()
+			bStart := s.f.NewBlock(block.BlockPlain)
+			b.AddEdgeTo(bStart)
+			s.startBlock(bStart)
 		}
 
 		// generate body code
@@ -3072,11 +3102,20 @@ func (s *state) exprCheckPtr(n ir.Node, checkPtrOK bool) *ssa.Value {
 		return s.newValue3(ssaop.OpSliceMake, n.Type(), ptr, len, len)
 	case ir.OCFUNC:
 		n := n.(*ir.UnaryExpr)
-		aux := n.X.(*ir.Name).Linksym()
+		name := n.X.(*ir.Name)
+		aux := name.Linksym()
 		// OCFUNC is used to build function values, which must
 		// always reference ABIInternal entry points.
 		if aux.ABI() != obj.ABIInternal {
 			s.Fatalf("expected ABIInternal: %v", aux.ABI())
+		}
+		if buildcfg.GOARCH == "wasm32" {
+			// wasm32 function values store a call_indirect table index.
+			// Read it from the same function-value symbol used by static
+			// data and closures.
+			funcval := staticdata.FuncLinksym(name)
+			addr := s.entryNewValue1A(ssaop.OpAddr, types.NewPtr(n.Type()), funcval, s.sb)
+			return s.load(n.Type(), addr)
 		}
 		return s.entryNewValue1A(ssaop.OpAddr, n.Type(), aux, s.sb)
 	case ir.ONAME:
@@ -3254,6 +3293,17 @@ func (s *state) exprCheckPtr(n ir.Node, checkPtrOK bool) *ssa.Value {
 		n := n.(*ir.BinaryExpr)
 		a := s.expr(n.X)
 		b := s.expr(n.Y)
+		if t := n.X.Type(); t.IsSIMD() {
+			c := s.newValue2(simdEqualOp(t), types.Types[types.TBOOL], a, b)
+			switch n.Op() {
+			case ir.OEQ:
+				return c
+			case ir.ONE:
+				return s.newValue1(ssaop.OpNot, types.Types[types.TBOOL], c)
+			default:
+				s.Fatalf("ordered SIMD compare %v", n.Op())
+			}
+		}
 		if n.X.Type().IsComplex() {
 			pt := types.FloatForComplex(n.X.Type())
 			op := s.ssaOp(ir.OEQ, pt)
@@ -4290,7 +4340,7 @@ func (s *state) minMax(n *ir.CallExpr) *ssa.Value {
 		if typ.IsFloat() {
 			hasIntrinsic := false
 			switch Arch.LinkArch.Family {
-			case sys.AMD64, sys.ARM64, sys.Loong64, sys.RISCV64:
+			case sys.AMD64, sys.ARM64, sys.Loong64, sys.RISCV64, sys.Wasm:
 				hasIntrinsic = true
 			case sys.PPC64:
 				hasIntrinsic = buildcfg.GOPPC64 >= 9
@@ -4617,6 +4667,12 @@ func (s *state) zeroVal(t *types.Type) *ssa.Value {
 	if t.Size() == 0 {
 		return s.entryNewValue0(ssaop.OpEmpty, t)
 	}
+	b := s.entryBlock()
+	if t.ContainsSIMD() {
+		// SIMD code needs to be guarded by feature checks, so
+		// we can't put its zero value in the entry block.
+		b = s.curBlock
+	}
 	switch {
 	case t.IsInteger():
 		switch t.Size() {
@@ -4664,15 +4720,15 @@ func (s *state) zeroVal(t *types.Type) *ssa.Value {
 		return s.constSlice(t)
 	case isStructNotSIMD(t):
 		n := t.NumFields()
-		v := s.entryNewValue0(ssaop.OpStructMake, t)
+		v := b.NewValue0(src.NoXPos, ssaop.OpStructMake, t)
 		for i := 0; i < n; i++ {
 			v.AddArg(s.zeroVal(t.FieldType(i)))
 		}
 		return v
 	case t.IsArray() && t.NumElem() == 1:
-		return s.entryNewValue1(ssaop.OpArrayMake1, t, s.zeroVal(t.Elem()))
+		return b.NewValue1(src.NoXPos, ssaop.OpArrayMake1, t, s.zeroVal(t.Elem()))
 	case t.IsSIMD():
-		return s.newValue0(ssaop.OpZeroSIMD, t)
+		return b.NewValue0(src.NoXPos, ssaop.OpZeroSIMD, t)
 	}
 	s.Fatalf("zero for type %v not implemented", t)
 	return nil
@@ -4944,7 +5000,11 @@ func (s *state) openDeferExit() {
 		var callArgs []*ssa.Value
 		var call *ssa.Value
 		if r.closure != nil {
-			v := s.load(r.closure.Type.Elem(), r.closure)
+			t := r.closure.Type.Elem()
+			v := s.load(t, r.closure)
+			// The bit was cleared above and panic processing only reads a slot
+			// whose bit is set, so the slot is dead from here.
+			s.store(t, r.closure, s.zeroVal(t))
 			s.maybeNilCheckClosure(v, callDefer)
 			codeptr := s.rawLoad(types.Types[types.TUINTPTR], v)
 			aux := ssa.ClosureAuxCall(s.f.ABIDefault.ABIAnalyzeTypes(nil, nil))
@@ -7165,6 +7225,10 @@ func genssa(htmlWriter ssa.HTMLWriter, f *ssa.Func, pp *objw.Progs) {
 					v.Fatalf("OpConvert should be a no-op: %s; %s", v.Args[0].LongString(), v.LongString())
 				}
 			case ssaop.OpInlMark:
+				// The nop may be scheduled inside an unsafe region,
+				// such as between the write barrier flag load and its
+				// test, so it needs its own unsafe-point mark.
+				s.pp.NextUnsafe = s.livenessMap.GetUnsafe(v)
 				p := Arch.Ginsnop(s.pp)
 				if inlMarks == nil {
 					inlMarks = map[*obj.Prog]int32{}
@@ -7328,6 +7392,9 @@ func genssa(htmlWriter ssa.HTMLWriter, f *ssa.Func, pp *objw.Progs) {
 		// Any unmatched inline marks now need to be added to the inlining tree (and will generate a nop instruction).
 		for _, p := range inlMarkList {
 			if p.As != obj.ANOP {
+				// As with a reused instruction above, the call-site anchor
+				// must be a statement boundary, not just a line-table row.
+				p.Pos = p.Pos.WithIsStmt()
 				s.pp.CurFunc.LSym.Func().AddInlMark(p, inlMarks[p])
 			}
 		}
@@ -8195,3 +8262,25 @@ func isStructNotSIMD(t *types.Type) bool {
 }
 
 var BoundsCheckFunc [ssa.BoundsKindCount]*obj.LSym
+
+// containsSliceType reports whether a value of type t can hold a slice
+// header that a value of the slice type st can alias, that is, whether t
+// is, or has a field or array element (directly or in nested structs and
+// arrays) that is, a slice type with the same element type as st. The
+// slice types need not be identical: a pointer to a field of type []E can
+// be converted to a pointer to a named type with underlying type []E.
+func containsSliceType(t, st *types.Type) bool {
+	switch {
+	case t.IsSlice():
+		return types.Identical(t.Elem(), st.Elem())
+	case t.IsStruct():
+		for _, f := range t.Fields() {
+			if containsSliceType(f.Type, st) {
+				return true
+			}
+		}
+	case t.IsArray():
+		return t.NumElem() > 0 && containsSliceType(t.Elem(), st)
+	}
+	return false
+}

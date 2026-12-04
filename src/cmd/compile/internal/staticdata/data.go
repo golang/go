@@ -288,7 +288,12 @@ func WriteFuncSyms() {
 		if target.ABI() != obj.ABIInternal {
 			base.Fatalf("expected ABIInternal: %v has %v", target, target.ABI())
 		}
-		objw.SymPtr(sf, 0, target, 0)
+		// A function value of reflect.Value.Method or MethodByName may be
+		// called with a method name the compiler cannot see; see usemethod.
+		if s.Pkg.Path == "reflect" && (s.Name == "Value.Method" || s.Name == "Value.MethodByName") {
+			sf.Set(obj.AttrReflectMethod, true)
+		}
+		objw.SymFuncPtr(sf, 0, target)
 		objw.Global(sf, int32(types.PtrSize), obj.DUPOK|obj.RODATA)
 	}
 }

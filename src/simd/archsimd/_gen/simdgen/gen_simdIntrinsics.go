@@ -76,10 +76,10 @@ func simd{{GetSIMDTag}}Intrinsics(addF func(pkg, fn string, b intrinsicBuilder, 
 	var intrinsicTemplates = new(intrinsicTemplateMap).
 		Add("op1", `		addF(simdPackage, "{{(index .In 0).Go}}.{{.Go}}", opLen1(ssaop.Op{{.GenericName}}, {{.SSAType}}), {{GetSysArch}})`).
 		Add("op2", `		addF(simdPackage, "{{(index .In 0).Go}}.{{.Go}}", opLen2(ssaop.Op{{.GenericName}}, {{.SSAType}}), {{GetSysArch}})`).
-		Add("op2_21", `		addF(simdPackage, "{{(index .In 0).Go}}.{{.Go}}", opLen2_21(ssaop.Op{{.GenericName}}, {{.SSAType}}), {{GetSysArch}})`).
+		Add("op2_21", `		addF(simdPackage, "{{(index .In 0).Go}}.{{.Go}}", opLen2(ssaop.Op{{.GenericName}}, {{.SSAType}}), {{GetSysArch}})`).
 		Add("op2_21Type1", `addF(simdPackage, "{{(index .In 1).Go}}.{{.Go}}", opLen2_21(ssaop.Op{{.GenericName}}, {{.SSAType}}), {{GetSysArch}})`).
 		Add("op3", `		addF(simdPackage, "{{(index .In 0).Go}}.{{.Go}}", opLen3(ssaop.Op{{.GenericName}}, {{.SSAType}}), {{GetSysArch}})`).
-		Add("op3_21", `		addF(simdPackage, "{{(index .In 0).Go}}.{{.Go}}", opLen3_21(ssaop.Op{{.GenericName}}, {{.SSAType}}), {{GetSysArch}})`).
+		Add("op3_21", `		addF(simdPackage, "{{(index .In 0).Go}}.{{.Go}}", opLen3(ssaop.Op{{.GenericName}}, {{.SSAType}}), {{GetSysArch}})`).
 		Add("op3_21Type1", `addF(simdPackage, "{{(index .In 1).Go}}.{{.Go}}", opLen3_21(ssaop.Op{{.GenericName}}, {{.SSAType}}), {{GetSysArch}})`).
 		Add("op3_231Type1", `addF(simdPackage, "{{(index .In 1).Go}}.{{.Go}}", opLen3_231(ssaop.Op{{.GenericName}}, {{.SSAType}}), {{GetSysArch}})`).
 		Add("op3_31Zero3", `addF(simdPackage, "{{(index .In 2).Go}}.{{.Go}}", opLen3_31Zero3(ssaop.Op{{.GenericName}}, {{.SSAType}}), {{GetSysArch}})`).
@@ -92,6 +92,8 @@ func simd{{GetSIMDTag}}Intrinsics(addF func(pkg, fn string, b intrinsicBuilder, 
 		Add("op2Imm8", `	addF(simdPackage, "{{(index .In 1).Go}}.{{.Go}}", opLen2Imm8(ssaop.Op{{.GenericName}}, {{.SSAType}}, {{(index .In 0).ImmOffset}}), {{GetSysArch}})`).
 		Add("op2Imm8_2I", `	addF(simdPackage, "{{(index .In 1).Go}}.{{.Go}}", opLen2Imm8_2I(ssaop.Op{{.GenericName}}, {{.SSAType}}, {{(index .In 0).ImmOffset}}), {{GetSysArch}})`).
 		Add("op2Imm_2I", `	addF(simdPackage, "{{(index .In 1).Go}}.{{.Go}}", opLen2Imm_2I(ssaop.Op{{.GenericName}}, {{.SSAType}}, {{(index .In 0).ImmOffset}}, {{(index .In 0).ImmMax}}), {{GetSysArch}})`).
+		Add("op2Imm8_21I", `{{- if or (eq .Go "ConcatWindow") (eq .Go "ConcatWindowGrouped")}}	addF(simdPackage, "{{(index .In 2).Go}}.{{.Go}}", opLen2Imm_ConcatWindow(ssaop.Op{{.GenericName}}, {{.SSAType}}, {{(index .In 0).ImmOffset}}, 31), {{GetSysArch}}){{- else}}	addF(simdPackage, "{{(index .In 2).Go}}.{{.Go}}", opLen2Imm8_21I(ssaop.Op{{.GenericName}}, {{.SSAType}}, {{(index .In 0).ImmOffset}}), {{GetSysArch}}){{- end}}`).
+		Add("op2Imm_21I", `{{- if or (eq .Go "ConcatWindow") (eq .Go "ConcatWindowGrouped")}}	addF(simdPackage, "{{(index .In 2).Go}}.{{.Go}}", opLen2Imm_ConcatWindow(ssaop.Op{{.GenericName}}, {{.SSAType}}, {{(index .In 0).ImmOffset}}, {{(index .In 0).ImmMax}}), {{GetSysArch}}){{- else}}	addF(simdPackage, "{{(index .In 2).Go}}.{{.Go}}", opLen2Imm_21I(ssaop.Op{{.GenericName}}, {{.SSAType}}, {{(index .In 0).ImmOffset}}, {{(index .In 0).ImmMax}}), {{GetSysArch}}){{- end}}`).
 		Add("op2Imm8_II", `	addF(simdPackage, "{{(index .In 1).Go}}.{{.Go}}", opLen2Imm8_II(ssaop.Op{{.GenericName}}, {{.SSAType}}, {{(index .In 0).ImmOffset}}), {{GetSysArch}})`).
 		Add("op2Imm8_SHA1RNDS4", `addF(simdPackage, "{{(index .In 1).Go}}.{{.Go}}", opLen2Imm8_SHA1RNDS4(ssaop.Op{{.GenericName}}, {{.SSAType}}, {{(index .In 0).ImmOffset}}), {{GetSysArch}})`).
 		Add("op2ImmVecAsScalar", `addF(simdPackage, "{{(index .In 2).Go}}.{{.Go}}", opLen2Imm(ssaop.Op{{.GenericName}}, {{.SSAType}}, {{(index .In 0).ImmOffset}}, {{(index .In 0).ImmMax}}), {{GetSysArch}})`).
@@ -104,8 +106,17 @@ func simd{{GetSIMDTag}}Intrinsics(addF func(pkg, fn string, b intrinsicBuilder, 
 
 	var mask = templateNamed("mask", `	addF(simdPackage, "{{.Name}}.To{{.VectorCounterpart}}", func(s *state, n *ir.CallExpr, args []*ssa.Value) *ssa.Value { return args[0] }, {{GetSysArch}})
 	addF(simdPackage, "{{.VectorCounterpart}}.asMask", func(s *state, n *ir.CallExpr, args []*ssa.Value) *ssa.Value { return args[0] }, {{GetSysArch}})
+{{- if and (eq GetSysArch "sys.AMD64") (or (eq .Size 256) (eq .Size 512))}}
+	addF(simdPackage, "{{.Name}}.And", opLen2(ssaop.OpAndMask{{.Size}}, types.TypeVec{{.Size}}), {{GetSysArch}})
+	addF(simdPackage, "{{.Name}}.Or", opLen2(ssaop.OpOrMask{{.Size}}, types.TypeVec{{.Size}}), {{GetSysArch}})
+	addF(simdPackage, "{{.Name}}.AndNot", opLen2(ssaop.OpAndNotMask{{.Size}}, types.TypeVec{{.Size}}), {{GetSysArch}})
+	addF(simdPackage, "{{.Name}}.Xor", opLen2(ssaop.OpXorMask{{.Size}}, types.TypeVec{{.Size}}), {{GetSysArch}})
+{{- else}}
 	addF(simdPackage, "{{.Name}}.And", opLen2(ssaop.OpAnd{{.ReshapedVectorWithAndOr}}, types.TypeVec{{.Size}}), {{GetSysArch}})
 	addF(simdPackage, "{{.Name}}.Or", opLen2(ssaop.OpOr{{.ReshapedVectorWithAndOr}}, types.TypeVec{{.Size}}), {{GetSysArch}})
+	addF(simdPackage, "{{.Name}}.AndNot", opLen2(ssaop.OpAndNot{{.ReshapedVectorWithAndOr}}, types.TypeVec{{.Size}}), {{GetSysArch}})
+	addF(simdPackage, "{{.Name}}.Xor", opLen2(ssaop.OpXor{{.ReshapedVectorWithAndOr}}, types.TypeVec{{.Size}}), {{GetSysArch}})
+{{- end}}
 {{- if eq GetSysArch "sys.ARM64"}}
 	addF(simdPackage, "{{.Name}}.Not", opLen1(ssaop.OpNot{{.ReshapedVectorWithAndOr}}, types.TypeVec{{.Size}}), {{GetSysArch}})
 {{- else}}
@@ -113,16 +124,25 @@ func simd{{GetSIMDTag}}Intrinsics(addF func(pkg, fn string, b intrinsicBuilder, 
 	addF(simdPackage, "{{.Name}}.ToBits", simdCvtMaskToV({{.ElemBits}}, {{.Lanes}}), {{GetSysArch}})
 {{- end}}`)
 
-	// SVE predicates are P-registers, moved to/from memory by the hand-written
-	// sveLoadWhole/sveStoreWhole builders (a generic Load/Store of a mask value,
-	// lowered to PLDR/PSTR); only this registration of the raw intrinsics is
-	// generated (the exported Load/Store wrappers are generated Go in types_sve.go).
-	var sveMask = templateNamed("sveMask", `	addF(simdPackage, "{{.Name}}.store", sveStoreWhole(), {{GetSysArch}})
-	addF(simdPackage, "load{{.Name}}", sveLoadWhole(), {{GetSysArch}})`)
+	var sveMask = templateNamed("sveMask", `	addF(simdPackage, "{{.Name}}AllTrue", opLen0(ssaop.Op{{.Name}}AllTrue, types.TypeMask), {{GetSysArch}})
+	addF(simdPackage, "{{.Name}}FromCount", opLen1(ssaop.Op{{.Name}}FromCount, types.TypeMask), {{GetSysArch}})
+	addF(simdPackage, "{{.Name}}.First", opLen1(ssaop.Op{{.Name}}First, types.TypeMask), {{GetSysArch}})
+	addF(simdPackage, "{{.Name}}.Next", opLen2(ssaop.Op{{.Name}}Next, types.TypeMask), {{GetSysArch}})
+	addF(simdPackage, "{{.Name}}.All", opLen1(ssaop.Op{{.Name}}All, types.Types[types.TBOOL]), {{GetSysArch}})
+	addF(simdPackage, "{{.Name}}.None", opLen1(ssaop.Op{{.Name}}None, types.Types[types.TBOOL]), {{GetSysArch}})
+	addF(simdPackage, "{{.Name}}.Any", opLen1(ssaop.Op{{.Name}}Any, types.Types[types.TBOOL]), {{GetSysArch}})
+	addF(simdPackage, "{{.Name}}.And", opLen2(ssaop.Op{{.Name}}And, types.TypeMask), {{GetSysArch}})
+	addF(simdPackage, "{{.Name}}.AndNot", opLen2(ssaop.Op{{.Name}}AndNot, types.TypeMask), {{GetSysArch}})
+	addF(simdPackage, "{{.Name}}.Or", opLen2(ssaop.Op{{.Name}}Or, types.TypeMask), {{GetSysArch}})
+	addF(simdPackage, "{{.Name}}.Xor", opLen2(ssaop.Op{{.Name}}Xor, types.TypeMask), {{GetSysArch}})
+	addF(simdPackage, "{{.Name}}.Not", opLen1(ssaop.Op{{.Name}}Not, types.TypeMask), {{GetSysArch}})
+	addF(simdPackage, "{{.Name}}.TrailingZeros", opLen1(ssaop.Op{{.Name}}TrailingZeros, types.Types[types.TINT]), {{GetSysArch}})`)
 
-	var maskedLoadStore = templateNamed("maskedLoadStore", `	addF(simdPackage, "{{.Name}}.StoreArrayMasked", simdMaskedStore(ssaop.OpStoreMasked{{.ElemBits}}), sys.AMD64)`)
+	var maskedLoadStore = templateNamed("maskedLoadStore", `	addF(simdPackage, "load{{.Name}}ArrayMasked", simdMaskedLoad(ssaop.OpLoadMasked{{.ElemBits}}), sys.AMD64)
+	addF(simdPackage, "{{.Name}}.StoreArrayMasked", simdMaskedStore(ssaop.OpStoreMasked{{.ElemBits}}), sys.AMD64)`)
 
-	var vectorConversion = templateNamed("vectorConversion", `	addF(simdPackage, "{{.Tsrc.Name}}.As{{.Tdst.Name}}", func(s *state, n *ir.CallExpr, args []*ssa.Value) *ssa.Value { return args[0] }, {{GetSysArch}})`)
+	var maskedIfElse = templateNamed("maskedIfElse", `	addF(simdPackage, "{{.Name}}.Masked", opLen2(ssaop.OpMasked{{.MaskedOpSuffix}}, types.TypeVec{{.Size}}), sys.AMD64)
+	addF(simdPackage, "{{.Name}}.IfElse", opLen3(ssaop.OpIfElse{{.MaskedOpSuffix}}, types.TypeVec{{.Size}}), sys.AMD64)`)
 
 	var footer = `}`
 
@@ -180,9 +200,7 @@ func simd{{GetSIMDTag}}Intrinsics(addF func(pkg, fn string, b intrinsicBuilder, 
 	`, "arm64 type dot method intrinsics")
 
 	for _, conv := range vConvertFromTypeMap(typeMap) {
-		// Old As intrinsic
 		from, to := &conv.Tsrc, &conv.Tdst
-		doTemplate(vectorConversion, conv)
 
 		// New style factored conversion intrinsics always involve at least one unsigned type
 		if from.Name()[0] != 'U' && to.Name()[0] != 'U' {
@@ -217,6 +235,9 @@ func simd{{GetSIMDTag}}Intrinsics(addF func(pkg, fn string, b intrinsicBuilder, 
 	// TODO: Reconsider for ARM64 SVE which supports predicated loads/stores.
 	if CurrentArch().Arch == "amd64" {
 		for _, typ := range typesFromTypeMap(typeMap) {
+			if !typ.IsMask() && !typ.IsScalable() {
+				doTemplate(maskedIfElse, typ)
+			}
 			if typ.MaskedLoadStoreFilter() {
 				doTemplate(maskedLoadStore, typ)
 			}
@@ -225,7 +246,7 @@ func simd{{GetSIMDTag}}Intrinsics(addF func(pkg, fn string, b intrinsicBuilder, 
 
 	// The AVX mask template treats a mask as a data vector (no-op To/asMask
 	// conversions, And/Or/Not via reshaped vector ops, FromBits/ToBits); an SVE
-	// predicate is a P-register with just the memory APIs (Store/LoadMask). The
+	// predicate is a P-register with its own constructors and accessors. The
 	// predicate-consuming ops (Masked, IfElse, ...) are peephole optimizations of
 	// the data-vector ops, not mask methods, so they are not generated here.
 	maskTpl := mask

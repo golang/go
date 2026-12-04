@@ -224,6 +224,30 @@ func RewriteValue(v *ssa.Value) bool {
 		return rewriteValue_OpCom64(v)
 	case ssaop.OpCom8:
 		return rewriteValue_OpCom8(v)
+	case ssaop.OpConcatEvenInt16x8:
+		v.Op = ssaop.OpWasmI16x8ConcatEven
+		return true
+	case ssaop.OpConcatEvenInt32x4:
+		v.Op = ssaop.OpWasmI32x4ConcatEven
+		return true
+	case ssaop.OpConcatEvenInt64x2:
+		v.Op = ssaop.OpWasmI64x2ConcatEven
+		return true
+	case ssaop.OpConcatEvenInt8x16:
+		v.Op = ssaop.OpWasmI8x16ConcatEven
+		return true
+	case ssaop.OpConcatOddInt16x8:
+		v.Op = ssaop.OpWasmI16x8ConcatOdd
+		return true
+	case ssaop.OpConcatOddInt32x4:
+		v.Op = ssaop.OpWasmI32x4ConcatOdd
+		return true
+	case ssaop.OpConcatOddInt64x2:
+		v.Op = ssaop.OpWasmI64x2ConcatOdd
+		return true
+	case ssaop.OpConcatOddInt8x16:
+		v.Op = ssaop.OpWasmI8x16ConcatOdd
+		return true
 	case ssaop.OpCondSelect:
 		v.Op = ssaop.OpWasmSelect
 		return true
@@ -249,11 +273,8 @@ func RewriteValue(v *ssa.Value) bool {
 	case ssaop.OpConvert:
 		v.Op = ssaop.OpWasmLoweredConvert
 		return true
-	case ssaop.OpConvertLo2ToFloat64Int32x4:
-		v.Op = ssaop.OpWasmF64x2ConvertLowI32x4S
-		return true
-	case ssaop.OpConvertLo2ToFloat64Uint32x4:
-		v.Op = ssaop.OpWasmF64x2ConvertLowI32x4U
+	case ssaop.OpConvertToFloat32Float64x2:
+		v.Op = ssaop.OpWasmF32x4DemoteF64x2Zero
 		return true
 	case ssaop.OpConvertToFloat32Int32x4:
 		v.Op = ssaop.OpWasmF32x4ConvertI32x4S
@@ -261,11 +282,26 @@ func RewriteValue(v *ssa.Value) bool {
 	case ssaop.OpConvertToFloat32Uint32x4:
 		v.Op = ssaop.OpWasmF32x4ConvertI32x4U
 		return true
+	case ssaop.OpConvertToFloat64Float32x4:
+		v.Op = ssaop.OpWasmF64x2PromoteLowF32x4
+		return true
+	case ssaop.OpConvertToFloat64Int32x4:
+		v.Op = ssaop.OpWasmF64x2ConvertLowI32x4S
+		return true
+	case ssaop.OpConvertToFloat64Uint32x4:
+		v.Op = ssaop.OpWasmF64x2ConvertLowI32x4U
+		return true
 	case ssaop.OpConvertToInt32Float32x4:
 		v.Op = ssaop.OpWasmI32x4TruncSatF32x4S
 		return true
+	case ssaop.OpConvertToInt32Float64x2:
+		v.Op = ssaop.OpWasmI32x4TruncSatF64x2SZero
+		return true
 	case ssaop.OpConvertToUint32Float32x4:
 		v.Op = ssaop.OpWasmI32x4TruncSatF32x4U
+		return true
+	case ssaop.OpConvertToUint32Float64x2:
+		v.Op = ssaop.OpWasmI32x4TruncSatF64x2UZero
 		return true
 	case ssaop.OpCopysign:
 		v.Op = ssaop.OpWasmF64Copysign
@@ -373,6 +409,39 @@ func RewriteValue(v *ssa.Value) bool {
 	case ssaop.OpDivFloat64x2:
 		v.Op = ssaop.OpWasmF64x2Div
 		return true
+	case ssaop.OpDotProductPairsInt16x8:
+		v.Op = ssaop.OpWasmI32x4DotI16x8S
+		return true
+	case ssaop.OpElemFloat32x4:
+		v.Op = ssaop.OpWasmF32x4ExtractLane
+		return true
+	case ssaop.OpElemFloat64x2:
+		v.Op = ssaop.OpWasmF64x2ExtractLane
+		return true
+	case ssaop.OpElemInt16x8:
+		v.Op = ssaop.OpWasmI16x8ExtractLaneS
+		return true
+	case ssaop.OpElemInt32x4:
+		v.Op = ssaop.OpWasmI32x4ExtractLane
+		return true
+	case ssaop.OpElemInt64x2:
+		v.Op = ssaop.OpWasmI64x2ExtractLane
+		return true
+	case ssaop.OpElemInt8x16:
+		v.Op = ssaop.OpWasmI8x16ExtractLaneS
+		return true
+	case ssaop.OpElemUint16x8:
+		v.Op = ssaop.OpWasmI16x8ExtractLaneU
+		return true
+	case ssaop.OpElemUint32x4:
+		v.Op = ssaop.OpWasmI32x4ExtractLane
+		return true
+	case ssaop.OpElemUint64x2:
+		v.Op = ssaop.OpWasmI64x2ExtractLane
+		return true
+	case ssaop.OpElemUint8x16:
+		v.Op = ssaop.OpWasmI8x16ExtractLaneU
+		return true
 	case ssaop.OpEq16:
 		return rewriteValue_OpEq16(v)
 	case ssaop.OpEq32:
@@ -392,8 +461,7 @@ func RewriteValue(v *ssa.Value) bool {
 		v.Op = ssaop.OpWasmI64Eq
 		return true
 	case ssaop.OpEqPtr:
-		v.Op = ssaop.OpWasmI64Eq
-		return true
+		return rewriteValue_OpEqPtr(v)
 	case ssaop.OpEqualFloat32x4:
 		v.Op = ssaop.OpWasmF32x4Eq
 		return true
@@ -424,41 +492,29 @@ func RewriteValue(v *ssa.Value) bool {
 	case ssaop.OpEqualUint8x16:
 		v.Op = ssaop.OpWasmI8x16Eq
 		return true
-	case ssaop.OpExtendHi2ToInt64Int32x4:
-		v.Op = ssaop.OpWasmI64x2ExtendHighI32x4S
-		return true
-	case ssaop.OpExtendHi2ToUint64Uint32x4:
-		v.Op = ssaop.OpWasmI64x2ExtendHighI32x4U
-		return true
-	case ssaop.OpExtendHi4ToInt32Int16x8:
-		v.Op = ssaop.OpWasmI32x4ExtendHighI16x8S
-		return true
-	case ssaop.OpExtendHi4ToUint32Uint16x8:
-		v.Op = ssaop.OpWasmI32x4ExtendHighI16x8U
-		return true
-	case ssaop.OpExtendHi8ToInt16Int8x16:
-		v.Op = ssaop.OpWasmI16x8ExtendHighI8x16S
-		return true
-	case ssaop.OpExtendHi8ToUint16Uint8x16:
-		v.Op = ssaop.OpWasmI16x8ExtendHighI8x16U
-		return true
-	case ssaop.OpExtendLo2ToInt64Int32x4:
-		v.Op = ssaop.OpWasmI64x2ExtendLowI32x4S
-		return true
-	case ssaop.OpExtendLo2ToUint64Uint32x4:
-		v.Op = ssaop.OpWasmI64x2ExtendLowI32x4U
-		return true
-	case ssaop.OpExtendLo4ToInt32Int16x8:
-		v.Op = ssaop.OpWasmI32x4ExtendLowI16x8S
-		return true
-	case ssaop.OpExtendLo4ToUint32Uint16x8:
-		v.Op = ssaop.OpWasmI32x4ExtendLowI16x8U
-		return true
-	case ssaop.OpExtendLo8ToInt16Int8x16:
+	case ssaop.OpEqualVec128:
+		return rewriteValue_OpEqualVec128(v)
+	case ssaop.OpEqualVecFloat32x4:
+		return rewriteValue_OpEqualVecFloat32x4(v)
+	case ssaop.OpEqualVecFloat64x2:
+		return rewriteValue_OpEqualVecFloat64x2(v)
+	case ssaop.OpExtendToInt16Int8x16:
 		v.Op = ssaop.OpWasmI16x8ExtendLowI8x16S
 		return true
-	case ssaop.OpExtendLo8ToUint16Uint8x16:
+	case ssaop.OpExtendToInt32Int16x8:
+		v.Op = ssaop.OpWasmI32x4ExtendLowI16x8S
+		return true
+	case ssaop.OpExtendToInt64Int32x4:
+		v.Op = ssaop.OpWasmI64x2ExtendLowI32x4S
+		return true
+	case ssaop.OpExtendToUint16Uint8x16:
 		v.Op = ssaop.OpWasmI16x8ExtendLowI8x16U
+		return true
+	case ssaop.OpExtendToUint32Uint16x8:
+		v.Op = ssaop.OpWasmI32x4ExtendLowI16x8U
+		return true
+	case ssaop.OpExtendToUint64Uint32x4:
+		v.Op = ssaop.OpWasmI64x2ExtendLowI32x4U
 		return true
 	case ssaop.OpFloor:
 		v.Op = ssaop.OpWasmF64Floor
@@ -477,36 +533,6 @@ func RewriteValue(v *ssa.Value) bool {
 		return true
 	case ssaop.OpGetClosurePtr:
 		v.Op = ssaop.OpWasmLoweredGetClosurePtr
-		return true
-	case ssaop.OpGetElemFloat32x4:
-		v.Op = ssaop.OpWasmF32x4ExtractLane
-		return true
-	case ssaop.OpGetElemFloat64x2:
-		v.Op = ssaop.OpWasmF64x2ExtractLane
-		return true
-	case ssaop.OpGetElemInt16x8:
-		v.Op = ssaop.OpWasmI16x8ExtractLaneS
-		return true
-	case ssaop.OpGetElemInt32x4:
-		v.Op = ssaop.OpWasmI32x4ExtractLane
-		return true
-	case ssaop.OpGetElemInt64x2:
-		v.Op = ssaop.OpWasmI64x2ExtractLane
-		return true
-	case ssaop.OpGetElemInt8x16:
-		v.Op = ssaop.OpWasmI8x16ExtractLaneS
-		return true
-	case ssaop.OpGetElemUint16x8:
-		v.Op = ssaop.OpWasmI16x8ExtractLaneU
-		return true
-	case ssaop.OpGetElemUint32x4:
-		v.Op = ssaop.OpWasmI32x4ExtractLane
-		return true
-	case ssaop.OpGetElemUint64x2:
-		v.Op = ssaop.OpWasmI64x2ExtractLane
-		return true
-	case ssaop.OpGetElemUint8x16:
-		v.Op = ssaop.OpWasmI8x16ExtractLaneU
 		return true
 	case ssaop.OpGreaterEqualFloat32x4:
 		v.Op = ssaop.OpWasmF32x4Ge
@@ -566,17 +592,44 @@ func RewriteValue(v *ssa.Value) bool {
 		return rewriteValue_OpHmul64(v)
 	case ssaop.OpHmul64u:
 		return rewriteValue_OpHmul64u(v)
+	case ssaop.OpInt64Hi:
+		return rewriteValue_OpInt64Hi(v)
+	case ssaop.OpInt64Lo:
+		v.Op = ssaop.OpCopy
+		return true
 	case ssaop.OpInterCall:
 		v.Op = ssaop.OpWasmLoweredInterCall
 		return true
-	case ssaop.OpIsInBounds:
-		v.Op = ssaop.OpWasmI64LtU
+	case ssaop.OpInterleaveHiInt16x8:
+		v.Op = ssaop.OpWasmI16x8InterleaveHi
 		return true
+	case ssaop.OpInterleaveHiInt32x4:
+		v.Op = ssaop.OpWasmI32x4InterleaveHi
+		return true
+	case ssaop.OpInterleaveHiInt64x2:
+		v.Op = ssaop.OpWasmI64x2InterleaveHi
+		return true
+	case ssaop.OpInterleaveHiInt8x16:
+		v.Op = ssaop.OpWasmI8x16InterleaveHi
+		return true
+	case ssaop.OpInterleaveLoInt16x8:
+		v.Op = ssaop.OpWasmI16x8InterleaveLo
+		return true
+	case ssaop.OpInterleaveLoInt32x4:
+		v.Op = ssaop.OpWasmI32x4InterleaveLo
+		return true
+	case ssaop.OpInterleaveLoInt64x2:
+		v.Op = ssaop.OpWasmI64x2InterleaveLo
+		return true
+	case ssaop.OpInterleaveLoInt8x16:
+		v.Op = ssaop.OpWasmI8x16InterleaveLo
+		return true
+	case ssaop.OpIsInBounds:
+		return rewriteValue_OpIsInBounds(v)
 	case ssaop.OpIsNonNil:
 		return rewriteValue_OpIsNonNil(v)
 	case ssaop.OpIsSliceInBounds:
-		v.Op = ssaop.OpWasmI64LeU
-		return true
+		return rewriteValue_OpIsSliceInBounds(v)
 	case ssaop.OpLast:
 		return rewriteValue_OpLast(v)
 	case ssaop.OpLeq16:
@@ -688,6 +741,9 @@ func RewriteValue(v *ssa.Value) bool {
 	case ssaop.OpLookupOrZeroInt8x16:
 		v.Op = ssaop.OpWasmI8x16Swizzle
 		return true
+	case ssaop.OpLookupOrZeroUint8x16:
+		v.Op = ssaop.OpWasmI8x16Swizzle
+		return true
 	case ssaop.OpLsh16x16:
 		return rewriteValue_OpLsh16x16(v)
 	case ssaop.OpLsh16x32:
@@ -723,6 +779,12 @@ func RewriteValue(v *ssa.Value) bool {
 		return true
 	case ssaop.OpLsh8x8:
 		return rewriteValue_OpLsh8x8(v)
+	case ssaop.OpMax32F:
+		v.Op = ssaop.OpWasmF32Max
+		return true
+	case ssaop.OpMax64F:
+		v.Op = ssaop.OpWasmF64Max
+		return true
 	case ssaop.OpMaxFloat32x4:
 		v.Op = ssaop.OpWasmF32x4Max
 		return true
@@ -746,6 +808,12 @@ func RewriteValue(v *ssa.Value) bool {
 		return true
 	case ssaop.OpMaxUint8x16:
 		v.Op = ssaop.OpWasmI8x16MaxU
+		return true
+	case ssaop.OpMin32F:
+		v.Op = ssaop.OpWasmF32Min
+		return true
+	case ssaop.OpMin64F:
+		v.Op = ssaop.OpWasmF64Min
 		return true
 	case ssaop.OpMinFloat32x4:
 		v.Op = ssaop.OpWasmF32x4Min
@@ -832,40 +900,22 @@ func RewriteValue(v *ssa.Value) bool {
 	case ssaop.OpMulUint64x2:
 		v.Op = ssaop.OpWasmI64x2Mul
 		return true
-	case ssaop.OpMulWidenHiInt16x8:
-		v.Op = ssaop.OpWasmI32x4ExtmulHighI16x8S
-		return true
-	case ssaop.OpMulWidenHiInt32x4:
-		v.Op = ssaop.OpWasmI64x2ExtmulHighI32x4S
-		return true
-	case ssaop.OpMulWidenHiInt8x16:
-		v.Op = ssaop.OpWasmI16x8ExtmulHighI8x16S
-		return true
-	case ssaop.OpMulWidenHiUint16x8:
-		v.Op = ssaop.OpWasmI32x4ExtmulHighI16x8U
-		return true
-	case ssaop.OpMulWidenHiUint32x4:
-		v.Op = ssaop.OpWasmI64x2ExtmulHighI32x4U
-		return true
-	case ssaop.OpMulWidenHiUint8x16:
-		v.Op = ssaop.OpWasmI16x8ExtmulHighI8x16U
-		return true
-	case ssaop.OpMulWidenLoInt16x8:
+	case ssaop.OpMulWidenInt16x8:
 		v.Op = ssaop.OpWasmI32x4ExtmulLowI16x8S
 		return true
-	case ssaop.OpMulWidenLoInt32x4:
+	case ssaop.OpMulWidenInt32x4:
 		v.Op = ssaop.OpWasmI64x2ExtmulLowI32x4S
 		return true
-	case ssaop.OpMulWidenLoInt8x16:
+	case ssaop.OpMulWidenInt8x16:
 		v.Op = ssaop.OpWasmI16x8ExtmulLowI8x16S
 		return true
-	case ssaop.OpMulWidenLoUint16x8:
+	case ssaop.OpMulWidenUint16x8:
 		v.Op = ssaop.OpWasmI32x4ExtmulLowI16x8U
 		return true
-	case ssaop.OpMulWidenLoUint32x4:
+	case ssaop.OpMulWidenUint32x4:
 		v.Op = ssaop.OpWasmI64x2ExtmulLowI32x4U
 		return true
-	case ssaop.OpMulWidenLoUint8x16:
+	case ssaop.OpMulWidenUint8x16:
 		v.Op = ssaop.OpWasmI16x8ExtmulLowI8x16U
 		return true
 	case ssaop.OpNeg16:
@@ -919,8 +969,7 @@ func RewriteValue(v *ssa.Value) bool {
 		v.Op = ssaop.OpWasmI64Ne
 		return true
 	case ssaop.OpNeqPtr:
-		v.Op = ssaop.OpWasmI64Ne
-		return true
+		return rewriteValue_OpNeqPtr(v)
 	case ssaop.OpNilCheck:
 		v.Op = ssaop.OpWasmLoweredNilCheck
 		return true
@@ -1026,6 +1075,9 @@ func RewriteValue(v *ssa.Value) bool {
 	case ssaop.OpOrUint8x16:
 		v.Op = ssaop.OpWasmV128Or
 		return true
+	case ssaop.OpPanicExtend:
+		v.Op = ssaop.OpWasmLoweredPanicExtend
+		return true
 	case ssaop.OpPopCount16:
 		return rewriteValue_OpPopCount16(v)
 	case ssaop.OpPopCount32:
@@ -1035,14 +1087,6 @@ func RewriteValue(v *ssa.Value) bool {
 		return true
 	case ssaop.OpPopCount8:
 		return rewriteValue_OpPopCount8(v)
-	case ssaop.OpRotateAllLeftVarInt16x8:
-		return rewriteValue_OpRotateAllLeftVarInt16x8(v)
-	case ssaop.OpRotateAllLeftVarInt32x4:
-		return rewriteValue_OpRotateAllLeftVarInt32x4(v)
-	case ssaop.OpRotateAllLeftVarInt64x2:
-		return rewriteValue_OpRotateAllLeftVarInt64x2(v)
-	case ssaop.OpRotateAllLeftVarInt8x16:
-		return rewriteValue_OpRotateAllLeftVarInt8x16(v)
 	case ssaop.OpRotateAllLeftVarUint16x8:
 		return rewriteValue_OpRotateAllLeftVarUint16x8(v)
 	case ssaop.OpRotateAllLeftVarUint32x4:
@@ -1051,14 +1095,6 @@ func RewriteValue(v *ssa.Value) bool {
 		return rewriteValue_OpRotateAllLeftVarUint64x2(v)
 	case ssaop.OpRotateAllLeftVarUint8x16:
 		return rewriteValue_OpRotateAllLeftVarUint8x16(v)
-	case ssaop.OpRotateAllRightVarInt16x8:
-		return rewriteValue_OpRotateAllRightVarInt16x8(v)
-	case ssaop.OpRotateAllRightVarInt32x4:
-		return rewriteValue_OpRotateAllRightVarInt32x4(v)
-	case ssaop.OpRotateAllRightVarInt64x2:
-		return rewriteValue_OpRotateAllRightVarInt64x2(v)
-	case ssaop.OpRotateAllRightVarInt8x16:
-		return rewriteValue_OpRotateAllRightVarInt8x16(v)
 	case ssaop.OpRotateAllRightVarUint16x8:
 		return rewriteValue_OpRotateAllRightVarUint16x8(v)
 	case ssaop.OpRotateAllRightVarUint32x4:
@@ -1346,6 +1382,22 @@ func RewriteValue(v *ssa.Value) bool {
 		return rewriteValue_OpWasmF64Add(v)
 	case ssaop.OpWasmF64Mul:
 		return rewriteValue_OpWasmF64Mul(v)
+	case ssaop.OpWasmI16x8ExtendLowI8x16S:
+		return rewriteValue_OpWasmI16x8ExtendLowI8x16S(v)
+	case ssaop.OpWasmI16x8ExtendLowI8x16U:
+		return rewriteValue_OpWasmI16x8ExtendLowI8x16U(v)
+	case ssaop.OpWasmI16x8ExtmulLowI8x16S:
+		return rewriteValue_OpWasmI16x8ExtmulLowI8x16S(v)
+	case ssaop.OpWasmI16x8ExtmulLowI8x16U:
+		return rewriteValue_OpWasmI16x8ExtmulLowI8x16U(v)
+	case ssaop.OpWasmI32x4ExtendLowI16x8S:
+		return rewriteValue_OpWasmI32x4ExtendLowI16x8S(v)
+	case ssaop.OpWasmI32x4ExtendLowI16x8U:
+		return rewriteValue_OpWasmI32x4ExtendLowI16x8U(v)
+	case ssaop.OpWasmI32x4ExtmulLowI16x8S:
+		return rewriteValue_OpWasmI32x4ExtmulLowI16x8S(v)
+	case ssaop.OpWasmI32x4ExtmulLowI16x8U:
+		return rewriteValue_OpWasmI32x4ExtmulLowI16x8U(v)
 	case ssaop.OpWasmI64Add:
 		return rewriteValue_OpWasmI64Add(v)
 	case ssaop.OpWasmI64AddConst:
@@ -1404,6 +1456,14 @@ func RewriteValue(v *ssa.Value) bool {
 		return rewriteValue_OpWasmI64Sub(v)
 	case ssaop.OpWasmI64Xor:
 		return rewriteValue_OpWasmI64Xor(v)
+	case ssaop.OpWasmI64x2ExtendLowI32x4S:
+		return rewriteValue_OpWasmI64x2ExtendLowI32x4S(v)
+	case ssaop.OpWasmI64x2ExtendLowI32x4U:
+		return rewriteValue_OpWasmI64x2ExtendLowI32x4U(v)
+	case ssaop.OpWasmI64x2ExtmulLowI32x4S:
+		return rewriteValue_OpWasmI64x2ExtmulLowI32x4S(v)
+	case ssaop.OpWasmI64x2ExtmulLowI32x4U:
+		return rewriteValue_OpWasmI64x2ExtmulLowI32x4U(v)
 	case ssaop.OpXor16:
 		v.Op = ssaop.OpWasmI64Xor
 		return true
@@ -1457,6 +1517,50 @@ func RewriteValue(v *ssa.Value) bool {
 	case ssaop.OpZeroSIMD:
 		v.Op = ssaop.OpWasmV128Zero
 		return true
+	case ssaop.OpbitSelectInt16x8:
+		v.Op = ssaop.OpWasmV128Bitselect
+		return true
+	case ssaop.OpbitSelectInt32x4:
+		v.Op = ssaop.OpWasmV128Bitselect
+		return true
+	case ssaop.OpbitSelectInt64x2:
+		v.Op = ssaop.OpWasmV128Bitselect
+		return true
+	case ssaop.OpbitSelectInt8x16:
+		v.Op = ssaop.OpWasmV128Bitselect
+		return true
+	case ssaop.OpbitSelectUint16x8:
+		v.Op = ssaop.OpWasmV128Bitselect
+		return true
+	case ssaop.OpbitSelectUint32x4:
+		v.Op = ssaop.OpWasmV128Bitselect
+		return true
+	case ssaop.OpbitSelectUint64x2:
+		v.Op = ssaop.OpWasmV128Bitselect
+		return true
+	case ssaop.OpbitSelectUint8x16:
+		v.Op = ssaop.OpWasmV128Bitselect
+		return true
+	case ssaop.OpconcatSaturateToInt16Int32x4:
+		v.Op = ssaop.OpWasmI16x8NarrowI32x4S
+		return true
+	case ssaop.OpconcatSaturateToInt8Int16x8:
+		v.Op = ssaop.OpWasmI8x16NarrowI16x8S
+		return true
+	case ssaop.OpconcatSaturateToUint16Int32x4:
+		v.Op = ssaop.OpWasmI16x8NarrowI32x4U
+		return true
+	case ssaop.OpconcatSaturateToUint8Int16x8:
+		v.Op = ssaop.OpWasmI8x16NarrowI16x8U
+		return true
+	case ssaop.Opswap16Uint8x16:
+		return rewriteValue_Opswap16Uint8x16(v)
+	case ssaop.Opswap32Uint8x16:
+		return rewriteValue_Opswap32Uint8x16(v)
+	case ssaop.Opswap64Uint8x16:
+		return rewriteValue_Opswap64Uint8x16(v)
+	case ssaop.Opswap8Uint8x16:
+		return rewriteValue_Opswap8Uint8x16(v)
 	}
 	return false
 }
@@ -1973,6 +2077,95 @@ func rewriteValue_OpEq8(v *ssa.Value) bool {
 		return true
 	}
 }
+func rewriteValue_OpEqPtr(v *ssa.Value) bool {
+	v_1 := v.Args[1]
+	v_0 := v.Args[0]
+	b := v.Block
+	config := b.Func.Config
+	// match: (EqPtr x y)
+	// cond: config.PtrSize == 4
+	// result: (I64Eq (ZeroExt32to64 <x.Type> x) (ZeroExt32to64 <y.Type> y))
+	for {
+		x := v_0
+		y := v_1
+		if !(config.PtrSize == 4) {
+			break
+		}
+		v.Reset(ssaop.OpWasmI64Eq)
+		v0 := b.NewValue0(v.Pos, ssaop.OpZeroExt32to64, x.Type)
+		v0.AddArg(x)
+		v1 := b.NewValue0(v.Pos, ssaop.OpZeroExt32to64, y.Type)
+		v1.AddArg(y)
+		v.AddArg2(v0, v1)
+		return true
+	}
+	// match: (EqPtr x y)
+	// result: (I64Eq x y)
+	for {
+		x := v_0
+		y := v_1
+		v.Reset(ssaop.OpWasmI64Eq)
+		v.AddArg2(x, y)
+		return true
+	}
+}
+func rewriteValue_OpEqualVec128(v *ssa.Value) bool {
+	v_1 := v.Args[1]
+	v_0 := v.Args[0]
+	b := v.Block
+	typ := &b.Func.Config.Types
+	// match: (EqualVec128 x y)
+	// result: (I64Eqz (V128AnyTrue (V128Xor x y)))
+	for {
+		x := v_0
+		y := v_1
+		v.Reset(ssaop.OpWasmI64Eqz)
+		v0 := b.NewValue0(v.Pos, ssaop.OpWasmV128AnyTrue, typ.Bool)
+		v1 := b.NewValue0(v.Pos, ssaop.OpWasmV128Xor, typ.Vec128)
+		v1.AddArg2(x, y)
+		v0.AddArg(v1)
+		v.AddArg(v0)
+		return true
+	}
+}
+func rewriteValue_OpEqualVecFloat32x4(v *ssa.Value) bool {
+	v_1 := v.Args[1]
+	v_0 := v.Args[0]
+	b := v.Block
+	typ := &b.Func.Config.Types
+	// match: (EqualVecFloat32x4 x y)
+	// result: (I64Eqz (V128AnyTrue (F32x4Ne x y)))
+	for {
+		x := v_0
+		y := v_1
+		v.Reset(ssaop.OpWasmI64Eqz)
+		v0 := b.NewValue0(v.Pos, ssaop.OpWasmV128AnyTrue, typ.Bool)
+		v1 := b.NewValue0(v.Pos, ssaop.OpWasmF32x4Ne, typ.Vec128)
+		v1.AddArg2(x, y)
+		v0.AddArg(v1)
+		v.AddArg(v0)
+		return true
+	}
+}
+func rewriteValue_OpEqualVecFloat64x2(v *ssa.Value) bool {
+	v_1 := v.Args[1]
+	v_0 := v.Args[0]
+	b := v.Block
+	typ := &b.Func.Config.Types
+	// match: (EqualVecFloat64x2 x y)
+	// result: (I64Eqz (V128AnyTrue (F64x2Ne x y)))
+	for {
+		x := v_0
+		y := v_1
+		v.Reset(ssaop.OpWasmI64Eqz)
+		v0 := b.NewValue0(v.Pos, ssaop.OpWasmV128AnyTrue, typ.Bool)
+		v1 := b.NewValue0(v.Pos, ssaop.OpWasmF64x2Ne, typ.Vec128)
+		v1.AddArg2(x, y)
+		v0.AddArg(v1)
+		v.AddArg(v0)
+		return true
+	}
+}
 func rewriteValue_OpHmul64(v *ssa.Value) bool {
 	v_1 := v.Args[1]
 	v_0 := v.Args[0]
@@ -2075,10 +2268,75 @@ func rewriteValue_OpHmul64u(v *ssa.Value) bool {
 		return true
 	}
 }
-func rewriteValue_OpIsNonNil(v *ssa.Value) bool {
+func rewriteValue_OpInt64Hi(v *ssa.Value) bool {
 	v_0 := v.Args[0]
 	b := v.Block
 	typ := &b.Func.Config.Types
+	// match: (Int64Hi x)
+	// result: (I64ShrU x (I64Const [32]))
+	for {
+		x := v_0
+		v.Reset(ssaop.OpWasmI64ShrU)
+		v0 := b.NewValue0(v.Pos, ssaop.OpWasmI64Const, typ.Int64)
+		v0.AuxInt = ssa.Int64ToAuxInt(32)
+		v.AddArg2(x, v0)
+		return true
+	}
+}
+func rewriteValue_OpIsInBounds(v *ssa.Value) bool {
+	v_1 := v.Args[1]
+	v_0 := v.Args[0]
+	b := v.Block
+	config := b.Func.Config
+	typ := &b.Func.Config.Types
+	// match: (IsInBounds idx len)
+	// cond: config.PtrSize == 4
+	// result: (I64LtU (ZeroExt32to64 idx) (ZeroExt32to64 len))
+	for {
+		idx := v_0
+		len := v_1
+		if !(config.PtrSize == 4) {
+			break
+		}
+		v.Reset(ssaop.OpWasmI64LtU)
+		v0 := b.NewValue0(v.Pos, ssaop.OpZeroExt32to64, typ.UInt64)
+		v0.AddArg(idx)
+		v1 := b.NewValue0(v.Pos, ssaop.OpZeroExt32to64, typ.UInt64)
+		v1.AddArg(len)
+		v.AddArg2(v0, v1)
+		return true
+	}
+	// match: (IsInBounds idx len)
+	// result: (I64LtU idx len)
+	for {
+		idx := v_0
+		len := v_1
+		v.Reset(ssaop.OpWasmI64LtU)
+		v.AddArg2(idx, len)
+		return true
+	}
+}
+func rewriteValue_OpIsNonNil(v *ssa.Value) bool {
+	v_0 := v.Args[0]
+	b := v.Block
+	config := b.Func.Config
+	typ := &b.Func.Config.Types
+	// match: (IsNonNil p)
+	// cond: config.PtrSize == 4
+	// result: (I64Eqz (I64Eqz (ZeroExt32to64 <p.Type> p)))
+	for {
+		p := v_0
+		if !(config.PtrSize == 4) {
+			break
+		}
+		v.Reset(ssaop.OpWasmI64Eqz)
+		v0 := b.NewValue0(v.Pos, ssaop.OpWasmI64Eqz, typ.Bool)
+		v1 := b.NewValue0(v.Pos, ssaop.OpZeroExt32to64, p.Type)
+		v1.AddArg(p)
+		v0.AddArg(v1)
+		v.AddArg(v0)
+		return true
+	}
 	// match: (IsNonNil p)
 	// result: (I64Eqz (I64Eqz p))
 	for {
@@ -2087,6 +2345,39 @@ func rewriteValue_OpIsNonNil(v *ssa.Value) bool {
 		v0 := b.NewValue0(v.Pos, ssaop.OpWasmI64Eqz, typ.Bool)
 		v0.AddArg(p)
 		v.AddArg(v0)
+		return true
+	}
+}
+func rewriteValue_OpIsSliceInBounds(v *ssa.Value) bool {
+	v_1 := v.Args[1]
+	v_0 := v.Args[0]
+	b := v.Block
+	config := b.Func.Config
+	typ := &b.Func.Config.Types
+	// match: (IsSliceInBounds idx len)
+	// cond: config.PtrSize == 4
+	// result: (I64LeU (ZeroExt32to64 idx) (ZeroExt32to64 len))
+	for {
+		idx := v_0
+		len := v_1
+		if !(config.PtrSize == 4) {
+			break
+		}
+		v.Reset(ssaop.OpWasmI64LeU)
+		v0 := b.NewValue0(v.Pos, ssaop.OpZeroExt32to64, typ.UInt64)
+		v0.AddArg(idx)
+		v1 := b.NewValue0(v.Pos, ssaop.OpZeroExt32to64, typ.UInt64)
+		v1.AddArg(len)
+		v.AddArg2(v0, v1)
+		return true
+	}
+	// match: (IsSliceInBounds idx len)
+	// result: (I64LeU idx len)
+	for {
+		idx := v_0
+		len := v_1
+		v.Reset(ssaop.OpWasmI64LeU)
+		v.AddArg2(idx, len)
 		return true
 	}
 }
@@ -3286,6 +3577,38 @@ func rewriteValue_OpNeq8(v *ssa.Value) bool {
 		return true
 	}
 }
+func rewriteValue_OpNeqPtr(v *ssa.Value) bool {
+	v_1 := v.Args[1]
+	v_0 := v.Args[0]
+	b := v.Block
+	config := b.Func.Config
+	// match: (NeqPtr x y)
+	// cond: config.PtrSize == 4
+	// result: (I64Ne (ZeroExt32to64 <x.Type> x) (ZeroExt32to64 <y.Type> y))
+	for {
+		x := v_0
+		y := v_1
+		if !(config.PtrSize == 4) {
+			break
+		}
+		v.Reset(ssaop.OpWasmI64Ne)
+		v0 := b.NewValue0(v.Pos, ssaop.OpZeroExt32to64, x.Type)
+		v0.AddArg(x)
+		v1 := b.NewValue0(v.Pos, ssaop.OpZeroExt32to64, y.Type)
+		v1.AddArg(y)
+		v.AddArg2(v0, v1)
+		return true
+	}
+	// match: (NeqPtr x y)
+	// result: (I64Ne x y)
+	for {
+		x := v_0
+		y := v_1
+		v.Reset(ssaop.OpWasmI64Ne)
+		v.AddArg2(x, y)
+		return true
+	}
+}
 func rewriteValue_OpPopCount16(v *ssa.Value) bool {
 	v_0 := v.Args[0]
 	b := v.Block
@@ -3328,98 +3651,6 @@ func rewriteValue_OpPopCount8(v *ssa.Value) bool {
 		v0 := b.NewValue0(v.Pos, ssaop.OpZeroExt8to64, typ.UInt64)
 		v0.AddArg(x)
 		v.AddArg(v0)
-		return true
-	}
-}
-func rewriteValue_OpRotateAllLeftVarInt16x8(v *ssa.Value) bool {
-	v_1 := v.Args[1]
-	v_0 := v.Args[0]
-	b := v.Block
-	typ := &b.Func.Config.Types
-	// match: (RotateAllLeftVarInt16x8 x y)
-	// result: (V128Or (I16x8Shl x y) (I16x8ShrU x (I64Sub (I64Const [16]) y)))
-	for {
-		x := v_0
-		y := v_1
-		v.Reset(ssaop.OpWasmV128Or)
-		v0 := b.NewValue0(v.Pos, ssaop.OpWasmI16x8Shl, typ.Vec128)
-		v0.AddArg2(x, y)
-		v1 := b.NewValue0(v.Pos, ssaop.OpWasmI16x8ShrU, typ.Vec128)
-		v2 := b.NewValue0(v.Pos, ssaop.OpWasmI64Sub, typ.Int64)
-		v3 := b.NewValue0(v.Pos, ssaop.OpWasmI64Const, typ.Int64)
-		v3.AuxInt = ssa.Int64ToAuxInt(16)
-		v2.AddArg2(v3, y)
-		v1.AddArg2(x, v2)
-		v.AddArg2(v0, v1)
-		return true
-	}
-}
-func rewriteValue_OpRotateAllLeftVarInt32x4(v *ssa.Value) bool {
-	v_1 := v.Args[1]
-	v_0 := v.Args[0]
-	b := v.Block
-	typ := &b.Func.Config.Types
-	// match: (RotateAllLeftVarInt32x4 x y)
-	// result: (V128Or (I32x4Shl x y) (I32x4ShrU x (I64Sub (I64Const [32]) y)))
-	for {
-		x := v_0
-		y := v_1
-		v.Reset(ssaop.OpWasmV128Or)
-		v0 := b.NewValue0(v.Pos, ssaop.OpWasmI32x4Shl, typ.Vec128)
-		v0.AddArg2(x, y)
-		v1 := b.NewValue0(v.Pos, ssaop.OpWasmI32x4ShrU, typ.Vec128)
-		v2 := b.NewValue0(v.Pos, ssaop.OpWasmI64Sub, typ.Int64)
-		v3 := b.NewValue0(v.Pos, ssaop.OpWasmI64Const, typ.Int64)
-		v3.AuxInt = ssa.Int64ToAuxInt(32)
-		v2.AddArg2(v3, y)
-		v1.AddArg2(x, v2)
-		v.AddArg2(v0, v1)
-		return true
-	}
-}
-func rewriteValue_OpRotateAllLeftVarInt64x2(v *ssa.Value) bool {
-	v_1 := v.Args[1]
-	v_0 := v.Args[0]
-	b := v.Block
-	typ := &b.Func.Config.Types
-	// match: (RotateAllLeftVarInt64x2 x y)
-	// result: (V128Or (I64x2Shl x y) (I64x2ShrU x (I64Sub (I64Const [64]) y)))
-	for {
-		x := v_0
-		y := v_1
-		v.Reset(ssaop.OpWasmV128Or)
-		v0 := b.NewValue0(v.Pos, ssaop.OpWasmI64x2Shl, typ.Vec128)
-		v0.AddArg2(x, y)
-		v1 := b.NewValue0(v.Pos, ssaop.OpWasmI64x2ShrU, typ.Vec128)
-		v2 := b.NewValue0(v.Pos, ssaop.OpWasmI64Sub, typ.Int64)
-		v3 := b.NewValue0(v.Pos, ssaop.OpWasmI64Const, typ.Int64)
-		v3.AuxInt = ssa.Int64ToAuxInt(64)
-		v2.AddArg2(v3, y)
-		v1.AddArg2(x, v2)
-		v.AddArg2(v0, v1)
-		return true
-	}
-}
-func rewriteValue_OpRotateAllLeftVarInt8x16(v *ssa.Value) bool {
-	v_1 := v.Args[1]
-	v_0 := v.Args[0]
-	b := v.Block
-	typ := &b.Func.Config.Types
-	// match: (RotateAllLeftVarInt8x16 x y)
-	// result: (V128Or (I8x16Shl x y) (I8x16ShrU x (I64Sub (I64Const [8]) y)))
-	for {
-		x := v_0
-		y := v_1
-		v.Reset(ssaop.OpWasmV128Or)
-		v0 := b.NewValue0(v.Pos, ssaop.OpWasmI8x16Shl, typ.Vec128)
-		v0.AddArg2(x, y)
-		v1 := b.NewValue0(v.Pos, ssaop.OpWasmI8x16ShrU, typ.Vec128)
-		v2 := b.NewValue0(v.Pos, ssaop.OpWasmI64Sub, typ.Int64)
-		v3 := b.NewValue0(v.Pos, ssaop.OpWasmI64Const, typ.Int64)
-		v3.AuxInt = ssa.Int64ToAuxInt(8)
-		v2.AddArg2(v3, y)
-		v1.AddArg2(x, v2)
-		v.AddArg2(v0, v1)
 		return true
 	}
 }
@@ -3506,98 +3737,6 @@ func rewriteValue_OpRotateAllLeftVarUint8x16(v *ssa.Value) bool {
 		v0 := b.NewValue0(v.Pos, ssaop.OpWasmI8x16Shl, typ.Vec128)
 		v0.AddArg2(x, y)
 		v1 := b.NewValue0(v.Pos, ssaop.OpWasmI8x16ShrU, typ.Vec128)
-		v2 := b.NewValue0(v.Pos, ssaop.OpWasmI64Sub, typ.Int64)
-		v3 := b.NewValue0(v.Pos, ssaop.OpWasmI64Const, typ.Int64)
-		v3.AuxInt = ssa.Int64ToAuxInt(8)
-		v2.AddArg2(v3, y)
-		v1.AddArg2(x, v2)
-		v.AddArg2(v0, v1)
-		return true
-	}
-}
-func rewriteValue_OpRotateAllRightVarInt16x8(v *ssa.Value) bool {
-	v_1 := v.Args[1]
-	v_0 := v.Args[0]
-	b := v.Block
-	typ := &b.Func.Config.Types
-	// match: (RotateAllRightVarInt16x8 x y)
-	// result: (V128Or (I16x8ShrU x y) (I16x8Shl x (I64Sub (I64Const [16]) y)))
-	for {
-		x := v_0
-		y := v_1
-		v.Reset(ssaop.OpWasmV128Or)
-		v0 := b.NewValue0(v.Pos, ssaop.OpWasmI16x8ShrU, typ.Vec128)
-		v0.AddArg2(x, y)
-		v1 := b.NewValue0(v.Pos, ssaop.OpWasmI16x8Shl, typ.Vec128)
-		v2 := b.NewValue0(v.Pos, ssaop.OpWasmI64Sub, typ.Int64)
-		v3 := b.NewValue0(v.Pos, ssaop.OpWasmI64Const, typ.Int64)
-		v3.AuxInt = ssa.Int64ToAuxInt(16)
-		v2.AddArg2(v3, y)
-		v1.AddArg2(x, v2)
-		v.AddArg2(v0, v1)
-		return true
-	}
-}
-func rewriteValue_OpRotateAllRightVarInt32x4(v *ssa.Value) bool {
-	v_1 := v.Args[1]
-	v_0 := v.Args[0]
-	b := v.Block
-	typ := &b.Func.Config.Types
-	// match: (RotateAllRightVarInt32x4 x y)
-	// result: (V128Or (I32x4ShrU x y) (I32x4Shl x (I64Sub (I64Const [32]) y)))
-	for {
-		x := v_0
-		y := v_1
-		v.Reset(ssaop.OpWasmV128Or)
-		v0 := b.NewValue0(v.Pos, ssaop.OpWasmI32x4ShrU, typ.Vec128)
-		v0.AddArg2(x, y)
-		v1 := b.NewValue0(v.Pos, ssaop.OpWasmI32x4Shl, typ.Vec128)
-		v2 := b.NewValue0(v.Pos, ssaop.OpWasmI64Sub, typ.Int64)
-		v3 := b.NewValue0(v.Pos, ssaop.OpWasmI64Const, typ.Int64)
-		v3.AuxInt = ssa.Int64ToAuxInt(32)
-		v2.AddArg2(v3, y)
-		v1.AddArg2(x, v2)
-		v.AddArg2(v0, v1)
-		return true
-	}
-}
-func rewriteValue_OpRotateAllRightVarInt64x2(v *ssa.Value) bool {
-	v_1 := v.Args[1]
-	v_0 := v.Args[0]
-	b := v.Block
-	typ := &b.Func.Config.Types
-	// match: (RotateAllRightVarInt64x2 x y)
-	// result: (V128Or (I64x2ShrU x y) (I64x2Shl x (I64Sub (I64Const [64]) y)))
-	for {
-		x := v_0
-		y := v_1
-		v.Reset(ssaop.OpWasmV128Or)
-		v0 := b.NewValue0(v.Pos, ssaop.OpWasmI64x2ShrU, typ.Vec128)
-		v0.AddArg2(x, y)
-		v1 := b.NewValue0(v.Pos, ssaop.OpWasmI64x2Shl, typ.Vec128)
-		v2 := b.NewValue0(v.Pos, ssaop.OpWasmI64Sub, typ.Int64)
-		v3 := b.NewValue0(v.Pos, ssaop.OpWasmI64Const, typ.Int64)
-		v3.AuxInt = ssa.Int64ToAuxInt(64)
-		v2.AddArg2(v3, y)
-		v1.AddArg2(x, v2)
-		v.AddArg2(v0, v1)
-		return true
-	}
-}
-func rewriteValue_OpRotateAllRightVarInt8x16(v *ssa.Value) bool {
-	v_1 := v.Args[1]
-	v_0 := v.Args[0]
-	b := v.Block
-	typ := &b.Func.Config.Types
-	// match: (RotateAllRightVarInt8x16 x y)
-	// result: (V128Or (I8x16ShrU x y) (I8x16Shl x (I64Sub (I64Const [8]) y)))
-	for {
-		x := v_0
-		y := v_1
-		v.Reset(ssaop.OpWasmV128Or)
-		v0 := b.NewValue0(v.Pos, ssaop.OpWasmI8x16ShrU, typ.Vec128)
-		v0.AddArg2(x, y)
-		v1 := b.NewValue0(v.Pos, ssaop.OpWasmI8x16Shl, typ.Vec128)
 		v2 := b.NewValue0(v.Pos, ssaop.OpWasmI64Sub, typ.Int64)
 		v3 := b.NewValue0(v.Pos, ssaop.OpWasmI64Const, typ.Int64)
 		v3.AuxInt = ssa.Int64ToAuxInt(8)
@@ -5943,6 +6082,218 @@ func rewriteValue_OpWasmF64Mul(v *ssa.Value) bool {
 	}
 	return false
 }
+func rewriteValue_OpWasmI16x8ExtendLowI8x16S(v *ssa.Value) bool {
+	v_0 := v.Args[0]
+	// match: (I16x8ExtendLowI8x16S (F64x2ReplaceLane [0] _ (F64x2ExtractLane [1] x)))
+	// result: (I16x8ExtendHighI8x16S x)
+	for {
+		if v_0.Op != ssaop.OpWasmF64x2ReplaceLane || ssa.AuxIntToUint8(v_0.AuxInt) != 0 {
+			break
+		}
+		_ = v_0.Args[1]
+		v_0_1 := v_0.Args[1]
+		if v_0_1.Op != ssaop.OpWasmF64x2ExtractLane || ssa.AuxIntToUint8(v_0_1.AuxInt) != 1 {
+			break
+		}
+		x := v_0_1.Args[0]
+		v.Reset(ssaop.OpWasmI16x8ExtendHighI8x16S)
+		v.AddArg(x)
+		return true
+	}
+	return false
+}
+func rewriteValue_OpWasmI16x8ExtendLowI8x16U(v *ssa.Value) bool {
+	v_0 := v.Args[0]
+	// match: (I16x8ExtendLowI8x16U (F64x2ReplaceLane [0] _ (F64x2ExtractLane [1] x)))
+	// result: (I16x8ExtendHighI8x16U x)
+	for {
+		if v_0.Op != ssaop.OpWasmF64x2ReplaceLane || ssa.AuxIntToUint8(v_0.AuxInt) != 0 {
+			break
+		}
+		_ = v_0.Args[1]
+		v_0_1 := v_0.Args[1]
+		if v_0_1.Op != ssaop.OpWasmF64x2ExtractLane || ssa.AuxIntToUint8(v_0_1.AuxInt) != 1 {
+			break
+		}
+		x := v_0_1.Args[0]
+		v.Reset(ssaop.OpWasmI16x8ExtendHighI8x16U)
+		v.AddArg(x)
+		return true
+	}
+	return false
+}
+func rewriteValue_OpWasmI16x8ExtmulLowI8x16S(v *ssa.Value) bool {
+	v_1 := v.Args[1]
+	v_0 := v.Args[0]
+	// match: (I16x8ExtmulLowI8x16S (F64x2ReplaceLane [0] _ (F64x2ExtractLane [1] x)) (F64x2ReplaceLane [0] _ (F64x2ExtractLane [1] y)))
+	// result: (I16x8ExtmulHighI8x16S x y)
+	for {
+		for _i0 := 0; _i0 <= 1; _i0, v_0, v_1 = _i0+1, v_1, v_0 {
+			if v_0.Op != ssaop.OpWasmF64x2ReplaceLane || ssa.AuxIntToUint8(v_0.AuxInt) != 0 {
+				continue
+			}
+			_ = v_0.Args[1]
+			v_0_1 := v_0.Args[1]
+			if v_0_1.Op != ssaop.OpWasmF64x2ExtractLane || ssa.AuxIntToUint8(v_0_1.AuxInt) != 1 {
+				continue
+			}
+			x := v_0_1.Args[0]
+			if v_1.Op != ssaop.OpWasmF64x2ReplaceLane || ssa.AuxIntToUint8(v_1.AuxInt) != 0 {
+				continue
+			}
+			_ = v_1.Args[1]
+			v_1_1 := v_1.Args[1]
+			if v_1_1.Op != ssaop.OpWasmF64x2ExtractLane || ssa.AuxIntToUint8(v_1_1.AuxInt) != 1 {
+				continue
+			}
+			y := v_1_1.Args[0]
+			v.Reset(ssaop.OpWasmI16x8ExtmulHighI8x16S)
+			v.AddArg2(x, y)
+			return true
+		}
+		break
+	}
+	return false
+}
+func rewriteValue_OpWasmI16x8ExtmulLowI8x16U(v *ssa.Value) bool {
+	v_1 := v.Args[1]
+	v_0 := v.Args[0]
+	// match: (I16x8ExtmulLowI8x16U (F64x2ReplaceLane [0] _ (F64x2ExtractLane [1] x)) (F64x2ReplaceLane [0] _ (F64x2ExtractLane [1] y)))
+	// result: (I16x8ExtmulHighI8x16U x y)
+	for {
+		for _i0 := 0; _i0 <= 1; _i0, v_0, v_1 = _i0+1, v_1, v_0 {
+			if v_0.Op != ssaop.OpWasmF64x2ReplaceLane || ssa.AuxIntToUint8(v_0.AuxInt) != 0 {
+				continue
+			}
+			_ = v_0.Args[1]
+			v_0_1 := v_0.Args[1]
+			if v_0_1.Op != ssaop.OpWasmF64x2ExtractLane || ssa.AuxIntToUint8(v_0_1.AuxInt) != 1 {
+				continue
+			}
+			x := v_0_1.Args[0]
+			if v_1.Op != ssaop.OpWasmF64x2ReplaceLane || ssa.AuxIntToUint8(v_1.AuxInt) != 0 {
+				continue
+			}
+			_ = v_1.Args[1]
+			v_1_1 := v_1.Args[1]
+			if v_1_1.Op != ssaop.OpWasmF64x2ExtractLane || ssa.AuxIntToUint8(v_1_1.AuxInt) != 1 {
+				continue
+			}
+			y := v_1_1.Args[0]
+			v.Reset(ssaop.OpWasmI16x8ExtmulHighI8x16U)
+			v.AddArg2(x, y)
+			return true
+		}
+		break
+	}
+	return false
+}
+func rewriteValue_OpWasmI32x4ExtendLowI16x8S(v *ssa.Value) bool {
+	v_0 := v.Args[0]
+	// match: (I32x4ExtendLowI16x8S (F64x2ReplaceLane [0] _ (F64x2ExtractLane [1] x)))
+	// result: (I32x4ExtendHighI16x8S x)
+	for {
+		if v_0.Op != ssaop.OpWasmF64x2ReplaceLane || ssa.AuxIntToUint8(v_0.AuxInt) != 0 {
+			break
+		}
+		_ = v_0.Args[1]
+		v_0_1 := v_0.Args[1]
+		if v_0_1.Op != ssaop.OpWasmF64x2ExtractLane || ssa.AuxIntToUint8(v_0_1.AuxInt) != 1 {
+			break
+		}
+		x := v_0_1.Args[0]
+		v.Reset(ssaop.OpWasmI32x4ExtendHighI16x8S)
+		v.AddArg(x)
+		return true
+	}
+	return false
+}
+func rewriteValue_OpWasmI32x4ExtendLowI16x8U(v *ssa.Value) bool {
+	v_0 := v.Args[0]
+	// match: (I32x4ExtendLowI16x8U (F64x2ReplaceLane [0] _ (F64x2ExtractLane [1] x)))
+	// result: (I32x4ExtendHighI16x8U x)
+	for {
+		if v_0.Op != ssaop.OpWasmF64x2ReplaceLane || ssa.AuxIntToUint8(v_0.AuxInt) != 0 {
+			break
+		}
+		_ = v_0.Args[1]
+		v_0_1 := v_0.Args[1]
+		if v_0_1.Op != ssaop.OpWasmF64x2ExtractLane || ssa.AuxIntToUint8(v_0_1.AuxInt) != 1 {
+			break
+		}
+		x := v_0_1.Args[0]
+		v.Reset(ssaop.OpWasmI32x4ExtendHighI16x8U)
+		v.AddArg(x)
+		return true
+	}
+	return false
+}
+func rewriteValue_OpWasmI32x4ExtmulLowI16x8S(v *ssa.Value) bool {
+	v_1 := v.Args[1]
+	v_0 := v.Args[0]
+	// match: (I32x4ExtmulLowI16x8S (F64x2ReplaceLane [0] _ (F64x2ExtractLane [1] x)) (F64x2ReplaceLane [0] _ (F64x2ExtractLane [1] y)))
+	// result: (I32x4ExtmulHighI16x8S x y)
+	for {
+		for _i0 := 0; _i0 <= 1; _i0, v_0, v_1 = _i0+1, v_1, v_0 {
+			if v_0.Op != ssaop.OpWasmF64x2ReplaceLane || ssa.AuxIntToUint8(v_0.AuxInt) != 0 {
+				continue
+			}
+			_ = v_0.Args[1]
+			v_0_1 := v_0.Args[1]
+			if v_0_1.Op != ssaop.OpWasmF64x2ExtractLane || ssa.AuxIntToUint8(v_0_1.AuxInt) != 1 {
+				continue
+			}
+			x := v_0_1.Args[0]
+			if v_1.Op != ssaop.OpWasmF64x2ReplaceLane || ssa.AuxIntToUint8(v_1.AuxInt) != 0 {
+				continue
+			}
+			_ = v_1.Args[1]
+			v_1_1 := v_1.Args[1]
+			if v_1_1.Op != ssaop.OpWasmF64x2ExtractLane || ssa.AuxIntToUint8(v_1_1.AuxInt) != 1 {
+				continue
+			}
+			y := v_1_1.Args[0]
+			v.Reset(ssaop.OpWasmI32x4ExtmulHighI16x8S)
+			v.AddArg2(x, y)
+			return true
+		}
+		break
+	}
+	return false
+}
+func rewriteValue_OpWasmI32x4ExtmulLowI16x8U(v *ssa.Value) bool {
+	v_1 := v.Args[1]
+	v_0 := v.Args[0]
+	// match: (I32x4ExtmulLowI16x8U (F64x2ReplaceLane [0] _ (F64x2ExtractLane [1] x)) (F64x2ReplaceLane [0] _ (F64x2ExtractLane [1] y)))
+	// result: (I32x4ExtmulHighI16x8U x y)
+	for {
+		for _i0 := 0; _i0 <= 1; _i0, v_0, v_1 = _i0+1, v_1, v_0 {
+			if v_0.Op != ssaop.OpWasmF64x2ReplaceLane || ssa.AuxIntToUint8(v_0.AuxInt) != 0 {
+				continue
+			}
+			_ = v_0.Args[1]
+			v_0_1 := v_0.Args[1]
+			if v_0_1.Op != ssaop.OpWasmF64x2ExtractLane || ssa.AuxIntToUint8(v_0_1.AuxInt) != 1 {
+				continue
+			}
+			x := v_0_1.Args[0]
+			if v_1.Op != ssaop.OpWasmF64x2ReplaceLane || ssa.AuxIntToUint8(v_1.AuxInt) != 0 {
+				continue
+			}
+			_ = v_1.Args[1]
+			v_1_1 := v_1.Args[1]
+			if v_1_1.Op != ssaop.OpWasmF64x2ExtractLane || ssa.AuxIntToUint8(v_1_1.AuxInt) != 1 {
+				continue
+			}
+			y := v_1_1.Args[0]
+			v.Reset(ssaop.OpWasmI32x4ExtmulHighI16x8U)
+			v.AddArg2(x, y)
+			return true
+		}
+		break
+	}
+	return false
+}
 func rewriteValue_OpWasmI64Add(v *ssa.Value) bool {
 	v_1 := v.Args[1]
 	v_0 := v.Args[0]
@@ -6112,6 +6463,36 @@ func rewriteValue_OpWasmI64And(v *ssa.Value) bool {
 		v.AddArg2(x, v0)
 		return true
 	}
+	// match: (I64And x:(I64Load32U _ _) (I64Const [0xffffffff]))
+	// result: x
+	for {
+		x := v_0
+		if x.Op != ssaop.OpWasmI64Load32U || v_1.Op != ssaop.OpWasmI64Const || ssa.AuxIntToInt64(v_1.AuxInt) != 0xffffffff {
+			break
+		}
+		v.CopyOf(x)
+		return true
+	}
+	// match: (I64And x:(I64Load16U _ _) (I64Const [0xffff]))
+	// result: x
+	for {
+		x := v_0
+		if x.Op != ssaop.OpWasmI64Load16U || v_1.Op != ssaop.OpWasmI64Const || ssa.AuxIntToInt64(v_1.AuxInt) != 0xffff {
+			break
+		}
+		v.CopyOf(x)
+		return true
+	}
+	// match: (I64And x:(I64Load8U _ _) (I64Const [0xff]))
+	// result: x
+	for {
+		x := v_0
+		if x.Op != ssaop.OpWasmI64Load8U || v_1.Op != ssaop.OpWasmI64Const || ssa.AuxIntToInt64(v_1.AuxInt) != 0xff {
+			break
+		}
+		v.CopyOf(x)
+		return true
+	}
 	// match: (I64And (I64Const [x]) y)
 	// cond: y.Op != ssaop.OpWasmI64Const
 	// result: (I64And y (I64Const [x]))
@@ -6269,6 +6650,42 @@ func rewriteValue_OpWasmI64Extend16S(v *ssa.Value) bool {
 		v.CopyOf(x)
 		return true
 	}
+	// match: (I64Extend16S x:(I64Load16S _ _))
+	// result: x
+	for {
+		x := v_0
+		if x.Op != ssaop.OpWasmI64Load16S {
+			break
+		}
+		v.CopyOf(x)
+		return true
+	}
+	// match: (I64Extend16S x:(Arg <t>))
+	// cond: t.Size() == 2 && t.IsSigned()
+	// result: x
+	for {
+		x := v_0
+		if x.Op != ssaop.OpArg {
+			break
+		}
+		t := x.Type
+		if !(t.Size() == 2 && t.IsSigned()) {
+			break
+		}
+		v.CopyOf(x)
+		return true
+	}
+	// match: (I64Extend16S (I64Const [c]))
+	// result: (I64Const [int64(int16(c))])
+	for {
+		if v_0.Op != ssaop.OpWasmI64Const {
+			break
+		}
+		c := ssa.AuxIntToInt64(v_0.AuxInt)
+		v.Reset(ssaop.OpWasmI64Const)
+		v.AuxInt = ssa.Int64ToAuxInt(int64(int16(c)))
+		return true
+	}
 	return false
 }
 func rewriteValue_OpWasmI64Extend32S(v *ssa.Value) bool {
@@ -6326,6 +6743,42 @@ func rewriteValue_OpWasmI64Extend32S(v *ssa.Value) bool {
 		v.CopyOf(x)
 		return true
 	}
+	// match: (I64Extend32S x:(I64Load32S _ _))
+	// result: x
+	for {
+		x := v_0
+		if x.Op != ssaop.OpWasmI64Load32S {
+			break
+		}
+		v.CopyOf(x)
+		return true
+	}
+	// match: (I64Extend32S x:(Arg <t>))
+	// cond: t.Size() == 4 && t.IsSigned()
+	// result: x
+	for {
+		x := v_0
+		if x.Op != ssaop.OpArg {
+			break
+		}
+		t := x.Type
+		if !(t.Size() == 4 && t.IsSigned()) {
+			break
+		}
+		v.CopyOf(x)
+		return true
+	}
+	// match: (I64Extend32S (I64Const [c]))
+	// result: (I64Const [int64(int32(c))])
+	for {
+		if v_0.Op != ssaop.OpWasmI64Const {
+			break
+		}
+		c := ssa.AuxIntToInt64(v_0.AuxInt)
+		v.Reset(ssaop.OpWasmI64Const)
+		v.AuxInt = ssa.Int64ToAuxInt(int64(int32(c)))
+		return true
+	}
 	return false
 }
 func rewriteValue_OpWasmI64Extend8S(v *ssa.Value) bool {
@@ -6359,6 +6812,42 @@ func rewriteValue_OpWasmI64Extend8S(v *ssa.Value) bool {
 			break
 		}
 		v.CopyOf(x)
+		return true
+	}
+	// match: (I64Extend8S x:(I64Load8S _ _))
+	// result: x
+	for {
+		x := v_0
+		if x.Op != ssaop.OpWasmI64Load8S {
+			break
+		}
+		v.CopyOf(x)
+		return true
+	}
+	// match: (I64Extend8S x:(Arg <t>))
+	// cond: t.Size() == 1 && t.IsSigned()
+	// result: x
+	for {
+		x := v_0
+		if x.Op != ssaop.OpArg {
+			break
+		}
+		t := x.Type
+		if !(t.Size() == 1 && t.IsSigned()) {
+			break
+		}
+		v.CopyOf(x)
+		return true
+	}
+	// match: (I64Extend8S (I64Const [c]))
+	// result: (I64Const [int64(int8(c))])
+	for {
+		if v_0.Op != ssaop.OpWasmI64Const {
+			break
+		}
+		c := ssa.AuxIntToInt64(v_0.AuxInt)
+		v.Reset(ssaop.OpWasmI64Const)
+		v.AuxInt = ssa.Int64ToAuxInt(int64(int8(c)))
 		return true
 	}
 	return false
@@ -7159,6 +7648,112 @@ func rewriteValue_OpWasmI64Xor(v *ssa.Value) bool {
 	}
 	return false
 }
+func rewriteValue_OpWasmI64x2ExtendLowI32x4S(v *ssa.Value) bool {
+	v_0 := v.Args[0]
+	// match: (I64x2ExtendLowI32x4S (F64x2ReplaceLane [0] _ (F64x2ExtractLane [1] x)))
+	// result: (I64x2ExtendHighI32x4S x)
+	for {
+		if v_0.Op != ssaop.OpWasmF64x2ReplaceLane || ssa.AuxIntToUint8(v_0.AuxInt) != 0 {
+			break
+		}
+		_ = v_0.Args[1]
+		v_0_1 := v_0.Args[1]
+		if v_0_1.Op != ssaop.OpWasmF64x2ExtractLane || ssa.AuxIntToUint8(v_0_1.AuxInt) != 1 {
+			break
+		}
+		x := v_0_1.Args[0]
+		v.Reset(ssaop.OpWasmI64x2ExtendHighI32x4S)
+		v.AddArg(x)
+		return true
+	}
+	return false
+}
+func rewriteValue_OpWasmI64x2ExtendLowI32x4U(v *ssa.Value) bool {
+	v_0 := v.Args[0]
+	// match: (I64x2ExtendLowI32x4U (F64x2ReplaceLane [0] _ (F64x2ExtractLane [1] x)))
+	// result: (I64x2ExtendHighI32x4U x)
+	for {
+		if v_0.Op != ssaop.OpWasmF64x2ReplaceLane || ssa.AuxIntToUint8(v_0.AuxInt) != 0 {
+			break
+		}
+		_ = v_0.Args[1]
+		v_0_1 := v_0.Args[1]
+		if v_0_1.Op != ssaop.OpWasmF64x2ExtractLane || ssa.AuxIntToUint8(v_0_1.AuxInt) != 1 {
+			break
+		}
+		x := v_0_1.Args[0]
+		v.Reset(ssaop.OpWasmI64x2ExtendHighI32x4U)
+		v.AddArg(x)
+		return true
+	}
+	return false
+}
+func rewriteValue_OpWasmI64x2ExtmulLowI32x4S(v *ssa.Value) bool {
+	v_1 := v.Args[1]
+	v_0 := v.Args[0]
+	// match: (I64x2ExtmulLowI32x4S (F64x2ReplaceLane [0] _ (F64x2ExtractLane [1] x)) (F64x2ReplaceLane [0] _ (F64x2ExtractLane [1] y)))
+	// result: (I64x2ExtmulHighI32x4S x y)
+	for {
+		for _i0 := 0; _i0 <= 1; _i0, v_0, v_1 = _i0+1, v_1, v_0 {
+			if v_0.Op != ssaop.OpWasmF64x2ReplaceLane || ssa.AuxIntToUint8(v_0.AuxInt) != 0 {
+				continue
+			}
+			_ = v_0.Args[1]
+			v_0_1 := v_0.Args[1]
+			if v_0_1.Op != ssaop.OpWasmF64x2ExtractLane || ssa.AuxIntToUint8(v_0_1.AuxInt) != 1 {
+				continue
+			}
+			x := v_0_1.Args[0]
+			if v_1.Op != ssaop.OpWasmF64x2ReplaceLane || ssa.AuxIntToUint8(v_1.AuxInt) != 0 {
+				continue
+			}
+			_ = v_1.Args[1]
+			v_1_1 := v_1.Args[1]
+			if v_1_1.Op != ssaop.OpWasmF64x2ExtractLane || ssa.AuxIntToUint8(v_1_1.AuxInt) != 1 {
+				continue
+			}
+			y := v_1_1.Args[0]
+			v.Reset(ssaop.OpWasmI64x2ExtmulHighI32x4S)
+			v.AddArg2(x, y)
+			return true
+		}
+		break
+	}
+	return false
+}
+func rewriteValue_OpWasmI64x2ExtmulLowI32x4U(v *ssa.Value) bool {
+	v_1 := v.Args[1]
+	v_0 := v.Args[0]
+	// match: (I64x2ExtmulLowI32x4U (F64x2ReplaceLane [0] _ (F64x2ExtractLane [1] x)) (F64x2ReplaceLane [0] _ (F64x2ExtractLane [1] y)))
+	// result: (I64x2ExtmulHighI32x4U x y)
+	for {
+		for _i0 := 0; _i0 <= 1; _i0, v_0, v_1 = _i0+1, v_1, v_0 {
+			if v_0.Op != ssaop.OpWasmF64x2ReplaceLane || ssa.AuxIntToUint8(v_0.AuxInt) != 0 {
+				continue
+			}
+			_ = v_0.Args[1]
+			v_0_1 := v_0.Args[1]
+			if v_0_1.Op != ssaop.OpWasmF64x2ExtractLane || ssa.AuxIntToUint8(v_0_1.AuxInt) != 1 {
+				continue
+			}
+			x := v_0_1.Args[0]
+			if v_1.Op != ssaop.OpWasmF64x2ReplaceLane || ssa.AuxIntToUint8(v_1.AuxInt) != 0 {
+				continue
+			}
+			_ = v_1.Args[1]
+			v_1_1 := v_1.Args[1]
+			if v_1_1.Op != ssaop.OpWasmF64x2ExtractLane || ssa.AuxIntToUint8(v_1_1.AuxInt) != 1 {
+				continue
+			}
+			y := v_1_1.Args[0]
+			v.Reset(ssaop.OpWasmI64x2ExtmulHighI32x4U)
+			v.AddArg2(x, y)
+			return true
+		}
+		break
+	}
+	return false
+}
 func rewriteValue_OpZero(v *ssa.Value) bool {
 	v_1 := v.Args[1]
 	v_0 := v.Args[0]
@@ -7539,6 +8134,50 @@ func rewriteValue_OpZeroExt8to64(v *ssa.Value) bool {
 		v0 := b.NewValue0(v.Pos, ssaop.OpWasmI64Const, typ.Int64)
 		v0.AuxInt = ssa.Int64ToAuxInt(0xff)
 		v.AddArg2(x, v0)
+		return true
+	}
+}
+func rewriteValue_Opswap16Uint8x16(v *ssa.Value) bool {
+	v_0 := v.Args[0]
+	// match: (swap16Uint8x16 x)
+	// result: (I8x16Swap16 x x)
+	for {
+		x := v_0
+		v.Reset(ssaop.OpWasmI8x16Swap16)
+		v.AddArg2(x, x)
+		return true
+	}
+}
+func rewriteValue_Opswap32Uint8x16(v *ssa.Value) bool {
+	v_0 := v.Args[0]
+	// match: (swap32Uint8x16 x)
+	// result: (I8x16Swap32 x x)
+	for {
+		x := v_0
+		v.Reset(ssaop.OpWasmI8x16Swap32)
+		v.AddArg2(x, x)
+		return true
+	}
+}
+func rewriteValue_Opswap64Uint8x16(v *ssa.Value) bool {
+	v_0 := v.Args[0]
+	// match: (swap64Uint8x16 x)
+	// result: (I8x16Swap64 x x)
+	for {
+		x := v_0
+		v.Reset(ssaop.OpWasmI8x16Swap64)
+		v.AddArg2(x, x)
+		return true
+	}
+}
+func rewriteValue_Opswap8Uint8x16(v *ssa.Value) bool {
+	v_0 := v.Args[0]
+	// match: (swap8Uint8x16 x)
+	// result: (I8x16Swap8 x x)
+	for {
+		x := v_0
+		v.Reset(ssaop.OpWasmI8x16Swap8)
+		v.AddArg2(x, x)
 		return true
 	}
 }

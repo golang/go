@@ -7,6 +7,7 @@
 package syscall_test
 
 import (
+	"runtime"
 	"syscall"
 	"testing"
 	"unsafe"
@@ -77,9 +78,13 @@ func BenchmarkJoinPath(b *testing.B) {
 }
 
 func TestRandomGetOverflow(t *testing.T) {
+	if runtime.GOARCH == "wasm32" {
+		t.Skip("32-bit wasm32 cannot perform fake 4GB allocation for test")
+	}
 	// Use unsafe.Slice to avoid actually allocating ~4GB.
 	var dummy byte
-	b := unsafe.Slice(&dummy, int(1<<32))
+	thirty_two := 32 // cannot be a constant, else it prevents compilation on wasm32
+	b := unsafe.Slice(&dummy, int(1<<thirty_two))
 	if err := syscall.RandomGet(b); err != syscall.EINVAL {
 		t.Errorf("syscall.RandomGet succeeds given a slice that is larger than what random_get supports, want %v", syscall.EINVAL)
 	}

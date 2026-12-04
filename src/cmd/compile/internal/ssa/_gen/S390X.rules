@@ -80,11 +80,13 @@
 (OffPtr [off] ptr) && ssa.Is32Bit(off) => (ADDconst [int32(off)] ptr)
 (OffPtr [off] ptr) => (ADD (MOVDconst [off]) ptr)
 
-(Ctz(64|32|16|8)NonZero ...) => (Ctz64 ...)
+(Ctz64NonZero ...) => (Ctz64 ...)
+// Extend argument to ensure subsequent calculations have 64 correct bits.
+(Ctz(32|16|8)NonZero x) => (Ctz64 (ZeroExt(32|16|8)to64 x))
 
 // Ctz(x) = 64 - findLeftmostOne((x-1)&^x)
 (Ctz64 <t> x) => (SUB (MOVDconst [64]) (FLOGR (AND <t> (SUBconst <t> [1] x) (NOT <t> x))))
-(Ctz32 <t> x) => (SUB (MOVDconst [64]) (FLOGR (MOVWZreg (ANDW <t> (SUBWconst <t> [1] x) (NOTW <t> x)))))
+(Ctz32 x) => (SUB (MOVDconst [64]) (FLOGR (MOVWZreg (ANDW <typ.UInt32> (SUBWconst <typ.UInt32> [1] x) (NOTW <typ.UInt32> x)))))
 (Ctz16 x) => (Ctz64 (Or64 <typ.UInt64> x (MOVDconst [1<<16])))
 (Ctz8  x) => (Ctz64 (Or64 <typ.UInt64> x (MOVDconst [1<<8])))
 
@@ -142,6 +144,7 @@
 (RoundToEven x) => (FIDBR [4] x)
 (Round       x) => (FIDBR [1] x)
 (FMA     x y z) => (FMADD z x y)
+(FMA32   x y z) => (FMADDS z x y)
 
 (Sqrt32    ...) => (FSQRTS ...)
 
@@ -398,7 +401,7 @@
 
 // Move more than 1024 bytes using a loop.
 (Move [s] dst src mem) && s > 1024 && ssa.LogLargeCopyValue(v, s) =>
-	(LoweredMove [s%256] dst src (ADD <src.Type> src (MOVDconst [(s/256)*256])) mem)
+	(LoweredMove [s%256] dst src (ADD <src.Type> src (MOVDconst [(s/256-1)*256])) mem)
 
 // Lowering Zero instructions
 (Zero [0] _ mem) => mem
@@ -424,7 +427,7 @@
 
 // Zero more than 1024 bytes using a loop.
 (Zero [s] destptr mem) && s > 1024 =>
-	(LoweredZero [s%256] destptr (ADDconst <destptr.Type> destptr [(int32(s)/256)*256]) mem)
+	(LoweredZero [s%256] destptr (ADDconst <destptr.Type> destptr [(int32(s)/256-1)*256]) mem)
 
 // Lowering constants
 (Const(64|32|16|8) [val]) => (MOVDconst [int64(val)])
@@ -1060,7 +1063,7 @@
 (CMPconst  (SRDconst _ [c]) [n]) && c > 0 && n < 0 => (FlagGT)
 (CMPWconst (SRWconst _ [c]) [n]) && c > 0 && n < 0 => (FlagGT)
 
-(CMPUconst  (SRDconst _ [c]) [n]) && c > 0 && c < 64 && (1<<uint(64-c)) <= uint64(n) => (FlagLT)
+(CMPUconst  (SRDconst _ [c]) [n]) && c > 0 && c < 64 && (1<<uint(64-c)) <= uint64(uint32(n)) => (FlagLT)
 (CMPWUconst (SRWconst _ [c]) [n]) && c > 0 && c < 32 && (1<<uint(32-c)) <= uint32(n) => (FlagLT)
 
 (CMPWconst  (ANDWconst _ [m]) [n]) && int32(m) >= 0 &&  int32(m) <  int32(n) => (FlagLT)
@@ -1107,8 +1110,12 @@
 // to unsigned comparisons.
 // Helps simplify constant comparison detection.
 (CM(P|PU)const (MOV(W|WZ)reg x) [c]) => (CMP(W|WU)const x [c])
-(CM(P|P|PU|PU)const x:(MOV(H|HZ|H|HZ)reg _) [c]) => (CMP(W|W|WU|WU)const x [c])
-(CM(P|P|PU|PU)const x:(MOV(B|BZ|B|BZ)reg _) [c]) => (CMP(W|W|WU|WU)const x [c])
+(CM(P|P|PU)const x:(MOV(H|HZ|HZ)reg _) [c]) => (CMP(W|W|WU)const x [c])
+// A sign-extended value compared unsigned with a 64-bit compare is huge when negative;
+// the 32-bit compare agrees only if the zero-extended immediate is below 1<<31.
+(CMPUconst x:(MOVHreg _) [c]) && c >= 0 => (CMPWUconst x [c])
+(CM(P|P|PU)const x:(MOV(B|BZ|BZ)reg _) [c]) => (CMP(W|W|WU)const x [c])
+(CMPUconst x:(MOVBreg _) [c]) && c >= 0 => (CMPWUconst x [c])
 (CMPconst  (MOV(WZ|W)reg x:(ANDWconst [m] _)) [c]) && int32(m) >= 0 && c >= 0 => (CMPWUconst x [c])
 (CMPUconst (MOV(WZ|W)reg x:(ANDWconst [m] _)) [c]) && int32(m) >= 0           => (CMPWUconst x [c])
 (CMPconst  x:(SRDconst _ [c]) [n]) && c > 0 && n >= 0 => (CMPUconst  x [n])

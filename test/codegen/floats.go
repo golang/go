@@ -1,4 +1,4 @@
-// asmcheck
+// asmcheck -gcflags=-d=ssa/mem2reg/off -gcflags=-d=ssa/decompose_addr/off
 
 // Copyright 2018 The Go Authors. All rights reserved.
 // Use of this source code is governed by a BSD-style
@@ -184,6 +184,7 @@ func Float64Min(a, b float64) float64 {
 	// riscv64:"FMIN"
 	// ppc64/power9:"XSMINJDP"
 	// ppc64/power10:"XSMINJDP"
+	// wasm:"F64Min" -"Call"
 	return min(a, b)
 }
 
@@ -196,6 +197,7 @@ func Float64Max(a, b float64) float64 {
 	// riscv64:"FMAX"
 	// ppc64/power9:"XSMAXJDP"
 	// ppc64/power10:"XSMAXJDP"
+	// wasm:"F64Max" -"Call"
 	return max(a, b)
 }
 
@@ -208,6 +210,7 @@ func Float32Min(a, b float32) float32 {
 	// riscv64:"FMINS"
 	// ppc64/power9:"XSMINJDP"
 	// ppc64/power10:"XSMINJDP"
+	// wasm:"F32Min" -"Call"
 	return min(a, b)
 }
 
@@ -220,6 +223,7 @@ func Float32Max(a, b float32) float32 {
 	// riscv64:"FMAXS"
 	// ppc64/power9:"XSMAXJDP"
 	// ppc64/power10:"XSMAXJDP"
+	// wasm:"F32Max" -"Call"
 	return max(a, b)
 }
 
@@ -233,6 +237,7 @@ func Float64MinBranch(a, b float64) float64 {
 	}
 	// amd64:"MINSD"
 	// arm64:"FCSELD"
+	// loong64:"FSEL"
 	return r
 }
 
@@ -243,6 +248,7 @@ func Float32MinBranch(a, b float32) float32 {
 	}
 	// amd64:"MINSS"
 	// arm64:"FCSELS"
+	// loong64:"FSEL"
 	return r
 }
 
@@ -253,6 +259,7 @@ func Float64MaxBranch(a, b float64) float64 {
 	}
 	// amd64:"MAXSD"
 	// arm64:"FCSELD"
+	// loong64:"FSEL"
 	return r
 }
 
@@ -263,6 +270,7 @@ func Float32MaxBranch(a, b float32) float32 {
 	}
 	// amd64:"MAXSS"
 	// arm64:"FCSELS"
+	// loong64:"FSEL"
 	return r
 }
 
@@ -276,6 +284,7 @@ func Float64MinIfElse(a, b float64) float64 {
 	}
 	// amd64:"MINSD"
 	// arm64:"FCSELD"
+	// loong64:"FSEL"
 	return r
 }
 
@@ -289,6 +298,7 @@ func Float64MinLeqNotFused(a, b float64) float64 {
 	}
 	// amd64:-"MINSD"
 	// arm64:-"FCSELD"
+	// loong64:-"FSEL"
 	return r
 }
 

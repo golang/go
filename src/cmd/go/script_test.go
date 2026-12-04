@@ -15,6 +15,7 @@ import (
 	"context"
 	_ "embed"
 	"flag"
+	"fmt"
 	"internal/testenv"
 	"internal/txtar"
 	"net/url"
@@ -86,7 +87,8 @@ func TestScript(t *testing.T) {
 		timeout -= 2 * gracePeriod
 
 		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, timeout)
+		cause := fmt.Errorf("%s timeout %v: %w", t.Name(), timeout.Round(time.Second), context.DeadlineExceeded)
+		ctx, cancel = context.WithTimeoutCause(ctx, timeout, cause)
 		t.Cleanup(cancel)
 	}
 
@@ -233,10 +235,14 @@ func scriptEnv(srv *vcstest.Server, srvCertFile string) ([]string, error) {
 		"GODEBUG=" + os.Getenv("GODEBUG"),
 		"GOEXE=" + cfg.ExeSuffix,
 		"GOEXPERIMENT=" + os.Getenv("GOEXPERIMENT"),
+		// Cap per-subprocess GOMAXPROCS so concurrent TestScript subtests do not
+		// oversubscribe high-core-count machines with P*NumCPU threads.
+		fmt.Sprintf("GOMAXPROCS=%d", min(runtime.GOMAXPROCS(0), 4)),
 		"GOOS=" + runtime.GOOS,
 		"TESTGO_GOHOSTOS=" + goHostOS,
 		"GOPROXY=" + proxyURL,
 		"GOPRIVATE=",
+		"GORACE=atexit_sleep_ms=100", // saves ~10m on darwin race builder, ~1m on 32 core amd64 race builder
 		"GOROOT=" + testGOROOT,
 		"GOTRACEBACK=system",
 		"TESTGONETWORK=panic", // allow only local connections by default; the [net] condition resets this

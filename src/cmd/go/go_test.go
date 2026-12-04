@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"go/format"
 	"internal/godebug"
+	"internal/goexperiment"
 	"internal/platform"
 	"internal/testenv"
 	"io"
@@ -276,7 +277,9 @@ func TestMain(m *testing.M) {
 
 		canMSan = testenv.HasCGO() && platform.MSanSupported(runtime.GOOS, runtime.GOARCH)
 		canASan = testenv.HasCGO() && platform.ASanSupported(runtime.GOOS, runtime.GOARCH)
-		canRace = testenv.HasCGO() && platform.RaceDetectorSupported(runtime.GOOS, runtime.GOARCH)
+		// With GOEXPERIMENT=cgobindings, -race also works with
+		// CGO_ENABLED=bindings.
+		canRace = (testenv.HasCGO() || cgoEnabled == "bindings") && platform.RaceDetectorSupported(runtime.GOOS, runtime.GOARCH)
 		// The race detector doesn't work on Alpine Linux:
 		// golang.org/issue/14481
 		// gccgo does not support the race detector.
@@ -1122,10 +1125,14 @@ func TestGoListExport(t *testing.T) {
 		t.Fatalf(".BuildID with -export was empty")
 	}
 
-	tg.run("tool", "buildid", file)
-	toolBuildID := strings.TrimSpace(tg.stdout.String())
-	if buildID != toolBuildID {
-		t.Fatalf(".BuildID with -export %q disagrees with 'go tool buildid' %q", buildID, toolBuildID)
+	// In this experiment, "go list -export" produces export data using
+	// cmd/export, which does not include a build ID in its output.
+	if !goexperiment.GoListExportNewFormat {
+		tg.run("tool", "buildid", file)
+		toolBuildID := strings.TrimSpace(tg.stdout.String())
+		if buildID != toolBuildID {
+			t.Fatalf(".BuildID with -export %q disagrees with 'go tool buildid' %q", buildID, toolBuildID)
+		}
 	}
 }
 

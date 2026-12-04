@@ -99,7 +99,7 @@ func (check *Checker) funcInst(T *target, pos syntax.Pos, x *operand, inst *synt
 			// The type of the argument operand is tsig, which is the type of the LHS in an assignment
 			// or the result type in a return statement. Create a pseudo-expression for that operand
 			// that makes sense when reported in error messages from infer, below.
-			expr := syntax.NewName(x.Pos(), T.desc)
+			expr := newIdent(x.Pos(), T.desc)
 			args = []*operand{{mode_: value, expr: expr, typ_: Tsig}}
 			reverse = true
 		}
@@ -196,12 +196,15 @@ func (check *Checker) callExpr(x *operand, call *syntax.CallExpr) exprKind {
 		// conversion
 		check.nonGeneric(nil, x)
 		if !x.isValid() {
+			check.use(call.ArgList...)
+			x.expr = call
 			return conversion
 		}
 		T := x.typ()
 		x.invalidate()
 		// We cannot convert a value to an incomplete type; make sure it's complete.
 		if !check.isComplete(T) {
+			check.use(call.ArgList...)
 			x.expr = call
 			return conversion
 		}
@@ -232,16 +235,24 @@ func (check *Checker) callExpr(x *operand, call *syntax.CallExpr) exprKind {
 
 	case builtin:
 		// no need to check for non-genericity here
-		id := x.id
-		if !check.builtin(x, call, id) {
-			x.invalidate()
+		fdesc := &predeclaredFuncs[x.id]
+		x.invalidate()
+		// append is the only built-in that permits the use of ... for the last argument.
+		// Check it here for all built-ins except append.
+		if hasDots(call) && x.id != _Append {
+			check.errorf(dddErrPos(call),
+				InvalidDotDotDot,
+				invalidOp+"invalid use of ... with built-in %s", fdesc.name)
+			check.use(call.ArgList...)
+		} else {
+			fdesc.builtin(check, x, call)
 		}
 		x.expr = call
-		// a non-constant result implies a function call
+		// a non-constant result implies a function call or receive
 		if x.isValid() && x.mode() != constant_ {
 			check.hasCallOrRecv = true
 		}
-		return predeclaredFuncs[id].kind
+		return fdesc.kind
 	}
 
 	// ordinary function/method call
@@ -258,6 +269,7 @@ func (check *Checker) callExpr(x *operand, call *syntax.CallExpr) exprKind {
 	})
 	if err != nil {
 		check.errorf(x, InvalidCall, invalidOp+"cannot call %s: %s", x, err.format(check))
+		check.use(call.ArgList...)
 		x.invalidate()
 		x.expr = call
 		return statement
@@ -307,7 +319,14 @@ func (check *Checker) callExpr(x *operand, call *syntax.CallExpr) exprKind {
 	}
 
 	// evaluate arguments
-	targetAt := func(i int) *target { return newTarget(sig.argType(i), "function parameter") }
+	targetAt := func(i int) *target {
+		// A target type must be fully known; it cannot be parameterized by the function's type parameters
+		// (type inference comes afterwards). go.dev/issue/#83529
+		if t := sig.argType(i); t != nil && (sig.tparams == nil || !isParameterized(sig.tparams.list(), t)) {
+			return newTarget(t, "function parameter")
+		}
+		return nil
+	}
 	args, atargs := check.genericExprList(targetAt, call.ArgList)
 	sig = check.arguments(call, sig, targs, xlist, args, atargs)
 
@@ -369,7 +388,7 @@ func (check *Checker) exprList(elist []syntax.Expr) (xlist []*operand) {
 
 // genericExprList is like exprList but result operands may be uninstantiated or partially
 // instantiated generic functions (where constraint information is insufficient to infer
-// the missing type arguments) for Go 1.21 and later. Additionally, typeAt must return the
+// the missing type arguments) for Go 1.21 and later. Additionally, targetAt must return the
 // corresponding target type for each operand, or nil if none exists.
 // For each non-generic or uninstantiated generic operand, the corresponding targsList and
 // elements do not exist (targsList is nil) or the elements are nil.
@@ -998,7 +1017,9 @@ func (check *Checker) use1(e syntax.Expr, lhs bool) bool {
 				}
 			}
 		}
-		check.exprOrType(&x, n, true)
+		// Evaluate e rather than n so that any enclosing ParenExprs
+		// are also recorded in Info.Types.
+		check.exprOrType(&x, e, true)
 		if v != nil {
 			check.usedVars[v] = v_used // restore v.used
 		}

@@ -37,6 +37,7 @@ package sve
 import (
 	"fmt"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"golang.org/x/arch/arm64/instgen/xmlspec"
@@ -96,6 +97,9 @@ type predVariant struct {
 	// predicate: 1 on every encoding grouped today, but recorded rather than
 	// assumed — PTEST, with no destination, governs from position 0.
 	predAsmPos int
+	// predRegBits is the bit width of the governing predicate field (e.g. 3 for
+	// P0-P7, 4 for P0-P15), or 0 if unknown.
+	predRegBits int
 }
 
 // ic returns the iclass this logical instruction represents, defaulting to the
@@ -216,7 +220,7 @@ func (inst *Instruction) goOpPrefix() string {
 // Every other instruction is uniform, i.e. all lanes the same type.
 func (inst *Instruction) laneIsFloat(op *Operand) bool {
 	switch op.Class {
-	case "vreg", "greg":
+	case "vreg", "greg", "fpreg":
 		// has a lane
 	default:
 		// mask lanes are always integer; mem/immediate/special have no lane.
@@ -271,6 +275,11 @@ func (inst *Instruction) signedness() string {
 		return "int"
 	case "LSR", "LSRR": // logical (zero-filling) shift right
 		return "uint"
+	case "UADDV":
+		// The low <T> bits of its 64-bit sum are the same for signed lanes, and
+		// SADDV has no form for 64-bit lanes, so UADDV serves both. An op that
+		// used the whole sum of signed lanes would need SADDV.
+		return ""
 	}
 	b := strings.ToLower(inst.brief())
 	if signedImmRe.MatchString(b) {
@@ -298,7 +307,7 @@ func (inst *Instruction) integerSignedness(ops []Operand) []string {
 		return []string{"uint"}
 	}
 	for i := range ops {
-		if c := ops[i].Class; (c == "vreg" || c == "greg") && !inst.laneIsFloat(&ops[i]) {
+		if c := ops[i].Class; (c == "vreg" || c == "greg" || c == "fpreg") && !inst.laneIsFloat(&ops[i]) {
 			return []string{"int", "uint"}
 		}
 	}
@@ -325,6 +334,28 @@ func (inst *Instruction) findExplanation(link string) *xmlspec.Explanation {
 	return nil
 }
 
+// regFieldWidth returns the bit width of the register field encoding symbol
+// <regName> from the instruction's xmlspec RegDiagram, or 0 if not found.
+func (inst *Instruction) regFieldWidth(regName string) int {
+	boxName := regName
+	want := "<" + regName + ">"
+	for i := range inst.Explanations.Explanations {
+		e := &inst.Explanations.Explanations[i]
+		if strings.TrimSpace(e.Symbol.Value) == want && e.Account.Encodedin != "" {
+			boxName = e.Account.Encodedin
+			break
+		}
+	}
+	for _, box := range inst.ic().RegDiagram.Boxes {
+		if box.Name == boxName && len(box.Cs) == 1 && box.Cs[0].ColSpan != "" {
+			if w, err := strconv.Atoi(box.Cs[0].ColSpan); err == nil {
+				return w
+			}
+		}
+	}
+	return 0
+}
+
 // symbolIsGoverning reports whether this instruction's explanation for
 // register symbol name (e.g. "Pg") describes it as the governing predicate —
 // the spec writes "the governing scalable predicate register" for exactly the
@@ -344,6 +375,17 @@ func (inst *Instruction) symbolIsGoverning(name string) (governing, found bool) 
 		}
 	}
 	return false, found
+}
+
+// explanationText returns the text of the explanation named link, with its
+// whitespace collapsed, e.g. "Is the immediate shift amount, in the range 0 to
+// number of bits per element minus 1, encoded in "tszh:tszl:imm3"."
+func (inst *Instruction) explanationText(link string) string {
+	e := inst.findExplanation(link)
+	if e == nil {
+		return ""
+	}
+	return strings.Join(strings.Fields(e.Account.Intro), " ")
 }
 
 // arngRow is one row of an arrangement size table: the encoding value of the
@@ -369,12 +411,18 @@ func (inst *Instruction) resolveArrangementTable(link string) []arngRow {
 	}
 	var rows []arngRow
 	for i, row := range exp.Definition.Table.TGroup.TBody.Row {
+		// A row is keyed by all of its encoding fields: shifts by an
+		// immediate encode the element size in tszh:tszl, where the S row
+		// (01:xx) and the D row (1x:xx) agree on tszl alone.
 		var size string
 		bits := 0
 		for _, entry := range row.Entries {
 			switch entry.Class {
 			case "bitfield":
-				size = strings.TrimSpace(entry.Value)
+				if size != "" {
+					size += ":"
+				}
+				size += strings.TrimSpace(entry.Value)
 			case "symbol":
 				bits = elemLetterBits(strings.TrimSpace(entry.Value))
 			}
@@ -471,6 +519,11 @@ func (inst *Instruction) allEncodingOperands() [][]Operand {
 		}()
 		if len(ops) > 0 {
 			inst.fixMemoryDirection(ops)
+			for i := range ops {
+				if ops[i].Type == OperandPReg {
+					ops[i].regBits = inst.regFieldWidth(ops[i].regName)
+				}
+			}
 			out = append(out, ops)
 		}
 	}

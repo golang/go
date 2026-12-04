@@ -9,8 +9,9 @@ package sha3
 import (
 	"crypto"
 	"crypto/internal/fips140/sha3"
+	"crypto/internal/fips140hash"
+	"crypto/subtle"
 	"hash"
-	_ "unsafe"
 )
 
 func init() {
@@ -18,41 +19,57 @@ func init() {
 	crypto.RegisterHash(crypto.SHA3_256, func() hash.Hash { return New256() })
 	crypto.RegisterHash(crypto.SHA3_384, func() hash.Hash { return New384() })
 	crypto.RegisterHash(crypto.SHA3_512, func() hash.Hash { return New512() })
+	fips140hash.RegisterSHA3Unwrap(func(h hash.Hash) (hash.Hash, bool) {
+		s, ok := h.(*SHA3)
+		if !ok {
+			return nil, false
+		}
+		s.init()
+		return &s.s, true
+	})
 }
 
 // Sum224 returns the SHA3-224 hash of data.
 func Sum224(data []byte) [28]byte {
 	var out [28]byte
-	h := sha3.New224()
-	h.Write(data)
-	h.Sum(out[:0])
+	subtle.WithDataIndependentTiming(func() {
+		h := sha3.New224()
+		h.Write(data)
+		h.Sum(out[:0])
+	})
 	return out
 }
 
 // Sum256 returns the SHA3-256 hash of data.
 func Sum256(data []byte) [32]byte {
 	var out [32]byte
-	h := sha3.New256()
-	h.Write(data)
-	h.Sum(out[:0])
+	subtle.WithDataIndependentTiming(func() {
+		h := sha3.New256()
+		h.Write(data)
+		h.Sum(out[:0])
+	})
 	return out
 }
 
 // Sum384 returns the SHA3-384 hash of data.
 func Sum384(data []byte) [48]byte {
 	var out [48]byte
-	h := sha3.New384()
-	h.Write(data)
-	h.Sum(out[:0])
+	subtle.WithDataIndependentTiming(func() {
+		h := sha3.New384()
+		h.Write(data)
+		h.Sum(out[:0])
+	})
 	return out
 }
 
 // Sum512 returns the SHA3-512 hash of data.
 func Sum512(data []byte) [64]byte {
 	var out [64]byte
-	h := sha3.New512()
-	h.Write(data)
-	h.Sum(out[:0])
+	subtle.WithDataIndependentTiming(func() {
+		h := sha3.New512()
+		h.Write(data)
+		h.Sum(out[:0])
+	})
 	return out
 }
 
@@ -70,9 +87,11 @@ func sumSHAKE128(out, data []byte, length int) []byte {
 	} else {
 		out = out[:length]
 	}
-	h := sha3.NewShake128()
-	h.Write(data)
-	h.Read(out)
+	subtle.WithDataIndependentTiming(func() {
+		h := sha3.NewShake128()
+		h.Write(data)
+		h.Read(out)
+	})
 	return out
 }
 
@@ -90,9 +109,11 @@ func sumSHAKE256(out, data []byte, length int) []byte {
 	} else {
 		out = out[:length]
 	}
-	h := sha3.NewShake256()
-	h.Write(data)
-	h.Read(out)
+	subtle.WithDataIndependentTiming(func() {
+		h := sha3.NewShake256()
+		h.Write(data)
+		h.Read(out)
+	})
 	return out
 }
 
@@ -100,12 +121,6 @@ func sumSHAKE256(out, data []byte, length int) []byte {
 // The zero value is a usable SHA3-256 hash.
 type SHA3 struct {
 	s sha3.Digest
-}
-
-//go:linkname fips140hash_sha3Unwrap crypto/internal/fips140hash.sha3Unwrap
-func fips140hash_sha3Unwrap(s *SHA3) *sha3.Digest {
-	s.init()
-	return &s.s
 }
 
 // New224 creates a new SHA3-224 hash.
@@ -137,13 +152,16 @@ func (s *SHA3) init() {
 // Write absorbs more data into the hash's state.
 func (s *SHA3) Write(p []byte) (n int, err error) {
 	s.init()
-	return s.s.Write(p)
+	subtle.WithDataIndependentTiming(func() { n, err = s.s.Write(p) })
+	return
 }
 
 // Sum appends the current hash to b and returns the resulting slice.
 func (s *SHA3) Sum(b []byte) []byte {
 	s.init()
-	return s.s.Sum(b)
+	var sum []byte
+	subtle.WithDataIndependentTiming(func() { sum = s.s.Sum(b) })
+	return sum
 }
 
 // Reset resets the hash to its initial state.
@@ -183,8 +201,8 @@ func (s *SHA3) UnmarshalBinary(data []byte) error {
 }
 
 // Clone implements [hash.Cloner].
-func (d *SHA3) Clone() (hash.Cloner, error) {
-	r := *d
+func (s *SHA3) Clone() (hash.Cloner, error) {
+	r := *s
 	return &r, nil
 }
 
@@ -233,7 +251,8 @@ func NewCSHAKE256(N, S []byte) *SHAKE {
 // It panics if any output has already been read.
 func (s *SHAKE) Write(p []byte) (n int, err error) {
 	s.init()
-	return s.s.Write(p)
+	subtle.WithDataIndependentTiming(func() { n, err = s.s.Write(p) })
+	return
 }
 
 // Read squeezes more output from the XOF.
@@ -241,7 +260,8 @@ func (s *SHAKE) Write(p []byte) (n int, err error) {
 // Any call to Write after a call to Read will panic.
 func (s *SHAKE) Read(p []byte) (n int, err error) {
 	s.init()
-	return s.s.Read(p)
+	subtle.WithDataIndependentTiming(func() { n, err = s.s.Read(p) })
+	return
 }
 
 // Reset resets the XOF to its initial state.

@@ -16,8 +16,7 @@ import (
 const floatGobVersion byte = 1
 
 // GobEncode implements the [encoding/gob.GobEncoder] interface.
-// The [Float] value and all its attributes (precision,
-// rounding mode, accuracy) are marshaled.
+// The [Float] value and all its attributes (precision, rounding mode, accuracy) are marshaled.
 func (x *Float) GobEncode() ([]byte, error) {
 	if x == nil {
 		return nil, nil
@@ -28,7 +27,8 @@ func (x *Float) GobEncode() ([]byte, error) {
 	n := 0          // number of mantissa words
 	if x.form == finite {
 		// add space for mantissa and exponent
-		n = int((x.prec + (_W - 1)) / _W) // required mantissa length in words for given precision
+		// (widen x.prec to uint64 before rounding up to avoid uint32 overflow near MaxPrec)
+		n = int((uint64(x.prec) + (_W - 1)) / _W) // required mantissa length in words for given precision
 		// actual mantissa slice could be shorter (trailing 0's) or longer (unused bits):
 		// - if shorter, only encode the words present
 		// - if longer, cut off unused words when encoding in bytes
@@ -80,16 +80,23 @@ func (z *Float) GobDecode(buf []byte) error {
 	oldMode := z.mode
 
 	b := buf[1]
-	z.mode = RoundingMode((b >> 5) & 7)
-	z.acc = Accuracy((b>>3)&3) - 1
-	z.form = form((b >> 1) & 3)
+	mode := RoundingMode((b >> 5) & 7)
+	acc := Accuracy((b>>3)&3) - 1
+	f := form((b >> 1) & 3)
+	if mode > ToPositiveInf || acc > Above || f > inf {
+		return errors.New("Float.GobDecode: invalid encoding")
+	}
+	if f == finite && len(buf) < 10 {
+		return errors.New("Float.GobDecode: buffer too small for finite form float")
+	}
+
+	z.mode = mode
+	z.acc = acc
+	z.form = f
 	z.neg = b&1 != 0
 	z.prec = byteorder.BEUint32(buf[2:])
 
 	if z.form == finite {
-		if len(buf) < 10 {
-			return errors.New("Float.GobDecode: buffer too small for finite form float")
-		}
 		z.exp = int32(byteorder.BEUint32(buf[6:]))
 		z.mant = z.mant.setBytes(buf[10:])
 	}

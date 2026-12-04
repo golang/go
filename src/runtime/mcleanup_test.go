@@ -5,12 +5,14 @@
 package runtime_test
 
 import (
+	"internal/abi"
 	"internal/runtime/atomic"
 	"runtime"
 	"sync"
 	"testing"
 	"time"
 	"unsafe"
+	"weak"
 )
 
 func TestCleanup(t *testing.T) {
@@ -79,6 +81,39 @@ func TestCleanupZeroSizedStruct(t *testing.T) {
 	type Z struct{}
 	z := new(Z)
 	runtime.AddCleanup(z, func(s string) {}, "foo")
+}
+
+func TestCleanupNilInterface(t *testing.T) {
+	ptr := new(*byte)
+	// Test both empty and non-empty interfaces.
+	runtime.AddCleanup(ptr, func(any) {}, nil).Stop()
+	runtime.AddCleanup(ptr, func(error) {}, nil).Stop()
+	runtime.KeepAlive(ptr)
+}
+
+func TestCleanupInterfaceArgument(t *testing.T) {
+	ptr := new(*byte) // Avoid the tiny allocator.
+	var data [128]byte
+	for i := range data {
+		data[i] = byte(i + 1)
+	}
+	var arg any = data
+	// Converting data to any boxes a copy of the array. AddCleanup copies
+	// the interface value, so it retains the boxed array but not the local
+	// variables data or arg. Observe the backing allocation, not &data or &arg.
+	iface := (*abi.EmptyInterface)(unsafe.Pointer(&arg))
+	w := weak.Make((*byte)(iface.Data))
+	cleanup := runtime.AddCleanup(ptr, func(any) {}, arg)
+	arg = nil // Only the cleanup should retain the boxed array.
+
+	// On 32-bit systems, using the dynamic argument type allocated the
+	// cleanup's interface storage without a pointer mask for its data pointer.
+	runtime.GC()
+	if w.Value() == nil {
+		t.Error("cleanup argument was collected while the target was still live")
+	}
+	cleanup.Stop()
+	runtime.KeepAlive(ptr)
 }
 
 func TestCleanupAfterFinalizer(t *testing.T) {
@@ -339,6 +374,33 @@ func TestCleanupLost(t *testing.T) {
 
 	if got := int(got.Load()); got != want {
 		t.Errorf("%d cleanups executed, expected %d", got, want)
+	}
+}
+
+// Cleanups queued on a P must still run if GOMAXPROCS goes down and
+// the P is destroyed before the sweep ends. See go.dev/issue/83361.
+func TestCleanupQueuedOnDestroyedP(t *testing.T) {
+	defer runtime.GOMAXPROCS(runtime.GOMAXPROCS(2))
+	if runtime.GOMAXPROCS(-1) < 2 {
+		t.Skip("need GOMAXPROCS >= 2")
+	}
+
+	// Finish any sweep in progress and flush leftover blocks first.
+	// Otherwise this can pass without the fix.
+	runtime.GC()
+
+	var ran atomic.Bool
+	runtime.QueueCleanupOnP(1, func() { ran.Store(true) })
+	runtime.GOMAXPROCS(1)
+
+	// BlockUntilEmptyCleanupQueue needs a flush, so run one more cycle.
+	runtime.GC()
+	timeout := 10 * time.Second
+	if !runtime.BlockUntilEmptyCleanupQueue(int64(timeout)) {
+		t.Fatalf("failed to drain cleanup queue within %s", timeout)
+	}
+	if !ran.Load() {
+		t.Error("cleanup queued on a destroyed P did not run")
 	}
 }
 

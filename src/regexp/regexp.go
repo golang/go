@@ -880,7 +880,7 @@ func (re *Regexp) FindSubmatch(b []byte) [][]byte {
 }
 
 // FindStringSubmatch returns the first match for re in s, including submatches.
-// The overall match is s[0], the first submatch is s[1], and so on.
+// The overall match is m[0], the first submatch is m[1], and so on.
 // The return value is nil for no match.
 func (re *Regexp) FindStringSubmatch(s string) []string {
 	var dstCap [4]int
@@ -1027,38 +1027,36 @@ func (re *Regexp) allStringSubmatchIndex(s string, n int) iter.Seq[[]int] {
 }
 
 // All returns all the matches for re in b.
-func (re *Regexp) _All(b []byte) iter.Seq[[]byte] {
+func (re *Regexp) All(b []byte) iter.Seq[[]byte] {
 	return re.all(b, -1)
 }
 
 // AllString returns all the matches for re in s.
-func (re *Regexp) _AllString(s string) iter.Seq[string] {
+func (re *Regexp) AllString(s string) iter.Seq[string] {
 	return re.allString(s, -1)
 }
 
 // AllIndex returns the locations of all matches for re in b.
-func (re *Regexp) _AllIndex(b []byte) iter.Seq[[]int] {
+func (re *Regexp) AllIndex(b []byte) iter.Seq[[]int] {
 	return re.allIndex(b, -1)
 }
 
 // AllStringIndex returns the locations of all matches for re in s.
-func (re *Regexp) _AllStringIndex(s string) iter.Seq[[]int] {
+func (re *Regexp) AllStringIndex(s string) iter.Seq[[]int] {
 	return re.allStringIndex(s, -1)
 }
 
-// AllSubmatch returns the locations of all matches for re in b,
-// including submatch locations.
+// AllSubmatch returns all the matches for re in b, including submatches.
 // In each returned match m, the overall match is m[0],
 // the first submatch is m[1], and so on.
-func (re *Regexp) _AllSubmatch(b []byte) iter.Seq[[][]byte] {
+func (re *Regexp) AllSubmatch(b []byte) iter.Seq[[][]byte] {
 	return re.allSubmatch(b, -1)
 }
 
-// AllStringSubmatch returns the locations of all matches for re in s,
-// including submatch locations.
+// AllStringSubmatch returns all the matches for re in s, including submatches.
 // In each returned match m, m[0] is the overall match,
 // m[1] is the first submatch, and so on.
-func (re *Regexp) _AllStringSubmatch(s string) iter.Seq[[]string] {
+func (re *Regexp) AllStringSubmatch(s string) iter.Seq[[]string] {
 	return re.allStringSubmatch(s, -1)
 }
 
@@ -1066,7 +1064,7 @@ func (re *Regexp) _AllStringSubmatch(s string) iter.Seq[[]string] {
 // including submatch locations.
 // In each returned match m, the overall match is b[m[0]:m[1]],
 // the first submatch is b[m[2]:m[3]], and so on.
-func (re *Regexp) _AllSubmatchIndex(b []byte) iter.Seq[[]int] {
+func (re *Regexp) AllSubmatchIndex(b []byte) iter.Seq[[]int] {
 	return re.allSubmatchIndex(b, -1)
 }
 
@@ -1074,7 +1072,7 @@ func (re *Regexp) _AllSubmatchIndex(b []byte) iter.Seq[[]int] {
 // including submatch locations.
 // In each returned match m, the overall match is s[m[0]:m[1]],
 // the first submatch is s[m[2]:m[3]], and so on.
-func (re *Regexp) _AllStringSubmatchIndex(s string) iter.Seq[[]int] {
+func (re *Regexp) AllStringSubmatchIndex(s string) iter.Seq[[]int] {
 	return re.allStringSubmatchIndex(s, -1)
 }
 
@@ -1082,48 +1080,46 @@ func (re *Regexp) _AllStringSubmatchIndex(s string) iter.Seq[[]int] {
 // If n >= 0, FindAll returns no more than n matches.
 // See [Regexp.All] for the equivalent iterator form.
 func (re *Regexp) FindAll(b []byte, n int) [][]byte {
-	return slices.Collect(re.all(b, n))
+	return collect(re.all(b, n), n)
 }
 
 // FindAllString returns all the matches for re in s.
 // If n >= 0, FindAllString returns no more than n matches.
 // See [Regexp.AllString] for the equivalent iterator form.
 func (re *Regexp) FindAllString(s string, n int) []string {
-	return slices.Collect(re.allString(s, n))
+	return collect(re.allString(s, n), n)
 }
 
 // FindAllIndex returns the locations of all matches for re in b.
 // If n >= 0, FindAllIndex returns no more than n matches.
 // See [Regexp.AllIndex] for the equivalent iterator form.
 func (re *Regexp) FindAllIndex(b []byte, n int) [][]int {
-	return slices.Collect(re.allIndex(b, n))
+	return collect(re.allIndex(b, n), n)
 }
 
 // FindAllStringIndex returns the locations of all matches for re in s.
 // If n >= 0, FindAllStringIndex returns no more than n matches.
 // See [Regexp.AllStringIndex] for the equivalent iterator form.
 func (re *Regexp) FindAllStringIndex(s string, n int) [][]int {
-	return slices.Collect(re.allStringIndex(s, n))
+	return collect(re.allStringIndex(s, n), n)
 }
 
-// FindAllSubmatch returns the locations of all matches for re in b,
-// including submatch locations.
+// FindAllSubmatch returns all the matches for re in b, including submatches.
 // In each returned match m, the overall match is m[0],
 // the first submatch is m[1], and so on.
 // If n >= 0, FindAllSubmatch returns no more than n matches.
 // See [Regexp.AllSubmatch] for the equivalent iterator form.
 func (re *Regexp) FindAllSubmatch(b []byte, n int) [][][]byte {
-	return slices.Collect(re.allSubmatch(b, n))
+	return collect(re.allSubmatch(b, n), n)
 }
 
-// FindAllStringSubmatch returns the locations of all matches for re in s,
-// including submatch locations.
+// FindAllStringSubmatch returns all the matches for re in s, including submatches.
 // In each returned match m, m[0] is the overall match,
 // m[1] is the first submatch, and so on.
 // If n >= 0, FindAllStringSubmatch returns no more than n matches.
 // See [Regexp.AllStringSubmatch] for the equivalent iterator form.
 func (re *Regexp) FindAllStringSubmatch(s string, n int) [][]string {
-	return slices.Collect(re.allStringSubmatch(s, n))
+	return collect(re.allStringSubmatch(s, n), n)
 }
 
 // FindAllSubmatchIndex returns the locations of all matches for re in b,
@@ -1133,7 +1129,7 @@ func (re *Regexp) FindAllStringSubmatch(s string, n int) [][]string {
 // If n >= 0, FindAllSubmatchIndex returns no more than n matches.
 // See [Regexp.AllSubmatchIndex] for the equivalent iterator form.
 func (re *Regexp) FindAllSubmatchIndex(b []byte, n int) [][]int {
-	return slices.Collect(re.allSubmatchIndex(b, n))
+	return collect(re.allSubmatchIndex(b, n), n)
 }
 
 // FindAllStringSubmatchIndex returns the locations of all matches for re in s,
@@ -1143,7 +1139,7 @@ func (re *Regexp) FindAllSubmatchIndex(b []byte, n int) [][]int {
 // If n >= 0, FindAllStringSubmatchIndex returns no more than n matches.
 // See [Regexp.AllStringSubmatchIndex] for the equivalent iterator form.
 func (re *Regexp) FindAllStringSubmatchIndex(s string, n int) [][]int {
-	return slices.Collect(re.allStringSubmatchIndex(s, n))
+	return collect(re.allStringSubmatchIndex(s, n), n)
 }
 
 // Expand appends template to dst and returns the result; during the
@@ -1272,6 +1268,39 @@ func extract(str string) (name string, num int, rest string, ok bool) {
 	return
 }
 
+func (re *Regexp) splitSeq(s string, n int) iter.Seq[string] {
+	return func(yield func(string) bool) {
+		if len(re.expr) > 0 && len(s) == 0 {
+			yield("")
+			return
+		}
+
+		var beg, end, count int
+		for match := range re.allStringIndex(s, n) {
+			if n > 0 && count >= n-1 {
+				break
+			}
+
+			end = match[0]
+			if match[1] != 0 {
+				if !yield(s[beg:end]) {
+					return
+				}
+				count++
+			}
+			beg = match[1]
+		}
+		if end != len(s) {
+			yield(s[beg:])
+		}
+	}
+}
+
+// SplitSeq returns an iterator over substrings of s separated by the expression.
+func (re *Regexp) SplitSeq(s string) iter.Seq[string] {
+	return re.splitSeq(s, -1)
+}
+
 // Split slices s into substrings separated by the expression and returns a slice of
 // the substrings between those expression matches.
 //
@@ -1292,32 +1321,35 @@ func (re *Regexp) Split(s string, n int) []string {
 	if n == 0 {
 		return nil
 	}
-	if len(re.expr) > 0 && len(s) == 0 {
-		return []string{""}
+	if s == "" && re.expr == "" {
+		return []string{} // non-nil, like strings.SplitN
 	}
+	return collect(re.splitSeq(s, n), n)
+}
 
-	matches := re.FindAllStringIndex(s, n)
-	strings := make([]string, 0, len(matches))
-
-	beg := 0
-	end := 0
-	for _, match := range matches {
-		if n > 0 && len(strings) >= n-1 {
-			break
+// collect returns the elements of seq, which yields at most n of them
+// if n >= 0, or nil if there are none.
+// collect inlines, so seq does not escape, and it allocates only
+// once seq yields an element.
+func collect[T any](seq iter.Seq[T], n int) []T {
+	var s []T
+	for v := range seq {
+		if s == nil {
+			s = make([]T, 0, collectCap(n))
 		}
-
-		end = match[0]
-		if match[1] != 0 {
-			strings = append(strings, s[beg:end])
-		}
-		beg = match[1]
+		s = append(s, v)
 	}
+	return s
+}
 
-	if end != len(s) {
-		strings = append(strings, s[beg:])
+// collectCap returns the initial capacity for collect.
+// It is bounded because n may be far larger than the number of elements.
+// collectCap is split out to keep collect inlineable.
+func collectCap(n int) int {
+	if n < 0 {
+		return 8
 	}
-
-	return strings
+	return min(n, 256)
 }
 
 // AppendText implements [encoding.TextAppender]. The output

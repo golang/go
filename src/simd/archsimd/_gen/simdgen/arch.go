@@ -21,11 +21,9 @@ type ArchInfo struct {
 	// output sits alongside — not on top of — the NEON arm64 files even though
 	// both compile as GOARCH arm64.
 	//
-	// It is also the key of the shared simdgenericOps.go merge: each target's
-	// run tags its generic ops with // ARCH:<GoTypeArch> so a later run for a
-	// different target unions its ops in without dropping the others. Keying on
-	// Arch instead would make an SVE run strip the "arm64" tag off every NEON
-	// generic op (and drop arm64-only ones), since SVE and NEON share Arch.
+	// It is also the key for additionalGenericOps: each target's generic ops
+	// file registers into additionalGenericOps[<GoTypeArch>]. Keying on Arch
+	// instead would make SVE collide with NEON since both share Arch.
 	//
 	// TODO: once the NEON and SVE type/op sets are unified, arm64 and sve can
 	// collapse back into a single target and this second tag can go away.
@@ -90,6 +88,7 @@ var amd64RegInfoKeys = []string{
 	"v21ResultInArg0Imm8",
 	"v31x0AtIn2ResultInArg0",
 	"v2kvResultInArg0",
+	"v2kvResultInArg0Imm8",
 }
 
 var arm64RegInfoKeys = []string{
@@ -164,37 +163,60 @@ var sveArrangements = []string{"B", "H", "S", "D"}
 // predicated ops are supported. The names are the parameters of the generated
 // simdARM64SVEOps function, bound to concrete regInfo values in ARM64Ops.go.
 var sveRegInfoKeys = []string{
-	"z11",      // 1 Z in, 1 Z out (unary, e.g. NEG)
-	"zkv",      // 1 Z in, 1 P (implicit-all-true governing predicate) in, 1 Z out (predicated-only unary, e.g. ZABS)
-	"z21",      // 2 Z in, 1 Z out (binary, e.g. unpredicated ADD)
-	"z2kk",     // 2 Z in, 1 P (governing predicate) in, 1 P out (predicated compare, e.g. ZCMPGT)
-	"z2kv",     // 2 Z in, 1 P (select predicate) in, 1 Z out (constructive, e.g. ZSEL)
-	"z2kvPred", // 2 Z in, 1 P (governing predicate) in, 1 Z out (destructive, e.g. ZADD/M)
-	// 2 Z in, 1 P (governing predicate) in, 1 Z out, destination shared with the
-	// first input: a constructive predicated op whose merging form names the
-	// value the destination starts out holding, e.g. ZABSMerging.
-	"z2kvPredResultInArg0",
-	// 3 Z in, 1 P (governing predicate) in, 1 Z out, destination shared with the
-	// first input: a destructive predicated op behind a MOVPRFX, e.g. ZADDMergingPrefixed.
-	"z3kvPredResultInArg0",
+	"z11",        // 1 Z in, 1 Z out (unary, e.g. NEG)
+	"zk07v",      // 1 Z in, 1 P (P0-P7 governing predicate) in, 1 Z out (predicated-only unary, e.g. ZABS)
+	"z21",        // 2 Z in, 1 Z out (binary, e.g. unpredicated ADD)
+	"z21List",    // like z21, but the first input is a single-register list, e.g. ZTBL
+	"z2k07k",     // 2 Z in, 1 P (P0-P7 governing predicate) in, 1 P out (predicated compare, e.g. ZCMPGT)
+	"z2kv",       // 2 Z in, 1 P (select predicate, P0-P15) in, 1 Z out (constructive, e.g. ZSEL)
+	"z2k07vPred", // 2 Z in, 1 P (P0-P7 governing predicate) in, 1 Z out (destructive, e.g. ZADD/M)
+	// 1 Z in, 1 P (P0-P7 governing predicate) in, 1 floating-point
+	// scalar register out: a reduction across the lanes, e.g. ZFADDVS.
+	"zk07fp",
+	// 1 Z in, an immediate in the aux, 1 Z out (unpredicated, e.g. ZLSL $3).
+	"z11Imm",
+	// The same under a governing predicate (P0-P7), destructive: the destination
+	// is the Z input (e.g. ZLSL $3, Z0.S, P0.M, Z0.S).
+	"zk07vPredImm",
+	// z21 and z2k07vPred whose last Z input has 64-bit elements, the SVE "wide
+	// elements" forms, e.g. ZLSL Z2.D, Z1.S, Z0.S.
+	"z21Wide",
+	"z2k07vPredWide",
+	// 2 Z in, 1 P (P0-P7 governing predicate) in, 1 Z out, destination shared
+	// with the first input: a constructive predicated op whose merging form
+	// names the value the destination starts out holding, e.g. ZABSMerging.
+	"z2k07vPredResultInArg0",
+	// 3 Z in, 1 P (P0-P7 governing predicate) in, 1 Z out, destination shared
+	// with the first input: an accumulating op (FMLA's <Zda>), whose synthesized
+	// accumulator input the destination is pinned to. Distinct from
+	// z3k07vPredResultInArg0 because the accumulator is not repeated in the
+	// assembly, so the instruction names one more distinct register.
+	"z3k07vPredAcc",
+	// 3 Z in, 1 P (P0-P7 governing predicate) in, 1 Z out, destination shared
+	// with the first input: a destructive predicated op behind a MOVPRFX,
+	// e.g. ZADDMergingPrefixed.
+	"z3k07vPredResultInArg0",
 }
 
 var sveRegInfoSet = map[string]bool{
-	"z11":      true,
-	"zkv":      true,
-	"z21":      true,
-	"z2kk":     true,
-	"z2kv":     true,
-	"z2kvPred": true,
-	"z3kvPred": true,
+	"z11":           true,
+	"zk07v":         true,
+	"z21":           true,
+	"z2k07k":        true,
+	"z2kv":          true,
+	"z2k07vPred":    true,
+	"z3k07vPred":    true,
+	"z3k07vPredAcc": true,
+	"zk07fp":        true,
+	"zk07vPred":     true,
 }
 
-const sveRegInfoParams = "z11, z21, zkv, z2kk, z2kv, z2kvPred, z3kvPred regInfo"
+const sveRegInfoParams = "z11, z21, zk07v, zk07fp, zk07vPred, z2k07k, z2kv, z2k07vPred, z3k07vPred, z3k07vPredAcc regInfo"
 
 const sveGeneratedHeader = `// Code generated by 'simdgen -o godefs -goroot $GOROOT -arch sve -arm64Path $ARM64_ISA_PATH go_sve.yaml types.yaml categories.yaml'; DO NOT EDIT.
 `
 
-const amd64RegInfoParams = "v11, v21, v2k, vkv, v2kv, v2kk, v31, v3kv, vgpv, vgp, vfpv, vfpkv, w11, w21, w2k, wkw, w2kw, w2kk, w31, w3kw, wgpw, wgp, wfpw, wfpkw,\n\twkwload, v21load, v31load, v11load, w21load, w31load, w2kload, w2kwload, w11load, w3kwload, w2kkload, v31x0AtIn2 regInfo"
+const amd64RegInfoParams = "v11, v21, v2k, vkv, v2kv, v2kk, v31, v3kv, vgpv, vgp, vfpv, vfpkv, w11, w21, w2k, wkw, w2kw, w2kk, w31, w3kw, wgpw, wgp, wfpw, wfpkw,\n\twkwload, v21load, v31load, v11load, w21load, w31load, w2kload, w2kwload, w11load, w3kwload, w2kkload, v31x0AtIn2 regInfo,\n\tzeroReg regMask"
 
 const arm64RegInfoParams = "v11, v21, v31, vgp, vgpv, vfpv regInfo"
 

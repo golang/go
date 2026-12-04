@@ -17,6 +17,7 @@ import (
 	"cmd/compile/internal/base"
 	"cmd/compile/internal/inline"
 	"cmd/compile/internal/ir"
+	"cmd/compile/internal/midway"
 	"cmd/compile/internal/pgoir"
 	"cmd/compile/internal/typecheck"
 	"cmd/compile/internal/types"
@@ -32,6 +33,16 @@ const uirVersion = pkgbits.V5
 // package. It exists so the unified IR linker can refer back to it
 // later.
 var localPkgReader *pkgReader
+
+// bridgePkgReader is used to read export data for "simd/internal/bridge"
+// bundled into "simd".
+// This is the direct case described in import.go.
+var bridgePkgReader *pkgReader
+
+// simdPkgReader is used to read export data for both "simd" and
+// "simd/internal/bridge" bundled into some other package.
+// This is the indirect case described in import.go
+var simdPkgReader *pkgReader
 
 // LookupFunc returns the ir.Func for an arbitrary full symbol name if
 // that function exists in the set of available export data.
@@ -206,6 +217,7 @@ func unified(m posMap, noders []*noder) {
 	r.pkgInit(types.LocalPkg, target)
 
 	readBodies(target, false, nil)
+	findImportedInsts()
 
 	// Check that nothing snuck past typechecking.
 	for _, fn := range target.Funcs {
@@ -315,13 +327,168 @@ func readBodies(target *ir.Package, duringInlining bool, profile *pgoir.Profile)
 	}
 }
 
+// allowGenericsDedup reports whether unused imported generic instantiations may be dropped.
+func allowGenericsDedup() bool {
+	if base.Debug.GenericsDedup == 0 {
+		return false
+	}
+	// Skip when -linkshared (#58966) or a custom maxshapelen can break linking.
+	if base.Ctxt.Flag_linkshared ||
+		base.Debug.MaxShapeLen != base.DefaultMaxShapeLen {
+		return false
+	}
+	// Skip special package boundaries.
+	if base.Ctxt.IsFIPS() ||
+		base.Flag.CompilingRuntime ||
+		types.IsNoInstrumentPkg(types.LocalPkg) {
+		return false
+	}
+	return true
+}
+
+// findImportedInsts marks generic instantiations already compiled by an imported package
+// (from haveWrapperTypes and their transitive callees) as candidates for pruning.
+func findImportedInsts() {
+	if !allowGenericsDedup() || len(haveWrapperTypes) == 0 {
+		return
+	}
+
+	seen := make(map[*types.Type]bool)
+	var work []*ir.Func
+
+	markFunc := func(fn *ir.Func) {
+		if pri, ok := bodyReader[fn]; ok && pri.dict.hasTypeParams() && !fn.CompiledByImport() {
+			fn.SetCompiledByImport(true)
+			work = append(work, fn)
+		}
+	}
+
+	var markType func(t *types.Type)
+	markType = func(t *types.Type) {
+		if t == nil || seen[t] {
+			return
+		}
+		seen[t] = true
+
+		switch t.Kind() {
+		case types.TPTR, types.TSLICE, types.TARRAY, types.TCHAN:
+			markType(t.Elem())
+		case types.TMAP:
+			markType(t.Key())
+			markType(t.Elem())
+		case types.TSTRUCT:
+			for _, f := range t.Fields() {
+				markType(f.Type)
+			}
+		case types.TFUNC:
+			for _, f := range t.RecvParamsResults() {
+				markType(f.Type)
+			}
+		case types.TINTER:
+			return // no bodies
+		}
+
+		if t.IsFullyInstantiated() {
+			for _, m := range t.Methods() {
+				markFunc(m.Nname.(*ir.Name).Func)
+			}
+		}
+	}
+
+	for _, t := range haveWrapperTypes {
+		markType(t)
+	}
+	for len(work) > 0 {
+		fn := work[len(work)-1]
+		work = work[:len(work)-1]
+
+		markType(fn.Type())
+		ir.VisitFuncAndClosures(fn, func(n ir.Node) {
+			markType(n.Type())
+			if callee := referencedFunc(n); callee != nil {
+				markFunc(callee)
+			}
+		})
+	}
+}
+
+// referencedFunc returns the function directly referenced by n, matching the call graph
+// edges followed by ir.VisitFuncsBottomUp (closures are handled by the caller).
+func referencedFunc(n ir.Node) *ir.Func {
+	switch n.Op() {
+	case ir.ONAME:
+		if n := n.(*ir.Name); n.Class == ir.PFUNC {
+			return n.Func
+		}
+	case ir.ODOTMETH, ir.OMETHVALUE, ir.OMETHEXPR:
+		if m := ir.MethodExprName(n); m != nil {
+			return m.Func
+		}
+	}
+	return nil
+}
+
+// DropUnusedImportedInsts removes generic instantiations that an imported package already
+// compiled and that nothing in this package still references after inlining and MakeWrappers.
+// Keeping referenced instantiations ensures callers are only analyzed against bodies compiled
+// in this package. Dropped ones still resolve at link time to an imported package's copy.
+func DropUnusedImportedInsts(target *ir.Package) {
+	if !slices.ContainsFunc(target.Funcs, (*ir.Func).CompiledByImport) {
+		return
+	}
+
+	keep := make(map[*ir.Func]bool)
+	scanned := make(map[*ir.Func]bool)
+	for changed := true; changed; {
+		changed = false
+		for _, fn := range target.Funcs {
+			if scanned[fn] || fn.CompiledByImport() && !keep[fn.Outermost()] {
+				continue
+			}
+			scanned[fn] = true
+			ir.Visit(fn, func(n ir.Node) {
+				callee := referencedFunc(n)
+				if callee == nil || !callee.CompiledByImport() {
+					return
+				}
+				if callee = callee.Outermost(); !keep[callee] {
+					keep[callee] = true
+					changed = true
+				}
+			})
+		}
+	}
+
+	// Keep fn.Inl for DWARF in case a retained caller inlined fn.
+	target.Funcs = slices.DeleteFunc(target.Funcs, func(fn *ir.Func) bool {
+		if !fn.CompiledByImport() || keep[fn.Outermost()] {
+			return false
+		}
+		fn.Body = nil
+		fn.Dcl = nil
+		fn.ClosureVars = nil
+		return true
+	})
+
+	// Flush deferred symbol effects in target.Funcs order (not map order) for determinism.
+	var kept []*ir.Func
+	for _, fn := range target.Funcs {
+		if keep[fn] {
+			fn.SetCompiledByImport(false)
+			kept = append(kept, fn)
+		}
+	}
+	inline.FlushDeferredSymEffects(kept)
+}
+
 // writePkgStub type checks the given parsed source files,
 // writes an export data package stub representing them,
 // and returns the result.
 func writePkgStub(m posMap, noders []*noder) string {
-	pkg, info, otherInfo := checkFiles(m, noders)
+	pkg, info, otherInfo, midwayOriginals := checkFiles(m, noders)
 
 	pw := newPkgWriter(m, pkg, info, otherInfo)
+	pw.midwayOriginals = midwayOriginals
 
 	pw.collectDecls(noders)
 
@@ -433,6 +600,10 @@ func readPackage(pr *pkgReader, importpkg *types.Pkg, localStub bool) {
 			path, name, code := r.p.PeekObj(idx)
 			if code != pkgbits.ObjStub {
 				objReader[types.NewPkg(path, "").Lookup(name)] = pkgReaderIndex{pr, idx, nil, nil, nil}
+				// Remember the first imported package with bundled export data for "simd".
+				if !localStub && path == midway.SimdPkg && base.Ctxt.Pkgpath != midway.SimdPkg && simdPkgReader == nil {
+					simdPkgReader = pr
+				}
 			}
 		}
 
@@ -440,6 +611,11 @@ func readPackage(pr *pkgReader, importpkg *types.Pkg, localStub bool) {
 	}
 
 	if !localStub {
+		// When compiling "simd", remember the package reader for "simd/internal/bridge".
+		if base.Ctxt.Pkgpath == midway.SimdPkg && importpkg.Path == midway.SimdBridgePkg {
+			bridgePkgReader = pr
+		}
+
 		r := pr.newReader(pkgbits.SectionMeta, pkgbits.PrivateRootIdx, pkgbits.SyncPrivate)
 
 		if r.Bool() {
@@ -517,6 +693,97 @@ func writeUnifiedExport(out io.Writer) {
 		}
 
 		r.Sync(pkgbits.SyncEOF)
+	}
+
+	// Ensure that downstream importers have access to the full export data for
+	// both "simd" and "simd/internal/bridge" even when their build system
+	// (-importcfg) does not include "simd/internal/bridge" (or "simd" itself,
+	// in the case of transitive SIMD dependencies):
+	//
+	// 1. When compiling "simd", bundle all of "simd/internal/bridge" into
+	//    "simd"'s export data (from bridgePkgReader).
+	// 2. When compiling any other package, the loop above has populated l.decls
+	//    with the local package's exported declarations and all objects they
+	//    transitively reference. If any of those referenced objects belong to
+	//    "simd" or "simd/internal/bridge", re-export the full "simd" and
+	//    "simd/internal/bridge" definitions, and all inline bodies, from
+	//    simdPkgReader so that any package importing this one receives them too.
+	var extraPkgReader *pkgReader
+	if base.Ctxt.Pkgpath == midway.SimdPkg {
+		extraPkgReader = bridgePkgReader
+	} else if simdPkgReader != nil {
+		for sym := range l.decls {
+			if sym.Pkg.Path == midway.SimdPkg || sym.Pkg.Path == midway.SimdBridgePkg {
+				extraPkgReader = simdPkgReader
+				break
+			}
+		}
+	}
+
+	if extraPkgReader != nil {
+		pr := extraPkgReader
+		// Copy all public declarations from "simd" and "simd/internal/bridge"
+		// into l.decls so they are emitted in the public root below.
+		{
+			r := pr.NewDecoder(pkgbits.SectionMeta, pkgbits.PublicRootIdx, pkgbits.SyncPublic)
+
+			r.Sync(pkgbits.SyncPkg)
+			l.relocIdx(pr, pkgbits.SectionPkg, r.Reloc(pkgbits.SectionPkg))
+
+			assert(r.Version() == uirVersion)
+
+			if r.Version().Has(pkgbits.HasInit) {
+				r.Bool()
+			}
+
+			for i, n := 0, r.Len(); i < n; i++ {
+				r.Sync(pkgbits.SyncObject)
+				if r.Version().Has(pkgbits.DerivedFuncInstance) {
+					assert(!r.Bool())
+				}
+				idx := r.Reloc(pkgbits.SectionObj)
+				assert(r.Len() == 0)
+
+				if xpath, _, xtag := pr.PeekObj(idx); xtag != pkgbits.ObjStub && (xpath == midway.SimdPkg || xpath == midway.SimdBridgePkg) {
+					l.relocIdx(pr, pkgbits.SectionObj, idx)
+				}
+			}
+
+			r.Sync(pkgbits.SyncEOF)
+		}
+		// Also copy every inlinable function body from pr into l.bodies, so
+		// they're written to this package's export data and importers can
+		// inline them. (Export data has a "public root", which lists the
+		// exported declarations, and a "private root", which indexes the
+		// inlinable function bodies. This copies the latter.)
+		//
+		// This includes bodies from every package, not just "simd" and
+		// "simd/internal/bridge". The bridge inlines functions from other
+		// packages, notably "simd/archsimd" and, in its emulated fallbacks,
+		// "math". A package normally re-exports the body of any function it
+		// inlines, but on architectures with SIMD support, "simd" is only
+		// stubs, so it would otherwise not inline these functions itself
+		// and exportBody wouldn't export their bodies. Packages that import
+		// "simd" need not import these other packages, so this is the only
+		// way they get these bodies.
+		{
+			r := pr.NewDecoder(pkgbits.SectionMeta, pkgbits.PrivateRootIdx, pkgbits.SyncPrivate)
+
+			r.Bool() // skip has init
+
+			for i, n := 0, r.Len(); i < n; i++ {
+				path := r.String()
+				name := r.String()
+				idx := r.Reloc(pkgbits.SectionBody)
+
+				sym := types.NewPkg(path, "").Lookup(name)
+				if _, ok := l.bodies[sym]; !ok {
+					l.bodies[sym] = l.relocIdx(pr, pkgbits.SectionBody, idx)
+				}
+			}
+
+			r.Sync(pkgbits.SyncEOF)
+		}
 	}
 
 	{

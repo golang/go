@@ -191,8 +191,6 @@ var fracMovOps = []obj.As{riscv.AMOVB, riscv.AMOVH, riscv.AMOVW, riscv.AMOV}
 func ssaMarkMoves(s *ssagen.State, b *ssa.Block) {}
 
 func ssaGenValue(s *ssagen.State, v *ssa.Value) {
-	s.SetPos(v.Pos)
-
 	switch v.Op {
 	case ssaop.OpInitMem:
 		// memory arg needs no code
@@ -218,8 +216,6 @@ func ssaGenValue(s *ssagen.State, v *ssa.Value) {
 		p.From.Reg = rs
 		p.To.Type = obj.TYPE_REG
 		p.To.Reg = rd
-	case ssaop.OpRISCV64MOVDnop:
-		// nothing to do
 	case ssaop.OpLoadReg:
 		if v.Type.IsFlags() {
 			v.Fatalf("load flags not implemented: %v", v.LongString())
@@ -291,6 +287,7 @@ func ssaGenValue(s *ssagen.State, v *ssa.Value) {
 		ssaop.OpRISCV64MULHU, ssaop.OpRISCV64DIV, ssaop.OpRISCV64DIVU, ssaop.OpRISCV64DIVW,
 		ssaop.OpRISCV64DIVUW, ssaop.OpRISCV64REM, ssaop.OpRISCV64REMU, ssaop.OpRISCV64REMW,
 		ssaop.OpRISCV64REMUW,
+		ssaop.OpRISCV64BEXT, ssaop.OpRISCV64BINV, ssaop.OpRISCV64BSET,
 		ssaop.OpRISCV64ROL, ssaop.OpRISCV64ROLW, ssaop.OpRISCV64ROR, ssaop.OpRISCV64RORW,
 		ssaop.OpRISCV64FADDS, ssaop.OpRISCV64FSUBS, ssaop.OpRISCV64FMULS, ssaop.OpRISCV64FDIVS,
 		ssaop.OpRISCV64FEQS, ssaop.OpRISCV64FNES, ssaop.OpRISCV64FLTS, ssaop.OpRISCV64FLES,
@@ -374,6 +371,41 @@ func ssaGenValue(s *ssagen.State, v *ssa.Value) {
 		p3.To.SetTarget(nop)
 		p5.To.SetTarget(nop)
 
+	case ssaop.OpRISCV64LoweredRoundToEvenD, ssaop.OpRISCV64LoweredRoundD, ssaop.OpRISCV64LoweredFloorD, ssaop.OpRISCV64LoweredCeilD, ssaop.OpRISCV64LoweredTruncD:
+		rm := riscv.RM_RNE
+		switch v.Op {
+		case ssaop.OpRISCV64LoweredRoundD:
+			rm = riscv.RM_RMM
+		case ssaop.OpRISCV64LoweredFloorD:
+			rm = riscv.RM_RDN
+		case ssaop.OpRISCV64LoweredCeilD:
+			rm = riscv.RM_RUP
+		case ssaop.OpRISCV64LoweredTruncD:
+			rm = riscv.RM_RTZ
+		}
+		arg := v.Args[0].Reg()
+		out := v.Reg()
+
+		p := s.Prog(riscv.AFCVTLD)
+		p.Scond = riscv.RoundingModeSuffix(rm)
+		p.From.Type = obj.TYPE_REG
+		p.From.Reg = arg
+		p.To.Type = obj.TYPE_REG
+		p.To.Reg = riscv.REG_TMP
+
+		p = s.Prog(riscv.AFCVTDL)
+		p.From.Type = obj.TYPE_REG
+		p.From.Reg = riscv.REG_TMP
+		p.To.Type = obj.TYPE_REG
+		p.To.Reg = out
+
+		p = s.Prog(riscv.AFSGNJD)
+		p.From.Type = obj.TYPE_REG
+		p.From.Reg = arg
+		p.Reg = out
+		p.To.Type = obj.TYPE_REG
+		p.To.Reg = out
+
 	case ssaop.OpRISCV64LoweredMuluhilo:
 		r0 := v.Args[0].Reg()
 		r1 := v.Args[1].Reg()
@@ -439,6 +471,7 @@ func ssaGenValue(s *ssagen.State, v *ssa.Value) {
 	case ssaop.OpRISCV64ADDI, ssaop.OpRISCV64ADDIW, ssaop.OpRISCV64XORI, ssaop.OpRISCV64ORI, ssaop.OpRISCV64ANDI,
 		ssaop.OpRISCV64SLLI, ssaop.OpRISCV64SLLIW, ssaop.OpRISCV64SRAI, ssaop.OpRISCV64SRAIW,
 		ssaop.OpRISCV64SRLI, ssaop.OpRISCV64SRLIW, ssaop.OpRISCV64SLTI, ssaop.OpRISCV64SLTIU,
+		ssaop.OpRISCV64BEXTI, ssaop.OpRISCV64BINVI, ssaop.OpRISCV64BSETI,
 		ssaop.OpRISCV64RORI, ssaop.OpRISCV64RORIW:
 		p := s.Prog(v.Op.Asm())
 		p.From.Type = obj.TYPE_CONST
@@ -566,6 +599,7 @@ func ssaGenValue(s *ssagen.State, v *ssa.Value) {
 				xVal = int(c)
 			} else {
 				// Move constant to a register
+				xIsReg = true
 				if xVal == yVal {
 					xVal = 1
 				}
@@ -815,16 +849,42 @@ func ssaGenValue(s *ssagen.State, v *ssa.Value) {
 			v.Fatalf("ZeroLoop too small:%d, expect:%d", n, 3*chunk)
 		}
 
+		if buildcfg.GORISCV64 >= 23 {
+			zeroLoopVector(s, ptr, n)
+			break
+		}
+
+		// On older profiles, use RVV when available and otherwise fall back
+		// to the scalar loop below.
+		p := s.Prog(riscv.AMOVBU)
+		p.From.Type = obj.TYPE_MEM
+		p.From.Name = obj.NAME_EXTERN
+		p.From.Sym = ir.Syms.RISCV64HasV
+		p.To.Type = obj.TYPE_REG
+		p.To.Reg = riscv.REG_X5
+
+		noVector := s.Prog(riscv.ABEQZ)
+		noVector.From.Type = obj.TYPE_REG
+		noVector.From.Reg = riscv.REG_X5
+		noVector.To.Type = obj.TYPE_BRANCH
+
+		zeroLoopVector(s, ptr, n)
+
+		jmpDone := s.Prog(obj.AJMP)
+		jmpDone.To.Type = obj.TYPE_BRANCH
+
 		tmp := v.RegTmp()
 
+		var scalarZero *obj.Prog
 		if n >= 1<<31 {
 			p := s.Prog(riscv.AMOV)
+			scalarZero = p
 			p.From.Type = obj.TYPE_CONST
 			p.From.Offset = n - n%chunk
 			p.To.Type = obj.TYPE_REG
 			p.To.Reg = tmp
 		}
-		p := s.Prog(riscv.AADD)
+		p = s.Prog(riscv.AADD)
 		if n >= 1<<31 {
 			p.From.Type = obj.TYPE_REG
 			p.From.Reg = tmp
@@ -835,6 +895,10 @@ func ssaGenValue(s *ssagen.State, v *ssa.Value) {
 		p.Reg = ptr
 		p.To.Type = obj.TYPE_REG
 		p.To.Reg = tmp
+		if scalarZero == nil {
+			scalarZero = p
+		}
+		noVector.To.SetTarget(scalarZero)
 
 		for i := int64(0); i < 8; i++ {
 			zeroOp(s, mov, ptr, sz*i)
@@ -872,6 +936,9 @@ func ssaGenValue(s *ssagen.State, v *ssa.Value) {
 			off += tsz
 			n -= tsz
 		}
+
+		done := s.Prog(obj.ANOP)
+		jmpDone.To.SetTarget(done)
 
 	case ssaop.OpRISCV64LoweredMove:
 		dst := v.Args[0].Reg()
@@ -915,16 +982,43 @@ func ssaGenValue(s *ssagen.State, v *ssa.Value) {
 		if n <= 3*chunk {
 			v.Fatalf("MoveLoop too small:%d, expect:%d", n, 3*chunk)
 		}
+
+		if buildcfg.GORISCV64 >= 23 {
+			moveLoopVector(s, dst, src, n)
+			break
+		}
+
+		// On older profiles, use RVV when available and otherwise fall back
+		// to the scalar loop below.
+		p := s.Prog(riscv.AMOVBU)
+		p.From.Type = obj.TYPE_MEM
+		p.From.Name = obj.NAME_EXTERN
+		p.From.Sym = ir.Syms.RISCV64HasV
+		p.To.Type = obj.TYPE_REG
+		p.To.Reg = riscv.REG_X5
+
+		noVector := s.Prog(riscv.ABEQZ)
+		noVector.From.Type = obj.TYPE_REG
+		noVector.From.Reg = riscv.REG_X5
+		noVector.To.Type = obj.TYPE_BRANCH
+
+		moveLoopVector(s, dst, src, n)
+
+		jmpDone := s.Prog(obj.AJMP)
+		jmpDone.To.Type = obj.TYPE_BRANCH
+
 		tmp := int16(riscv.REG_X5)
 
+		var scalarLoop *obj.Prog
 		if n >= 1<<31 {
 			p := s.Prog(riscv.AMOV)
+			scalarLoop = p
 			p.From.Type = obj.TYPE_CONST
 			p.From.Offset = n - n%chunk
 			p.To.Type = obj.TYPE_REG
 			p.To.Reg = riscv.REG_X6
 		}
-		p := s.Prog(riscv.AADD)
+		p = s.Prog(riscv.AADD)
 		if n >= 1<<31 {
 			p.From.Type = obj.TYPE_REG
 			p.From.Reg = riscv.REG_X6
@@ -935,6 +1029,10 @@ func ssaGenValue(s *ssagen.State, v *ssa.Value) {
 		p.Reg = src
 		p.To.Type = obj.TYPE_REG
 		p.To.Reg = riscv.REG_X6
+		if scalarLoop == nil {
+			scalarLoop = p
+		}
+		noVector.To.SetTarget(scalarLoop)
 
 		for i := int64(0); i < 8; i++ {
 			moveOp(s, mov, dst, src, tmp, sz*i)
@@ -977,6 +1075,9 @@ func ssaGenValue(s *ssagen.State, v *ssa.Value) {
 			off += tsz
 			n -= tsz
 		}
+
+		done := s.Prog(obj.ANOP)
+		jmpDone.To.SetTarget(done)
 
 	case ssaop.OpRISCV64LoweredNilCheck:
 		// Issue a load which will fault if arg is nil.
@@ -1022,8 +1123,34 @@ func ssaGenValue(s *ssagen.State, v *ssa.Value) {
 	case ssaop.OpRISCV64LoweredRound32F, ssaop.OpRISCV64LoweredRound64F:
 		// input is already rounded
 
-	case ssaop.OpClobber, ssaop.OpClobberReg:
-		// TODO: implement for clobberdead experiment. Nop is ok for now.
+	case ssaop.OpClobber:
+		// MOV $0xdeaddead, REGTMP
+		// MOVW REGTMP, (slot)
+		// MOVW REGTMP, 4(slot)
+		p := s.Prog(riscv.AMOV)
+		p.From.Type = obj.TYPE_CONST
+		p.From.Offset = 0xdeaddead
+		p.To.Type = obj.TYPE_REG
+		p.To.Reg = riscv.REG_TMP
+		p = s.Prog(riscv.AMOVW)
+		p.From.Type = obj.TYPE_REG
+		p.From.Reg = riscv.REG_TMP
+		p.To.Type = obj.TYPE_MEM
+		p.To.Reg = riscv.REG_SP
+		ssagen.AddAux(&p.To, v)
+		p = s.Prog(riscv.AMOVW)
+		p.From.Type = obj.TYPE_REG
+		p.From.Reg = riscv.REG_TMP
+		p.To.Type = obj.TYPE_MEM
+		p.To.Reg = riscv.REG_SP
+		ssagen.AddAux2(&p.To, v, v.AuxInt+4)
+	case ssaop.OpClobberReg:
+		x := uint64(0xdeaddeaddeaddead)
+		p := s.Prog(riscv.AMOV)
+		p.From.Type = obj.TYPE_CONST
+		p.From.Offset = int64(x)
+		p.To.Type = obj.TYPE_REG
+		p.To.Reg = v.Reg()
 
 	default:
 		v.Fatalf("Unhandled op %v", v.Op)
@@ -1046,7 +1173,6 @@ var blockBranch = [...]obj.As{
 }
 
 func ssaGenBlock(s *ssagen.State, b, next *ssa.Block) {
-	s.SetPos(b.Pos)
 
 	switch b.Kind {
 	case block.BlockPlain, block.BlockDefer:
@@ -1169,6 +1295,168 @@ func zeroOp(s *ssagen.State, mov obj.As, reg int16, off int64) {
 	p.To.Reg = reg
 	p.To.Offset = off
 	return
+}
+
+func zeroLoopVector(s *ssagen.State, ptr int16, n int64) {
+	if n == 0 {
+		return
+	}
+
+	const (
+		cntReg  = riscv.REG_X5
+		vlReg   = riscv.REG_X6
+		zeroVec = riscv.REG_V24
+	)
+
+	p := s.Prog(riscv.AMOV)
+	p.From.Type = obj.TYPE_CONST
+	p.From.Offset = n
+	p.To.Type = obj.TYPE_REG
+	p.To.Reg = cntReg
+
+	vsetvli(s, cntReg, vlReg)
+
+	p = s.Prog(riscv.AVMVVI)
+	p.From.Type = obj.TYPE_CONST
+	p.From.Offset = 0
+	p.To.Type = obj.TYPE_REG
+	p.To.Reg = zeroVec
+
+	store := s.Prog(riscv.AVSE8V)
+	store.From.Type = obj.TYPE_REG
+	store.From.Reg = zeroVec
+	store.To.Type = obj.TYPE_MEM
+	store.To.Reg = ptr
+
+	p = s.Prog(riscv.AADD)
+	p.From.Type = obj.TYPE_REG
+	p.From.Reg = vlReg
+	p.Reg = ptr
+	p.To.Type = obj.TYPE_REG
+	p.To.Reg = ptr
+
+	p = s.Prog(riscv.ASUB)
+	p.From.Type = obj.TYPE_REG
+	p.From.Reg = vlReg
+	p.Reg = cntReg
+	p.To.Type = obj.TYPE_REG
+	p.To.Reg = cntReg
+
+	loop := s.Prog(riscv.ABGEU)
+	loop.From.Type = obj.TYPE_REG
+	loop.From.Reg = cntReg
+	loop.Reg = vlReg
+	loop.To.Type = obj.TYPE_BRANCH
+	loop.To.SetTarget(store)
+
+	tail := s.Prog(riscv.ABEQZ)
+	tail.From.Type = obj.TYPE_REG
+	tail.From.Reg = cntReg
+	tail.To.Type = obj.TYPE_BRANCH
+
+	vsetvli(s, cntReg, vlReg)
+	tailStore := s.Prog(riscv.AVSE8V)
+	tailStore.From.Type = obj.TYPE_REG
+	tailStore.From.Reg = zeroVec
+	tailStore.To.Type = obj.TYPE_MEM
+	tailStore.To.Reg = ptr
+
+	done := s.Prog(obj.ANOP)
+	tail.To.SetTarget(done)
+}
+
+func moveLoopVector(s *ssagen.State, dst, src int16, n int64) {
+	if n == 0 {
+		return
+	}
+
+	const (
+		cntReg = riscv.REG_X5
+		vlReg  = riscv.REG_X6
+		vecReg = riscv.REG_V24
+	)
+
+	p := s.Prog(riscv.AMOV)
+	p.From.Type = obj.TYPE_CONST
+	p.From.Offset = n
+	p.To.Type = obj.TYPE_REG
+	p.To.Reg = cntReg
+
+	vsetvli(s, cntReg, vlReg)
+
+	load := s.Prog(riscv.AVLE8V)
+	load.From.Type = obj.TYPE_MEM
+	load.From.Reg = src
+	load.To.Type = obj.TYPE_REG
+	load.To.Reg = vecReg
+
+	store := s.Prog(riscv.AVSE8V)
+	store.From.Type = obj.TYPE_REG
+	store.From.Reg = vecReg
+	store.To.Type = obj.TYPE_MEM
+	store.To.Reg = dst
+
+	p = s.Prog(riscv.AADD)
+	p.From.Type = obj.TYPE_REG
+	p.From.Reg = vlReg
+	p.Reg = src
+	p.To.Type = obj.TYPE_REG
+	p.To.Reg = src
+
+	p = s.Prog(riscv.AADD)
+	p.From.Type = obj.TYPE_REG
+	p.From.Reg = vlReg
+	p.Reg = dst
+	p.To.Type = obj.TYPE_REG
+	p.To.Reg = dst
+
+	p = s.Prog(riscv.ASUB)
+	p.From.Type = obj.TYPE_REG
+	p.From.Reg = vlReg
+	p.Reg = cntReg
+	p.To.Type = obj.TYPE_REG
+	p.To.Reg = cntReg
+
+	loop := s.Prog(riscv.ABGEU)
+	loop.From.Type = obj.TYPE_REG
+	loop.From.Reg = cntReg
+	loop.Reg = vlReg
+	loop.To.Type = obj.TYPE_BRANCH
+	loop.To.SetTarget(load)
+
+	tail := s.Prog(riscv.ABEQZ)
+	tail.From.Type = obj.TYPE_REG
+	tail.From.Reg = cntReg
+	tail.To.Type = obj.TYPE_BRANCH
+
+	vsetvli(s, cntReg, vlReg)
+	tailLoad := s.Prog(riscv.AVLE8V)
+	tailLoad.From.Type = obj.TYPE_MEM
+	tailLoad.From.Reg = src
+	tailLoad.To.Type = obj.TYPE_REG
+	tailLoad.To.Reg = vecReg
+
+	tailStore := s.Prog(riscv.AVSE8V)
+	tailStore.From.Type = obj.TYPE_REG
+	tailStore.From.Reg = vecReg
+	tailStore.To.Type = obj.TYPE_MEM
+	tailStore.To.Reg = dst
+
+	done := s.Prog(obj.ANOP)
+	tail.To.SetTarget(done)
+}
+
+func vsetvli(s *ssagen.State, avlReg, vlReg int16) *obj.Prog {
+	p := s.Prog(riscv.AVSETVLI)
+	p.From.Type = obj.TYPE_REG
+	p.From.Reg = avlReg
+	p.AddRestSource(obj.Addr{Type: obj.TYPE_SPECIAL, Offset: int64(riscv.SPOP_E8)})
+	p.AddRestSource(obj.Addr{Type: obj.TYPE_SPECIAL, Offset: int64(riscv.SPOP_M8)})
+	p.AddRestSource(obj.Addr{Type: obj.TYPE_SPECIAL, Offset: int64(riscv.SPOP_TA)})
+	p.AddRestSource(obj.Addr{Type: obj.TYPE_SPECIAL, Offset: int64(riscv.SPOP_MA)})
+	p.To.Type = obj.TYPE_REG
+	p.To.Reg = vlReg
+	return p
 }
 
 func moveOp(s *ssagen.State, mov obj.As, dst int16, src int16, tmp int16, off int64) {

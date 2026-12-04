@@ -216,12 +216,14 @@
 //		maps each disk file path (a string) to its backing file path, so that
 //		a build will run as if the disk file path exists with the contents
 //		given by the backing file paths, or as if the disk file path does not
-//		exist if its backing file path is empty. Support for the -overlay flag
-//		has some limitations: importantly, cgo files included from outside the
-//		include path must be in the same directory as the Go package they are
-//		included from, overlays will not appear when binaries and tests are
-//		run through go run and go test respectively, and files beneath
-//		GOMODCACHE may not be replaced.
+//		exist if its backing file path is empty. A disk file path in 'Replace'
+//		does not need to exist on disk, so an overlay can also add new files
+//		to a build. Support for the -overlay flag has some limitations:
+//		importantly, cgo files included from outside the include path must
+//		be in the same directory as the Go package they are included from,
+//		overlays will not appear when binaries and tests are run through
+//		go run and go test respectively, and files beneath GOMODCACHE may
+//		not be replaced.
 //	-pgo file
 //		specify the file path of a profile for profile-guided optimization (PGO).
 //		When the special name "auto" is specified, for each main package in the
@@ -997,8 +999,7 @@
 // file containing up-to-date export data for the given package,
 // and the BuildID field to the build ID of the exported package.
 // The Export file encodes complete type information for the package's
-// public API. To decode it, use the golang.org/x/tools/go/gcexportdata
-// package.
+// public API. To decode it, use the go/types/exportdata package.
 //
 // The -find flag causes list to identify the named packages but not
 // resolve their dependencies: the Imports and Deps lists will be empty.
@@ -1510,6 +1511,9 @@
 // referenced from the main module, the stanza will display a single
 // parenthesized note indicating that fact.
 //
+// If any of the listed packages or modules is not referenced from
+// the main module, why exits with a non-zero status.
+//
 // For example:
 //
 //	$ go mod why golang.org/x/text/language golang.org/x/text/encoding
@@ -1644,7 +1648,7 @@
 // finds any problems, go test reports those and does not run the test
 // binary. Only a high-confidence subset of the default go vet checks are
 // used. That subset is: atomic, bools, buildtag, directive, errorsas,
-// ifaceassert, nilfunc, printf, stdversion, stringintconv, and tests.
+// ifaceassert, nilfunc, printf, slog, stdversion, stringintconv, and tests.
 // You can see the documentation for these and other vet tests via
 // "go doc cmd/vet". To disable the running of go vet, use the -vet=off flag.
 // To run all checks, use the -vet=all flag.
@@ -2064,10 +2068,10 @@
 // directories, optionally recursively, to a go.work file.
 //
 // A use directive will be added to the go.work file for each argument
-// directory listed on the command line go.work file, if it exists,
-// or removed from the go.work file if it does not exist.
-// Use fails if any remaining use directives refer to modules that
-// do not exist.
+// directory listed on the command line that contains a go.mod file,
+// or removed from the go.work file if the directory has no go.mod file.
+// Use fails if an argument is not an existing directory, or if any
+// remaining use directives refer to modules that do not exist.
 //
 // Use updates the go line in go.work to specify a version at least as
 // new as all the go lines in the used modules, both preexisting ones
@@ -2076,8 +2080,9 @@
 //
 // The -r flag searches recursively for modules in the argument
 // directories, and the use command operates as if each of the directories
-// were specified as arguments. When -r is used, symlinks to directories
-// within the argument tree are ignored.
+// were specified as arguments. Use directives for directories within
+// the argument tree that no longer exist are removed. When -r is used,
+// symlinks to directories within the argument tree are ignored.
 //
 // The go command matches use paths to module directories without resolving
 // symbolic links. A use directive that names a symlink to a directory is
@@ -2203,8 +2208,8 @@
 //   - For GOARCH=riscv64,
 //     GORISCV64=rva20u64, rva22u64 and rva23u64 correspond to the riscv64.rva20u64,
 //     riscv64.rva22u64 and riscv64.rva23u64 build tags.
-//   - For GOARCH=wasm, GOWASM=satconv and signext
-//     correspond to the wasm.satconv and wasm.signext feature build tags.
+//   - For GOARCH=wasm or wasm32, GOWASM=satconv and signext
+//     correspond to the GOARCH.satconv and GOARCH.signext feature build tags.
 //
 // For GOARCH=amd64, arm, ppc64, ppc64le, and riscv64, a particular feature level
 // sets the feature build tags for all previous levels as well.
@@ -2487,6 +2492,12 @@
 //	GOPROXY
 //		URL of Go module proxy. See https://go.dev/ref/mod#environment-variables
 //		and https://go.dev/ref/mod#module-proxy for details.
+//	GORESTRICTEDBUILD
+//		Controls whether 'go build' runs in restricted mode, disabling direct
+//		invocation of VCS and C toolchain binaries (forcing CGO_ENABLED=0
+//		unless CGO_ENABLED=bindings is set, internal linking, no non-standard
+//		.syso files, -buildvcs=false, and no VCS module fetches). May be "0"
+//		(default) or "1".
 //	GOROOT
 //		The root of the go tree.
 //	GOSUMDB
@@ -2519,6 +2530,7 @@
 //		The default is 'ar'.
 //	CC
 //		The command to use to compile C code.
+//		See 'go env CC' for the current setting.
 //	CGO_CFLAGS
 //		Flags that cgo will pass to the compiler when compiling
 //		C code.
@@ -2546,6 +2558,7 @@
 //		but for the linker.
 //	CXX
 //		The command to use to compile C++ code.
+//		See 'go env CXX' for the current setting.
 //	FC
 //		The command to use to compile Fortran code.
 //	PKG_CONFIG
@@ -2592,7 +2605,7 @@
 //		See https://github.com/riscv/riscv-profiles/blob/main/src/profiles.adoc
 //		and https://github.com/riscv/riscv-profiles/blob/main/src/rva23-profile.adoc
 //	GOWASM
-//		For GOARCH=wasm, comma-separated list of experimental WebAssembly features to use.
+//		For GOARCH=wasm or wasm32, comma-separated list of experimental WebAssembly features to use.
 //		Valid values are satconv, signext.
 //
 // Environment variables for use with code coverage:

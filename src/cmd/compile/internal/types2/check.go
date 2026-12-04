@@ -121,8 +121,8 @@ type Checker struct {
 	objMap  map[Object]*declInfo   // maps package-level objects and (non-interface) methods to declaration info
 	objList []Object               // source-ordered keys of objMap
 	impMap  map[importKey]*Package // maps (import path, source directory) to (complete or fake) package
-	// see TODO in validtype.go
-	// valids  instanceLookup      // valid *Named (incl. instantiated) types per the validType check
+	// TODO(gri) should this be extended to also track known invalid types?
+	boundedTypes instanceLookup // bounded *Named (incl. instantiated) types per the isBoundedType check
 
 	// pkgPathMap maps package names to the set of distinct import paths we've
 	// seen for that name, anywhere in the import graph. It is used for
@@ -518,6 +518,32 @@ func (check *Checker) cleanup() {
 		check.cleaners[i].cleanup()
 	}
 	check.cleaners = nil
+
+	// Before CL 825744, syntax errors, broken cyclic declarations, or
+	// unresolved types could leave objects in check.objList with a nil Type().
+	// When callers (such as gopls, objectpath, or linters) walked
+	// the package scope, calling methods on obj.Type() resulted in nil pointer
+	// panics (see go.dev/issue/77321, go.dev/issue/81138, go.dev/issue/80275).
+	//
+	// Invariant: go/types must never return Typ[Invalid] unless an error was
+	// reported. If an object has a nil type at the end of checking but no
+	// error was recorded, this indicates an internal type-checker bug, so we
+	// report an error.
+	for _, obj := range check.objList {
+		if obj.Type() == nil {
+			if check.firstErr == nil {
+				check.internalErrorf(obj, "%v has nil type", obj)
+			}
+			if fn, ok := obj.(*Func); ok {
+				// The type checker and external callers (such as (*Func).Signature())
+				// require that a Func's type dynamically implements *Signature.
+				// Assign an empty Signature for broken functions to satisfy this type assertion.
+				fn.setType(new(Signature))
+			} else {
+				obj.setType(Typ[Invalid])
+			}
+		}
+	}
 }
 
 // types2-specific support for recording type information in the syntax tree.

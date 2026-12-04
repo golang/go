@@ -284,6 +284,9 @@ func RewriteValue(v *ssa.Value) bool {
 	case ssaop.OpFMA:
 		v.Op = ssaop.OpLOONG64FMADDD
 		return true
+	case ssaop.OpFMA32:
+		v.Op = ssaop.OpLOONG64FMADDF
+		return true
 	case ssaop.OpFloor:
 		v.Op = ssaop.OpLOONG64FRINTMD
 		return true
@@ -562,15 +565,23 @@ func RewriteValue(v *ssa.Value) bool {
 	case ssaop.OpMax32F:
 		v.Op = ssaop.OpLOONG64FMAXF
 		return true
+	case ssaop.OpMax32FSel:
+		return rewriteValue_OpMax32FSel(v)
 	case ssaop.OpMax64F:
 		v.Op = ssaop.OpLOONG64FMAXD
 		return true
+	case ssaop.OpMax64FSel:
+		return rewriteValue_OpMax64FSel(v)
 	case ssaop.OpMin32F:
 		v.Op = ssaop.OpLOONG64FMINF
 		return true
+	case ssaop.OpMin32FSel:
+		return rewriteValue_OpMin32FSel(v)
 	case ssaop.OpMin64F:
 		v.Op = ssaop.OpLOONG64FMIND
 		return true
+	case ssaop.OpMin64FSel:
+		return rewriteValue_OpMin64FSel(v)
 	case ssaop.OpMod16:
 		return rewriteValue_OpMod16(v)
 	case ssaop.OpMod16u:
@@ -2183,7 +2194,7 @@ func rewriteValue_OpLOONG64AND(v *ssa.Value) bool {
 	v_1 := v.Args[1]
 	v_0 := v.Args[0]
 	// match: (AND x (MOVVconst [c]))
-	// cond: ssa.Is32Bit(c)
+	// cond: (ssa.Is32Bit(c) || ssa.IsContiguousZeros(uint64(c)) || ssa.IsContiguousOnes(uint64(c)))
 	// result: (ANDconst [c] x)
 	for {
 		for _i0 := 0; _i0 <= 1; _i0, v_0, v_1 = _i0+1, v_1, v_0 {
@@ -2192,7 +2203,7 @@ func rewriteValue_OpLOONG64AND(v *ssa.Value) bool {
 				continue
 			}
 			c := ssa.AuxIntToInt64(v_1.AuxInt)
-			if !(ssa.Is32Bit(c)) {
+			if !(ssa.Is32Bit(c) || ssa.IsContiguousZeros(uint64(c)) || ssa.IsContiguousOnes(uint64(c))) {
 				continue
 			}
 			v.Reset(ssaop.OpLOONG64ANDconst)
@@ -2469,6 +2480,35 @@ func rewriteValue_OpLOONG64MASKEQZ(v *ssa.Value) bool {
 		v.AuxInt = ssa.Int64ToAuxInt(0)
 		return true
 	}
+	// match: (MASKEQZ x (SGTU c (MOVVconst [0])))
+	// result: (MASKEQZ x c)
+	for {
+		x := v_0
+		if v_1.Op != ssaop.OpLOONG64SGTU {
+			break
+		}
+		_ = v_1.Args[1]
+		c := v_1.Args[0]
+		v_1_1 := v_1.Args[1]
+		if v_1_1.Op != ssaop.OpLOONG64MOVVconst || ssa.AuxIntToInt64(v_1_1.AuxInt) != 0 {
+			break
+		}
+		v.Reset(ssaop.OpLOONG64MASKEQZ)
+		v.AddArg2(x, c)
+		return true
+	}
+	// match: (MASKEQZ x (SGTUconst [1] c))
+	// result: (MASKNEZ x c)
+	for {
+		x := v_0
+		if v_1.Op != ssaop.OpLOONG64SGTUconst || ssa.AuxIntToInt64(v_1.AuxInt) != 1 {
+			break
+		}
+		c := v_1.Args[0]
+		v.Reset(ssaop.OpLOONG64MASKNEZ)
+		v.AddArg2(x, c)
+		return true
+	}
 	// match: (MASKEQZ x (MOVVconst [c]))
 	// cond: c == 0
 	// result: (MOVVconst [0])
@@ -2502,6 +2542,7 @@ func rewriteValue_OpLOONG64MASKEQZ(v *ssa.Value) bool {
 	return false
 }
 func rewriteValue_OpLOONG64MASKNEZ(v *ssa.Value) bool {
+	v_1 := v.Args[1]
 	v_0 := v.Args[0]
 	// match: (MASKNEZ (MOVVconst [0]) cond)
 	// result: (MOVVconst [0])
@@ -2511,6 +2552,35 @@ func rewriteValue_OpLOONG64MASKNEZ(v *ssa.Value) bool {
 		}
 		v.Reset(ssaop.OpLOONG64MOVVconst)
 		v.AuxInt = ssa.Int64ToAuxInt(0)
+		return true
+	}
+	// match: (MASKNEZ x (SGTU c (MOVVconst [0])))
+	// result: (MASKNEZ x c)
+	for {
+		x := v_0
+		if v_1.Op != ssaop.OpLOONG64SGTU {
+			break
+		}
+		_ = v_1.Args[1]
+		c := v_1.Args[0]
+		v_1_1 := v_1.Args[1]
+		if v_1_1.Op != ssaop.OpLOONG64MOVVconst || ssa.AuxIntToInt64(v_1_1.AuxInt) != 0 {
+			break
+		}
+		v.Reset(ssaop.OpLOONG64MASKNEZ)
+		v.AddArg2(x, c)
+		return true
+	}
+	// match: (MASKNEZ x (SGTUconst [1] c))
+	// result: (MASKEQZ x c)
+	for {
+		x := v_0
+		if v_1.Op != ssaop.OpLOONG64SGTUconst || ssa.AuxIntToInt64(v_1.AuxInt) != 1 {
+			break
+		}
+		c := v_1.Args[0]
+		v.Reset(ssaop.OpLOONG64MASKEQZ)
+		v.AddArg2(x, c)
 		return true
 	}
 	return false
@@ -2756,6 +2826,26 @@ func rewriteValue_OpLOONG64MOVBUreg(v *ssa.Value) bool {
 			return true
 		}
 		break
+	}
+	// match: (MOVBUreg x:(FPFlagTrue _))
+	// result: x
+	for {
+		x := v_0
+		if x.Op != ssaop.OpLOONG64FPFlagTrue {
+			break
+		}
+		v.CopyOf(x)
+		return true
+	}
+	// match: (MOVBUreg x:(FPFlagFalse _))
+	// result: x
+	for {
+		x := v_0
+		if x.Op != ssaop.OpLOONG64FPFlagFalse {
+			break
+		}
+		v.CopyOf(x)
+		return true
 	}
 	// match: (MOVBUreg (SLLVconst [lc] x))
 	// cond: lc >= 8
@@ -5205,10 +5295,15 @@ func rewriteValue_OpLOONG64MOVWUreg(v *ssa.Value) bool {
 		return true
 	}
 	// match: (MOVWUreg x:(SRLconst [c] y))
+	// cond: c > 0
 	// result: x
 	for {
 		x := v_0
 		if x.Op != ssaop.OpLOONG64SRLconst {
+			break
+		}
+		c := ssa.AuxIntToInt64(x.AuxInt)
+		if !(c > 0) {
 			break
 		}
 		v.CopyOf(x)
@@ -5430,6 +5525,94 @@ func rewriteValue_OpLOONG64MOVWreg(v *ssa.Value) bool {
 		}
 		c := ssa.AuxIntToInt64(x.AuxInt)
 		if !(c >= 0 && int64(int32(c)) == c) {
+			break
+		}
+		v.CopyOf(x)
+		return true
+	}
+	// match: (MOVWreg x:(SLL _ _))
+	// cond: (x.Type.Size() == 8 || (x.Type.Size() == 4 && x.Type.IsSigned()))
+	// result: x
+	for {
+		x := v_0
+		if x.Op != ssaop.OpLOONG64SLL || !(x.Type.Size() == 8 || (x.Type.Size() == 4 && x.Type.IsSigned())) {
+			break
+		}
+		v.CopyOf(x)
+		return true
+	}
+	// match: (MOVWreg x:(SRL _ _))
+	// cond: (x.Type.Size() == 8 || (x.Type.Size() == 4 && x.Type.IsSigned()))
+	// result: x
+	for {
+		x := v_0
+		if x.Op != ssaop.OpLOONG64SRL || !(x.Type.Size() == 8 || (x.Type.Size() == 4 && x.Type.IsSigned())) {
+			break
+		}
+		v.CopyOf(x)
+		return true
+	}
+	// match: (MOVWreg x:(SRA _ _))
+	// cond: (x.Type.Size() == 8 || (x.Type.Size() == 4 && x.Type.IsSigned()))
+	// result: x
+	for {
+		x := v_0
+		if x.Op != ssaop.OpLOONG64SRA || !(x.Type.Size() == 8 || (x.Type.Size() == 4 && x.Type.IsSigned())) {
+			break
+		}
+		v.CopyOf(x)
+		return true
+	}
+	// match: (MOVWreg x:(ROTR _ _))
+	// cond: (x.Type.Size() == 8 || (x.Type.Size() == 4 && x.Type.IsSigned()))
+	// result: x
+	for {
+		x := v_0
+		if x.Op != ssaop.OpLOONG64ROTR || !(x.Type.Size() == 8 || (x.Type.Size() == 4 && x.Type.IsSigned())) {
+			break
+		}
+		v.CopyOf(x)
+		return true
+	}
+	// match: (MOVWreg x:(SLLconst _))
+	// cond: (x.Type.Size() == 8 || (x.Type.Size() == 4 && x.Type.IsSigned()))
+	// result: x
+	for {
+		x := v_0
+		if x.Op != ssaop.OpLOONG64SLLconst || !(x.Type.Size() == 8 || (x.Type.Size() == 4 && x.Type.IsSigned())) {
+			break
+		}
+		v.CopyOf(x)
+		return true
+	}
+	// match: (MOVWreg x:(SRLconst _))
+	// cond: (x.Type.Size() == 8 || (x.Type.Size() == 4 && x.Type.IsSigned()))
+	// result: x
+	for {
+		x := v_0
+		if x.Op != ssaop.OpLOONG64SRLconst || !(x.Type.Size() == 8 || (x.Type.Size() == 4 && x.Type.IsSigned())) {
+			break
+		}
+		v.CopyOf(x)
+		return true
+	}
+	// match: (MOVWreg x:(SRAconst _))
+	// cond: (x.Type.Size() == 8 || (x.Type.Size() == 4 && x.Type.IsSigned()))
+	// result: x
+	for {
+		x := v_0
+		if x.Op != ssaop.OpLOONG64SRAconst || !(x.Type.Size() == 8 || (x.Type.Size() == 4 && x.Type.IsSigned())) {
+			break
+		}
+		v.CopyOf(x)
+		return true
+	}
+	// match: (MOVWreg x:(ROTRconst _))
+	// cond: (x.Type.Size() == 8 || (x.Type.Size() == 4 && x.Type.IsSigned()))
+	// result: x
+	for {
+		x := v_0
+		if x.Op != ssaop.OpLOONG64ROTRconst || !(x.Type.Size() == 8 || (x.Type.Size() == 4 && x.Type.IsSigned())) {
 			break
 		}
 		v.CopyOf(x)
@@ -6905,6 +7088,7 @@ func rewriteValue_OpLOONG64SRAV(v *ssa.Value) bool {
 func rewriteValue_OpLOONG64SRAVconst(v *ssa.Value) bool {
 	v_0 := v.Args[0]
 	b := v.Block
+	typ := &b.Func.Config.Types
 	// match: (SRAVconst [rc] (MOVWreg y))
 	// cond: rc >= 0 && rc <= 31
 	// result: (SRAconst [int64(rc)] y)
@@ -6924,9 +7108,8 @@ func rewriteValue_OpLOONG64SRAVconst(v *ssa.Value) bool {
 	}
 	// match: (SRAVconst <t> [rc] (MOVBreg y))
 	// cond: rc >= 8
-	// result: (SRAVconst [63] (SLLVconst <t> [56] y))
+	// result: (SRAVconst [63] (SLLVconst <typ.Int64> [56] y))
 	for {
-		t := v.Type
 		rc := ssa.AuxIntToInt64(v.AuxInt)
 		if v_0.Op != ssaop.OpLOONG64MOVBreg {
 			break
@@ -6937,7 +7120,7 @@ func rewriteValue_OpLOONG64SRAVconst(v *ssa.Value) bool {
 		}
 		v.Reset(ssaop.OpLOONG64SRAVconst)
 		v.AuxInt = ssa.Int64ToAuxInt(63)
-		v0 := b.NewValue0(v.Pos, ssaop.OpLOONG64SLLVconst, t)
+		v0 := b.NewValue0(v.Pos, ssaop.OpLOONG64SLLVconst, typ.Int64)
 		v0.AuxInt = ssa.Int64ToAuxInt(56)
 		v0.AddArg(y)
 		v.AddArg(v0)
@@ -6945,9 +7128,8 @@ func rewriteValue_OpLOONG64SRAVconst(v *ssa.Value) bool {
 	}
 	// match: (SRAVconst <t> [rc] (MOVHreg y))
 	// cond: rc >= 16
-	// result: (SRAVconst [63] (SLLVconst <t> [48] y))
+	// result: (SRAVconst [63] (SLLVconst <typ.Int64> [48] y))
 	for {
-		t := v.Type
 		rc := ssa.AuxIntToInt64(v.AuxInt)
 		if v_0.Op != ssaop.OpLOONG64MOVHreg {
 			break
@@ -6958,7 +7140,7 @@ func rewriteValue_OpLOONG64SRAVconst(v *ssa.Value) bool {
 		}
 		v.Reset(ssaop.OpLOONG64SRAVconst)
 		v.AuxInt = ssa.Int64ToAuxInt(63)
-		v0 := b.NewValue0(v.Pos, ssaop.OpLOONG64SLLVconst, t)
+		v0 := b.NewValue0(v.Pos, ssaop.OpLOONG64SLLVconst, typ.Int64)
 		v0.AuxInt = ssa.Int64ToAuxInt(48)
 		v0.AddArg(y)
 		v.AddArg(v0)
@@ -7161,7 +7343,7 @@ func rewriteValue_OpLOONG64SRLVconst(v *ssa.Value) bool {
 		return true
 	}
 	// match: (SRLVconst [rc] (MOVWUreg y))
-	// cond: rc >= 0 && rc <= 31
+	// cond: rc > 0 && rc <= 31
 	// result: (SRLconst [int64(rc)] y)
 	for {
 		rc := ssa.AuxIntToInt64(v.AuxInt)
@@ -7169,7 +7351,7 @@ func rewriteValue_OpLOONG64SRLVconst(v *ssa.Value) bool {
 			break
 		}
 		y := v_0.Args[0]
-		if !(rc >= 0 && rc <= 31) {
+		if !(rc > 0 && rc <= 31) {
 			break
 		}
 		v.Reset(ssaop.OpLOONG64SRLconst)
@@ -9000,6 +9182,70 @@ func rewriteValue_OpLsh8x8(v *ssa.Value) bool {
 	}
 	return false
 }
+func rewriteValue_OpMax32FSel(v *ssa.Value) bool {
+	v_1 := v.Args[1]
+	v_0 := v.Args[0]
+	b := v.Block
+	// match: (Max32FSel x y)
+	// result: (FSEL x y (CMPGTF x y))
+	for {
+		x := v_0
+		y := v_1
+		v.Reset(ssaop.OpLOONG64FSEL)
+		v0 := b.NewValue0(v.Pos, ssaop.OpLOONG64CMPGTF, types.TypeFlags)
+		v0.AddArg2(x, y)
+		v.AddArg3(x, y, v0)
+		return true
+	}
+}
+func rewriteValue_OpMax64FSel(v *ssa.Value) bool {
+	v_1 := v.Args[1]
+	v_0 := v.Args[0]
+	b := v.Block
+	// match: (Max64FSel x y)
+	// result: (FSEL x y (CMPGTD x y))
+	for {
+		x := v_0
+		y := v_1
+		v.Reset(ssaop.OpLOONG64FSEL)
+		v0 := b.NewValue0(v.Pos, ssaop.OpLOONG64CMPGTD, types.TypeFlags)
+		v0.AddArg2(x, y)
+		v.AddArg3(x, y, v0)
+		return true
+	}
+}
+func rewriteValue_OpMin32FSel(v *ssa.Value) bool {
+	v_1 := v.Args[1]
+	v_0 := v.Args[0]
+	b := v.Block
+	// match: (Min32FSel x y)
+	// result: (FSEL x y (CMPGTF y x))
+	for {
+		x := v_0
+		y := v_1
+		v.Reset(ssaop.OpLOONG64FSEL)
+		v0 := b.NewValue0(v.Pos, ssaop.OpLOONG64CMPGTF, types.TypeFlags)
+		v0.AddArg2(y, x)
+		v.AddArg3(x, y, v0)
+		return true
+	}
+}
+func rewriteValue_OpMin64FSel(v *ssa.Value) bool {
+	v_1 := v.Args[1]
+	v_0 := v.Args[0]
+	b := v.Block
+	// match: (Min64FSel x y)
+	// result: (FSEL x y (CMPGTD y x))
+	for {
+		x := v_0
+		y := v_1
+		v.Reset(ssaop.OpLOONG64FSEL)
+		v0 := b.NewValue0(v.Pos, ssaop.OpLOONG64CMPGTD, types.TypeFlags)
+		v0.AddArg2(y, x)
+		v.AddArg3(x, y, v0)
+		return true
+	}
+}
 func rewriteValue_OpMod16(v *ssa.Value) bool {
 	v_1 := v.Args[1]
 	v_0 := v.Args[0]
@@ -9780,7 +10026,7 @@ func rewriteValue_OpRotateLeft16(v *ssa.Value) bool {
 		return true
 	}
 	// match: (RotateLeft16 <t> x y)
-	// result: (ROTR <t> (OR <typ.UInt32> (ZeroExt16to32 x) (SLLVconst <t> (ZeroExt16to32 x) [16])) (NEGV <typ.Int64> y))
+	// result: (ROTR <t> (OR <typ.UInt32> (ZeroExt16to32 x) (SLLVconst <typ.UInt32> (ZeroExt16to32 x) [16])) (NEGV <typ.Int64> y))
 	for {
 		t := v.Type
 		x := v_0
@@ -9790,7 +10036,7 @@ func rewriteValue_OpRotateLeft16(v *ssa.Value) bool {
 		v0 := b.NewValue0(v.Pos, ssaop.OpLOONG64OR, typ.UInt32)
 		v1 := b.NewValue0(v.Pos, ssaop.OpZeroExt16to32, typ.UInt32)
 		v1.AddArg(x)
-		v2 := b.NewValue0(v.Pos, ssaop.OpLOONG64SLLVconst, t)
+		v2 := b.NewValue0(v.Pos, ssaop.OpLOONG64SLLVconst, typ.UInt32)
 		v2.AuxInt = ssa.Int64ToAuxInt(16)
 		v2.AddArg(v1)
 		v0.AddArg2(v1, v2)

@@ -85,9 +85,10 @@ func String(seed Seed, s string) uint64 {
 // A Hash computes a seeded hash of a byte sequence.
 //
 // The zero Hash is a valid Hash ready to use.
-// A zero Hash chooses a random seed for itself during
-// the first call to a Reset, Write, Seed, Clone, or Sum64 method.
+//
 // For control over the seed, use SetSeed.
+// If [Hash.SetSeed] is not called, the Hash
+// chooses a random seed as needed.
 //
 // The computed hash values depend only on the initial seed and
 // the sequence of bytes provided to the Hash object, not on the way
@@ -305,12 +306,21 @@ func Comparable[T comparable](seed Seed, v T) uint64 {
 // WriteComparable adds x to the data hashed by h.
 func WriteComparable[T comparable](h *Hash, x T) {
 	abi.EscapeNonString(x)
+	h.initSeed()
 	// writeComparable directly operates on h.state
-	// without using h.buf. Mix in the buffer length so it won't
-	// commute with a buffered write, which either changes h.n or changes
-	// h.state.
-	if h.n != 0 {
-		writeComparable(h, h.n)
+	// without using h.buf.
+	if h.n > 0 {
+		if h.n == len(h.buf) {
+			// Write buffer full: hash it. Depending on how
+			// the bytes were written, it may not be flushed yet.
+			h.flush()
+		} else {
+			// Write buffer incomplete; flush it later, but
+			// for now mix in the buffer length so it won't
+			// commute with a buffered write,
+			// which either changes h.n or changes h.state.
+			writeComparable(h, h.n)
+		}
 	}
 	writeComparable(h, x)
 }

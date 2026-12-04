@@ -25,7 +25,8 @@ func quoteWith(s string, quote byte, ASCIIonly, graphicOnly bool) string {
 }
 
 func quoteRuneWith(r rune, quote byte, ASCIIonly, graphicOnly bool) string {
-	return string(appendQuotedRuneWith(nil, r, quote, ASCIIonly, graphicOnly))
+	// A quoted rune is at most two quotes, a backslash, 'U', and eight hex digits.
+	return string(appendQuotedRuneWith(make([]byte, 0, 12), r, quote, ASCIIonly, graphicOnly))
 }
 
 func appendQuotedWith(buf []byte, s string, quote byte, ASCIIonly, graphicOnly bool) []byte {
@@ -317,7 +318,8 @@ func UnquoteChar(s string, quote byte) (value rune, multibyte bool, tail string,
 		}
 		s = s[n:]
 		if c == 'x' {
-			// single-byte string, possibly not UTF-8
+			// byte value in a string literal (possibly not UTF-8);
+			// or code point in a rune literal.
 			value = v
 			break
 		}
@@ -462,7 +464,13 @@ func unquote(in string, unescape bool) (out, rem string, err error) {
 
 			// Append the character if unescaping the input.
 			if unescape {
-				if r < utf8.RuneSelf || !multibyte {
+				// As a rune literal, a hex or octal escape denotes
+				// a code point ('\xff' = U+00FF), so it must be
+				// UTF-8 encoded like any other rune.
+				// Within a string literal, such escapes
+				// denote individual bytes.
+				if r < utf8.RuneSelf ||
+					!multibyte && quote == '"' {
 					buf = append(buf, byte(r))
 				} else {
 					buf = utf8.AppendRune(buf, r)
@@ -572,8 +580,8 @@ func IsGraphic(r rune) bool {
 // from IsGraphic allows quoteWith to avoid two calls to IsPrint.
 // Should be called only if IsPrint fails.
 func isInGraphicList(r rune) bool {
-	// We know r must fit in 16 bits - see makeisprint.go.
-	if r > 0xFFFF {
+	// The graphic list contains only 16-bit code points (see makeisprint.go).
+	if uint32(r) > 0xFFFF {
 		return false
 	}
 	_, found := bsearch(isGraphic, uint16(r))

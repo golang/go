@@ -75,6 +75,22 @@ env GOWASM=satconv
 go list -f '{{context.ToolTags}}'
 stdout 'wasm.satconv'
 
+env GOARCH=wasm32
+env GOWASM=stackswitch
+go list -f '{{context.ToolTags}}'
+stdout 'wasm32.satconv wasm32.signext wasm32.stackswitch'
+
+env GOARCH=wasm32
+env GOWASM=bogus
+! go list -f '{{context.ToolTags}}'
+stderr 'invalid GOWASM: no such feature "bogus"'
+
+env GOARCH=wasm32
+env GOWASM=
+go list -f '{{context.ToolTags}}'
+stdout 'wasm32.satconv wasm32.signext'
+! stdout 'wasm32.stackswitch'
+
 -- go.mod --
 module m
 

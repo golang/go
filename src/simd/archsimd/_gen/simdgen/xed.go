@@ -51,9 +51,10 @@ var skipMemOpsInstrs = map[string]bool{
 	"SHA256MSG1":  true,
 	"SHA256MSG2":  true,
 	"SHA256RNDS2": true,
-	// We don't support 3 input instructions with a memory operand (this appears
-	// to be the only one).
+	// We don't support 3 input instructions with a memory operand.
 	"VPBLENDVB": true,
+	"VBLENDVPS": true,
+	"VBLENDVPD": true,
 }
 
 // TODO: Doc. Returns Values with Def domains.
@@ -76,6 +77,7 @@ func loadXED(xedPath string) []*unify.Value {
 	otherOps := make(map[string][]opData, 0)
 	appendDefs := func(inst *xeddata.Inst, ops []operand, addFields map[string]string) {
 		applyQuirks(inst, ops)
+		setMaskRoles(inst, ops)
 
 		defsPos := len(defs)
 		defs = append(defs, instToUVal(inst, ops, addFields)...)
@@ -94,7 +96,7 @@ func loadXED(xedPath string) []*unify.Value {
 		case inst.RealOpcode == "N":
 			return // Skip unstable instructions
 		case !(strings.HasPrefix(inst.Extension, "AVX") || strings.HasPrefix(inst.Extension, "SHA") ||
-			inst.Extension == "FMA" || inst.Extension == "VAES"):
+			inst.Extension == "FMA" || inst.Extension == "VAES" || inst.Extension == "VPCLMULQDQ"):
 			// We're only interested in AVX and SHA instructions.
 			return
 		}
@@ -238,14 +240,13 @@ func loadXED(xedPath string) []*unify.Value {
 }
 
 var (
-	maskRequiredRe = regexp.MustCompile(`VPCOMPRESS[BWDQ]|VCOMPRESSP[SD]|VPEXPAND[BWDQ]|VEXPANDP[SD]`)
 	maskOptionalRe = regexp.MustCompile(`VPCMP(EQ|GT|U)?[BWDQ]|VCMPP[SD]`)
 )
 
 func applyQuirks(inst *xeddata.Inst, ops []operand) {
 	opc := inst.Opcode()
 	switch {
-	case maskRequiredRe.MatchString(opc):
+	case inst.Category == "COMPRESS" || inst.Category == "EXPAND":
 		// The mask on these instructions is marked optional, but the
 		// instruction is pointless without the mask.
 		for i, op := range ops {
@@ -264,6 +265,80 @@ func applyQuirks(inst *xeddata.Inst, ops []operand) {
 			}
 		}
 	}
+}
+
+// setMaskRoles sets the role of each mask operand of inst. See
+// [types.Operand.MaskRole].
+func setMaskRoles(inst *xeddata.Inst, ops []operand) {
+	// XED marks blends with MASK_AS_CONTROL. Compress and expand don't have
+	// any distinguishing attribute in their register forms, but do have
+	// their own categories.
+	sel := slices.Contains(strings.Fields(inst.Attributes), "MASK_AS_CONTROL") ||
+		inst.Category == "COMPRESS" || inst.Category == "EXPAND"
+	partial := hasPartialResult(inst, ops)
+	for i, op := range ops {
+		mask, ok := op.(operandMask)
+		if !ok {
+			continue
+		}
+		switch {
+		case !mask.opmask:
+			mask.role = "data"
+		case sel:
+			mask.role = "select"
+		case partial:
+			mask.role = "opmask-partial"
+		default:
+			mask.role = "opmask"
+		}
+		ops[i] = mask
+	}
+}
+
+// hasPartialResult reports whether inst computes only the low elements of its
+// vector result and zeroes the rest, regardless of masking.
+//
+// XED doesn't record this directly, since it describes the result operand as
+// the whole register. Instead, we recognize conversions and data transfers
+// (such as the truncating VPMOV* instructions) that take a single vector
+// source with fewer elements than the result. For example, VCVTPD2PS with a
+// 128-bit source converts two float64s into the low two float32s of its
+// 128-bit result, and zeroes the upper two.
+func hasPartialResult(inst *xeddata.Inst, ops []operand) bool {
+	if inst.Category != "CONVERT" && inst.Category != "DATAXFER" {
+		return false
+	}
+	lanes := func(s vecShape) int {
+		if s.elemBits == 0 {
+			return 0
+		}
+		return s.bits / s.elemBits
+	}
+	var srcLanes, dstLanes, nSrc int
+	for _, op := range ops {
+		var shape vecShape
+		switch op := op.(type) {
+		case operandVReg:
+			shape = op.vecShape
+		case operandMem:
+			if op.vbcst || op.unknown {
+				// We don't know how many elements this has.
+				return false
+			}
+			shape = op.vecShape
+		default:
+			continue
+		}
+		action := op.common().action
+		switch {
+		case action.w:
+			dstLanes = lanes(shape)
+		case action.r:
+			srcLanes = lanes(shape)
+			nSrc++
+		}
+	}
+	return nSrc == 1 && srcLanes > 0 && srcLanes < dstLanes
 }
 
 type operandCommon struct {
@@ -325,6 +400,12 @@ type operandMask struct {
 
 	// Mask can be omitted, in which case it defaults to K0/"no mask"
 	optional bool
+
+	// opmask indicates this operand is in the EVEX opmask position (EVEX.aaa).
+	opmask bool
+
+	// role is the value of [types.Operand.MaskRole]. It is set by setMaskRoles.
+	role string
 }
 
 type operandImm struct {
@@ -389,8 +470,12 @@ func (o operandGReg) encode() types.Operand {
 }
 
 func (o operandMask) encode() types.Operand {
+	if o.role == "" {
+		panic("mask operand role not set")
+	}
 	op := types.Operand{
-		Class: "mask",
+		Class:    "mask",
+		MaskRole: &o.role,
 	}
 	if o.allMasks {
 		// If all operands are masks, omit sizes and let unification determine mask sizes.
@@ -504,6 +589,7 @@ func decodeOperand(db *xeddata.Database, operand string) (operand, error) {
 			return operandMask{
 				operandCommon: common,
 				optional:      op.Attributes["TXT=ZEROSTR"],
+				opmask:        op.NameRHS() == "MASK1()" || op.NameRHS() == "MASKNOT0()",
 			}, nil
 		} else {
 			class, regBits, fixedReg := decodeReg(op)
@@ -793,6 +879,11 @@ func decodeCPUFeature(inst *xeddata.Inst) (string, bool) {
 		// instead.
 		isaSet = inst.Extension
 	}
+	if isaSet == "AVX" && inst.Opcode() == "VPCLMULQDQ" {
+		// XED classifies the VEX.128 form as AVX, but it also requires
+		// PCLMULQDQ. The VEX.256 form has its own VPCLMULQDQ ISA set.
+		isaSet = "AVXPCLMULQDQ"
+	}
 	// We require AVX512VL to use AVX512 at all, so strip off the vector length
 	// suffixes.
 	if strings.HasPrefix(isaSet, "AVX512") {
@@ -821,14 +912,22 @@ var isaSetVL = regexp.MustCompile("_(128N?|256N?|512)$")
 // name to expose in the SIMD feature check API.
 //
 // See XED's datafiles/*/cpuid.xed.txt for how ISA set names map to CPUID flags.
+//
+// Most names follow the CPUID flag names. The exceptions are AES and carryless
+// multiply, which each span three CPUID flag combinations, one per vector
+// width. Rather than expose those combinations (such as AVX+PCLMULQDQ versus
+// VPCLMULQDQ), we name these features after the vector level they extend:
+// AVX (128-bit), AVX2 (256-bit), and AVX512 (512-bit).
 var cpuFeatureMap = map[string]string{
-	"AVX":      "AVX",
-	"AVX_VNNI": "AVXVNNI",
-	"AVX2":     "AVX2",
-	"AVXAES":   "AVXAES",
-	"SHA":      "SHA",
-	"FMA":      "FMA",
-	"VAES":     "VAES",
+	"AVX":          "AVX",
+	"AVX_VNNI":     "AVXVNNI",
+	"AVX2":         "AVX2",
+	"AVXAES":       "AVXAES",
+	"AVXPCLMULQDQ": "AVXCLMUL",
+	"SHA":          "SHA",
+	"FMA":          "FMA",
+	"VAES":         "AVX2AES",
+	"VPCLMULQDQ":   "AVX2CLMUL",
 
 	// AVX-512 foundational features. We combine all of these into one "AVX512" feature.
 	"AVX512F":  "AVX512",
@@ -845,8 +944,8 @@ var cpuFeatureMap = map[string]string{
 	"AVX512_VBMI2":      "AVX512VBMI2",
 	"AVX512_VNNI":       "AVX512VNNI",
 	"AVX512_VPOPCNTDQ":  "AVX512VPOPCNTDQ",
-	"AVX512_VAES":       "AVX512VAES",
-	"AVX512_VPCLMULQDQ": "AVX512VPCLMULQDQ",
+	"AVX512_VAES":       "AVX512AES",
+	"AVX512_VPCLMULQDQ": "AVX512CLMUL",
 
 	// AVX 10.2 (not yet supported)
 	"AVX10_2_RC": "ignore",
@@ -857,12 +956,50 @@ func init() {
 	// set, so this means our feature checks need to ensure these, just to be
 	// sure.
 	var features = map[string]featureInfo{
-		"AVX2":   {Implies: []string{"AVX"}},
-		"AVX512": {Implies: []string{"AVX2"}},
+		"AVX2": {Implies: []string{"AVX"}},
+		"AVX512": {
+			Implies: []string{"AVX2"},
+			Doc:     "AVX-512",
+		},
 
-		"AVXAES": {Virtual: true, Implies: []string{"AVX", "AES"}},
-		"FMA":    {Implies: []string{"AVX"}},
-		"VAES":   {Implies: []string{"AVX"}},
+		"FMA": {Implies: []string{"AVX"}},
+
+		// AES and carryless multiply at each vector level. The 128-bit forms
+		// need the original AES or PCLMULQDQ CPUID flag. The 256- and 512-bit
+		// forms need the VAES or VPCLMULQDQ flag instead, but we also require
+		// the 128-bit flag so that each level implies the narrower levels.
+		// Virtual lists every internal/cpu flag involved so that GODEBUG=cpu.*
+		// settings for any of them disable the feature.
+		"AVXAES": {
+			Virtual: []cpuFlag{"AVX", "AES"},
+			Implies: []string{"AVX"},
+			Doc:     "AES operations on 128-bit vectors",
+		},
+		"AVX2AES": {
+			Virtual: []cpuFlag{"AVX2", "VAES", "AES"},
+			Implies: []string{"AVX2", "AVXAES"},
+			Doc:     "AES operations on 256-bit vectors",
+		},
+		"AVX512AES": {
+			Virtual: []cpuFlag{"AVX512", "VAES", "AES"},
+			Implies: []string{"AVX512", "AVX2AES"},
+			Doc:     "AES operations on 512-bit vectors",
+		},
+		"AVXCLMUL": {
+			Virtual: []cpuFlag{"AVX", "PCLMULQDQ"},
+			Implies: []string{"AVX"},
+			Doc:     "carryless multiplication on 128-bit vectors",
+		},
+		"AVX2CLMUL": {
+			Virtual: []cpuFlag{"AVX2", "VPCLMULQDQ", "PCLMULQDQ"},
+			Implies: []string{"AVX2", "AVXCLMUL"},
+			Doc:     "carryless multiplication on 256-bit vectors",
+		},
+		"AVX512CLMUL": {
+			Virtual: []cpuFlag{"AVX512", "AVX512VPCLMULQDQ", "VPCLMULQDQ", "PCLMULQDQ"},
+			Implies: []string{"AVX512", "AVX2CLMUL"},
+			Doc:     "carryless multiplication on 512-bit vectors",
+		},
 
 		// AVX-512 subfeatures.
 		"AVX512BITALG":    {Implies: []string{"AVX512"}},
@@ -871,7 +1008,6 @@ func init() {
 		"AVX512VBMI2":     {Implies: []string{"AVX512"}},
 		"AVX512VNNI":      {Implies: []string{"AVX512"}},
 		"AVX512VPOPCNTDQ": {Implies: []string{"AVX512"}},
-		"AVX512VAES":      {Implies: []string{"AVX512"}},
 
 		// AVX-VNNI and AVX-IFMA are "backports" of the AVX512-VNNI/IFMA
 		// instructions to VEX encoding, limited to 256 bit vectors. They're
@@ -883,6 +1019,13 @@ func init() {
 	registerFeatureInfo("amd64", goarchFeatures{
 		featureVar: "X86",
 		features:   features,
+		flagCPUID: map[cpuFlag][]string{
+			"AVX512": {"AVX512F", "AVX512CD", "AVX512BW", "AVX512DQ", "AVX512VL"},
+			// AVX512VPCLMULQDQ checks VPCLMULQDQ (if the CPU has AVX512F).
+			// It exists separately from VPCLMULQDQ so that
+			// GODEBUG=cpu.vpclmulqdq can disable it.
+			"AVX512VPCLMULQDQ": {"VPCLMULQDQ"},
+		},
 	})
 }
 

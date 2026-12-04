@@ -17,10 +17,13 @@ import (
 	"errors"
 	"fmt"
 	"go/token"
+	"internal/buildcfg"
+	"internal/goversion"
 	"internal/lazyregexp"
 	"io"
 	"io/fs"
 	"log"
+	"maps"
 	"math/rand"
 	"os"
 	"os/exec"
@@ -35,6 +38,7 @@ import (
 	"time"
 
 	"cmd/go/internal/base"
+	"cmd/go/internal/build"
 	"cmd/go/internal/cache"
 	"cmd/go/internal/cfg"
 	"cmd/go/internal/fsys"
@@ -47,8 +51,6 @@ import (
 	"cmd/internal/buildid"
 	"cmd/internal/quoted"
 	"cmd/internal/sys"
-
-	"golang.org/x/tools/go/analysis"
 )
 
 const DefaultCFlags = "-O2 -g"
@@ -102,6 +104,9 @@ func (b *Builder) Do(ctx context.Context, root *Action) {
 	all := actionList(root)
 	for i, a := range all {
 		a.priority = i
+	}
+	if cfg.Experiment.VetFiles {
+		b.prioritizeAnalysisTool(all) // see analysis.go
 	}
 
 	// Write action graph, without timing information, in case we fail and exit early.
@@ -252,9 +257,20 @@ func (b *Builder) Do(ctx context.Context, root *Action) {
 
 	wg.Wait()
 
-	if tokens != totalTokens || concurrentProcesses != 0 {
-		base.Fatalf("internal error: tokens not restored at end of build: tokens: %d, totalTokens: %d, concurrentProcesses: %d",
-			tokens, totalTokens, concurrentProcesses)
+	var interrupted bool
+	select {
+	case <-base.Interrupted:
+		interrupted = true
+	default:
+	}
+
+	if !interrupted {
+		tokensMu.Lock()
+		if tokens != totalTokens || concurrentProcesses != 0 {
+			base.Fatalf("internal error: tokens not restored at end of build: tokens: %d, totalTokens: %d, concurrentProcesses: %d",
+				tokens, totalTokens, concurrentProcesses)
+		}
+		tokensMu.Unlock()
 	}
 
 	// Write action graph again, this time with timing information.
@@ -281,9 +297,6 @@ func (b *Builder) buildActionID(a *Action) cache.ActionID {
 	fmt.Fprintf(h, "goos %s goarch %s\n", cfg.Goos, cfg.Goarch)
 	fmt.Fprintf(h, "import %q\n", p.ImportPath)
 	fmt.Fprintf(h, "omitdebug %v standard %v local %v prefix %q\n", p.Internal.OmitDebug, p.Standard, p.Internal.Local, p.Internal.LocalPrefix)
-	if cfg.BuildTrimpath {
-		fmt.Fprintln(h, "trimpath")
-	}
 	if p.Internal.ForceLibrary {
 		fmt.Fprintf(h, "forcelibrary\n")
 	}
@@ -306,7 +319,7 @@ func (b *Builder) buildActionID(a *Action) cache.ActionID {
 		base.Fatalf("buildActionID: unknown build toolchain %q", cfg.BuildToolchainName)
 	case "gc":
 		fmt.Fprintf(h, "compile %s %q %q\n", b.toolID("compile"), forcedGcflags, p.Internal.Gcflags)
-		if len(p.SFiles) > 0 {
+		if len(p.SFiles) > 0 || p.UsesCgoBinding() {
 			fmt.Fprintf(h, "asm %q %q %q\n", b.toolID("asm"), forcedAsmflags, p.Internal.Asmflags)
 		}
 
@@ -384,11 +397,20 @@ func (b *Builder) buildActionID(a *Action) cache.ActionID {
 	return h.Sum()
 }
 
+// trimpathInvariant reports whether p compiles to the same objects
+// with or without -trimpath. Go paths in GOROOT/src start with "$GOROOT",
+// which the linker expands or trims, and C paths in GOROOT are always trimmed.
+func trimpathInvariant(p *load.Package) bool {
+	return p.Standard && p.Dir == filepath.Join(cfg.GOROOTsrc, p.Internal.OrigImportPath)
+}
+
 // addPackageOrigin writes information about the origin of the package that
-// may be embedded in the debug info for the object file. It is used by
-// buildActionID.
+// may be embedded in the debug info for the object file.
 func (b *Builder) addPackageOrigin(h io.Writer, p *load.Package) {
-	if cfg.BuildTrimpath {
+	if trimpathInvariant(p) {
+		// Paths depend on neither -trimpath nor GOROOT.
+	} else if cfg.BuildTrimpath {
+		fmt.Fprintln(h, "trimpath")
 		// When -trimpath is used with a package built from the module cache,
 		// its debug information refers to the module path and version
 		// instead of the directory.
@@ -405,7 +427,7 @@ func (b *Builder) addPackageOrigin(h io.Writer, p *load.Package) {
 		// GOROOT_FINAL, but we no longer ship precompiled archive files as of Go 1.20
 		// (https://go.dev/issue/47257) and no longer support GOROOT_FINAL
 		// (https://go.dev/issue/62047).
-		// TODO(bcmills): Figure out whether this behavior is still useful.
+		// It also keeps C objects independent of -trimpath.
 		//
 		// b.WorkDir is always either trimmed or rewritten to
 		// the literal string "/tmp/go-build".
@@ -422,6 +444,16 @@ func (b *Builder) addPackageOrigin(h io.Writer, p *load.Package) {
 func (b *Builder) addCToolchainIDs(h io.Writer, p *load.Package) {
 	if len(p.CgoFiles)+len(p.SwigFiles)+len(p.SwigCXXFiles) > 0 {
 		fmt.Fprintf(h, "cgo %q\n", b.toolID("cgo"))
+		if p.Error != nil {
+			return
+		}
+		if p.UsesCgoBinding() {
+			fmt.Fprintf(h, "cgobinding %q %q %q %q\n", p.CgoLDFLAGS, cfg.Getenv("CGO_LDFLAGS"), cfg.Getenv("CGO_LDFLAGS_ALLOW"), cfg.Getenv("CGO_LDFLAGS_DISALLOW"))
+			if len(p.CgoPkgConfig) > 0 {
+				fmt.Fprintf(h, "pkgconfig %q %q\n", p.CgoPkgConfig, b.PkgconfigCmd())
+			}
+			return
+		}
 		cppflags, cflags, cxxflags, fflags, ldflags, _ := b.CFlags(p)
 
 		ccExe := b.ccExe()
@@ -596,22 +628,17 @@ func (b *Builder) buildExport(ctx context.Context, a *Action) (err error) {
 
 	const (
 		needBuild uint32 = 1 << iota
-		needVet
 		needCompiledGoFiles
 	)
 
 	cachedBuild := false
-	need := bit(needBuild, !b.IsCmdList && a.needBuild || b.NeedExport) |
-		bit(needVet, a.needVet) |
+	need := bit(needBuild, !b.IsCmdList || b.NeedExport) |
 		bit(needCompiledGoFiles, b.NeedCompiledGoFiles)
 
 	actionID := b.buildActionID(a)
 	if b.useCache(a, actionID, p.Target, need&needBuild != 0) {
 		// We found the main output in the cache.
 		// If we don't need any other outputs, we can stop.
-		// Otherwise, we need to write files to a.Objdir (needVet).
-		// Remember that we might have them in cache
-		// and check again after we create a.Objdir.
 		cachedBuild = true
 		a.output = []byte{} // start saving output in case we miss any cache results
 		need &^= needBuild
@@ -663,32 +690,6 @@ func (b *Builder) buildExport(ctx context.Context, a *Action) (err error) {
 		return err
 	}
 
-	// Load cached vet config, but only if that's all we have left
-	// (need == needVet, not testing just the one bit).
-	// If we are going to do a full build anyway,
-	// we're going to regenerate the files in the build action anyway.
-	if need == needVet {
-		if err := b.loadCachedVet(a, a.Deps); err == nil {
-			need &^= needVet
-		}
-	}
-
-	var coverPr *coverProvider
-	var runCgoPr *runCgoProvider
-	for _, dep := range a.Deps {
-		switch pr := dep.Provider.(type) {
-		case *coverProvider:
-			coverPr = pr
-		case *runCgoProvider:
-			runCgoPr = pr
-		}
-	}
-
-	if need == 0 {
-		return
-	}
-	defer b.flushOutput(a)
-
 	if cfg.BuildN {
 		// In -n mode, print a banner between packages.
 		// The banner is five lines so that when changes to
@@ -716,67 +717,32 @@ func (b *Builder) buildExport(ctx context.Context, a *Action) (err error) {
 		}
 	}
 
-	gofiles := p.GoFiles
-	cfiles := p.CFiles
-	sfiles := p.SFiles
+	srcs := packageSources(a)
+	gofiles := srcs.goFiles
+	cfiles := srcs.cFiles
+	sfiles := srcs.sFiles
+	coverPr := srcs.coverPr
 	var objects, cgoObjects []string
 
-	// If we're doing coverage, preprocess the .go files and put them in the work directory
-	if p.Internal.Cover.Mode != "" {
-		gofiles = coverPr.goSources
-	}
-
-	if p.UsesCgo() || p.UsesSwig() {
-		if runCgoPr == nil {
-			base.Fatalf("internal error: could not find runCgoProvider")
-		}
-
-		// In a package using cgo, cgo compiles the C, C++ and assembly files with gcc.
-		// There is one exception: runtime/cgo's job is to bridge the
-		// cgo and non-cgo worlds, so it necessarily has files in both.
-		// In that case gcc only gets the gcc_* files.
-		cfiles = nil
-		if p.Standard && p.ImportPath == "runtime/cgo" {
-			// filter to the non-gcc files.
-			i := 0
-			for _, f := range sfiles {
-				if !strings.HasPrefix(f, "gcc_") {
-					sfiles[i] = f
-					i++
-				}
-			}
-			sfiles = sfiles[:i]
-		} else {
-			sfiles = nil
-		}
-		outGo, outObj, err := b.processCgoOutputs(a, runCgoPr, base.Tool("cgo"), objdir)
-
+	if srcs.runCgoPr != nil {
+		extraGo, outObj, err := b.processCgoOutputs(a, srcs.runCgoPr, base.Tool("cgo"), objdir)
 		if err != nil {
 			return err
 		}
 		if cfg.BuildToolchainName == "gccgo" {
-			cgoObjects = append(cgoObjects, a.Objdir+"_cgo_flags")
+			cgoObjects = append(cgoObjects, srcs.runCgoPr.objdir+"_cgo_flags")
 		}
 		cgoObjects = append(cgoObjects, outObj...)
-		gofiles = append(gofiles, outGo...)
+		gofiles = append(gofiles, extraGo...)
 	}
 
-	var srcfiles []string // .go and non-.go
-	srcfiles = append(srcfiles, gofiles...)
-	srcfiles = append(srcfiles, sfiles...)
-	srcfiles = append(srcfiles, cfiles...)
-	b.cacheSrcFiles(a, srcfiles)
+	b.cacheSrcFiles(a, gofiles)
 
 	// Sanity check only, since Package.load already checked as well.
 	if len(gofiles) == 0 {
 		return &load.NoGoError{Package: p}
 	}
 
-	// Prepare Go vet config if needed.
-	if need&needVet != 0 {
-		buildVetConfig(a, srcfiles, a.Deps)
-		need &^= needVet
-	}
 	if need&needCompiledGoFiles != 0 {
 		if err := b.loadCachedCompiledGoFiles(a); err != nil {
 			return fmt.Errorf("loading compiled Go files from cache: %w", err)
@@ -1035,7 +1001,13 @@ func (b *Builder) buildObject(ctx context.Context, a *Action) error {
 
 	// Add system object files.
 	for _, syso := range p.SysoFiles {
-		objects = append(objects, filepath.Join(p.Dir, syso))
+		sysoPath := filepath.Join(p.Dir, syso)
+		if !cfg.BuildN {
+			if err := checkLinkerInputFile(".syso", sysoPath); err != nil {
+				return err
+			}
+		}
+		objects = append(objects, sysoPath)
 	}
 
 	// Pack into archive in objdir directory.
@@ -1051,6 +1023,13 @@ func (b *Builder) buildObject(ctx context.Context, a *Action) error {
 	if len(objects) > 0 {
 		if err := BuildToolchain.pack(b, a, objpkg, objects); err != nil {
 			return err
+		}
+		if !cfg.BuildWork && !cfg.BuildN {
+			// We don't need the objects anymore now that they have been packed
+			// into the archive. Remove them to reduce filesystem pressure.
+			for _, f := range ep.objects {
+				os.Remove(f)
+			}
 		}
 	}
 
@@ -1134,19 +1113,26 @@ func (b *Builder) loadCachedObjdirFile(a *Action, c cache.Cache, name string) er
 
 func (b *Builder) cacheSrcFiles(a *Action, srcfiles []string) {
 	c := cache.Default()
+	workPrefix := b.WorkDir + string(filepath.Separator)
 	var buf bytes.Buffer
 	for _, file := range srcfiles {
-		if !strings.HasPrefix(file, a.Objdir) {
+		if b.WorkDir == "" || !strings.HasPrefix(file, workPrefix) {
 			// not generated
 			buf.WriteString("./")
 			buf.WriteString(file)
 			buf.WriteString("\n")
 			continue
 		}
-		name := file[len(a.Objdir):]
+		name := filepath.Base(file)
 		buf.WriteString(name)
 		buf.WriteString("\n")
-		if err := b.cacheObjdirFile(a, c, name); err != nil {
+		f, err := os.Open(file)
+		if err != nil {
+			return
+		}
+		_, _, err = c.Put(cache.Subkey(a.actionID, name), f)
+		f.Close()
+		if err != nil {
 			return
 		}
 	}
@@ -1286,15 +1272,19 @@ func (b *Builder) cgoCompileActionID(a *Action, f string, flags []string) cache.
 	fmt.Fprintf(h, "goos %s goarch %s\n", cfg.Goos, cfg.Goarch)
 
 	fmt.Fprintf(h, "file %s %s\n", filepath.Base(f), b.fileHash(f))
-	fmt.Fprintf(h, "flags %q\n", replaceAll(flags, a.Objdir, "$OBJDIR/"))
+	fmt.Fprintf(h, "flags %q\n", replaceAll(flags, a.Deps[0].Objdir, "$OBJDIR/"))
 
 	// Package origin, trimpath and Goroot affect the -ffile-prefix-map
 	// flag added during C compilation, which changes the DWARF paths
 	// in the resulting .o file.
 	b.addPackageOrigin(h, p)
-	if cfg.BuildTrimpath {
-		fmt.Fprintln(h, "trimpath")
+
+	// The file may include the package's header files and the
+	// _cgo_export.h written by the cgo run action.
+	for _, file := range p.HFiles {
+		fmt.Fprintf(h, "hfile %s %s\n", file, b.fileHash(filepath.Join(p.Dir, file)))
 	}
+	fmt.Fprintf(h, "exportheader %s\n", b.fileHash(a.Deps[0].Objdir+"_cgo_export.h"))
 
 	// This has too much information.
 	// We only need to choose CC/CXX/FC based on which kind of compilation this
@@ -1308,11 +1298,17 @@ func (b *Builder) cgoCompileActionID(a *Action, f string, flags []string) cache.
 
 // cgoRunActionID returns the ActionID for the action that runs
 // the cgo command.
-func (b *Builder) cgoRunActionID(a *Action) cache.ActionID {
+func (b *Builder) cgoRunActionID(a *Action, cover bool) cache.ActionID {
 	p := a.Package
 	h := cache.NewHash("cgo " + p.ImportPath)
 
 	fmt.Fprintf(h, "goos %s goarch %s\n", cfg.Goos, cfg.Goarch)
+	if key, val, _ := cfg.GetArchEnv(); key != "" {
+		fmt.Fprintf(h, "%s=%s\n", key, val)
+	}
+	if cfg.CleanGOEXPERIMENT != "" {
+		fmt.Fprintf(h, "GOEXPERIMENT=%q\n", cfg.CleanGOEXPERIMENT)
+	}
 
 	fmt.Fprintf(h, "cgo %q\n", b.toolID("cgo"))
 
@@ -1341,7 +1337,7 @@ func (b *Builder) cgoRunActionID(a *Action) cache.ActionID {
 	fmt.Fprintf(h, "mfiles %v cxxfiles %v ffiles %v\n", len(p.MFiles) > 0, len(p.CXXFiles)+len(p.SwigCXXFiles) > 0, len(p.FFiles) > 0)
 
 	// Cgo and swig input files. These are the direct inputs to the cgo tool.
-	if p.Internal.Cover.Mode != "" {
+	if cover {
 		// Use cover action id: cover will generate the new cgo files.
 		for _, dep := range a.Deps {
 			if dep.Mode == "cover" {
@@ -1353,9 +1349,18 @@ func (b *Builder) cgoRunActionID(a *Action) cache.ActionID {
 		for _, file := range p.CgoFiles {
 			fmt.Fprintf(h, "file %s %s\n", file, b.fileHash(filepath.Join(p.Dir, file)))
 		}
+		if p.UsesCgoBinding() {
+			for _, file := range p.GoFiles {
+				fmt.Fprintf(h, "gofile %s %s\n", file, b.fileHash(filepath.Join(p.Dir, file)))
+			}
+		}
 	}
 	for _, file := range slices.Concat(p.SwigFiles, p.SwigCXXFiles) {
 		fmt.Fprintf(h, "file %s %s\n", file, b.fileHash(filepath.Join(p.Dir, file)))
+	}
+	// Header files may be included by the cgo preamble.
+	for _, file := range p.HFiles {
+		fmt.Fprintf(h, "hfile %s %s\n", file, b.fileHash(filepath.Join(p.Dir, file)))
 	}
 
 	return h.Sum()
@@ -1367,6 +1372,8 @@ type runCgoProviderCached struct {
 	CFLAGS, CXXFLAGS, FFLAGS, LDFLAGS []string
 	NotCompatibleForInternalLinking   bool
 	GoFiles                           []string // list for the provider
+	SFiles                            []string // generated assembly files for the provider
+	ReplaceGoFiles                    bool
 	Files                             []string // files to restore to objdir
 }
 
@@ -1400,13 +1407,18 @@ func (b *Builder) cacheRunCgoOutputs(a *Action, pr *runCgoProvider) error {
 		return cgo2
 	}
 
-	_, outC, outCXX := b.swigOutputs(a.Package, a.Objdir)
-	files := slices.Concat(
-		[]string{"_cgo_export.c", "_cgo_export.h", "_cgo_main.c"},
-		trimObjdirPrefix(pr.goFiles),
-		trimObjdirPrefix(cgo2Files(pr.goFiles)),
-		trimObjdirPrefix(outC),
-		trimObjdirPrefix(outCXX))
+	var files []string
+	if a.Package.UsesCgoBinding() {
+		files = slices.Concat(trimObjdirPrefix(pr.goFiles), trimObjdirPrefix(pr.sFiles))
+	} else {
+		_, outC, outCXX := b.swigOutputs(a.Package, a.Objdir)
+		files = slices.Concat(
+			[]string{"_cgo_export.c", "_cgo_export.h", "_cgo_main.c"},
+			trimObjdirPrefix(pr.goFiles),
+			trimObjdirPrefix(cgo2Files(pr.goFiles)),
+			trimObjdirPrefix(outC),
+			trimObjdirPrefix(outCXX))
+	}
 	for _, name := range []string{"_cgo_install.h", "_cgo_defun.c", "_cgo_flags"} {
 		if _, err := os.Stat(a.Objdir + name); err == nil {
 			files = append(files, name)
@@ -1425,6 +1437,8 @@ func (b *Builder) cacheRunCgoOutputs(a *Action, pr *runCgoProvider) error {
 		LDFLAGS:                         replaceAll(pr.LDFLAGS, a.Objdir, "$OBJDIR/"),
 		NotCompatibleForInternalLinking: pr.notCompatibleForInternalLinking,
 		GoFiles:                         trimObjdirPrefix(pr.goFiles),
+		SFiles:                          trimObjdirPrefix(pr.sFiles),
+		ReplaceGoFiles:                  pr.replaceGoFiles,
 		Files:                           files,
 	}
 	data, err := json.Marshal(cached)
@@ -1445,6 +1459,9 @@ func (b *Builder) loadCachedRunCgoOutputs(a *Action) (*runCgoProvider, error) {
 	} else if err := json.Unmarshal(js, &cached); err != nil {
 		return nil, err
 	}
+	if a.Package.UsesCgoBinding() && !cached.ReplaceGoFiles {
+		return nil, errors.New("stale cgo binding cache entry")
+	}
 
 	for _, name := range cached.Files {
 		if err := b.loadCachedObjdirFile(a, c, name); err != nil {
@@ -1456,14 +1473,21 @@ func (b *Builder) loadCachedRunCgoOutputs(a *Action) (*runCgoProvider, error) {
 	for _, f := range cached.GoFiles {
 		goFilesObjdir = append(goFilesObjdir, a.Objdir+f)
 	}
+	var sFilesObjdir []string
+	for _, f := range cached.SFiles {
+		sFilesObjdir = append(sFilesObjdir, a.Objdir+f)
+	}
 
 	pr := &runCgoProvider{
+		objdir:                          a.Objdir,
 		CFLAGS:                          replaceAll(cached.CFLAGS, "$OBJDIR/", a.Objdir),
 		CXXFLAGS:                        replaceAll(cached.CXXFLAGS, "$OBJDIR/", a.Objdir),
 		FFLAGS:                          replaceAll(cached.FFLAGS, "$OBJDIR/", a.Objdir),
 		LDFLAGS:                         replaceAll(cached.LDFLAGS, "$OBJDIR/", a.Objdir),
 		notCompatibleForInternalLinking: cached.NotCompatibleForInternalLinking,
 		goFiles:                         goFilesObjdir,
+		sFiles:                          sFilesObjdir,
+		replaceGoFiles:                  cached.ReplaceGoFiles,
 	}
 
 	return pr, nil
@@ -1490,15 +1514,6 @@ func (b *Builder) loadCachedSrcFiles(a *Action) ([]string, error) {
 		srcfiles = append(srcfiles, a.Objdir+name)
 	}
 	return srcfiles, nil
-}
-
-func (b *Builder) loadCachedVet(a *Action, vetDeps []*Action) error {
-	srcfiles, err := b.loadCachedSrcFiles(a)
-	if err != nil {
-		return err
-	}
-	buildVetConfig(a, srcfiles, vetDeps)
-	return nil
 }
 
 func (b *Builder) loadCachedCompiledGoFiles(a *Action) error {
@@ -1538,9 +1553,8 @@ type vetConfig struct {
 	NonGoFiles   []string // absolute paths to package non-Go files
 	IgnoredFiles []string // absolute paths to ignored source files
 
-	Module      *analysis.Module  // module information, if any
+	Module      *vetModule        // module information, if any
 	ImportMap   map[string]string // map import path in source code to package path
-	PackageFile map[string]string // map package path to .a file with export data
 	Standard    map[string]bool   // map package path to whether it's in the standard library
 	PackageVetx map[string]string // map package path to vetx data from earlier vet run
 	VetxOnly    bool              // only compute vetx data; don't report detected problems
@@ -1548,27 +1562,48 @@ type vetConfig struct {
 	Stdout      string            // write stdout (JSON, unified diff) to this output file
 	GoVersion   string            // Go version for package
 	FixArchive  string            // write fixed files to this zip archive, if non-empty
-
-	SucceedOnTypecheckFailure bool // awful hack; see #18395 and below
 }
 
 // exportConfig is the configuration passed to the export tool describing a single package.
 type exportConfig struct {
 	ImportPath  string            // package path
-	Compiler    string            // gc or gccgo, provided to makeTypesImporter
 	GoVersion   string            // minimum required Go version, such as "go1.21.0"
 	GoFiles     []string          // absolute paths to package source files
 	ImportMap   map[string]string // maps import path to package path
 	PackageFile map[string]string // maps package path to file of type information
 	Output      string            // where to write file of type information
+	TrimPath    string            // rewrites for source file paths, as in -trimpath
 }
 
-// analysisModuleFromModulePublic converts a modinfo.ModulePublic to a analysis.Module.
-func analysisModuleFromModulePublic(m *modinfo.ModulePublic) *analysis.Module {
+// A vetModule describes the module to which a package belongs, in the
+// configuration of a vet tool. Its JSON encoding must match that of
+// golang.org/x/tools/go/analysis.Module, which the tool decodes.
+//
+// TODO(adonovan): reunify the types when x/tools/go/analysis moves to std (#82465).
+type vetModule struct {
+	Path      string          // module path
+	Version   string          // module version ("" if unknown, such as for workspace modules)
+	Replace   *vetModule      // replaced by this module
+	Time      *time.Time      // time version was created
+	Main      bool            // is this the main module?
+	Indirect  bool            // is this module only an indirect dependency of main module?
+	Dir       string          // directory holding files for this module, if any
+	GoMod     string          // path to go.mod file used when loading this module, if any
+	GoVersion string          // go version used in module (e.g. "go1.22.0")
+	Error     *vetModuleError // error loading module
+}
+
+// A vetModuleError holds errors loading a module; see [vetModule].
+type vetModuleError struct {
+	Err string // the error itself
+}
+
+// analysisModuleFromModulePublic converts a modinfo.ModulePublic to a vetModule.
+func analysisModuleFromModulePublic(m *modinfo.ModulePublic) *vetModule {
 	if m == nil {
 		return nil
 	}
-	vm := &analysis.Module{
+	vm := &vetModule{
 		Path:      m.Path,
 		Version:   m.Version,
 		Replace:   analysisModuleFromModulePublic(m.Replace),
@@ -1580,51 +1615,59 @@ func analysisModuleFromModulePublic(m *modinfo.ModulePublic) *analysis.Module {
 		GoVersion: m.GoVersion,
 	}
 	if m.Error != nil {
-		vm.Error = &analysis.ModuleError{Err: m.Error.Err}
+		vm.Error = &vetModuleError{Err: m.Error.Err}
 	}
 	return vm
 }
 
-func buildVetConfig(a *Action, srcfiles []string, vetDeps []*Action) {
-	// Classify files based on .go extension.
-	// srcfiles does not include raw cgo files.
-	var gofiles, nongofiles []string
-	for _, name := range srcfiles {
-		if strings.HasSuffix(name, ".go") {
-			gofiles = append(gofiles, name)
-		} else {
-			nongofiles = append(nongofiles, name)
-		}
+func buildVetConfig(a *Action) (vcfg *vetConfig, objdir string) {
+	p := a.Package
+	srcs := packageSources(a)
+	objdir = a.Objdir
+	if srcs.runCgoPr != nil {
+		objdir = srcs.runCgoPr.objdir
 	}
 
-	ignored := slices.Concat(a.Package.IgnoredGoFiles, a.Package.IgnoredOtherFiles)
+	nongofiles := slices.Concat(srcs.sFiles, srcs.cFiles)
+	ignored := slices.Concat(p.IgnoredGoFiles, p.IgnoredOtherFiles)
 
 	// Pass list of absolute paths to vet,
 	// so that vet's error messages will use absolute paths,
 	// so that we can reformat them relative to the directory
 	// in which the go command is invoked.
-	vcfg := &vetConfig{
-		ID:           a.Package.ImportPath,
+	// (The exception is files in objdir; see trimObjdir.)
+	// We use "vet" terminology even when building action graphs for go fix.
+	vcfg = &vetConfig{
+		ID:           p.ImportPath,
 		Compiler:     cfg.BuildToolchainName,
-		Dir:          a.Package.Dir,
-		GoFiles:      actualFiles(mkAbsFiles(a.Package.Dir, gofiles)),
-		NonGoFiles:   actualFiles(mkAbsFiles(a.Package.Dir, nongofiles)),
-		IgnoredFiles: actualFiles(mkAbsFiles(a.Package.Dir, ignored)),
-		ImportPath:   a.Package.ImportPath,
+		Dir:          p.Dir,
+		GoFiles:      trimObjdir(objdir, actualFiles(mkAbsFiles(p.Dir, srcs.goFiles))),
+		NonGoFiles:   trimObjdir(objdir, actualFiles(mkAbsFiles(p.Dir, nongofiles))),
+		IgnoredFiles: trimObjdir(objdir, actualFiles(mkAbsFiles(p.Dir, ignored))),
+		ImportPath:   p.ImportPath,
 		ImportMap:    make(map[string]string),
-		PackageFile:  make(map[string]string),
 		Standard:     make(map[string]bool),
+		PackageVetx:  make(map[string]string),
+		VetxOnly:     a.VetxOnly,
+		VetxOutput:   a.Objdir + "vet.out",
+		Stdout:       a.Objdir + "vet.stdout",
+	}
+	if a.needFix {
+		vcfg.FixArchive = a.Objdir + "vet.fix.zip"
 	}
 	v := gover.Local()
-	if a.Package.Module != nil {
-		v = cmp.Or(a.Package.Module.GoVersion, gover.DefaultGoModVersion)
-		vcfg.Module = analysisModuleFromModulePublic(a.Package.Module)
+	if p.Module != nil {
+		v = cmp.Or(p.Module.GoVersion, gover.DefaultGoModVersion)
+		vcfg.Module = analysisModuleFromModulePublic(p.Module)
+	} else if p.Standard && gover.TestVersion != "" {
+		// Standard library packages belong to the real GOROOT toolchain,
+		// not a TESTGO_VERSION override used in toolchain-switching tests.
+		v = cmp.Or(gover.FromToolchain(buildcfg.Version), "1."+strconv.Itoa(goversion.Version))
 	}
 	vcfg.GoVersion = "go" + v
 
-	a.vetCfg = vcfg
-	for i, raw := range a.Package.Internal.RawImports {
-		final := a.Package.Imports[i]
+	for i, raw := range p.Internal.RawImports {
+		final := p.Imports[i]
 		vcfg.ImportMap[raw] = final
 	}
 
@@ -1635,9 +1678,8 @@ func buildVetConfig(a *Action, srcfiles []string, vetDeps []*Action) {
 		vcfgMapped[p] = true
 	}
 
-	for _, a1 := range vetDeps {
-		p1 := a1.Package
-		if p1 == nil || p1.ImportPath == "" || p1 == a.Package {
+	for _, p1 := range p.Internal.Imports {
+		if p1 == nil || p1.ImportPath == "" || p1 == p {
 			continue
 		}
 		// Add import mapping if needed
@@ -1645,13 +1687,12 @@ func buildVetConfig(a *Action, srcfiles []string, vetDeps []*Action) {
 		if !vcfgMapped[p1.ImportPath] {
 			vcfg.ImportMap[p1.ImportPath] = p1.ImportPath
 		}
-		if a1.built != "" {
-			vcfg.PackageFile[p1.ImportPath] = a1.built
-		}
 		if p1.Standard {
 			vcfg.Standard[p1.ImportPath] = true
 		}
 	}
+
+	return vcfg, objdir
 }
 
 // VetTool is the path to the effective vet or fix tool binary.
@@ -1672,37 +1713,79 @@ var VetHandleStdout = copyToStdout
 // -{vet,fix}tool) were set explicitly on the command line.
 var VetExplicit bool
 
+// vetProvider holds information produced by a vet action.
+type vetProvider struct {
+	err error // deferred error during 'go test' until build result is known
+}
+
+// ReportDeferredVetError reports a deferred vet error recorded on a, if any.
+// During 'go test', vet actions that fail before producing vet.out defer
+// error reporting so syntax and type errors are not printed twice when the
+// compiler also fails. Callers invoke this when the build itself succeeded.
+func (b *Builder) ReportDeferredVetError(a *Action) {
+	if a == nil {
+		return
+	}
+	b.exec.Lock()
+	pr, ok := a.Provider.(*vetProvider)
+	if ok {
+		a.Provider = nil
+	}
+	b.exec.Unlock()
+	if !ok || pr.err == nil {
+		return
+	}
+	err := pr.err
+	if a.Package != nil {
+		if ipe, ok := errors.AsType[load.ImportPathError](err); !ok || ipe.ImportPath() != a.Package.ImportPath {
+			err = fmt.Errorf("%s: %v", a.Package.ImportPath, err)
+		}
+	}
+	b.Shell(a).Errorf("%s", err)
+}
+
 func (b *Builder) vet(ctx context.Context, a *Action) error {
-	// a.Deps[0] is the build of the package being vetted.
-
 	a.Failed = nil // vet of dependency may have failed but we can still succeed
-
-	if a.Deps[0].Failed != nil {
-		// The build of the package has failed. Skip vet check.
-		// Vet could return export data for non-typecheck errors,
-		// but we ignore it because the package cannot be compiled.
-		return nil
+	for _, a1 := range a.Deps {
+		if a1.Failed != nil && (a1.Mode != "vet" || a1.built == "") {
+			// A dependency failed to produce export data or cgo outputs. Skip vet check.
+			a.Failed = a1.Failed
+			return nil
+		}
 	}
 
-	vcfg := a.Deps[0].vetCfg
-	if vcfg == nil {
-		// Vet config should only be missing if the build failed.
-		return fmt.Errorf("vet config not found")
+	deferErr := func(err error) error {
+		if cfg.CmdName == "test" {
+			a.Provider = &vetProvider{
+				err: err,
+			}
+			a.Failed = a
+			return nil
+		}
+		return err
+	}
+
+	p := a.Package
+	if p.Error != nil {
+		return deferErr(p.Error)
+	}
+	if p.Module != nil && !allowedVersion(p.Module.GoVersion) {
+		return deferErr(errors.New("module requires Go " + p.Module.GoVersion + " or later"))
+	}
+	if err := b.checkDirectives(a); err != nil {
+		return deferErr(err)
+	}
+
+	vcfg, vetDir := buildVetConfig(a)
+	if len(vcfg.GoFiles) == 0 {
+		return deferErr(&load.NoGoError{Package: p})
 	}
 
 	sh := b.Shell(a)
 
-	// We use "vet" terminology even when building action graphs for go fix.
-	vcfg.VetxOnly = a.VetxOnly
-	vcfg.VetxOutput = a.Objdir + "vet.out"
-	vcfg.Stdout = a.Objdir + "vet.stdout"
-	if a.needFix {
-		vcfg.FixArchive = a.Objdir + "vet.fix.zip"
-	}
-	vcfg.PackageVetx = make(map[string]string)
-
 	h := cache.NewHash("vet " + a.Package.ImportPath)
 	fmt.Fprintf(h, "vet %q\n", b.toolID("vet"))
+	fmt.Fprintf(h, "vetxonly %v\n", vcfg.VetxOnly)
 
 	vetFlags := VetFlags
 
@@ -1739,6 +1822,12 @@ func (b *Builder) vet(ctx context.Context, a *Action) error {
 		// changed here.
 		vetFlags = []string{"-unsafeptr=false"}
 
+		// Unlike go test, go vet has no analyzer flags in VetFlags here,
+		// only its own flags for the tool, such as -json and -fix. Keep them.
+		if cfg.CmdName != "test" {
+			vetFlags = append(vetFlags, VetFlags...)
+		}
+
 		// Also turn off -unreachable checks during go test.
 		// During testing it is very common to make changes
 		// like hard-coded forced returns or panics that make
@@ -1758,11 +1847,51 @@ func (b *Builder) vet(ctx context.Context, a *Action) error {
 	// It seems better to let the flags disable export analysis too.
 	fmt.Fprintf(h, "vetflags %q\n", vetFlags)
 
-	fmt.Fprintf(h, "pkg %q\n", a.Deps[0].actionID)
+	fmt.Fprintf(h, "importPath %s\n", vcfg.ImportPath)
+	fmt.Fprintf(h, "compiler %s\n", vcfg.Compiler)
+	fmt.Fprintf(h, "goVersion %s\n", vcfg.GoVersion)
+	fmt.Fprintf(h, "goos %s goarch %s\n", cfg.Goos, cfg.Goarch)
+	if !strings.HasPrefix(vcfg.Dir, b.WorkDir) {
+		fmt.Fprintf(h, "dir %s\n", vcfg.Dir)
+	}
+	if vcfg.Module != nil {
+		fmt.Fprintf(h, "module ")
+		if err := json.NewEncoder(h).Encode(vcfg.Module); err != nil {
+			return fmt.Errorf("internal error marshaling vet module: %v", err)
+		}
+	}
+	for _, k := range slices.Sorted(maps.Keys(vcfg.ImportMap)) {
+		fmt.Fprintf(h, "importmap %q %q\n", k, vcfg.ImportMap[k])
+	}
+	for _, k := range slices.Sorted(maps.Keys(vcfg.Standard)) {
+		fmt.Fprintf(h, "standard %q %v\n", k, vcfg.Standard[k])
+	}
+	hashFile := func(kind, file string) {
+		sum, err := cache.FileHash(mkAbs(vetDir, file))
+		if err == nil {
+			fmt.Fprintf(h, "%s %q %s\n", kind, file, buildid.HashToString(sum))
+		} else {
+			fmt.Fprintf(h, "%s %q\n", kind, file)
+		}
+	}
+	for _, file := range vcfg.GoFiles {
+		hashFile("gofile", file)
+	}
+	for _, file := range vcfg.NonGoFiles {
+		hashFile("nongofile", file)
+	}
+	for _, file := range vcfg.IgnoredFiles {
+		hashFile("ignored", file)
+	}
 	for _, a1 := range a.Deps {
-		if a1.Mode == "vet" && a1.built != "" {
-			fmt.Fprintf(h, "vetout %q %s\n", a1.Package.ImportPath, b.fileHash(a1.built))
-			vcfg.PackageVetx[a1.Package.ImportPath] = a1.built
+		switch a1.Mode {
+		case "cgo run":
+			fmt.Fprintf(h, "%s %x\n", a1.Mode, a1.actionID)
+		case "vet":
+			if a1.built != "" {
+				fmt.Fprintf(h, "vetout %q %s\n", a1.Package.ImportPath, b.fileHash(a1.built))
+				vcfg.PackageVetx[a1.Package.ImportPath] = a1.built
+			}
 		}
 	}
 	var (
@@ -1779,9 +1908,9 @@ func (b *Builder) vet(ctx context.Context, a *Action) error {
 		// We need to retrieve them all, or none:
 		// the effect must be transactional.
 		var (
-			vetxFile   string                           // name of cached .vetx file
-			fixArchive string                           // name of cached .fix.zip file
-			stdout     io.Reader = bytes.NewReader(nil) // cached stdout stream
+			vetxFile   string    // name of cached .vetx file
+			fixArchive string    // name of cached .fix.zip file
+			stdout     io.Reader // cached stdout stream
 		)
 
 		// Obtain location of cached .vetx file.
@@ -1800,14 +1929,16 @@ func (b *Builder) vet(ctx context.Context, a *Action) error {
 		}
 
 		// Copy cached .stdout file to stdout.
-		if file, _, err := cache.GetFile(c, stdoutKey); err == nil {
-			f, err := os.Open(file)
-			if err != nil {
-				goto cachemiss
-			}
-			defer f.Close() // ignore error (can't fail)
-			stdout = f
+		file, _, err := cache.GetFile(c, stdoutKey)
+		if err != nil {
+			goto cachemiss
 		}
+		f, err := os.Open(file)
+		if err != nil {
+			goto cachemiss
+		}
+		defer f.Close() // ignore error (can't fail)
+		stdout = f
 
 		// Cache hit: commit transaction.
 		a.built = vetxFile
@@ -1819,6 +1950,9 @@ func (b *Builder) vet(ctx context.Context, a *Action) error {
 		return nil
 	}
 cachemiss:
+	if err := sh.Mkdir(a.Objdir); err != nil {
+		return err
+	}
 
 	js, err := json.Marshal(vcfg)
 	if err != nil {
@@ -1828,19 +1962,18 @@ cachemiss:
 		return err
 	}
 
-	// TODO(rsc): Why do we pass $GCCGO to go vet?
 	env := b.cCompilerEnv()
-	if cfg.BuildToolchainName == "gccgo" {
-		env = append(env, "GCCGO="+BuildToolchain.compiler())
-	}
 
-	p := a.Package
 	tool := VetTool
 	if tool == "" {
 		panic("VetTool unset")
 	}
 
-	runErr := sh.run(p.Dir, p.ImportPath, env, cfg.BuildToolexec, tool, vetFlags, a.Objdir+"vet.cfg")
+	// Run vet in vetDir (a.Objdir, or the cgo action's Objdir when using cgo),
+	// relative to which the files generated by cgo are named (see trimObjdir);
+	// all other file names in the config are absolute. Report its
+	// output relative to the directory of the package.
+	out, runErr := sh.runOut(vetDir, env, cfg.BuildToolexec, tool, vetFlags, a.Objdir+"vet.cfg")
 
 	// Save facts and export data.
 	// Even if vet reported diagnostics and exited non-zero, it may have
@@ -1855,16 +1988,41 @@ cachemiss:
 	// The principled fix is for 'go test' to run vet in -json mode (like
 	// 'go vet' does), where exit code 0 unambiguously indicates a clean
 	// run (with diagnostics in stdout), while non-zero indicates tool failure.
-	if f, err := os.Open(vcfg.VetxOutput); err == nil {
-		defer f.Close() // ignore error
+	vetx, vetxErr := os.Open(vcfg.VetxOutput)
+	if vetxErr == nil {
+		defer vetx.Close() // ignore error
 		a.built = vcfg.VetxOutput
-		if runErr == nil {
-			cache.Default().Put(id, f) // ignore error
-		}
 	}
 
 	if runErr != nil {
-		return runErr
+		if a.built == "" {
+			if cfg.CmdName == "test" {
+				// Vet failed before producing vet.out. Defer reporting so
+				// syntax and type errors are not printed twice when the
+				// compiler also fails; the test runner reports it if the
+				// build succeeds.
+				return deferErr(sh.reportCmd(p.ImportPath, p.Dir, out, runErr))
+			}
+			if vcfg.VetxOnly && len(out) == 0 {
+				// unitchecker suppresses parse/typecheck errors when VetxOnly
+				// is set. Re-run with VetxOnly=false to obtain the diagnostic;
+				// parse/typecheck fails before analyzers run.
+				vcfg.VetxOnly = false
+				vcfg.Stdout = ""
+				if js2, err := json.Marshal(vcfg); err == nil {
+					errCfg := a.Objdir + "vet.err.cfg"
+					if err := sh.writeFile(errCfg, js2); err == nil {
+						if out2, err2 := sh.runOut(vetDir, env, cfg.BuildToolexec, tool, vetFlags, errCfg); err2 != nil && len(out2) > 0 {
+							out, runErr = out2, err2
+						}
+					}
+				}
+			}
+		}
+		return sh.reportCmd(p.ImportPath, p.Dir, out, runErr)
+	}
+	if err := sh.reportCmd(p.ImportPath, p.Dir, out, nil); err != nil {
+		return err
 	}
 
 	// Save fix archive (if any).
@@ -1886,31 +2044,35 @@ cachemiss:
 		cache.Default().Put(stdoutKey, f) // ignore error
 	}
 
+	// Save facts last so that a cache hit on id implies fixArchiveKey
+	// and stdoutKey have already been written.
+	if vetxErr == nil {
+		cache.Default().Put(id, vetx) // ignore error
+	}
+
 	return nil
 }
 
 func (b *Builder) export(ctx context.Context, a *Action) error {
-	if err := b.doExport(a); err != nil {
-		return err
-	}
-	// Propagate artifacts to package on success.
-	a.Package.Export = a.built
-	a.Package.BuildID = a.buildID
-	return nil
-}
-
-func (b *Builder) doExport(a *Action) error {
 	// Build input, hash it, and check for cache hit.
 	ecfg := b.buildExportConfig(a)
-	if b.useCache(a, b.exportActionID(a, ecfg), a.Target, !b.IsCmdList) {
+	aid := b.exportActionID(a, ecfg)
+	if b.useCache(a, aid, a.Target, !b.IsCmdList) {
+		e, err := cache.Default().Get(aid)
+		if err != nil {
+			return err
+		}
+		a.Package.BuildID = a.buildID
+		a.Package.Export = cache.Default().OutputFile(e.OutputID)
 		return nil
 	}
 	// Miss.
+	defer b.flushOutput(a)
 	sh := b.Shell(a)
 	if err := sh.Mkdir(a.Objdir); err != nil {
 		return err
 	}
-	// Serialize input, call tool, and update build ID.
+	// Serialize input and call tool.
 	js, err := json.Marshal(ecfg)
 	if err != nil {
 		return err
@@ -1920,13 +2082,27 @@ func (b *Builder) doExport(a *Action) error {
 		return err
 	}
 	tool := base.Tool("export")
-	if err := sh.run(a.Package.Dir, a.Package.ImportPath, nil, cfg.BuildToolexec, tool, in); err != nil {
+	// Use b.WorkDir since a.Package.Dir might not exist on disk (e.g. for overlay packages).
+	if err := sh.run(b.WorkDir, a.Package.ImportPath, nil, cfg.BuildToolexec, tool, in); err != nil {
 		return err
 	}
+	// Update a.buildID and a.built.
 	if err := b.updateBuildID(a, a.Target); err != nil {
 		return err
 	}
 	a.built = a.Target
+	// Save the output in the cache and surface to a.Package.
+	f, err := os.Open(a.built)
+	if err != nil {
+		return err
+	}
+	defer f.Close() // ignore error
+	oid, _, err := cache.Default().Put(aid, f)
+	if err != nil {
+		return err
+	}
+	a.Package.BuildID = a.buildID
+	a.Package.Export = cache.Default().OutputFile(oid)
 	return nil
 }
 
@@ -1936,21 +2112,27 @@ func (b *Builder) buildExportConfig(a *Action) *exportConfig {
 		v = cmp.Or(a.Package.Module.GoVersion, gover.DefaultGoModVersion)
 	}
 
-	srcs := slices.Concat(a.Package.GoFiles, a.Package.CgoFiles)
+	// Careful, a.Package.GoFiles can be relative or absolute paths (see #82042).
+	// Also, the path may point to a virtual file system (e.g. for overlays).
+	srcs := actualFiles(mkAbsFiles(a.Package.Dir, packageSources(a).goFiles))
+
 	ecfg := &exportConfig{
 		ImportPath:  a.Package.ImportPath,
-		Compiler:    cfg.BuildToolchainName,
 		GoVersion:   "go" + v,
-		GoFiles:     make([]string, len(srcs)),
+		GoFiles:     srcs,
 		ImportMap:   make(map[string]string),
 		PackageFile: make(map[string]string),
 		Output:      a.Target,
+		TrimPath:    a.trimpath(),
 	}
-	for i, f := range srcs {
-		ecfg.GoFiles[i] = filepath.Join(a.Package.Dir, f)
+	for i, s := range a.Package.Internal.RawImports {
+		if s != "C" {
+			ecfg.ImportMap[s] = a.Package.Imports[i]
+		}
 	}
-	for i, r := range a.Package.Internal.RawImports {
-		ecfg.ImportMap[r] = a.Package.Imports[i]
+	// Bring in any imports from cgo.
+	for _, s := range a.Package.Internal.CompiledImports {
+		ecfg.ImportMap[s] = s
 	}
 	for _, dep := range a.Deps {
 		// Careful: Export actions can have other kinds of dependencies and we
@@ -1968,8 +2150,10 @@ func (b *Builder) exportActionID(a *Action, ecfg *exportConfig) cache.ActionID {
 	fmt.Fprintf(h, "export %s\n", b.toolID("export"))
 	// Flags.
 	fmt.Fprintf(h, "importPath %s\n", ecfg.ImportPath)
-	fmt.Fprintf(h, "compiler %s\n", ecfg.Compiler)
 	fmt.Fprintf(h, "goVersion %s\n", ecfg.GoVersion)
+	// The type checker's sizes depend on the target architecture.
+	fmt.Fprintf(h, "goos %s goarch %s\n", cfg.Goos, cfg.Goarch)
+	b.addPackageOrigin(h, a.Package)
 	// Source file contents.
 	for _, file := range ecfg.GoFiles {
 		fmt.Fprintf(h, "goFile %s %s\n", file, b.fileHash(file))
@@ -2064,16 +2248,14 @@ func (b *Builder) printLinkerConfig(h io.Writer, p *load.Package) {
 			fmt.Fprintf(h, "GOEXPERIMENT=%q\n", cfg.CleanGOEXPERIMENT)
 		}
 
-		// The linker writes source file paths that refer to GOROOT,
-		// but only if -trimpath is not specified (see [gctoolchain.ld] in gc.go).
-		gorootFinal := cfg.GOROOT
-		if cfg.BuildTrimpath {
-			gorootFinal = ""
-		}
-		fmt.Fprintf(h, "GOROOT=%s\n", gorootFinal)
+		// The linker writes source file paths that refer to GOROOT.
+		fmt.Fprintf(h, "GOROOT=%s\n", linkGOROOT())
 
 		// GO_EXTLINK_ENABLED controls whether the external linker is used.
 		fmt.Fprintf(h, "GO_EXTLINK_ENABLED=%s\n", cfg.Getenv("GO_EXTLINK_ENABLED"))
+		if cfg.RestrictedBuild() {
+			fmt.Fprintf(h, "GORESTRICTEDBUILD=1\n")
+		}
 
 		// TODO(rsc): Do cgo settings and flags need to be included?
 		// Or external linker settings and flags?
@@ -2269,6 +2451,9 @@ func splitPkgConfigOutput(out []byte) ([]string, error) {
 func (b *Builder) getPkgConfigFlags(a *Action, p *load.Package) (cflags, ldflags []string, err error) {
 	sh := b.Shell(a)
 	if pcargs := p.CgoPkgConfig; len(pcargs) > 0 {
+		if cfg.RestrictedBuild() {
+			return nil, nil, errors.New("pkg-config is not allowed when GORESTRICTEDBUILD=1")
+		}
 		// pkg-config permits arguments to appear anywhere in
 		// the command line. Move them all to the front, before --.
 		var pcflags []string
@@ -2283,7 +2468,7 @@ func (b *Builder) getPkgConfigFlags(a *Action, p *load.Package) (cflags, ldflags
 			}
 		}
 		for _, pkg := range pkgs {
-			if !load.SafeArg(pkg) {
+			if !validPkgConfigName(pkg) {
 				return nil, nil, fmt.Errorf("invalid pkg-config package name: %s", pkg)
 			}
 		}
@@ -2496,7 +2681,31 @@ func BuildInstallFunc(b *Builder, ctx context.Context, a *Action) (err error) {
 		defer b.cleanup(a1)
 	}
 
-	return sh.moveOrCopyFile(a.Target, a1.built, perm, false)
+	if err := sh.moveOrCopyFile(a.Target, a1.built, perm, false); err != nil {
+		return err
+	}
+
+	// Move the split DWARF file to the output directory, except for "go install"
+	// (so we don't clutter the install directory).
+	if a1.Mode == "link" && cfg.CmdName != "install" && a.Target != os.DevNull {
+		dsym := filepath.Join(a1.built+".dSYM", "Contents", "Resources", "DWARF", filepath.Base(a1.built))
+		if _, err := os.Stat(dsym); err == nil {
+			hdr := filepath.Join(a.Target+".dSYM", "Contents", "Resources", "DWARF")
+			if err := sh.Mkdir(hdr); err != nil {
+				return err
+			}
+			if err := sh.moveOrCopyFile(filepath.Join(hdr, filepath.Base(a.Target)), dsym, 0666, false); err != nil {
+				return err
+			}
+		} else if !cfg.BuildN {
+			// If the build does not produce a dSYM directory, delete it.
+			if err := sh.RemoveAll(a.Target + ".dSYM"); err != nil {
+				return err
+			}
+		}
+	}
+
+	return nil
 }
 
 // AllowInstall returns a non-nil error if this invocation of the go command is
@@ -2777,6 +2986,9 @@ func (b *Builder) gfortran(a *Action, workdir, out string, flags []string, ffile
 
 // ccompile runs the given C or C++ compiler and creates an object from a single source file.
 func (b *Builder) ccompile(a *Action, outfile string, flags []string, file string, compiler []string) error {
+	if cfg.RestrictedBuild() {
+		return errors.New("C compiler invocation is not allowed when GORESTRICTEDBUILD=1")
+	}
 	p := a.Package
 	sh := b.Shell(a)
 	file = mkAbs(p.Dir, file)
@@ -2877,6 +3089,9 @@ func (b *Builder) ccompile(a *Action, outfile string, flags []string, file strin
 
 // gccld runs the gcc linker to create an executable from a set of object files.
 func (b *Builder) gccld(a *Action, objdir, outfile string, flags []string, objs []string) error {
+	if cfg.RestrictedBuild() {
+		return errors.New("C linker invocation is not allowed when GORESTRICTEDBUILD=1")
+	}
 	p := a.Package
 	sh := b.Shell(a)
 	var cmd []string
@@ -2947,7 +3162,7 @@ func (b *Builder) compilerCmd(compiler []string, incdir, workdir string) []strin
 	a = append(a, b.gccArchArgs()...)
 	// gcc-4.5 and beyond require explicit "-pthread" flag
 	// for multithreading with pthread library.
-	if cfg.BuildContext.CgoEnabled {
+	if cfg.BuildContext.CgoEnabled == build.CgoEnabled {
 		a = append(a, "-pthread")
 	}
 
@@ -3023,6 +3238,9 @@ func (b *Builder) gccSupportsFlag(compiler []string, flag string) bool {
 	// We use the background shell for operations here because, while this is
 	// triggered by some Action, it's not really about that Action, and often we
 	// just get the results from the global cache.
+	if cfg.RestrictedBuild() {
+		return false
+	}
 	sh := b.BackgroundShell()
 
 	key := [2]string{compiler[0], flag}
@@ -3146,6 +3364,9 @@ func (b *Builder) gccCompilerID(compiler string) (id cache.ActionID, ok bool) {
 	// We use the background shell for operations here because, while this is
 	// triggered by some Action, it's not really about that Action, and often we
 	// just get the results from the global cache.
+	if cfg.RestrictedBuild() {
+		return cache.ActionID{}, false
+	}
 	sh := b.BackgroundShell()
 
 	if cfg.BuildN {
@@ -3184,11 +3405,11 @@ func (b *Builder) gccCompilerID(compiler string) (id cache.ActionID, ok bool) {
 	key := h.Sum()
 	data, _, err := cache.GetBytes(cache.Default(), key)
 	if err == nil && len(data) > len(id) {
-		stats := strings.Split(string(data[:len(data)-len(id)]), "\x00")
+		stats := strings.Split(string(data[:len(data)-len(id)-1]), "\x00")
 		if len(stats)%2 != 0 {
 			goto Miss
 		}
-		for i := 0; i+2 <= len(stats); i++ {
+		for i := 0; i+2 <= len(stats); i += 2 {
 			info, err := os.Stat(stats[i])
 			if err != nil || statString(info) != stats[i+1] {
 				goto Miss
@@ -3321,6 +3542,11 @@ func (b *Builder) CFlags(p *load.Package) (cppflags, cflags, cxxflags, fflags, l
 	if ldflags, err = buildFlags("LDFLAGS", DefaultCFlags, p.CgoLDFLAGS, checkLinkerFlags); err != nil {
 		return
 	}
+	if p.Dir != "" && hasGCCSpecFlags(p.CgoLDFLAGS) {
+		if err = checkLinkerSpecDir("#cgo LDFLAGS", p.Dir); err != nil {
+			return
+		}
+	}
 
 	return
 }
@@ -3334,11 +3560,78 @@ func buildFlags(name, defaults string, fromPackage []string, check func(string, 
 
 var cgoRe = lazyregexp.New(`[/\\:]`)
 
+type pkgSources struct {
+	goFiles  []string
+	sFiles   []string
+	cFiles   []string
+	coverPr  *coverProvider
+	runCgoPr *runCgoProvider
+}
+
+// packageSources returns the Go, assembly, and C source files to compile or
+// analyze for action a, incorporating outputs from any cover or cgo dependency
+// actions.
+func packageSources(a *Action) pkgSources {
+	p := a.Package
+	var coverPr *coverProvider
+	var runCgoPr *runCgoProvider
+	for _, dep := range a.Deps {
+		switch pr := dep.Provider.(type) {
+		case *coverProvider:
+			coverPr = pr
+		case *runCgoProvider:
+			runCgoPr = pr
+		}
+	}
+
+	gofiles := p.GoFiles
+	sfiles := p.SFiles
+	cfiles := p.CFiles
+	if coverPr != nil {
+		gofiles = coverPr.goSources
+	}
+	gofiles = slices.Clip(gofiles)
+	sfiles = slices.Clip(sfiles)
+	cfiles = slices.Clip(cfiles)
+
+	if p.UsesCgo() || p.UsesSwig() {
+		if runCgoPr == nil {
+			base.Fatalf("internal error: could not find runCgoProvider")
+		}
+		// In a package using cgo, cgo compiles the C, C++ and assembly files with gcc.
+		// Exceptions: cgo -binding does not use a C compiler, and runtime/cgo bridges
+		// the cgo and non-cgo worlds so gcc only compiles its gcc_* assembly files.
+		cfiles = nil
+		if runCgoPr.replaceGoFiles {
+			gofiles = nil
+			sfiles = append(sfiles, runCgoPr.sFiles...)
+		} else if p.Standard && p.ImportPath == "runtime/cgo" {
+			sfiles = slices.DeleteFunc(slices.Clone(sfiles), func(f string) bool {
+				return strings.HasPrefix(f, "gcc_")
+			})
+		} else {
+			sfiles = nil
+		}
+		gofiles = append(gofiles, runCgoPr.goFiles...)
+	}
+
+	return pkgSources{
+		goFiles:  gofiles,
+		sFiles:   sfiles,
+		cFiles:   cfiles,
+		coverPr:  coverPr,
+		runCgoPr: runCgoPr,
+	}
+}
+
 type runCgoProvider struct {
+	objdir                            string
 	CFLAGS, CXXFLAGS, FFLAGS, LDFLAGS []string
 	notCompatibleForInternalLinking   bool
 	nonGoOverlay                      map[string]string
-	goFiles                           []string // processed cgo files for the compiler
+	goFiles                           []string // processed Go files generated by cgo
+	sFiles                            []string // assembly files generated by cgo
+	replaceGoFiles                    bool     // goFiles replaces p.GoFiles instead of appending to them
 }
 
 func (pr *runCgoProvider) cflags() []string {
@@ -3367,7 +3660,10 @@ func mustGetCoverInfo(a *Action) *coverProvider {
 	panic("unreachable")
 }
 
-func (b *Builder) runCgo(_ context.Context, a *Action) error {
+func (b *Builder) runCgo(_ context.Context, a *Action, cover bool) error {
+	if cfg.RestrictedBuild() && !a.Package.UsesCgoBinding() {
+		return errors.New("cgo is not allowed when GORESTRICTEDBUILD=1")
+	}
 	p := a.Package
 	sh := b.Shell(a)
 	objdir := a.Objdir
@@ -3381,15 +3677,17 @@ func (b *Builder) runCgo(_ context.Context, a *Action) error {
 		return err
 	}
 
-	a.actionID = b.cgoRunActionID(a)
-	if pr, err := b.loadCachedRunCgoOutputs(a); err == nil {
-		pr.nonGoOverlay = a.nonGoOverlay
-		a.Provider = pr
-		return nil
+	a.actionID = b.cgoRunActionID(a, cover)
+	if !cfg.BuildA {
+		if pr, err := b.loadCachedRunCgoOutputs(a); err == nil {
+			pr.nonGoOverlay = a.nonGoOverlay
+			a.Provider = pr
+			return nil
+		}
 	}
 
 	cgofiles := slices.Clip(p.CgoFiles)
-	if a.Package.Internal.Cover.Mode != "" {
+	if cover {
 		cp := mustGetCoverInfo(a)
 		cgofiles = cp.cgoSources
 	}
@@ -3397,6 +3695,10 @@ func (b *Builder) runCgo(_ context.Context, a *Action) error {
 	pcCFLAGS, pcLDFLAGS, err := b.getPkgConfigFlags(a, p)
 	if err != nil {
 		return err
+	}
+
+	if p.UsesCgoBinding() {
+		return b.runCgoBinding(a, sh, objdir, cgofiles, pcLDFLAGS, cover)
 	}
 
 	// Run SWIG on each .swig and .swigcxx file.
@@ -3413,7 +3715,6 @@ func (b *Builder) runCgo(_ context.Context, a *Action) error {
 		cgofiles = append(cgofiles, outGo...)
 	}
 
-	cgoExe := base.Tool("cgo")
 	cgofiles = mkAbsFiles(p.Dir, cgofiles)
 
 	cgoCPPFLAGS, cgoCFLAGS, cgoCXXFLAGS, cgoFFLAGS, cgoLDFLAGS, err := b.CFlags(p)
@@ -3456,8 +3757,8 @@ func (b *Builder) runCgo(_ context.Context, a *Action) error {
 	// documented (although coming up with a simple explanation of the
 	// flag might be challenging). For more context see issues #58619,
 	// #58620, and #58848.
-	flagSources := []string{"CGO_CFLAGS", "CGO_CXXFLAGS", "CGO_FFLAGS"}
-	flagLists := [][]string{cgoCFLAGS, cgoCXXFLAGS, cgoFFLAGS}
+	flagSources := []string{"CGO_CPPFLAGS", "CGO_CFLAGS", "CGO_CXXFLAGS", "CGO_FFLAGS"}
+	flagLists := [][]string{cgoCPPFLAGS, cgoCFLAGS, cgoCXXFLAGS, cgoFFLAGS}
 	notCompatibleWithInternalLinking := flagsNotCompatibleWithInternalLinking(flagSources, flagLists)
 	if !notCompatibleWithInternalLinking {
 		if err := checkLinkerFlagsForInternalLink("CGO_LDFLAGS", "CGO_LDFLAGS", cgoLDFLAGS); err != nil {
@@ -3481,16 +3782,77 @@ func (b *Builder) runCgo(_ context.Context, a *Action) error {
 	// cgo
 	// TODO: CGO_FLAGS?
 	gofiles := []string{objdir + "_cgo_gotypes.go"}
-	cfiles := []string{objdir + "_cgo_export.c"}
 	for _, fn := range cgofiles {
 		f := strings.TrimSuffix(filepath.Base(fn), ".go")
 		gofiles = append(gofiles, objdir+f+".cgo1.go")
-		cfiles = append(cfiles, objdir+f+".cgo2.c")
 	}
+
+	pr := &runCgoProvider{
+		objdir:                          objdir,
+		CFLAGS:                          slices.Concat(cgoCPPFLAGS, cgoCFLAGS),
+		CXXFLAGS:                        slices.Concat(cgoCPPFLAGS, cgoCXXFLAGS),
+		FFLAGS:                          slices.Concat(cgoCPPFLAGS, cgoFFLAGS),
+		LDFLAGS:                         cgoLDFLAGS,
+		notCompatibleForInternalLinking: notCompatibleWithInternalLinking,
+		nonGoOverlay:                    a.nonGoOverlay,
+		goFiles:                         gofiles,
+	}
+	return b.execCgo(a, sh, objdir, nil, cgofiles, pr)
+}
+
+func (b *Builder) runCgoBinding(a *Action, sh *Shell, objdir string, cgofiles, pcLDFLAGS []string, cover bool) error {
+	p := a.Package
+	srcGoFiles := slices.Clip(p.GoFiles)
+	if cover {
+		srcGoFiles = mustGetCoverInfo(a).goSources
+	}
+
+	cgoLDFLAGS, err := buildFlags("LDFLAGS", "", p.CgoLDFLAGS, checkLinkerFlags)
+	if err != nil {
+		return err
+	}
+	if p.Dir != "" && hasGCCSpecFlags(p.CgoLDFLAGS) {
+		if err := checkLinkerSpecDir("#cgo LDFLAGS", p.Dir); err != nil {
+			return err
+		}
+	}
+	cgoLDFLAGS = append(cgoLDFLAGS, pcLDFLAGS...)
+	notCompatibleWithInternalLinking := checkLinkerFlagsForInternalLink("CGO_LDFLAGS", "CGO_LDFLAGS", cgoLDFLAGS) != nil
+
+	// Put the rewritten GoFiles first, followed by _cgo_gotypes.go,
+	// then the rewritten CgoFiles, so that CompiledGoFiles matches
+	// the traditional cgo layout where CompiledGoFiles[len(p.GoFiles)]
+	// is _cgo_gotypes.go (relied on by x/tools/go/packages).
+	var gofiles []string
+	for _, fn := range srcGoFiles {
+		f := strings.TrimSuffix(filepath.Base(fn), ".go")
+		gofiles = append(gofiles, objdir+f+".cgobinding.go")
+	}
+	gofiles = append(gofiles, objdir+"_cgo_gotypes.go")
+	for _, fn := range cgofiles {
+		f := strings.TrimSuffix(filepath.Base(fn), ".go")
+		gofiles = append(gofiles, objdir+f+".cgobinding.go")
+	}
+	cgofiles = mkAbsFiles(p.Dir, slices.Concat(cgofiles, srcGoFiles))
+
+	pr := &runCgoProvider{
+		objdir:                          objdir,
+		LDFLAGS:                         cgoLDFLAGS,
+		notCompatibleForInternalLinking: notCompatibleWithInternalLinking,
+		nonGoOverlay:                    a.nonGoOverlay,
+		goFiles:                         gofiles,
+		sFiles:                          []string{objdir + "_cgo_trampolines.s"},
+		replaceGoFiles:                  true,
+	}
+	return b.execCgo(a, sh, objdir, []string{"-binding"}, cgofiles, pr)
+}
+
+func (b *Builder) execCgo(a *Action, sh *Shell, objdir string, cgoflags, cgofiles []string, pr *runCgoProvider) error {
+	p := a.Package
+	cgoExe := base.Tool("cgo")
 
 	// TODO: make cgo not depend on $GOARCH?
 
-	cgoflags := []string{}
 	if p.Standard && p.ImportPath == "runtime/cgo" {
 		cgoflags = append(cgoflags, "-import_runtime_cgo=false")
 	}
@@ -3498,22 +3860,24 @@ func (b *Builder) runCgo(_ context.Context, a *Action) error {
 		cgoflags = append(cgoflags, "-import_syscall=false")
 	}
 
-	// cgoLDFLAGS, which includes p.CgoLDFLAGS, can be very long.
+	// pr.LDFLAGS, which includes p.CgoLDFLAGS, can be very long.
 	// Pass it to cgo on the command line, so that we use a
 	// response file if necessary.
 	//
 	// These flags are recorded in the generated _cgo_gotypes.go file
 	// using //go:cgo_ldflag directives, the compiler records them in the
 	// object file for the package, and then the Go linker passes them
-	// along to the host linker. At this point in the code, cgoLDFLAGS
+	// along to the host linker. At this point in the code, pr.LDFLAGS
 	// consists of the original $CGO_LDFLAGS (unchecked) and all the
 	// flags put together from source code (checked).
 	cgoenv := b.cCompilerEnv()
 	cgoenv = append(cgoenv, cfgChangedEnv...)
 	var ldflagsOption []string
-	if len(cgoLDFLAGS) > 0 {
-		flags := make([]string, len(cgoLDFLAGS))
-		for i, f := range cgoLDFLAGS {
+	// In binding mode, pr.LDFLAGS may be empty even if $CGO_LDFLAGS is set;
+	// pass -ldflags= and clear CGO_LDFLAGS so cmd/cgo does not inherit it.
+	if len(pr.LDFLAGS) > 0 || p.UsesCgoBinding() {
+		flags := make([]string, len(pr.LDFLAGS))
+		for i, f := range pr.LDFLAGS {
 			flags[i] = strconv.Quote(f)
 		}
 		ldflagsOption = []string{"-ldflags=" + strings.Join(flags, " ")}
@@ -3524,7 +3888,7 @@ func (b *Builder) runCgo(_ context.Context, a *Action) error {
 
 	if cfg.BuildToolchainName == "gccgo" {
 		if b.gccSupportsFlag([]string{BuildToolchain.compiler()}, "-fsplit-stack") {
-			cgoCFLAGS = append(cgoCFLAGS, "-fsplit-stack")
+			pr.CFLAGS = append(pr.CFLAGS, "-fsplit-stack")
 		}
 		cgoflags = append(cgoflags, "-gccgo")
 		if pkgpath := gccgoPkgpath(p); pkgpath != "" {
@@ -3558,22 +3922,13 @@ func (b *Builder) runCgo(_ context.Context, a *Action) error {
 		cgoflags = append(cgoflags, "-trimpath", strings.Join(trimpath, ";"))
 	}
 
-	if err := sh.run(p.Dir, p.ImportPath, cgoenv, cfg.BuildToolexec, cgoExe, "-objdir", objdir, "-importpath", p.ImportPath, cgoflags, ldflagsOption, "--", cgoCPPFLAGS, cgoCFLAGS, cgofiles); err != nil {
+	if err := sh.run(p.Dir, p.ImportPath, cgoenv, cfg.BuildToolexec, cgoExe, "-objdir", objdir, "-importpath", p.ImportPath, cgoflags, ldflagsOption, "--", pr.CFLAGS, cgofiles); err != nil {
 		return err
 	}
 
-	a.Provider = &runCgoProvider{
-		CFLAGS:                          slices.Concat(cgoCPPFLAGS, cgoCFLAGS),
-		CXXFLAGS:                        slices.Concat(cgoCPPFLAGS, cgoCXXFLAGS),
-		FFLAGS:                          slices.Concat(cgoCPPFLAGS, cgoFFLAGS),
-		LDFLAGS:                         cgoLDFLAGS,
-		notCompatibleForInternalLinking: notCompatibleWithInternalLinking,
-		nonGoOverlay:                    a.nonGoOverlay,
-		goFiles:                         gofiles,
-	}
+	a.Provider = pr
 
 	if !cfg.BuildN {
-		pr := a.Provider.(*runCgoProvider)
 		if err := b.cacheRunCgoOutputs(a, pr); err != nil {
 			return err
 		}
@@ -3583,8 +3938,6 @@ func (b *Builder) runCgo(_ context.Context, a *Action) error {
 }
 
 func (b *Builder) processCgoOutputs(a *Action, runCgoProvider *runCgoProvider, cgoExe, objdir string) (outGo, outObj []string, err error) {
-	outGo = slices.Clip(runCgoProvider.goFiles)
-
 	// TODO(matloob): Pretty much the only thing this function is doing is
 	// producing the dynimport go files. But we should be able to compile
 	// those separately from the package itself: we just need to get the
@@ -3604,43 +3957,45 @@ func (b *Builder) processCgoOutputs(a *Action, runCgoProvider *runCgoProvider, c
 		outObj = append(outObj, tokenFile)
 	}
 
-	var collectAction *Action
-	for _, dep := range a.Deps {
-		if dep.Mode == "collect cgo" {
-			collectAction = dep
+	if !a.Package.UsesCgoBinding() {
+		var collectAction *Action
+		for _, dep := range a.Deps {
+			if dep.Mode == "collect cgo" {
+				collectAction = dep
+			}
 		}
-	}
-	if collectAction == nil {
-		base.Fatalf("internal error: no cgo collect action")
-	}
-	for _, dep := range collectAction.Deps {
-		outObj = append(outObj, dep.Target)
-	}
-
-	switch cfg.BuildToolchainName {
-	case "gc":
-		importGo := objdir + "_cgo_import.go"
-		dynOutGo, dynOutObj, err := b.dynimport(a, objdir, importGo, cgoExe, runCgoProvider.CFLAGS, runCgoProvider.LDFLAGS, outObj)
-		if err != nil {
-			return nil, nil, err
+		if collectAction == nil {
+			base.Fatalf("internal error: no cgo collect action")
 		}
-		if dynOutGo != "" {
-			outGo = append(outGo, dynOutGo)
-		}
-		if dynOutObj != "" {
-			outObj = append(outObj, dynOutObj)
+		for _, dep := range collectAction.Deps {
+			outObj = append(outObj, dep.Target)
 		}
 
-	case "gccgo":
-		defunC := objdir + "_cgo_defun.c"
-		defunObj := objdir + "_cgo_defun.o"
-		if err := BuildToolchain.cc(b, a, defunObj, defunC); err != nil {
-			return nil, nil, err
-		}
-		outObj = append(outObj, defunObj)
+		switch cfg.BuildToolchainName {
+		case "gc":
+			importGo := objdir + "_cgo_import.go"
+			dynOutGo, dynOutObj, err := b.dynimport(a, objdir, runCgoProvider.objdir, importGo, cgoExe, runCgoProvider.CFLAGS, runCgoProvider.LDFLAGS, outObj)
+			if err != nil {
+				return nil, nil, err
+			}
+			if dynOutGo != "" {
+				outGo = append(outGo, dynOutGo)
+			}
+			if dynOutObj != "" {
+				outObj = append(outObj, dynOutObj)
+			}
 
-	default:
-		noCompiler()
+		case "gccgo":
+			defunC := runCgoProvider.objdir + "_cgo_defun.c"
+			defunObj := objdir + "_cgo_defun.o"
+			if err := BuildToolchain.cc(b, a, defunObj, defunC); err != nil {
+				return nil, nil, err
+			}
+			outObj = append(outObj, defunObj)
+
+		default:
+			noCompiler()
+		}
 	}
 
 	// Double check the //go:cgo_ldflag comments in the generated files.
@@ -3650,7 +4005,7 @@ func (b *Builder) processCgoOutputs(a *Action, runCgoProvider *runCgoProvider, c
 	// such a comment into a file generated by cgo.
 	if cfg.BuildToolchainName == "gc" && !cfg.BuildN {
 		var flags []string
-		for _, f := range outGo {
+		for _, f := range slices.Concat(runCgoProvider.goFiles, outGo) {
 			if !strings.HasPrefix(filepath.Base(f), "_cgo_") {
 				continue
 			}
@@ -3691,7 +4046,10 @@ func (b *Builder) processCgoOutputs(a *Action, runCgoProvider *runCgoProvider, c
 					// This is what the compiler does.
 					flag := string(src[idx+len(cgoLdflag) : end])
 					flag = strings.TrimSpace(flag)
-					flag = strings.Trim(flag, `"`)
+					flag, err = strconv.Unquote(flag)
+					if err != nil {
+						return nil, nil, err
+					}
 					flags = append(flags, flag)
 				}
 				src = src[end:]
@@ -3700,15 +4058,15 @@ func (b *Builder) processCgoOutputs(a *Action, runCgoProvider *runCgoProvider, c
 		}
 
 		// We expect to find the contents of cgoLDFLAGS used when running the CGO action in flags.
-		if len(runCgoProvider.LDFLAGS) > 0 {
+		if n := len(runCgoProvider.LDFLAGS); n > 0 {
 		outer:
-			for i := range flags {
+			for i := 0; i+n <= len(flags); i++ {
 				for j, f := range runCgoProvider.LDFLAGS {
 					if f != flags[i+j] {
 						continue outer
 					}
 				}
-				flags = append(flags[:i], flags[i+len(runCgoProvider.LDFLAGS):]...)
+				flags = append(flags[:i], flags[i+n:]...)
 				break
 			}
 		}
@@ -3744,13 +4102,13 @@ func flagsNotCompatibleWithInternalLinking(sourceList []string, flagListList [][
 // dynamically imported by the object files outObj.
 // dynOutGo, if not empty, is a new Go file to build as part of the package.
 // dynOutObj, if not empty, is a new file to add to the generated archive.
-func (b *Builder) dynimport(a *Action, objdir, importGo, cgoExe string, cflags, cgoLDFLAGS, outObj []string) (dynOutGo, dynOutObj string, err error) {
+func (b *Builder) dynimport(a *Action, objdir, cgoObjdir, importGo, cgoExe string, cflags, cgoLDFLAGS, outObj []string) (dynOutGo, dynOutObj string, err error) {
 	p := a.Package
 	sh := b.Shell(a)
 
-	cfile := objdir + "_cgo_main.c"
+	cfile := cgoObjdir + "_cgo_main.c"
 	ofile := objdir + "_cgo_main.o"
-	if err := b.gcc(a, objdir, ofile, cflags, cfile); err != nil {
+	if err := b.gcc(a, cgoObjdir, ofile, cflags, cfile); err != nil {
 		return "", "", err
 	}
 
@@ -3773,6 +4131,13 @@ func (b *Builder) dynimport(a *Action, objdir, importGo, cgoExe string, cflags, 
 	gatherSyso(a)
 	sort.Strings(syso)
 	str.Uniq(&syso)
+	if !cfg.BuildN {
+		for _, f := range syso {
+			if err := checkLinkerInputFile(".syso", f); err != nil {
+				return "", "", err
+			}
+		}
+	}
 	linkobj := str.StringList(ofile, outObj, syso)
 	dynobj := objdir + "_cgo_.o"
 
@@ -3870,6 +4235,9 @@ var (
 )
 
 func (b *Builder) swigDoVersionCheck() error {
+	if cfg.RestrictedBuild() {
+		return errors.New("SWIG is not allowed when GORESTRICTEDBUILD=1")
+	}
 	sh := b.BackgroundShell()
 	out, err := sh.runOut(".", nil, "swig", "-version")
 	if err != nil {
@@ -3974,6 +4342,9 @@ func (b *Builder) swigIntSize(objdir string) (intsize string, err error) {
 
 // Run SWIG on one SWIG input file.
 func (b *Builder) swigOne(a *Action, file, objdir string, pcCFLAGS []string, cxx bool, intgosize string) error {
+	if cfg.RestrictedBuild() {
+		return errors.New("SWIG is not allowed when GORESTRICTEDBUILD=1")
+	}
 	if strings.HasPrefix(file, "cgo") {
 		return errors.New("SWIG file must not use prefix 'cgo'")
 	}
@@ -4104,6 +4475,23 @@ func mkAbsFiles(dir string, files []string) []string {
 		abs[i] = f
 	}
 	return abs
+}
+
+// trimObjdir returns the list of files, with the names of those in
+// objdir made relative to it.
+//
+// Files generated by cgo live in objdir, whose name varies from run
+// to run. Vet records the names of the files it parses in the export
+// data of its .vetx file, so naming them relative to objdir, and
+// running vet in that directory, makes the .vetx file deterministic
+// (as with the compiler's -trimpath). See go.dev/issue/82758.
+func trimObjdir(objdir string, files []string) []string {
+	for i, f := range files {
+		if rel, ok := strings.CutPrefix(f, objdir); ok && objdir != "" {
+			files[i] = rel
+		}
+	}
+	return files
 }
 
 // actualFiles applies fsys.Actual to the list of files.

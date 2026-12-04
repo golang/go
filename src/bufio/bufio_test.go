@@ -528,6 +528,25 @@ func TestUnreadRuneError(t *testing.T) {
 	}
 }
 
+// Test that UnreadRune fails after a read that returns no data.
+func TestUnreadRuneAfterEmptyRead(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		read func(*Reader)
+	}{
+		{"Read(nil)", func(r *Reader) { r.Read(nil) }},
+		{"Read at EOF", func(r *Reader) { r.Read(make([]byte, 1)) }},
+		{"ReadSlice at EOF", func(r *Reader) { r.ReadSlice('\n') }},
+	} {
+		r := NewReader(iotest.DataErrReader(strings.NewReader("a")))
+		r.ReadRune() // "a", with io.EOF pending
+		tt.read(r)
+		if r.UnreadRune() == nil {
+			t.Errorf("expected error on UnreadRune after %s", tt.name)
+		}
+	}
+}
+
 func TestUnreadRuneAtEOF(t *testing.T) {
 	// UnreadRune/ReadRune should error at EOF (was a bug; used to panic)
 	r := NewReader(strings.NewReader("x"))
@@ -916,7 +935,7 @@ var testOutput = []byte("0123456789abcdefghijklmnopqrstuvwxy")
 var testInput = []byte("012\n345\n678\n9ab\ncde\nfgh\nijk\nlmn\nopq\nrst\nuvw\nxy")
 var testInputrn = []byte("012\r\n345\r\n678\r\n9ab\r\ncde\r\nfgh\r\nijk\r\nlmn\r\nopq\r\nrst\r\nuvw\r\nxy\r\n\n\r\n")
 
-// TestReader wraps a []byte and returns reads of a specific length.
+// testReader wraps a []byte and returns reads of a specific length.
 type testReader struct {
 	data   []byte
 	stride int

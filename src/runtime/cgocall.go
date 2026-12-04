@@ -102,12 +102,34 @@ type argset struct {
 	retval uintptr
 }
 
+// cgoSyscall is populated by runtime/cgo on platforms where libc setxid
+// syscall wrappers are implemented in Go.
+//
+//go:linknamestd cgoSyscall
+var cgoSyscall func(fn unsafe.Pointer, a0, a1, a2 uintptr) uintptr
+
 // wrapper for syscall package to call cgocall for libc (cgo) calls.
 //
 //go:linkname syscall_cgocaller syscall.cgocaller
 //go:nosplit
 //go:uintptrescapes
 func syscall_cgocaller(fn unsafe.Pointer, args ...uintptr) uintptr {
+	if goexperiment.RuntimeCgoPurego && cgoSyscall != nil {
+		var a0, a1, a2 uintptr
+		if len(args) > 0 {
+			a0 = args[0]
+		}
+		if len(args) > 1 {
+			a1 = args[1]
+		}
+		if len(args) > 2 {
+			a2 = args[2]
+		}
+		lockOSThread()
+		r := cgoSyscall(noescape(fn), a0, a1, a2)
+		unlockOSThread()
+		return r
+	}
 	as := argset{args: unsafe.Pointer(&args[0])}
 	cgocall(fn, unsafe.Pointer(&as))
 	return as.retval
@@ -164,14 +186,14 @@ func cgocall(fn, arg unsafe.Pointer) int32 {
 	// "system call", run the Go code (which may grow the stack),
 	// and then re-enter the "system call" reusing the PC and SP
 	// saved by entersyscall here.
-	entersyscall()
-
-	// Tell asynchronous preemption that we're entering external
-	// code. We do this after entersyscall because this may block
-	// and cause an async preemption to fail, but at this point a
-	// sync preemption will succeed (though this is not a matter
-	// of correctness).
-	osPreemptExtEnter(mp)
+	if GOOS == "windows" && mp.syncIOWorker && sched.npidle.Load() == 0 {
+		// Synchronous pipe I/O may need a peer goroutine to make progress.
+		// If no other P is idle, release ours now instead of waiting for
+		// sysmon to retake it. Otherwise, let a short call keep its P.
+		entersyscallblock()
+	} else {
+		entersyscall()
+	}
 
 	mp.incgo = true
 	// We use ncgo as a check during execution tracing for whether there is
@@ -188,8 +210,6 @@ func cgocall(fn, arg unsafe.Pointer) int32 {
 	// reschedule us on to a different M.
 	mp.incgo = false
 	mp.ncgo--
-
-	osPreemptExtExit(mp)
 
 	// After exitsyscall we can be rescheduled on a different M,
 	// so we need to restore the original M's winsyscall.
@@ -280,15 +300,23 @@ func callbackUpdateSystemStack(mp *m, sp uintptr, signal bool) {
 	// it actually contains SP.
 	g0.stack.hi = sp + 1024
 	g0.stack.lo = sp - 32*1024
+	g0.stackguard0 = g0.stack.lo + stackGuard
+	g0.stackguard1 = g0.stackguard0
 	mp.g0StackAccurate = false
-	if !signal && _cgo_getstackbound != nil {
+	if !signal && ((goexperiment.RuntimeCgoPurego && cgoGetStackBound != nil) || _cgo_getstackbound != nil) {
 		// Don't adjust if called from the signal handler.
 		// We are on the signal stack, not the pthread stack.
 		// (We could get the stack bounds from sigaltstack, but
 		// we're getting out of the signal handler very soon
 		// anyway. Not worth it.)
 		var bounds [2]uintptr
-		asmcgocall(_cgo_getstackbound, unsafe.Pointer(&bounds))
+		if goexperiment.RuntimeCgoPurego && cgoGetStackBound != nil {
+			systemstack(func() {
+				bounds[0], bounds[1] = cgoGetStackBound()
+			})
+		} else {
+			asmcgocall(_cgo_getstackbound, unsafe.Pointer(&bounds))
+		}
 		// getstackbound is an unsupported no-op on Windows.
 		//
 		// On Unix systems, if the API to get accurate stack bounds is
@@ -300,11 +328,11 @@ func callbackUpdateSystemStack(mp *m, sp uintptr, signal bool) {
 		if bounds[0] != 0 && sp > bounds[0] && sp <= bounds[1] {
 			g0.stack.lo = bounds[0]
 			g0.stack.hi = bounds[1]
+			g0.stackguard0 = g0.stack.lo + stackGuard
+			g0.stackguard1 = g0.stackguard0
 			mp.g0StackAccurate = true
 		}
 	}
-	g0.stackguard0 = g0.stack.lo + stackGuard
-	g0.stackguard1 = g0.stackguard0
 }
 
 // Call from C back to Go. fn must point to an ABIInternal Go entry-point.
@@ -353,8 +381,6 @@ func cgocallbackg(fn, frame unsafe.Pointer, ctxt uintptr) {
 		gp.m.isExtraInC = false
 	}
 
-	osPreemptExtExit(gp.m)
-
 	if gp.nocgocallback {
 		panic("runtime: function marked with #cgo nocallback called back into Go")
 	}
@@ -377,8 +403,6 @@ func cgocallbackg(fn, frame unsafe.Pointer, ctxt uintptr) {
 		throw("m changed unexpectedly in cgocallbackg")
 	}
 
-	osPreemptExtEnter(gp.m)
-
 	// going back to cgo call
 	reentersyscall(savedpc, uintptr(savedsp), uintptr(savedbp))
 
@@ -391,6 +415,18 @@ func cgocallbackg(fn, frame unsafe.Pointer, ctxt uintptr) {
 	gp.m.g0StackAccurate = oldAccurate
 }
 
+// cgoCtxtTop returns the index of the innermost cgo traceback context
+// of gp, or -1 if gp has none.
+//
+//go:nosplit
+func (gp *g) cgoCtxtTop() int {
+	c := gp.cgoCtxt
+	if c == nil {
+		return -1
+	}
+	return len(*c) - 1
+}
+
 func cgocallbackg1(fn, frame unsafe.Pointer, ctxt uintptr) {
 	gp := getg()
 
@@ -400,24 +436,32 @@ func cgocallbackg1(fn, frame unsafe.Pointer, ctxt uintptr) {
 	}
 
 	if ctxt != 0 {
-		s := append(gp.cgoCtxt, ctxt)
+		c := gp.cgoCtxt
+		if c == nil {
+			// Few goroutines ever have a cgo traceback context,
+			// so the slice is allocated on first use and kept
+			// when the g is reused.
+			c = new([]uintptr)
+			gp.cgoCtxt = c
+		}
+		s := append(*c, ctxt)
 
-		// Now we need to set gp.cgoCtxt = s, but we could get
+		// Now we need to set *gp.cgoCtxt = s, but we could get
 		// a SIGPROF signal while manipulating the slice, and
 		// the SIGPROF handler could pick up gp.cgoCtxt while
 		// tracing up the stack. We need to ensure that the
 		// handler always sees a valid slice, so set the
 		// values in an order such that it always does.
-		p := (*slice)(unsafe.Pointer(&gp.cgoCtxt))
+		p := (*slice)(unsafe.Pointer(c))
 		atomicstorep(unsafe.Pointer(&p.array), unsafe.Pointer(&s[0]))
 		p.cap = cap(s)
 		p.len = len(s)
 
-		defer func(gp *g) {
+		defer func(c *[]uintptr) {
 			// Decrease the length of the slice by one, safely.
-			p := (*slice)(unsafe.Pointer(&gp.cgoCtxt))
+			p := (*slice)(unsafe.Pointer(c))
 			p.len--
-		}(gp)
+		}(c)
 	}
 
 	if gp.m.ncgo == 0 {
@@ -510,7 +554,6 @@ func unwindm(restore *bool) {
 		if mp.ncgo > 0 {
 			mp.incgo = false
 			mp.ncgo--
-			osPreemptExtExit(mp)
 		}
 
 		// Undo the call to lockOSThread in cgocallbackg, only on the

@@ -58,7 +58,6 @@ var depsRules = `
 	  internal/platform,
 	  internal/profilerecord,
 	  internal/runtime/pprof/label,
-	  internal/simd/variants,
 	  internal/syslist,
 	  internal/trace/tracev2,
 	  internal/trace/traceviewer/format,
@@ -73,7 +72,8 @@ var depsRules = `
 	internal/byteorder, internal/cpu, internal/goarch < internal/chacha8rand;
 	internal/goarch, math/bits < internal/strconv;
 
-	internal/cpu, internal/strconv < simd/archsimd;
+	internal/strconv < simd/internal/simdfmt;
+	internal/cpu, simd/internal/simdfmt < simd/archsimd;
 
 	# RUNTIME is the core runtime group of packages, all of them very light-weight.
 	internal/abi,
@@ -180,10 +180,6 @@ var depsRules = `
 	MATH
 	< runtime/metrics;
 
-	MATH
-	< simd/internal/spec
-	< simd/internal/simdref;
-
 	MATH, unicode/utf8
 	< strconv;
 
@@ -265,9 +261,13 @@ var depsRules = `
 
 	FMT, encoding < flag;
 
+	FMT, MATH
+	< simd/internal/spec
+	< simd/internal/simdref;
+
 	FMT, simd/archsimd < simd/internal/bridge;
 
-	simd/internal/bridge, internal/simd/variants < simd;
+	simd/internal/bridge < simd;
 
 	fmt !< encoding/base32, encoding/base64;
 
@@ -370,7 +370,7 @@ var depsRules = `
 	math/big, go/token
 	< go/constant;
 
-	FMT, internal/goexperiment
+	FMT, internal/goexperiment, golang.org/x/sys/cpu
 	< internal/buildcfg;
 
 	# The vast majority of standard library packages should not be resorting to regexp.
@@ -500,12 +500,16 @@ var depsRules = `
 	crypto/internal/fips140deps/time, errors, math/bits, sync/atomic, unsafe
 	< crypto/internal/entropy/v1.0.0;
 
+	errors, internal/bytealg, sync, syscall
+	< crypto/internal/entropy/scratch;
+
 	STR, hash,
 	crypto/internal/impl,
 	crypto/internal/entropy,
 	crypto/internal/randutil,
 	crypto/internal/constanttime,
 	crypto/internal/entropy/v1.0.0,
+	crypto/internal/entropy/scratch,
 	crypto/internal/fips140deps/byteorder,
 	crypto/internal/fips140deps/cpu,
 	crypto/internal/fips140deps/godebug
@@ -513,10 +517,10 @@ var depsRules = `
 	< crypto/internal/fips140/alias
 	< crypto/internal/fips140/subtle
 	< crypto/internal/fips140/sha256
-	< crypto/internal/fips140/sha512
-	< crypto/internal/fips140/sha3
 	< crypto/internal/fips140/hmac
 	< crypto/internal/fips140/check
+	< crypto/internal/fips140/sha512
+	< crypto/internal/fips140/sha3
 	< crypto/internal/fips140/pbkdf2
 	< crypto/internal/fips140/aes
 	< crypto/internal/fips140/drbg
@@ -550,11 +554,11 @@ var depsRules = `
 	crypto/internal/boring/sig,
 	crypto/internal/boring/syso,
 	crypto/internal/boring/bcache
+	< crypto/internal/fips140hash
 	< crypto/internal/fips140only
 	< crypto
 	< crypto/subtle
 	< crypto/sha3
-	< crypto/internal/fips140hash
 	< crypto/cipher
 	< crypto/internal/boring
 	< crypto/boring
@@ -627,6 +631,7 @@ var depsRules = `
 	< crypto/x509/internal/macos
 	< crypto/x509/pkix
 	< crypto/x509
+	< crypto/internal/upki
 	< crypto/tls;
 
 	# crypto-aware packages
@@ -637,9 +642,55 @@ var depsRules = `
 	hash/maphash, container/heap, go/constant, go/parser, internal/buildcfg, internal/goversion, internal/types/errors
 	< go/types;
 
-	DEBUG, go/build, go/types, text/scanner, crypto/sha256
-	< internal/pkgbits, internal/exportdata
-	< go/internal/gcimporter, go/internal/gccgoimporter, go/internal/srcimporter
+	encoding/binary, go/types
+	< go/types/exportdata;
+
+	FMT, flag, go/types, time
+	< go/analysis;
+
+	# x/tools
+	# These are the only allowed dependencies of x/tools/internal/exportdata.
+	# Any change here must be mirrored in x/tools/deps_test.go.
+	FMT, STR, crypto/md5, encoding/binary, encoding/json, go/analysis, go/build, go/token, go/types
+	< golang.org/x/tools/go/types/objectpath
+	< golang.org/x/tools/internal/exportdata;
+
+	# The vendored golang.org/x/tools analysis framework (passes and
+	# unitchecker), for cmd/vet and cmd/fix (via internal/analysis/...).
+	# Its packages that have no rule of their own form a single node,
+	# golang.org/x/tools/... (see TestDependencies): imports among them
+	# are x/tools' business; only their imports of other packages, and
+	# their importers, are policy.
+	FMT, archive/zip, crypto/sha256, encoding/gob, flag, go/format, log,
+	golang.org/x/tools/internal/exportdata
+	< golang.org/x/tools/...
+	< internal/analysis/fipsdit, internal/analysis/suite/fix, internal/analysis/suite/vet, internal/analysis/unitchecker;
+
+	# The protocol between the go command and go test's analysis tool.
+	# The go command imports it, so it must not depend on the analysis
+	# framework, or go/types.
+	FMT, encoding/binary, encoding/json
+	< internal/analysis/gotestchecker/protocol;
+
+	go/types !< internal/analysis/gotestchecker/protocol;
+
+	# go test's analysis driver
+	golang.org/x/tools/..., golang.org/x/tools/go/types/objectpath,
+	go/types/exportdata, runtime/debug,
+	internal/analysis/gotestchecker/protocol
+	< internal/analysis/gotestchecker;
+
+	# go/importer
+	DEBUG, crypto/sha256, go/build, go/types, text/scanner
+	< internal/exportdata, internal/pkgbits;
+
+	go/types/exportdata, internal/exportdata, internal/pkgbits
+	< go/internal/gcimporter;
+
+	internal/exportdata, internal/pkgbits
+	< go/internal/gccgoimporter, go/internal/srcimporter;
+
+	go/internal/gccgoimporter, go/internal/gcimporter, go/internal/srcimporter
 	< go/importer;
 
 	NET, crypto/rand, mime/quotedprintable
@@ -684,9 +735,8 @@ var depsRules = `
 
 	net/http, golang.org/x/crypto/hkdf, log/slog
 	< golang.org/x/net/internal/quic/quicwire
-	< golang.org/x/net/quic, golang.org/x/net/internal/httpcommon
-	< golang.org/x/net/internal/http3
-	< golang.org/x/net/http3;
+	< golang.org/x/net/quic
+	< net/http/internal/http3;
 
 	# HTTP-aware packages
 
@@ -731,8 +781,8 @@ var depsRules = `
 	FMT, DEBUG, flag, runtime/trace, internal/sysinfo, math/rand
 	< testing;
 
-	testing, math
-	< simd/archsimd/internal/test_helpers;
+	testing, math, math/rand/v2
+	< simd/archsimd/internal/test_helpers, simd/internal/test_helpers;
 
 	log/slog, testing
 	< testing/slogtest;
@@ -934,6 +984,19 @@ func TestDependencies(t *testing.T) {
 	sawImport := map[string]map[string]bool{} // from package => to package => true
 	policy := depsPolicy(t)
 
+	// The vendored golang.org/x/tools packages that have no rule of
+	// their own form a single node (see depsRules).
+	defined := make(map[string]bool)
+	for _, n := range policy.Nodes {
+		defined[n] = true
+	}
+	node := func(pkg string) string {
+		if strings.HasPrefix(pkg, "golang.org/x/tools/") && !defined[pkg] {
+			return "golang.org/x/tools/..."
+		}
+		return pkg
+	}
+
 	for _, pkg := range all {
 		imports, err := findImports(pkg)
 		if err != nil {
@@ -946,7 +1009,11 @@ func TestDependencies(t *testing.T) {
 		var bad []string
 		for _, imp := range imports {
 			sawImport[pkg][imp] = true
-			if !policy.HasEdge(pkg, imp) {
+			from, to := node(pkg), node(imp)
+			if from == to {
+				continue // within golang.org/x/tools/...
+			}
+			if !policy.HasEdge(from, to) {
 				bad = append(bad, imp)
 			}
 		}
