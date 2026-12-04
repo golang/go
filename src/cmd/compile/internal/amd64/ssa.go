@@ -1435,6 +1435,9 @@ func ssaGenValue(s *ssagen.State, v *ssa.Value) {
 		r := v.Reg()
 		getgFromTLS(s, r)
 	case ssaop.OpAMD64CALLstatic, ssaop.OpAMD64CALLtail, ssaop.OpAMD64CALLtailinter:
+		if buildcfg.Experiment.SIMDStable {
+			vzeroupperBeforeCall(s, v)
+		}
 		if s.ABI == obj.ABI0 && v.Aux.(*ssa.AuxCall).Fn.ABI() == obj.ABIInternal {
 			// zeroing X15 when entering ABIInternal from ABI0
 			zeroX15(s)
@@ -1453,6 +1456,9 @@ func ssaGenValue(s *ssagen.State, v *ssa.Value) {
 			getgFromTLS(s, x86.REG_R14)
 		}
 	case ssaop.OpAMD64CALLclosure, ssaop.OpAMD64CALLinter:
+		if buildcfg.Experiment.SIMDStable {
+			vzeroupperBeforeCall(s, v)
+		}
 		s.Call(v)
 
 	case ssaop.OpAMD64LoweredGetCallerPC:
@@ -2682,6 +2688,9 @@ func ssaGenBlock(s *ssagen.State, b, next *ssa.Block) {
 		}
 	case block.BlockExit, block.BlockRetJmp:
 	case block.BlockRet:
+		if buildcfg.Experiment.SIMDStable {
+			vzeroupperBeforeRet(s, b)
+		}
 		s.Prog(obj.ARET)
 
 	case block.BlockAMD64EQF:

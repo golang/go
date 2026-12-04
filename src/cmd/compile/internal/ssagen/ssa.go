@@ -6833,6 +6833,13 @@ type State struct {
 
 	// wasm: The number of values on the WebAssembly stack. This is only used as a safeguard.
 	OnWasmStackSkipped int
+
+	// amd64: Whether the function uses vector registers wider than 128
+	// bits, and so needs VZEROUPPER before its calls and returns. The
+	// amd64 backend computes WideVecs the first time it needs it, and sets
+	// WideVecsValid when it has.
+	WideVecs      bool
+	WideVecsValid bool
 }
 
 func (s *State) FuncInfo() *obj.FuncInfo {
