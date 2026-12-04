@@ -72,6 +72,11 @@ func TestUncommon(t *testing.T) {
 		{"StructOf(stringer)", fromReflect(reflect.StructOf([]reflect.StructField{
 			{Name: "Stringer", Type: reflect.TypeFor[stringer](), Anonymous: true},
 		})), 1, 1},
+		{"StructOf(stringer, nih)", fromReflect(reflect.StructOf([]reflect.StructField{
+			{Name: "Stringer", Type: reflect.TypeFor[stringer](), Anonymous: true},
+			{Name: "N", Type: reflect.TypeFor[*nih]().Elem()},
+		})), 1, 1},
+		{"ArrayOf(5, nih)", fromReflect(reflect.ArrayOf(5, reflect.TypeFor[*nih]().Elem())), 0, 0},
 	} {
 		u := tt.typ.Uncommon()
 		if u == nil {
@@ -119,6 +124,7 @@ type nihFields struct {
 func TestNotInHeap(t *testing.T) {
 	fields := abi.TypeFor[*nihFields]().Elem()
 	field := func(i int) *abi.Type { return fields.StructType().Fields[i].Typ }
+	nihType := reflect.TypeFor[*nih]().Elem()
 	for _, tt := range []struct {
 		name string
 		typ  *abi.Type
@@ -141,8 +147,16 @@ func TestNotInHeap(t *testing.T) {
 		{"int", abi.TypeFor[int](), false},
 		{"struct{ X int }", abi.TypeFor[struct{ X int }](), false},
 
-		// Types made by package reflect. Later CLs add the not-in-heap
-		// types that ArrayOf and StructOf make here.
+		// Types made by package reflect.
+		{"ArrayOf(5, nih)", fromReflect(reflect.ArrayOf(5, nihType)), true},
+		{"ArrayOf(0, nih)", fromReflect(reflect.ArrayOf(0, nihType)), true},
+		{"StructOf(nih)", fromReflect(reflect.StructOf([]reflect.StructField{{Name: "N", Type: nihType}})), true},
+		{"StructOf(ArrayOf(5, nih))", fromReflect(reflect.StructOf([]reflect.StructField{{Name: "A", Type: reflect.ArrayOf(5, nihType)}})), true},
+		{"StructOf(stringer, nih)", fromReflect(reflect.StructOf([]reflect.StructField{
+			{Name: "Stringer", Type: reflect.TypeFor[stringer](), Anonymous: true},
+			{Name: "N", Type: nihType},
+		})), true},
+		{"ArrayOf(5, *nih)", fromReflect(reflect.ArrayOf(5, reflect.TypeFor[*nih]())), false},
 	} {
 		if got := tt.typ.NotInHeap(); got != tt.want {
 			t.Errorf("%s: NotInHeap() = %v, want %v", tt.name, got, tt.want)

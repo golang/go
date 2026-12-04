@@ -333,8 +333,9 @@ const (
 //go:fix inline
 const Ptr = Pointer
 
-// uncommonType is present only for defined types or types with methods
-// (if T is a defined type, the uncommonTypes for T and *T have methods).
+// uncommonType is present only for defined types, types with methods
+// (if T is a defined type, the uncommonTypes for T and *T have methods),
+// and types with uncommon flags (e.g., abi.UFlagNotInHeap).
 // When present, the uncommonType struct immediately follows the
 // abi.Type struct in memory.
 // The abi.TFlagUncommon indicates the presence of uncommonType.
@@ -2203,6 +2204,11 @@ type structTypeUncommon struct {
 	u uncommonType
 }
 
+type arrayTypeUncommon struct {
+	arrayType
+	u uncommonType
+}
+
 // isLetter reports whether a given 'rune' is classified as a Letter.
 func isLetter(ch rune) bool {
 	return 'a' <= ch && ch <= 'z' || 'A' <= ch && ch <= 'Z' || ch == '_' || ch >= utf8.RuneSelf && unicode.IsLetter(ch)
@@ -2285,6 +2291,7 @@ func StructOf(fields []StructField) Type {
 		size       uintptr
 		typalign   uint8
 		comparable = true
+		notInHeap  = false
 		methods    []abi.Method
 
 		fs   = make([]structField, len(fields))
@@ -2307,6 +2314,10 @@ func StructOf(fields []StructField) Type {
 		}
 		f, fpkgpath := runtimeStructField(field)
 		ft := f.Typ
+		if ft.NotInHeap() {
+			// A struct with a not-in-heap field is not-in-heap.
+			notInHeap = true
+		}
 		if fpkgpath != "" {
 			if pkgpath == "" {
 				pkgpath = fpkgpath
@@ -2496,6 +2507,9 @@ func StructOf(fields []StructField) Type {
 	ut.Mcount = uint16(len(methods))
 	ut.Xcount = ut.Mcount
 	ut.Moff = uint32(unsafe.Sizeof(uncommonType{}))
+	if notInHeap {
+		ut.Flags |= abi.UFlagNotInHeap
+	}
 
 	if len(fs) > 0 {
 		repr = append(repr, ' ')
@@ -2573,7 +2587,9 @@ func StructOf(fields []StructField) Type {
 	typ.Align_ = typalign
 	typ.FieldAlign_ = typalign
 	typ.PtrToThis = 0
-	if len(methods) > 0 {
+	if len(methods) > 0 || notInHeap {
+		// The uncommonType is always allocated, but is only
+		// marked present if it holds something.
 		typ.TFlag |= abi.TFlagUncommon
 	}
 
@@ -2705,8 +2721,22 @@ func ArrayOf(length int, elem Type) Type {
 	// Make an array type.
 	var iarray any = [1]unsafe.Pointer{}
 	prototype := *(**arrayType)(unsafe.Pointer(&iarray))
-	array := *prototype
-	array.TFlag = typ.TFlag & abi.TFlagRegularMemory
+	// An array of a not-in-heap type is not-in-heap, whatever its
+	// length. That is recorded in an uncommonType, which follows
+	// the arrayType in memory.
+	tflag := typ.TFlag & abi.TFlagRegularMemory
+	var array *arrayType
+	if typ.NotInHeap() {
+		t := new(arrayTypeUncommon)
+		t.u.Moff = uint32(unsafe.Sizeof(uncommonType{}))
+		t.u.Flags = abi.UFlagNotInHeap
+		array = &t.arrayType
+		tflag |= abi.TFlagUncommon
+	} else {
+		array = new(arrayType)
+	}
+	*array = *prototype
+	array.TFlag = tflag
 	array.Str = resolveReflectName(newName(s, "", false, false))
 	array.Hash = fnv1(typ.Hash, '[')
 	for n := uint32(length); n > 0; n >>= 8 {
