@@ -113,6 +113,9 @@ func TestIntendedInlining(t *testing.T) {
 		},
 		"internal/abi": {
 			"(*Type).IsDirectIface",
+			"(*Type).NotInHeap",
+			"(*Type).UFlags",
+			"(*Type).Uncommon",
 			"UseInterfaceSwitchCache",
 		},
 		"internal/runtime/math": {
