@@ -7,8 +7,10 @@
 package reflect_test
 
 import (
+	"internal/runtime/sys"
 	. "reflect"
 	"runtime/cgo"
+	"slices"
 	"testing"
 	"unsafe"
 )
@@ -107,5 +109,66 @@ func TestNotInHeapPointerValue(t *testing.T) {
 
 	if v := NewAt(TypeFor[*nih]().Elem(), nil); !v.IsNil() {
 		t.Errorf("NewAt(nih, nil).IsNil() = false, want true")
+	}
+}
+
+// nihSys is a not-in-heap type that uses the runtime's marker directly.
+type nihSys struct {
+	_ sys.NotInHeap
+	x int
+}
+
+// nihFields has fields of unnamed not-in-heap types. Tests take these
+// types from here, which makes the compiler emit their descriptors
+// without those of their pointer and slice types. To keep it that way,
+// nothing else should mention these types.
+type nihFields struct {
+	Array  [3]nihSys
+	Struct struct {
+		N nihSys
+		Y int
+	}
+}
+
+// nihTypes returns not-in-heap types whose pointer and slice types are not
+// linked into the binary, so that PointerTo and SliceOf must synthesize
+// them: an unnamed array and struct type made by the compiler, which
+// links in the pointer type only of a defined type, and an array and
+// struct type made at run time by ArrayOf and StructOf.
+func nihTypes() []Type {
+	fields := TypeFor[*nihFields]().Elem()
+	elem := TypeFor[*nihSys]().Elem()
+	return []Type{
+		fields.Field(0).Type,
+		fields.Field(1).Type,
+		ArrayOf(5, elem),
+		StructOf([]StructField{{Name: "N", Type: elem}}),
+	}
+}
+
+// TestNotInHeapPointerAndSliceTypes checks that the pointer and slice
+// types of not-in-heap types that reflect synthesizes are laid out like
+// the ones the compiler makes.
+func TestNotInHeapPointerAndSliceTypes(t *testing.T) {
+	links := TypeLinks()
+	for _, typ := range nihTypes() {
+		for _, tt := range []struct {
+			compiler, reflect Type
+		}{
+			{TypeFor[*nih](), PointerTo(typ)},
+			{TypeFor[[]nih](), SliceOf(typ)},
+		} {
+			// This test relies on reflect building the type at run time,
+			// rather than getting a compiler-built type.
+			if slices.Contains(links, tt.reflect.String()) {
+				t.Errorf("test bug: %v is linked into the test binary", tt.reflect)
+			}
+			if got, want := LayoutOf(tt.reflect), LayoutOf(tt.compiler); got != want {
+				t.Errorf("LayoutOf(%v) = %+v, want %+v, as for %v", tt.reflect, got, want, tt.compiler)
+			}
+		}
+
+		// New decides whether it may allocate a type from its pointer type.
+		shouldPanic("reflect: New of type that may not be allocated in heap (possibly undefined cgo C type)", func() { New(typ) })
 	}
 }

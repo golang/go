@@ -19,6 +19,7 @@ import (
 	"internal/abi"
 	"internal/bytealg"
 	"internal/goarch"
+	"internal/runtime/sys"
 	"iter"
 	"runtime"
 	"strconv"
@@ -1448,9 +1449,14 @@ func (t *rtype) ptrTo() *abi.Type {
 		return &pi.(*ptrType).Type
 	}
 
-	// Create a new ptrType starting with the description
-	// of an *unsafe.Pointer.
+	// Create a new ptrType starting with the description of a pointer
+	// type the compiler made: *unsafe.Pointer, or, for a not-in-heap
+	// element, a pointer to a not-in-heap type, which the compiler lays
+	// out differently (it is not a GC pointer and is not direct-iface).
 	var iptr any = (*unsafe.Pointer)(nil)
+	if at.NotInHeap() {
+		iptr = (*sys.NotInHeap)(nil)
+	}
 	prototype := *(**ptrType)(unsafe.Pointer(&iptr))
 	pp := *prototype
 
@@ -2174,8 +2180,13 @@ func SliceOf(t Type) Type {
 		}
 	}
 
-	// Make a slice type.
+	// Make a slice type, starting with the description of a slice type
+	// the compiler made. The data pointer of a slice of a not-in-heap
+	// type is not a GC pointer.
 	var islice any = ([]unsafe.Pointer)(nil)
+	if typ.NotInHeap() {
+		islice = ([]sys.NotInHeap)(nil)
+	}
 	prototype := *(**sliceType)(unsafe.Pointer(&islice))
 	slice := *prototype
 	slice.TFlag = 0
