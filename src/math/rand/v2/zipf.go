@@ -39,7 +39,7 @@ func (z *Zipf) hinv(x float64) float64 {
 // NewZipf returns nil if these requirements are not met.
 func NewZipf(r *Rand, s float64, v float64, imax uint64) *Zipf {
 	z := new(Zipf)
-	if !(s > 1) || !(v >= 1) || math.IsInf(s, 1) || math.IsInf(v, 1) {
+	if s <= 1.0 || v < 1 || math.IsNaN(s) || math.IsNaN(v) || math.IsInf(s, 0) || math.IsInf(v, 0) {
 		return nil
 	}
 	z.r = r
