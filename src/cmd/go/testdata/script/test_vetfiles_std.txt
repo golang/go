@@ -55,19 +55,10 @@ stderr 'e.go:1:1: zzcheck$'
 cd $WORK/gopath/src
 env GO111MODULE=
 
-# For now, a disable declaration must be by name, not by reference;
-# a file containing one is reported and ignored.
-echo {"Replace":{"$GOROOT/src/fmt/go.vet":"$WORK/gopath/src/fmt_disable_go.vet"}}
-cp stdout overlay_disable.json
-! go test -overlay=overlay_disable.json ./d
-stderr 'fmt[/\\]go.vet:1:1: disable . internal/analysis/suite/vet.Suite\[printf\]: disable by reference is not yet supported; disable by analyzer name'
-
 -- go.mod --
 module example.com/m
 
 go 1.26
--- fmt_disable_go.vet --
-disable . internal/analysis/suite/vet.Suite[printf]
 -- fmt_go.vet --
 enable . internal/zzcheck.Analyzer
 enable importers internal/zzcheck.Analyzer

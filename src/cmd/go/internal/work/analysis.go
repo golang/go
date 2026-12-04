@@ -642,8 +642,8 @@ func (b *Builder) planAnalysis(md *protocol.Metadata, driverID cache.ActionID, i
 // resolveAnalyzers performs the dynamic stage of resolution for one
 // root package, whose references (see load.AnalyzersFor) are refs: it
 // enables the members of each positive reference, as computed by
-// [resolveMembers], and applies negations (for now, always disables
-// by name) by Analyzer.Name. It returns the analyzers whose
+// [resolveMembers], and applies negations by pointer (index), or, for a
+// disable by name, by Analyzer.Name. It returns the analyzers whose
 // diagnostics are reported, by index, each with the most specific
 // reference that enabled it.
 func resolveAnalyzers(md *protocol.Metadata, refs []*load.VetRef, members map[*load.VetRef][]*protocol.Member) map[int]*load.VetRef {
@@ -661,18 +661,25 @@ func resolveAnalyzers(md *protocol.Metadata, refs []*load.VetRef, members map[*l
 		}
 	}
 
-	// Apply negations: a disable by name disables every enabled
-	// analyzer of that name.
+	// Apply negations by pointer: a negation of any reference to
+	// an analyzer disables it, however it was enabled. A disable by
+	// name disables every enabled analyzer of that name.
 	// (This must be a separate pass after all the positive
 	// references, since a negation prevails over all of them.)
 	for _, ref := range refs {
 		if ref.Decl.Enable {
 			continue
 		}
-		for h := range enabled {
-			if md.Analyzers[h].Name == ref.Decl.Name {
-				delete(enabled, h)
+		if ref.ByName() {
+			for h := range enabled {
+				if md.Analyzers[h].Name == ref.Decl.Name {
+					delete(enabled, h)
+				}
 			}
+			continue
+		}
+		for _, m := range members[ref] {
+			delete(enabled, m.Analyzer)
 		}
 	}
 	return enabled

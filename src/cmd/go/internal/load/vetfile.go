@@ -14,7 +14,7 @@ package load
 //
 // This file implements the static stage of resolution for the
 // declarations: parsing them, and computing which apply to each
-// root package.
+// root package (with textual negation).
 //
 // See go.dev/issue/82464.
 
@@ -39,8 +39,8 @@ import (
 // unreadable, or invalid file yields no references.
 //
 // The results are cached, so each declaration yields a single
-// VetRef, whose identity matters: references are keys of sets.
-// Likewise, the problems
+// VetRef, whose identity matters: references are keys of sets,
+// and record whether a negation matched. Likewise, the problems
 // with the file (a failure to read it, other than its absence, or
 // errors in it) are reported once, when it is first read,
 // and cause go test to fail. A file with any error is ignored
@@ -67,20 +67,6 @@ func readVetFile(dir, dirPath string, std bool) []*VetRef {
 			} else if !errors.Is(err, fs.ErrNotExist) {
 				base.Errorf("go: %v", err)
 			}
-			return nil
-		}
-		// For now, a disable declaration must name analyzers
-		// by Analyzer.Name, not by reference.
-		//
-		// TODO(adonovan): support disable by reference.
-		ok := true
-		for _, decl := range f.Decls {
-			if !decl.Enable && decl.Name == "" {
-				base.Errorf("go: %s: %s: disable by reference is not yet supported; disable by analyzer name", decl.Position(), decl)
-				ok = false
-			}
-		}
-		if !ok {
 			return nil
 		}
 		var refs []*VetRef
@@ -162,7 +148,8 @@ func importersRefs(p *Package) []*VetRef {
 	})
 }
 
-// AnalyzersFor returns the references that apply to root package p.
+// AnalyzersFor returns the references that apply to root package p,
+// after textual negation.
 //
 // A root package is a test variant "P [P.test]", an external test
 // package "P_test", or a package without tests.
@@ -175,8 +162,10 @@ func importersRefs(p *Package) []*VetRef {
 // specificity. Order is immaterial for negations since a negation
 // prevails over every positive reference, however specific.
 //
-// Negations (for now, always by name; see [readVetFile]) are applied
-// once the analyzers and their names are known.
+// Negations of whole variables have already been applied textually,
+// removing the positive references they match. All negations must be
+// applied again, after positive references by Analyzer index have
+// been resolved and the analyzers names and aliasing are known.
 //
 // The "." and "./..." declarations of p's directory and its ancestors
 // (up to the root of its module) apply if p belongs to a module (main
@@ -190,12 +179,17 @@ func importersRefs(p *Package) []*VetRef {
 // configuration of the vet checks (see [vetFlagOverrides]), and
 // applies to every root package, least specifically.
 //
+// All calls must precede [AnalysisToolPackage], which consults the
+// negations they matched (see [VetRef.Matched]).
+//
 // Not safe for concurrent use.
 func AnalyzersFor(p *Package, vetFlag *VetRef) []*VetRef {
-	// refs, in order of specificity
 	var (
+		// refs, in order of specificity
 		ancestors []*VetRef // "." and "./..."
 		importers []*VetRef // "importers" and "global"
+
+		wholeVarNegations = make(map[vetfile.Var][]*VetRef) // whole-var negations (among ancestors), by var
 	)
 
 	// Scan ancestor directories for "." and "./..." decls.
@@ -216,6 +210,9 @@ func AnalyzersFor(p *Package, vetFlag *VetRef) []*VetRef {
 				// (Only p's own directory has p's import path.)
 				if ref.Decl.Scope == "./..." || ref.Decl.Scope == "." && dirPath == pkgPath {
 					ancestors = append(ancestors, ref)
+					if !ref.Decl.Enable && ref.wholeVar() {
+						wholeVarNegations[ref.Decl.Var] = append(wholeVarNegations[ref.Decl.Var], ref)
+					}
 				}
 			}
 		}
@@ -241,7 +238,20 @@ func AnalyzersFor(p *Package, vetFlag *VetRef) []*VetRef {
 		}
 	}
 
-	result := slices.Concat(ancestors, importers)
+	// Apply negations of whole variables textually.
+	var result []*VetRef
+	for _, ref := range slices.Concat(ancestors, importers) {
+		if ref.Decl.Enable {
+			if negs := wholeVarNegations[ref.Decl.Var]; negs != nil {
+				// All these negative refs matched this positive ref.
+				for _, neg := range negs {
+					neg.matched = true
+				}
+				continue // discard this positive ref as its var was wholly negated
+			}
+		}
+		result = append(result, ref)
+	}
 
 	// The -vet=... flag disables the standard library's
 	// configuration of the vet checks and enables only the

@@ -13,10 +13,11 @@ package load
 //
 // Resolution of the configuration has two stages. The static stage,
 // here, determines which variables the tool links, from references
-// to them, before the tool exists. The dynamic stage (see
+// to them, before the tool exists, and applies negations of whole
+// variables textually. The dynamic stage (see
 // work.Builder.planAnalysis) uses the tool's metadata to expand
-// suites into their members, apply negations, and select the
-// analyzers that apply to each package.
+// suites into their members, apply the remaining negations, and
+// select the analyzers that apply to each package.
 //
 // The configuration of go test's analysis comes from its built-in
 // configuration (which the -vet flag can override) and from the
@@ -54,8 +55,9 @@ const analysisVetPackage = "internal/analysis/suite/vet"
 // built-in configuration, as with an explicit -vet flag) a synthesized
 // declaration, whose Scope and Pos are zero.
 type VetRef struct {
-	Decl *vetfile.Decl // syntactic declaration in go.vet file (or 'go test -vet' flag)
-	Std  bool          // declaration is in the standard library
+	Decl    *vetfile.Decl // syntactic declaration in go.vet file (or 'go test -vet' flag)
+	Std     bool          // declaration is in the standard library
+	matched bool          // whether this ref negated a positive ref for some root package
 
 	// Problems records problems with the reference encountered
 	// before analysis (e.g. unresolvable package, nonexistent
@@ -85,6 +87,13 @@ func (ref *VetRef) AllMembers() bool {
 	return len(ref.Decl.Members) == 1 && ref.Decl.Members[0] == "*"
 }
 
+// wholeVar reports whether the reference denotes the whole variable:
+// an analyzer, or all members of a suite. A negation of a whole
+// variable is applied textually (statically).
+func (ref *VetRef) wholeVar() bool {
+	return !ref.ByName() && (!ref.IsSuite() || ref.AllMembers())
+}
+
 // HasPos reports whether the reference was declared in a file.
 func (ref *VetRef) HasPos() bool { return ref.Decl.File != nil }
 
@@ -97,6 +106,11 @@ func (ref *VetRef) Position() string {
 	}
 	return ref.Decl.Position()
 }
+
+// Matched reports whether a negation textually matched (and removed)
+// a positive reference for some root package. A negation that
+// does not resolve is accepted if it matched.
+func (ref *VetRef) Matched() bool { return ref.matched }
 
 // VetSuiteRef returns the reference denoted by an explicit -vet
 // flag of go test: the members of the vet suite with the specified
@@ -142,25 +156,31 @@ var vetLegacyNames = map[string]string{
 
 // AnalysisToolPackage returns a synthesized main package for an
 // analysis tool and the source of its sole file. The tool contains
-// the variables referenced by the specified positive references (those
-// that enable analyzers for some root package), subject to the checks
-// below.
+// the variables referenced by the specified references, positive
+// (those that enable analyzers for some root package, after textual
+// negation) and negative, subject to the checks below.
 //
 // The package of each positive reference must load. A reference
 // whose package does not load is reported at each declaration that
 // uses it, and dropped. (Whether the package declares the variable
 // is discovered only if the tool fails to compile.)
 //
-// A negation (for now, always a disable by name; see readVetFile) is
-// not linked, and needs no checks.
+// A negated variable is linked only if its package is already in the
+// import closure of the packages of the positive references, since
+// otherwise there is nothing for the negation to match. The package
+// of a negation that is not linked must still resolve, unless the
+// negation textually matched a positive reference.
+//
+// A disable by name is not linked, and needs no checks.
 //
 // It records the problems of the offending references (see
 // VetRef.Problems).
 //
 // The package's imports are loaded without regard to the rule for
 // internal packages, like the generated testmain: the tool must
-// import analyzers from internal packages, and the driver itself is
-// an internal package of the standard library.
+// import analyzers (and negated variables) from internal packages,
+// and the driver itself is an internal package of the standard
+// library.
 func AnalysisToolPackage(ld *modload.Loader, ctx context.Context, opts PackageOpts, refs []*VetRef) (pmain *Package, src []byte) {
 	pmain = &Package{
 		// Avoid de-nesting this literal until bootstrap has go1.27.
@@ -193,10 +213,12 @@ func AnalysisToolPackage(ld *modload.Loader, ctx context.Context, opts PackageOp
 			}
 		}
 	}
-	var positive []*VetRef
+	var positive, negative []*VetRef
 	for _, ref := range refs {
 		if ref.Decl.Enable {
 			positive = append(positive, ref)
+		} else {
+			negative = append(negative, ref)
 		}
 	}
 	load(append([]string{AnalysisToolDriver}, refPkgPaths(positive)...))
@@ -225,14 +247,52 @@ func AnalysisToolPackage(ld *modload.Loader, ctx context.Context, opts PackageOp
 		return false
 	}
 
+	// importClosure is the import closure of the packages of the
+	// linked positive references.
+	importClosure := make(map[string]bool)
+	var visit func(p *Package)
+	visit = func(p *Package) {
+		if !importClosure[p.ImportPath] {
+			importClosure[p.ImportPath] = true
+			for _, imp := range p.Internal.Imports {
+				visit(imp)
+			}
+		}
+	}
+
+	// Pass 1: enable
+	//
 	// Check the positive references, and link the variables of the
 	// valid ones. (checkRef depends only on the package, so all
 	// references to one variable succeed or fail together.)
 	linked := make(map[vetfile.Var]bool) // set of variables to link
 	for _, ref := range positive {
-		if checkRef(ref) {
-			linked[ref.Decl.Var] = true
+		if !checkRef(ref) {
+			continue
 		}
+		linked[ref.Decl.Var] = true
+		visit(pkgs[ref.Decl.Var.PkgPath])
+	}
+
+	// Pass 2: disable
+	//
+	// Link the negative references in the (now complete) import closure.
+	// The package of each other negation must resolve,
+	// unless the negation textually matched a positive reference.
+	var unlinked []*VetRef
+	for _, ref := range negative {
+		switch {
+		case ref.ByName():
+			// applied by name in the dynamic stage
+		case importClosure[ref.Decl.Var.PkgPath]:
+			linked[ref.Decl.Var] = true
+		case !ref.Matched():
+			unlinked = append(unlinked, ref)
+		}
+	}
+	load(refPkgPaths(unlinked))
+	for _, ref := range unlinked {
+		checkRef(ref)
 	}
 
 	// The main package imports the driver and the packages of the
