@@ -17,10 +17,10 @@ Text.
 -- markdown --
 Text.
 
- 1. Uno
- 1. Dos
- 1. Tres
- 1. Quatro
+  - 1\. Uno
+  - 1\. Dos
+  - 1\. Tres
+  - 1\. Quatro
 
 -- html --
 <p>Text.

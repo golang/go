@@ -68,17 +68,31 @@ func (p *mdPrinter) block(out *bytes.Buffer, x Block) {
 		}
 
 	case *List:
+		// Markdown numbers ordered lists consecutively and limits markers to
+		// nine digits. Use literal labels when that would change the numbering.
+		literal := false
+		for i, item := range x.Items {
+			n := item.Number
+			if n != "" && (len(n) > 9 || len(n) > 1 && n[0] == '0' || i > 0 && n != inc(x.Items[i-1].Number)) {
+				literal = true
+				break
+			}
+		}
 		loose := x.BlankBetween()
 		for i, item := range x.Items {
 			if i > 0 && loose {
 				out.WriteString("\n")
 			}
-			if n := item.Number; n != "" {
+			if n := item.Number; n != "" && !literal {
 				out.WriteString(" ")
 				out.WriteString(n)
 				out.WriteString(". ")
 			} else {
 				out.WriteString("  - ") // SP SP - SP
+				if literal {
+					out.WriteString(item.Number)
+					out.WriteString("\\. ")
+				}
 			}
 			for i, blk := range item.Content {
 				const fourSpace = "    "

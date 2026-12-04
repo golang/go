@@ -1,0 +1,84 @@
+-- input --
+Skipped numbers.
+ 10. FOR I = 1 TO 10 STEP 1
+ 20. PRINT "HELLO"
+ 30. NEXT I
+
+Descending numbers.
+ 3. Three
+ 2. Two
+ 1. One
+
+Leading zeroes.
+ 01. One
+ 02. Two
+
+Sequential numbers.
+ 10. Ten
+ 11. Eleven
+ 12. Twelve
+
+Zero-based numbers.
+ 0. Zero
+ 1. One
+
+Nine-digit numbers.
+ 999999998. First
+ 999999999. Second
+
+Ten-digit numbers.
+ 999999999. First
+ 1000000000. Second
+
+Multiple paragraphs.
+ 10. First paragraph with italicword.
+
+     Second paragraph.
+ 20. Another item.
+
+-- markdown --
+Skipped numbers.
+
+  - 10\. FOR I = 1 TO 10 STEP 1
+  - 20\. PRINT "HELLO"
+  - 30\. NEXT I
+
+Descending numbers.
+
+  - 3\. Three
+  - 2\. Two
+  - 1\. One
+
+Leading zeroes.
+
+  - 01\. One
+  - 02\. Two
+
+Sequential numbers.
+
+ 10. Ten
+ 11. Eleven
+ 12. Twelve
+
+Zero-based numbers.
+
+ 0. Zero
+ 1. One
+
+Nine-digit numbers.
+
+ 999999998. First
+ 999999999. Second
+
+Ten-digit numbers.
+
+  - 999999999\. First
+  - 1000000000\. Second
+
+Multiple paragraphs.
+
+  - 10\. First paragraph with *italicword*.
+
+    Second paragraph.
+
+  - 20\. Another item.
