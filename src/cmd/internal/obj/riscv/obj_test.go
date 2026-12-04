@@ -71,3 +71,42 @@ func TestSplitShiftConst(t *testing.T) {
 		})
 	}
 }
+
+func TestSplit32BitImmediate(t *testing.T) {
+	tests := []struct {
+		v        int64
+		wantLow  int64
+		wantHigh int64
+		wantErr  bool
+	}{
+		{0, 0, 0, false},
+		{2047, 2047, 0, false},
+		{-2048, -2048, 0, false},
+		{2048, -2048, 1, false},
+		{-2049, 2047, -1, false},
+		{0x12345678, 0x678, 0x12345, false},
+		{0x7ffff7ff, 0x7ff, 0x7ffff, false},
+		{0x7ffff800, -2048, -0x80000, false},
+		{0x7fffffff, -1, -0x80000, false},
+		{-0x80000000, 0, -0x80000, false},
+		{0x80000000, 0, 0, true},
+		{-0x80000001, 0, 0, true},
+	}
+	for _, test := range tests {
+		t.Run(fmt.Sprintf("0x%x", test.v), func(t *testing.T) {
+			low, high, err := Split32BitImmediate(test.v)
+			if (err != nil) != test.wantErr {
+				t.Fatalf("Split32BitImmediate error = %v, want error %v", err, test.wantErr)
+			}
+			if err == nil {
+				if low != test.wantLow || high != test.wantHigh {
+					t.Errorf("Split32BitImmediate = (%d, %d), want (%d, %d)", low, high, test.wantLow, test.wantHigh)
+				}
+				// LUI followed by ADDIW must reconstruct the immediate.
+				if got := int64(int32(high<<12 + low)); got != test.v {
+					t.Errorf("LUI+ADDIW = %d, want %d", got, test.v)
+				}
+			}
+		})
+	}
+}

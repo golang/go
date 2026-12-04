@@ -1079,8 +1079,11 @@ func splitTwo12BitImmediate(imm int64) (off, base int64, ok bool) {
 
 // Split32BitImmediate splits a signed 32-bit immediate into a signed 20-bit
 // upper immediate and a signed 12-bit lower immediate to be added to the upper
-// result. For example, high may be used in LUI and low in a following ADDI to
+// result. For example, high may be used in LUI and low in a following ADDIW to
 // generate a full 32-bit constant.
+//
+// For imm in [0x7ffff800, 0x7fffffff], high wraps around to -0x80000, so low
+// must be added using 32-bit arithmetic, as ADDIW does.
 func Split32BitImmediate(imm int64) (low, high int64, err error) {
 	if err := immIFits(imm, 32); err != nil {
 		return 0, 0, err
@@ -1097,11 +1100,6 @@ func Split32BitImmediate(imm int64) (low, high int64, err error) {
 	//
 	// If that will result in a negative 12 bit number, add 1 to
 	// our upper bits to adjust for the borrow.
-	//
-	// It is not possible for this increment to overflow. To
-	// overflow, the 20 top bits would be 1, and the sign bit for
-	// the low 12 bits would be set, in which case the entire 32
-	// bit pattern fits in a 12 bit signed value.
 	if imm&(1<<11) != 0 {
 		high++
 	}
@@ -4010,6 +4008,12 @@ func instructionsForLoad(p *obj.Prog, as obj.As, rs int16) []*instruction {
 	// <load> $low, TMP, TO
 	insLUI := &instruction{as: ALUI, rd: REG_TMP, imm: high}
 	insADD := &instruction{as: AADD, rd: REG_TMP, rs1: REG_TMP, rs2: ins.rs1}
+	// Complete a wrapped offset with 32-bit arithmetic before adding the base.
+	if ins.imm > 0 && high < 0 {
+		insADDIW := &instruction{as: AADDIW, rd: REG_TMP, rs1: REG_TMP, imm: low}
+		ins.rs1, ins.imm = REG_TMP, 0
+		return []*instruction{insLUI, insADDIW, insADD, ins}
+	}
 	ins.rs1, ins.imm = REG_TMP, low
 
 	return []*instruction{insLUI, insADD, ins}
@@ -4063,6 +4067,12 @@ func instructionsForStore(p *obj.Prog, as obj.As, rd int16) []*instruction {
 	// <store> $low, REG, TMP
 	insLUI := &instruction{as: ALUI, rd: REG_TMP, imm: high}
 	insADD := &instruction{as: AADD, rd: REG_TMP, rs1: REG_TMP, rs2: ins.rd}
+	// Complete a wrapped offset with 32-bit arithmetic before adding the base.
+	if ins.imm > 0 && high < 0 {
+		insADDIW := &instruction{as: AADDIW, rd: REG_TMP, rs1: REG_TMP, imm: low}
+		ins.rd, ins.imm = REG_TMP, 0
+		return []*instruction{insLUI, insADDIW, insADD, ins}
+	}
 	ins.rd, ins.imm = REG_TMP, low
 
 	return []*instruction{insLUI, insADD, ins}
