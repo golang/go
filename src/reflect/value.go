@@ -270,7 +270,29 @@ func (v Value) Addr() Value {
 	// Preserve flagRO instead of using v.flag.ro() so that
 	// v.Addr().Elem() is equivalent to v (#32772)
 	fl := v.flag & flagRO
-	return Value{ptrTo(v.typ()), v.ptr, fl | flag(Pointer)}
+	return pointerValue(ptrTo(v.typ()), v.ptr, fl)
+}
+
+// pointerValue returns a Value of pointer type pt whose value is the
+// address p, with the additional flag bits fl. Every pointer Value
+// built from an address rather than from an existing Value or
+// interface must be made here.
+//
+// All "normal" pointer types are direct-iface, but there are uncommon
+// exceptions that aren't. Notably, pointers to not-in-heap types are not
+// direct-iface: they are effectively uintptrs dressed up as pointers, so
+// they are not scanned by the GC (pt.PtrBytes == 0) or touched by the
+// write barrier, and they must not be stored directly in the pointer slot
+// of an interface or a Value. Like any Value whose type is not
+// direct-iface, the result then has flagIndir set and refers to
+// pointer-free memory holding p, stored as a uintptr.
+func pointerValue(pt *abi.Type, p unsafe.Pointer, fl flag) Value {
+	if pt.IsDirectIface() {
+		return Value{pt, p, fl | flag(Pointer)}
+	}
+	box := unsafe_New(pt)
+	*(*uintptr)(box) = uintptr(p)
+	return Value{pt, box, fl | flagIndir | flag(Pointer)}
 }
 
 // Bool returns v's underlying value.
@@ -3151,9 +3173,8 @@ func New(typ Type) Value {
 // NewAt returns a Value representing a pointer to a value of the
 // specified type, using p as that pointer.
 func NewAt(typ Type, p unsafe.Pointer) Value {
-	fl := flag(Pointer)
 	t := typ.(*rtype)
-	return Value{t.ptrTo(), p, fl}
+	return pointerValue(t.ptrTo(), p, 0)
 }
 
 // assignTo returns a value v that can be assigned directly to dst.
@@ -3628,7 +3649,7 @@ func cvtSliceArrayPtr(v Value, t Type) Value {
 		panic("reflect: cannot convert slice with length " + strconv.Itoa(v.Len()) + " to pointer to array with length " + strconv.Itoa(n))
 	}
 	h := (*unsafeheader.Slice)(v.ptr)
-	return Value{t.common(), h.Data, v.flag&^(flagIndir|flagAddr|flagKindMask) | flag(Pointer)}
+	return pointerValue(t.common(), h.Data, v.flag&^(flagIndir|flagAddr|flagKindMask))
 }
 
 // convertOp: []T -> [N]T
