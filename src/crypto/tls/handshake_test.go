@@ -53,6 +53,8 @@ var (
 )
 
 func runTestAndUpdateIfNeeded(t *testing.T, name string, run func(t *testing.T, update bool), wait bool) {
+	// The recorded transcripts use the unrestricted group list.
+	setPolicy(t, "all", "all")
 	// FIPS mode is non-deterministic and so isn't suited for testing against static test transcripts.
 	skipFIPS(t)
 

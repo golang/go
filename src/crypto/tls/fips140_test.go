@@ -221,7 +221,7 @@ func TestFIPSServerCipherSuites(t *testing.T) {
 				cipherSuites:                 []uint16{id},
 				compressionMethods:           []uint8{compressionNone},
 				supportedCurves:              defaultCurvePreferences(),
-				keyShares:                    []keyShare{generateKeyShare(CurveP256)},
+				keyShares:                    []keyShare{generateKeyShare(CurveP384)},
 				supportedPoints:              []uint8{pointFormatUncompressed},
 				supportedVersions:            []uint16{VersionTLS12},
 				supportedSignatureAlgorithms: allowedSignatureAlgorithmsFIPS,
@@ -250,6 +250,8 @@ func TestFIPSServerCipherSuites(t *testing.T) {
 }
 
 func TestFIPSServerCurves(t *testing.T) {
+	// Test the FIPS restrictions independently of tlskex.
+	setPolicy(t, "all", "all")
 	serverConfig := testConfigFIPS140.Clone()
 	serverConfig.CurvePreferences = nil
 	serverConfig.BuildNameToCertificate()

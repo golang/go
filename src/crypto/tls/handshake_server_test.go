@@ -169,7 +169,7 @@ func TestDontSelectECDSAWithRSAKey(t *testing.T) {
 		random:             make([]byte, 32),
 		cipherSuites:       []uint16{TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384},
 		compressionMethods: []uint8{compressionNone},
-		supportedCurves:    []CurveID{CurveP256},
+		supportedCurves:    []CurveID{CurveP384, CurveP256},
 		supportedPoints:    []uint8{pointFormatUncompressed},
 	}
 	serverConfig := testConfig.Clone()
@@ -195,7 +195,7 @@ func TestDontSelectRSAWithECDSAKey(t *testing.T) {
 		random:             make([]byte, 32),
 		cipherSuites:       []uint16{TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256},
 		compressionMethods: []uint8{compressionNone},
-		supportedCurves:    []CurveID{CurveP256},
+		supportedCurves:    []CurveID{CurveP384, CurveP256},
 		supportedPoints:    []uint8{pointFormatUncompressed},
 	}
 	serverConfig := testConfig.Clone()
@@ -329,9 +329,9 @@ func TestTLSPointFormats(t *testing.T) {
 		supportedPoints     []uint8
 		wantSupportedPoints bool
 	}{
-		{"ECC", []uint16{TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256}, []CurveID{CurveP256}, []uint8{pointFormatUncompressed}, true},
-		{"ECC without ec_point_format", []uint16{TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256}, []CurveID{CurveP256}, nil, false},
-		{"ECC with extra values", []uint16{TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256}, []CurveID{CurveP256}, []uint8{13, 37, pointFormatUncompressed, 42}, true},
+		{"ECC", []uint16{TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256}, []CurveID{CurveP384}, []uint8{pointFormatUncompressed}, true},
+		{"ECC without ec_point_format", []uint16{TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256}, []CurveID{CurveP384}, nil, false},
+		{"ECC with extra values", []uint16{TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256}, []CurveID{CurveP384}, []uint8{13, 37, pointFormatUncompressed, 42}, true},
 		{"RSA", []uint16{TLS_RSA_WITH_AES_256_GCM_SHA384}, nil, nil, false},
 		{"RSA with ec_point_format", []uint16{TLS_RSA_WITH_AES_256_GCM_SHA384}, nil, []uint8{pointFormatUncompressed}, false},
 	}
@@ -1116,15 +1116,15 @@ func TestHandshakeServerGetCertificateExtensions(t *testing.T) {
 	testVersions := []uint16{VersionTLS12, VersionTLS13}
 	for _, vers := range testVersions {
 		t.Run(fmt.Sprintf("TLS version %04x", vers), func(t *testing.T) {
-			pk, _ := ecdh.P256().GenerateKey(rand.Reader)
+			pk, _ := ecdh.P384().GenerateKey(rand.Reader)
 			clientHello := &clientHelloMsg{
 				vers:                         vers,
 				random:                       make([]byte, 32),
 				cipherSuites:                 []uint16{TLS_AES_128_GCM_SHA256},
 				compressionMethods:           []uint8{compressionNone},
 				serverName:                   "test",
-				keyShares:                    []keyShare{{group: CurveP256, data: pk.PublicKey().Bytes()}},
-				supportedCurves:              []CurveID{CurveP256},
+				keyShares:                    []keyShare{{group: CurveP384, data: pk.PublicKey().Bytes()}},
+				supportedCurves:              []CurveID{CurveP384},
 				supportedSignatureAlgorithms: []SignatureScheme{ECDSAWithP256AndSHA256},
 			}
 
@@ -1473,8 +1473,6 @@ func TestClientAuth(t *testing.T) {
 		defer os.Remove(ed25519CertPath)
 		ed25519KeyPath = tempFile(clientEd25519KeyPEM)
 		defer os.Remove(ed25519KeyPath)
-	} else {
-		t.Parallel()
 	}
 
 	config := testConfig.Clone()
@@ -2027,7 +2025,7 @@ func TestAESCipherReorderingTLS13(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			hasAESGCMHardwareSupport = tc.serverHasAESGCM
-			pk, _ := ecdh.X25519().GenerateKey(rand.Reader)
+			pk, _ := ecdh.P384().GenerateKey(rand.Reader)
 			hs := &serverHandshakeStateTLS13{
 				c: &Conn{
 					config: &Config{},
@@ -2037,8 +2035,8 @@ func TestAESCipherReorderingTLS13(t *testing.T) {
 					cipherSuites:       tc.clientCiphers,
 					supportedVersions:  []uint16{VersionTLS13},
 					compressionMethods: []uint8{compressionNone},
-					keyShares:          []keyShare{{group: X25519, data: pk.PublicKey().Bytes()}},
-					supportedCurves:    []CurveID{X25519},
+					keyShares:          []keyShare{{group: CurveP384, data: pk.PublicKey().Bytes()}},
+					supportedCurves:    []CurveID{CurveP384},
 				},
 			}
 
