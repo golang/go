@@ -433,8 +433,12 @@ func typecheckFiles(path string, filenames []string, importer Importer) (*Packag
 	}
 
 	// Perform checks of API invariants.
-	if invErrs := checkInvariants(pkg, &info, false); len(invErrs) > 0 {
-		return pkg, fmt.Errorf("invariant failure: %v", errors.Join(invErrs...))
+	if vs := CheckInvariants(pkg, &info, false); len(vs) > 0 {
+		errs := make([]error, len(vs))
+		for i, v := range vs {
+			errs[i] = v.Err
+		}
+		return pkg, fmt.Errorf("invariant failure: %v", errors.Join(errs...))
 	}
 
 	// All Objects have a package, except predeclared ones.
