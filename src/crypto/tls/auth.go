@@ -263,6 +263,9 @@ func selectSignatureScheme(vers uint16, c *Certificate, peerAlgs []SignatureSche
 	if !ok {
 		return 0, unsupportedCertificateError(c)
 	}
+	if !authPolicyAllowsPublicKey(priv.Public()) {
+		return 0, &policyError{setting: "tlsauth", value: authPolicy, msg: "tls: certificate"}
+	}
 	supportedAlgs := signatureSchemesForPublicKey(vers, priv.Public())
 	if c.SupportedSignatureAlgorithms != nil {
 		supportedAlgs = slices.DeleteFunc(supportedAlgs, func(sigAlg SignatureScheme) bool {

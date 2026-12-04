@@ -516,6 +516,10 @@ func (hs *serverHandshakeState) checkForResumption() error {
 	if sessionHasClientCerts && c.config.time().After(sessionState.peerCertificates[0].NotAfter) {
 		return nil
 	}
+	sessionState = authPolicySession(sessionState)
+	if sessionState == nil {
+		return nil
+	}
 	opts := x509.VerifyOptions{
 		CurrentTime: c.config.time(),
 		Roots:       c.config.ClientCAs,
@@ -523,6 +527,10 @@ func (hs *serverHandshakeState) checkForResumption() error {
 	}
 	if sessionHasClientCerts && c.config.ClientAuth >= VerifyClientCertIfGiven &&
 		!anyValidVerifiedChain(sessionState.verifiedChains, opts) {
+		return nil
+	}
+
+	if !kexPolicyAllowsSession(sessionState.version, sessionState.curveID) {
 		return nil
 	}
 
@@ -991,7 +999,7 @@ func (c *Conn) processCertsFromClient(certificate Certificate) error {
 			return &CertificateVerificationError{UnverifiedCertificates: certs, Err: err}
 		}
 
-		c.verifiedChains, err = fipsAllowedChains(chains)
+		c.verifiedChains, err = allowedChains(chains)
 		if err != nil {
 			c.sendAlert(alertBadCertificate)
 			return &CertificateVerificationError{UnverifiedCertificates: certs, Err: err}
@@ -1003,6 +1011,12 @@ func (c *Conn) processCertsFromClient(certificate Certificate) error {
 	c.scts = certificate.SignedCertificateTimestamps
 
 	if len(certs) > 0 {
+		if !authPolicyAllowsPublicKey(certs[0].PublicKey) {
+			c.sendAlert(alertBadCertificate)
+			err := &policyError{setting: "tlsauth", value: authPolicy, msg: "client's certificate"}
+			return &CertificateVerificationError{UnverifiedCertificates: certs, Err: err}
+		}
+
 		switch certs[0].PublicKey.(type) {
 		case *ecdsa.PublicKey, *rsa.PublicKey, ed25519.PublicKey:
 		case *mldsa.PublicKey:

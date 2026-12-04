@@ -370,6 +370,10 @@ func (hs *serverHandshakeStateTLS13) checkForResumption() error {
 		if sessionHasClientCerts && c.config.time().After(sessionState.peerCertificates[0].NotAfter) {
 			continue
 		}
+		sessionState = authPolicySession(sessionState)
+		if sessionState == nil {
+			continue
+		}
 		opts := x509.VerifyOptions{
 			CurrentTime: c.config.time(),
 			Roots:       c.config.ClientCAs,

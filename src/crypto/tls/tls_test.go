@@ -1489,35 +1489,35 @@ func TestClientHelloInfo_SupportsCertificate(t *testing.T) {
 
 		{testECDSAP256Cert, &ClientHelloInfo{
 			CipherSuites:      []uint16{TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256},
-			SupportedCurves:   []CurveID{CurveP256},
+			SupportedCurves:   []CurveID{CurveP384, CurveP256},
 			SupportedPoints:   []uint8{pointFormatUncompressed},
 			SignatureSchemes:  []SignatureScheme{ECDSAWithP256AndSHA256},
 			SupportedVersions: []uint16{VersionTLS12},
 		}, ""},
 		{testECDSAP256Cert, &ClientHelloInfo{
 			CipherSuites:      []uint16{TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256},
-			SupportedCurves:   []CurveID{CurveP256},
+			SupportedCurves:   []CurveID{CurveP384, CurveP256},
 			SupportedPoints:   []uint8{pointFormatUncompressed},
 			SignatureSchemes:  []SignatureScheme{ECDSAWithP384AndSHA384},
 			SupportedVersions: []uint16{VersionTLS12},
 		}, ""}, // TLS 1.2 does not restrict curves based on the SignatureScheme.
 		{testECDSAP256Cert, &ClientHelloInfo{
 			CipherSuites:      []uint16{TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256},
-			SupportedCurves:   []CurveID{CurveP256},
+			SupportedCurves:   []CurveID{CurveP384, CurveP256},
 			SupportedPoints:   []uint8{pointFormatUncompressed},
 			SignatureSchemes:  nil,
 			SupportedVersions: []uint16{VersionTLS12},
 		}, ""}, // TLS 1.2 comes with default signature schemes.
 		{testECDSAP256Cert, &ClientHelloInfo{
 			CipherSuites:      []uint16{TLS_RSA_WITH_AES_128_GCM_SHA256},
-			SupportedCurves:   []CurveID{CurveP256},
+			SupportedCurves:   []CurveID{CurveP384, CurveP256},
 			SupportedPoints:   []uint8{pointFormatUncompressed},
 			SignatureSchemes:  []SignatureScheme{ECDSAWithP256AndSHA256},
 			SupportedVersions: []uint16{VersionTLS12},
 		}, "cipher suite"},
 		{testECDSAP256Cert, &ClientHelloInfo{
 			CipherSuites:      []uint16{TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256},
-			SupportedCurves:   []CurveID{CurveP256},
+			SupportedCurves:   []CurveID{CurveP384, CurveP256},
 			SupportedPoints:   []uint8{pointFormatUncompressed},
 			SignatureSchemes:  []SignatureScheme{ECDSAWithP256AndSHA256},
 			SupportedVersions: []uint16{VersionTLS12},
@@ -1534,14 +1534,14 @@ func TestClientHelloInfo_SupportsCertificate(t *testing.T) {
 		}, "certificate curve"},
 		{testECDSAP256Cert, &ClientHelloInfo{
 			CipherSuites:      []uint16{TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256},
-			SupportedCurves:   []CurveID{CurveP256},
+			SupportedCurves:   []CurveID{CurveP384, CurveP256},
 			SupportedPoints:   []uint8{1},
 			SignatureSchemes:  []SignatureScheme{ECDSAWithP256AndSHA256},
 			SupportedVersions: []uint16{VersionTLS12},
 		}, "only incompatible point formats"},
 		{testECDSAP256Cert, &ClientHelloInfo{
 			CipherSuites:      []uint16{TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256},
-			SupportedCurves:   []CurveID{CurveP256},
+			SupportedCurves:   []CurveID{CurveP384, CurveP256},
 			SupportedPoints:   []uint8{pointFormatUncompressed},
 			SignatureSchemes:  []SignatureScheme{PSSWithSHA256},
 			SupportedVersions: []uint16{VersionTLS12},
@@ -1549,14 +1549,14 @@ func TestClientHelloInfo_SupportsCertificate(t *testing.T) {
 
 		{testEd25519Cert, &ClientHelloInfo{
 			CipherSuites:      []uint16{TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256},
-			SupportedCurves:   []CurveID{CurveP256}, // only relevant for ECDHE support
+			SupportedCurves:   []CurveID{CurveP384, CurveP256}, // only relevant for ECDHE support
 			SupportedPoints:   []uint8{pointFormatUncompressed},
 			SignatureSchemes:  []SignatureScheme{Ed25519},
 			SupportedVersions: []uint16{VersionTLS12},
 		}, ""},
 		{testEd25519Cert, &ClientHelloInfo{
 			CipherSuites:      []uint16{TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256},
-			SupportedCurves:   []CurveID{CurveP256}, // only relevant for ECDHE support
+			SupportedCurves:   []CurveID{CurveP384, CurveP256}, // only relevant for ECDHE support
 			SupportedPoints:   []uint8{pointFormatUncompressed},
 			SignatureSchemes:  []SignatureScheme{Ed25519},
 			SupportedVersions: []uint16{VersionTLS10},
@@ -1572,7 +1572,7 @@ func TestClientHelloInfo_SupportsCertificate(t *testing.T) {
 
 		{testRSA2048Cert, &ClientHelloInfo{
 			CipherSuites:      []uint16{TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA},
-			SupportedCurves:   []CurveID{CurveP256}, // only relevant for ECDHE support
+			SupportedCurves:   []CurveID{CurveP384, CurveP256}, // only relevant for ECDHE support
 			SupportedPoints:   []uint8{pointFormatUncompressed},
 			SupportedVersions: []uint16{VersionTLS10},
 			config:            &Config{MinVersion: VersionTLS10},
@@ -1599,7 +1599,7 @@ func TestClientHelloInfo_SupportsCertificate(t *testing.T) {
 		}, ""},
 		{testMLDSA44Cert, &ClientHelloInfo{
 			CipherSuites:      []uint16{TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256},
-			SupportedCurves:   []CurveID{CurveP256},
+			SupportedCurves:   []CurveID{CurveP384, CurveP256},
 			SupportedPoints:   []uint8{pointFormatUncompressed},
 			SupportedVersions: []uint16{VersionTLS12},
 		}, "doesn't support ML-DSA"},
@@ -2025,6 +2025,8 @@ func testVerifyCertificates(t *testing.T, version uint16) {
 }
 
 func TestHandshakeMLKEM(t *testing.T) {
+	// Exercise the full group list, independently of tlskex.
+	setPolicy(t, "all", "all")
 	if boring.Enabled && fips140tls.Required() {
 		t.Skip("ML-KEM not supported in BoringCrypto FIPS mode")
 	}
@@ -2704,6 +2706,8 @@ func TestLargeCertMsg(t *testing.T) {
 }
 
 func TestECH(t *testing.T) {
+	// The ECH configurations use X25519.
+	setPolicy(t, "all", "all")
 	k, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
@@ -3059,6 +3063,7 @@ func testLocalCertificate(t *testing.T, version uint16, callback bool) {
 
 	serverCert, clientCert := testConfigServer.Certificates[0], testConfigClient.Certificates[0]
 
+	serverConfig.Certificates = []Certificate{serverCert}
 	if callback {
 		clientConfig.GetClientCertificate = func(_ *CertificateRequestInfo) (*Certificate, error) {
 			return &Certificate{
