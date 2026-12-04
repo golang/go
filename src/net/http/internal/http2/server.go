@@ -21,7 +21,6 @@ import (
 	"crypto/tls"
 	"errors"
 	"fmt"
-	"internal/godebug"
 	"internal/synctest"
 	"io"
 	"log"
@@ -286,9 +285,7 @@ func (s *Server) serveConn(c net.Conn, opts *ServeConnOpts, newf func(*serverCon
 	}
 	sc.serveG.setOwner() // serve is called below on this same goroutine
 	sc.resumeServeFunc = sc.resumeServe
-	if opts.OnClose != nil && http2serveparking.Value() != "0" {
-		sc.serveParkingEnabled = true
-	}
+	sc.serveParkingEnabled = opts.OnClose != nil
 	if newf != nil {
 		newf(sc)
 	}
@@ -447,8 +444,7 @@ type serverConn struct {
 
 	// serveParkingEnabled is whether this connection's serve goroutine
 	// may park when the connection is idle. It requires the OnClose
-	// hook (which is what lets ServeConn return early) and
-	// GODEBUG=http2serveparking to be enabled. It is set once in
+	// hook (which is what lets ServeConn return early). It is set once in
 	// serveConn, before any goroutine that sends to the serve loop's
 	// channels exists, and never changes, so it can be read without a
 	// lock, letting beginServeSend and endServeSend skip the parkState
@@ -1089,17 +1085,6 @@ func (sc *serverConn) canPark() bool {
 		!sc.inGoAway &&
 		sc.queuedControlFrames == 0
 }
-
-// http2serveparking, if "0", disables parking the serve goroutine
-// while a connection has nothing to do, restoring the old behavior of
-// keeping a goroutine parked for the lifetime of each connection.
-//
-// It exists only as a temporary safety measure for the change that
-// parks the serve goroutine. The # prefix marks it as undocumented,
-// so it is not listed in doc/godebug.md or runtime/metrics.
-//
-// TODO: remove this setting; see #81524.
-var http2serveparking = godebug.New("#http2serveparking")
 
 // parkedBit is the flag in serverConn.parkState marking the serve
 // goroutine as parked. The bits below it count pending sends.
