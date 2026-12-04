@@ -11,7 +11,10 @@
 
 package main
 
-import "encoding/binary"
+import (
+	"encoding/binary"
+	"slices"
+)
 
 func f0(a []int) {
 	a[0] = 1 // ERROR "Found IsInBounds$"
@@ -170,6 +173,10 @@ func decode2(data []byte) (x uint64) {
 		data = data[8:]
 	}
 	return x
+}
+
+func growSlice(xs []int) []int {
+	return slices.Grow(xs, 4)[:len(xs)+4]
 }
 
 //go:noinline

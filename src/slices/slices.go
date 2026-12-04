@@ -423,11 +423,19 @@ func Grow[S ~[]E, E any](s S, n int) S {
 	if n < 0 {
 		panic("cannot be negative")
 	}
-	if n -= cap(s) - len(s); n > 0 {
+	l := len(s)
+	if n > cap(s)-l {
 		// This expression allocates only once (see test).
-		s = append(s[:cap(s)], make([]E, n)...)[:len(s)]
+		s = append(s[:cap(s)], make([]E, n-(cap(s)-l))...)
 	}
-	return s
+	// prove currently cannot infer the capacity of append's result. To work
+	// around this limitation and save one bounds check for callers that extend
+	// the resulting slice up to its capacity (see issue 73145), we perform a
+	// dummy check that the new capacity is as desired.
+	if uint(cap(s)) < uint(l+n) {
+		return nil // unreachable
+	}
+	return s[:l]
 }
 
 // Clip removes unused capacity from the slice, returning s[:len(s):len(s)].
