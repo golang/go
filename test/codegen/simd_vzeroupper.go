@@ -6,8 +6,8 @@
 
 // These tests check that a function that uses vectors wider than 128 bits
 // clears the upper bits of the vector registers with VZEROUPPER before its
-// returns and calls, unless they hold a result or an argument, and that
-// other functions are left alone.
+// returns and calls, wherever they may be dirty, unless they hold a result
+// or an argument, and that other code is left alone.
 
 //go:build goexperiment.simdstable && amd64
 
@@ -41,8 +41,7 @@ func vzeroupperKnownAVX(p *[8]int32) {
 
 // Feature-gated AVX2 dispatch with a scalar fallback. Checks that the AVX2
 // path proves AVX and emits a bare VZEROUPPER, while the scalar fallback
-// still emits a runtime-checked VZEROUPPER on v1/v2 (since the function uses
-// wide vectors, and the fallback can run on a CPU without AVX; on v3+, the
+// never dirties upper bits and emits no VZEROUPPER at all (on v3+, the
 // fallback is dead code).
 func vzeroupperDispatch(dst, a []int32) int {
 	if archsimd.X86.AVX2() {
@@ -56,8 +55,8 @@ func vzeroupperDispatch(dst, a []int32) int {
 	for i := range min(len(dst), len(a)) {
 		dst[i] += a[i]
 	}
-	// amd64/v1:`CMPB runtime\.x86HasAVX\(SB\), [$]1` `JNE` `VZEROUPPER`
-	// amd64/v2:`CMPB runtime\.x86HasAVX\(SB\), [$]1` `JNE` `VZEROUPPER`
+	// amd64/v1:`RET` -`VZEROUPPER`
+	// amd64/v2:`RET` -`VZEROUPPER`
 	return 0
 }
 
@@ -147,16 +146,17 @@ func vzeroupperScalarCallee(n int) int {
 }
 
 // Call sites in a function that uses wide vectors: checks that VZEROUPPER is
-// omitted when passing a wide vector parameter (WideSink, WideCallee) and
-// emitted before calls that only return a wide vector (WideSource) or pass
-// scalar/128-bit arguments (direct, narrow, closure, and interface calls),
-// as well as before RET.
+// omitted when passing a wide vector parameter (WideSink, WideCallee) or when
+// upper bits are already clean (second ScalarCallee, final RET after an
+// interface call), and emitted when upper bits are dirty before calls that
+// only return a wide vector (WideSource) or pass scalar/128-bit arguments
+// (direct, narrow, closure, and interface calls).
 func vzeroupperCalls(p *[8]int32, n int, f func(int) int, i interface{ M(int) int }) int {
 	x := archsimd.LoadInt32x8Array(p)
 	// The upper bits of the wide parameter are live.
-	// amd64:-`VZEROUPPER`
+	// amd64:`CALL .*vzeroupperWideSink` -`VZEROUPPER`
 	vzeroupperWideSink(x, p)
-	// amd64:-`VZEROUPPER`
+	// amd64:`CALL .*vzeroupperWideCallee` -`VZEROUPPER`
 	x = vzeroupperWideCallee(x, x)
 	// A wide result is no reason to leave the upper bits dirty. The
 	// callee may run non-SIMD code before it uses a wide register.
@@ -164,36 +164,117 @@ func vzeroupperCalls(p *[8]int32, n int, f func(int) int, i interface{ M(int) in
 	x = x.Add(vzeroupperWideSource())
 	// amd64:`VZEROUPPER`
 	n = vzeroupperScalarCallee(n)
+	// The last call left the upper bits clean, and nothing has used a
+	// wide register since.
+	// amd64:`CALL .*vzeroupperScalarCallee` -`VZEROUPPER`
+	n = vzeroupperScalarCallee(n)
+	// Passing the low half of x reloads all of it, which dirties them.
 	// amd64:`VZEROUPPER`
 	y := vzeroupperNarrowCallee(x.Lo())
+	x = x.SetLo(y)
+	x.StoreArray(p)
 	// amd64:`VZEROUPPER`
 	n += f(n)
+	x.Add(x).StoreArray(p)
 	// amd64:`VZEROUPPER`
 	n += i.M(n)
-	x.SetLo(y).StoreArray(p)
+	// amd64:`RET` -`VZEROUPPER`
+	return n
+}
+
+// Calling a function that returns a wide vector and discarding the result:
+// checks that VZEROUPPER is omitted before the call (upper bits are clean
+// on entry) and emitted before RET (the callee returned with dirty upper
+// bits even though the result is unused).
+func vzeroupperUnusedWideResult() {
+	// amd64:`CALL .*vzeroupperWideSource` -`VZEROUPPER`
+	vzeroupperWideSource()
+	// amd64:`VZEROUPPER`
+	return
+}
+
+// Scalar call immediately followed by return: checks that VZEROUPPER is
+// emitted once (before the call) and omitted before RET, since the callee
+// returns with clean upper bits.
+func vzeroupperCallAndReturn(p *[8]int32, n int) int {
+	x := archsimd.LoadInt32x8Array(p)
+	x.Add(x).StoreArray(p)
+	// amd64:`CALL .*vzeroupperScalarCallee` `RET` 1`VZEROUPPER`
+	return vzeroupperScalarCallee(n)
+}
+
+// Early return and scalar call before any wide vector operation: checks
+// that both omit VZEROUPPER while upper bits are clean, and only the
+// return after wide vector work emits VZEROUPPER.
+func vzeroupperEarly(p *[8]int32, n int) int {
+	if n < 0 {
+		// amd64:`RET` -`VZEROUPPER`
+		return 0
+	}
+	// amd64:`CALL .*vzeroupperScalarCallee` -`VZEROUPPER`
+	n = vzeroupperScalarCallee(n)
+	x := archsimd.LoadInt32x8Array(p)
+	x.Add(x).StoreArray(p)
 	// amd64:`VZEROUPPER`
 	return n
 }
 
-// Function ending in a call to a scalar callee: checks that VZEROUPPER is
-// emitted before the call.
-func vzeroupperTailCall(p *[8]int32, n int) int {
-	x := archsimd.LoadInt32x8Array(p)
-	x.Add(x).StoreArray(p)
+// Storing a zero wide vector (Zero256, pinned to X15) before and after a
+// scalar call: checks that the second store emits VMOVDQU Y15 (a wide
+// instruction whose SSA result is mem, not wide) and still triggers
+// VZEROUPPER before RET.
+func vzeroupperZero(p, q *[8]int32) {
+	var z archsimd.Int32x8
+	z.StoreArray(p)
 	// amd64:`VZEROUPPER`
-	return vzeroupperScalarCallee(n)
+	vzeroupperScalarCallee(1)
+	// amd64:`VMOVDQU Y15`
+	z.StoreArray(q)
+	// amd64:`VZEROUPPER`
+	return
 }
 
-// Panic path (BlockExit) in a function using wide vectors: checks that the
-// panic call site omits VZEROUPPER (runtime.gopanic clears on entry), while
-// the normal return still emits VZEROUPPER.
+// Loop whose body calls a scalar function before using wide vectors: checks
+// that the dataflow fixed point propagates dirtiness around the back-edge
+// and emits VZEROUPPER before the call, as well as before RET.
+func vzeroupperLoopCall(p *[8]int32, n int) {
+	for i := 0; i < n; i++ {
+		// amd64:`VZEROUPPER`
+		vzeroupperScalarCallee(i)
+		x := archsimd.LoadInt32x8Array(p)
+		x.Add(x).StoreArray(p)
+	}
+	// amd64:`VZEROUPPER`
+	return
+}
+
+// Panic path (BlockExit) in a function with dirty upper bits: checks that
+// the panic call site omits VZEROUPPER (runtime.gopanic clears on entry),
+// while the normal return still emits VZEROUPPER.
 func vzeroupperPanic(p *[8]int32, i int) {
 	x := archsimd.LoadInt32x8Array(p)
+	x.Add(x).StoreArray(p)
 	if i < 0 {
 		// amd64:`CALL runtime\.gopanic` -`VZEROUPPER`
 		panic("negative")
 	}
-	x.Add(x).StoreArray(p)
 	// amd64:`VZEROUPPER`
 	return
+}
+
+// Heap-allocated defer (BlockDefer) with a clean normal return after a
+// scalar call: checks that only one of the two deferreturn calls gets
+// VZEROUPPER — omitted on the normal return (clean after the scalar call),
+// and emitted on the recover edge (the panicked code may have left upper
+// bits dirty).
+func vzeroupperRecover(p *[8]int32, n int) {
+	// Defers in a loop aren't open-coded.
+	for i := 0; i < n; i++ {
+		defer vzeroupperScalarCallee(i)
+	}
+	x := archsimd.LoadInt32x8Array(p)
+	x.Add(x).StoreArray(p)
+	// amd64:`VZEROUPPER`
+	vzeroupperScalarCallee(n)
+	// amd64:2`CALL runtime\.deferreturn` 1`VZEROUPPER`
 }

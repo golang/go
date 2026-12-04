@@ -21,6 +21,7 @@ import (
 
 	"cmd/compile/internal/abi"
 	"cmd/compile/internal/base"
+	"cmd/compile/internal/bitvec"
 	"cmd/compile/internal/ir"
 	"cmd/compile/internal/liveness"
 	"cmd/compile/internal/objw"
@@ -6834,12 +6835,15 @@ type State struct {
 	// wasm: The number of values on the WebAssembly stack. This is only used as a safeguard.
 	OnWasmStackSkipped int
 
-	// amd64: Whether the function uses vector registers wider than 128
-	// bits, and so needs VZEROUPPER before its calls and returns. The
-	// amd64 backend computes WideVecs the first time it needs it, and sets
-	// WideVecsValid when it has.
-	WideVecs      bool
-	WideVecsValid bool
+	// amd64: Where the upper bits of the vector registers may be dirty,
+	// and so need VZEROUPPER: immediately before each call, indexed by
+	// the call's Value ID, and at the end of each block, indexed by Block
+	// ID. The amd64 backend computes these the first time it needs them,
+	// and sets UpperDirtyValid when it has. They are zero (N == 0) if
+	// the function doesn't use vector registers wider than 128 bits.
+	UpperDirtyAtCall bitvec.BitVec
+	UpperDirtyAtEnd  bitvec.BitVec
+	UpperDirtyValid  bool
 }
 
 func (s *State) FuncInfo() *obj.FuncInfo {
