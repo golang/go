@@ -81,8 +81,8 @@ func TestProcmemProfileStructure(t *testing.T) {
 	if len(p.SampleType) != 1 {
 		t.Fatalf("got %d sample types, want 1", len(p.SampleType))
 	}
-	if st := p.SampleType[0]; st.Type != "memory_space" || st.Unit != "bytes" {
-		t.Fatalf("sample type = {%q, %q}, want {memory_space, bytes}", st.Type, st.Unit)
+	if st := p.SampleType[0]; st.Type != "procmem_space" || st.Unit != "bytes" {
+		t.Fatalf("sample type = {%q, %q}, want {procmem_space, bytes}", st.Type, st.Unit)
 	}
 	if pt := p.PeriodType; pt.Type != "space" || pt.Unit != "bytes" {
 		t.Fatalf("period type = {%q, %q}, want {space, bytes}", pt.Type, pt.Unit)

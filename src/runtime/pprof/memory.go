@@ -100,7 +100,7 @@ func writeProcmemProto(w io.Writer, p []profilerecord.MemProfileRecord, rate int
 	b := newProfileBuilder(w)
 	b.pbValueType(tagProfile_PeriodType, "space", "bytes")
 	b.pb.int64Opt(tagProfile_Period, 1)
-	b.pbValueType(tagProfile_SampleType, "memory_space", "bytes")
+	b.pbValueType(tagProfile_SampleType, "procmem_space", "bytes")
 
 	type heapWeights struct {
 		live, dead int64
