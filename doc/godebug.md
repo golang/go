@@ -214,6 +214,22 @@ these checks. Programs targeting Go 1.27 or earlier default to `tlsupki=0`,
 disabling them. A [`crypto/tls.Config`](/pkg/crypto/tls#Config) that
 names a cache directory explicitly uses it with either setting.
 
+Go 1.28 added new `tlskex` and `tlsauth` settings that control which key
+exchanges and which authentication algorithms [`crypto/tls`](/pkg/crypto/tls)
+allows, regardless of the [`crypto/tls.Config`](/pkg/crypto/tls#Config).
+Both settings default to `all`. An empty value uses
+the default for that setting. Setting `tlskex=all` or `tlsauth=all`
+applies no additional restriction to key exchange or authentication, respectively.
+Setting `tlskex=no256ecc` disables P-256 and X25519 key exchanges, except
+in post-quantum hybrids. Setting `tlsauth=no256ecc` disables P-256 and
+Ed25519 authentication keys.
+Setting `tlskex=pq` or `tlsauth=pq` only allows post-quantum algorithms,
+including hybrids, and disables TLS 1.2 and earlier.
+The `tlskex` setting also applies to Encrypted Client Hello.
+Any other value causes a panic at startup, as does `tlsauth=pq` when ML-DSA
+is not available: in Go 1.26, and with the v1.0.0 FIPS 140-3 module.
+These settings were backported to Go 1.26.12 and Go 1.27.5.
+
 ### Go 1.27
 
 Go 1.27 removed the `gotypesalias` setting, as noted in the [Go 1.22](#go-122) section.

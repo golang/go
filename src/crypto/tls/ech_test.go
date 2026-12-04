@@ -269,6 +269,8 @@ func TestDecodeECHConfigListOverflow(t *testing.T) {
 }
 
 func TestPickECHConfigWithIPPublicName(t *testing.T) {
+	// The ECH configuration uses X25519.
+	setPolicy(t, "all", "all")
 	b, err := hex.DecodeString("0045fe0d0041590020002092a01233db2218518ccbbbbc24df20686af417b37388de6460e94011974777090004000100010012636c6f7564666c6172652d6563682e636f6d0000")
 	if err != nil {
 		t.Fatal(err)
@@ -297,6 +299,8 @@ func TestPickECHConfigWithIPPublicName(t *testing.T) {
 }
 
 func TestECHServerCipherSuite(t *testing.T) {
+	// The ECH configuration uses X25519.
+	setPolicy(t, "all", "all")
 	key, err := ecdh.X25519().GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
@@ -385,6 +389,8 @@ func TestECHServerCipherSuite(t *testing.T) {
 // TestECHOuterHelloOmitsPSK verifies computeAndUpdateOuterECHExtension strips
 // the inner hello's PSK offer from the outer hello.
 func TestECHOuterHelloOmitsPSK(t *testing.T) {
+	// The ECH configuration uses X25519.
+	setPolicy(t, "all", "all")
 	// Generate the ECH config in-test so the private key is known and the
 	// sealed payload can be decrypted below.
 	echKey, err := ecdh.X25519().GenerateKey(rand.Reader)
