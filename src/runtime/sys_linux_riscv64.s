@@ -250,11 +250,11 @@ finish:
 	MOV	16(X2), T1	// nsec
 
 	MOV	S2, X2	// restore stack
-	MOV	24(X2), A2
-	MOV	A2, m_vdsoPC(S3)
-
 	MOV	32(X2), A3
 	MOV	A3, m_vdsoSP(S3)
+
+	MOV	24(X2), A2
+	MOV	A2, m_vdsoPC(S3)
 
 	MOV	T0, sec+0(FP)
 	MOVW	T1, nsec+8(FP)
@@ -315,10 +315,10 @@ nosaveg:
 
 finish:
 	MOV	S2, X2 // restore stack
-	MOV	8(X2), T0
-	MOV	T0, m_vdsoPC(S3)
 	MOV	16(X2), T0
 	MOV	T0, m_vdsoSP(S3)
+	MOV	8(X2), T0
+	MOV	T0, m_vdsoPC(S3)
 	ADD	$0, X10, X10 // return value from vDSO
 	RET
 
@@ -374,11 +374,11 @@ finish:
 	MOV	16(X2), T1	// nsec
 	// restore stack
 	MOV	S2, X2
-	MOV	24(X2), T2
-	MOV	T2, m_vdsoPC(S3)
-
 	MOV	32(X2), T2
 	MOV	T2, m_vdsoSP(S3)
+
+	MOV	24(X2), T2
+	MOV	T2, m_vdsoPC(S3)
 	// sec is in T0, nsec in T1
 	// return nsec in T0
 	MOV	$1000000000, T2
@@ -440,9 +440,9 @@ nosaveg:
 restore:
 	MOV	X18, X2
 	MOV	24(X2), X6
-	MOV	X6, m_vdsoPC(X19)
 	MOV	32(X2), X7
 	MOV	X7, m_vdsoSP(X19)
+	MOV	X6, m_vdsoPC(X19)
 	ADD	$0, X10, X10 // return value from vDSO
 	RET
 

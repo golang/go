@@ -755,9 +755,9 @@ TEXT runtime·vgetrandom1<ABIInternal>(SB),NOSPLIT,$16-48
 	MOVQ	m_vdsoSP(BX), R9
 	MOVQ	R9, 8(SP)
 	LEAQ	buf+0(FP), R9
+	MOVQ	-8(R9), R10
+	MOVQ	R10, m_vdsoPC(BX)
 	MOVQ	R9, m_vdsoSP(BX)
-	MOVQ	-8(R9), R9
-	MOVQ	R9, m_vdsoPC(BX)
 
 	ANDQ	$~15, SP
 
