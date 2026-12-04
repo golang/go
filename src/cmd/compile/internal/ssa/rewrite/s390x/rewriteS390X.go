@@ -9089,8 +9089,9 @@ func rewriteValue_OpS390XMOVDaddridx(v *ssa.Value) bool {
 func rewriteValue_OpS390XMOVDload(v *ssa.Value) bool {
 	v_1 := v.Args[1]
 	v_0 := v.Args[0]
+	b := v.Block
 	// match: (MOVDload [off] {sym} ptr1 (MOVDstore [off] {sym} ptr2 x _))
-	// cond: ssa.IsSamePtr(ptr1, ptr2)
+	// cond: ssa.IsSamePtr(ptr1, ptr2) && v.Type.HasPointers() == x.Type.HasPointers()
 	// result: x
 	for {
 		off := ssa.AuxIntToInt32(v.AuxInt)
@@ -9101,10 +9102,32 @@ func rewriteValue_OpS390XMOVDload(v *ssa.Value) bool {
 		}
 		x := v_1.Args[1]
 		ptr2 := v_1.Args[0]
-		if !(ssa.IsSamePtr(ptr1, ptr2)) {
+		if !(ssa.IsSamePtr(ptr1, ptr2) && v.Type.HasPointers() == x.Type.HasPointers()) {
 			break
 		}
 		v.CopyOf(x)
+		return true
+	}
+	// match: (MOVDload [off] {sym} ptr1 (MOVDstore [off] {sym} ptr2 x mem))
+	// cond: ssa.IsSamePtr(ptr1, ptr2) && v.Type.HasPointers() != x.Type.HasPointers()
+	// result: @v.Args[1].Block (Convert <v.Type> x mem)
+	for {
+		off := ssa.AuxIntToInt32(v.AuxInt)
+		sym := ssa.AuxToSym(v.Aux)
+		ptr1 := v_0
+		if v_1.Op != ssaop.OpS390XMOVDstore || ssa.AuxIntToInt32(v_1.AuxInt) != off || ssa.AuxToSym(v_1.Aux) != sym {
+			break
+		}
+		mem := v_1.Args[2]
+		ptr2 := v_1.Args[0]
+		x := v_1.Args[1]
+		if !(ssa.IsSamePtr(ptr1, ptr2) && v.Type.HasPointers() != x.Type.HasPointers()) {
+			break
+		}
+		b = v.Args[1].Block
+		v0 := b.NewValue0(v_1.Pos, ssaop.OpConvert, v.Type)
+		v.CopyOf(v0)
+		v0.AddArg2(x, mem)
 		return true
 	}
 	// match: (MOVDload [off] {sym} ptr1 (FMOVDstore [off] {sym} ptr2 x _))

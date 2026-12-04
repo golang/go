@@ -4395,7 +4395,8 @@ func rewriteValue_OpMIPS64MOVVload(v *ssa.Value) bool {
 		return true
 	}
 	// match: (MOVVload [off] {sym} ptr (MOVVstore [off] {sym} ptr x _))
-	// result: (MOVVreg x)
+	// cond: v.Type.HasPointers() == x.Type.HasPointers()
+	// result: x
 	for {
 		off := ssa.AuxIntToInt32(v.AuxInt)
 		sym := ssa.AuxToSym(v.Aux)
@@ -4404,11 +4405,34 @@ func rewriteValue_OpMIPS64MOVVload(v *ssa.Value) bool {
 			break
 		}
 		x := v_1.Args[1]
+		if ptr != v_1.Args[0] || !(v.Type.HasPointers() == x.Type.HasPointers()) {
+			break
+		}
+		v.CopyOf(x)
+		return true
+	}
+	// match: (MOVVload [off] {sym} ptr (MOVVstore [off] {sym} ptr x mem))
+	// cond: v.Type.HasPointers() != x.Type.HasPointers()
+	// result: @v.Args[1].Block (Convert <v.Type> x mem)
+	for {
+		off := ssa.AuxIntToInt32(v.AuxInt)
+		sym := ssa.AuxToSym(v.Aux)
+		ptr := v_0
+		if v_1.Op != ssaop.OpMIPS64MOVVstore || ssa.AuxIntToInt32(v_1.AuxInt) != off || ssa.AuxToSym(v_1.Aux) != sym {
+			break
+		}
+		mem := v_1.Args[2]
 		if ptr != v_1.Args[0] {
 			break
 		}
-		v.Reset(ssaop.OpMIPS64MOVVreg)
-		v.AddArg(x)
+		x := v_1.Args[1]
+		if !(v.Type.HasPointers() != x.Type.HasPointers()) {
+			break
+		}
+		b = v.Args[1].Block
+		v0 := b.NewValue0(v_1.Pos, ssaop.OpConvert, v.Type)
+		v.CopyOf(v0)
+		v0.AddArg2(x, mem)
 		return true
 	}
 	// match: (MOVVload [off1] {sym} (ADDVconst [off2] ptr) mem)
