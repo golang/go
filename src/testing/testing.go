@@ -2291,7 +2291,7 @@ func (t *T) Run(name string, f func(t *T)) bool {
 // It is called by synctest.Test, from within an already-created bubble.
 //
 //go:linkname testingSynctestTest testing/synctest.testingSynctestTest
-func testingSynctestTest(t *T, f func(*T)) (ok bool) {
+func testingSynctestTest(t *T, f func(*T)) (ok, skipped bool) {
 	if t.cleanupStarted.Load() {
 		panic("testing: synctest.Run called during t.Cleanup")
 	}
@@ -2322,7 +2322,7 @@ func testingSynctestTest(t *T, f func(*T)) (ok bool) {
 		// parent tests by one of the subtests. Continue aborting up the chain.
 		runtime.Goexit()
 	}
-	return !t2.failed
+	return !t2.failed, t2.Skipped()
 }
 
 // Deadline reports the time at which the test binary will have
