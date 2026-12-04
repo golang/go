@@ -1,0 +1,7 @@
+// Analyzers that go test runs (see go.dev/issue/82464).
+
+// In packages that import fmt, directly or indirectly, go test checks
+// calls to printf-like functions and their wrappers using the printf
+// analyzer.
+
+enable importers internal/analysis/suite/vet.Suite[printf]

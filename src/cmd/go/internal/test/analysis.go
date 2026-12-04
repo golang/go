@@ -9,7 +9,6 @@ package test
 
 import (
 	"context"
-	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -23,48 +22,30 @@ import (
 	"cmd/go/internal/work"
 )
 
-// positiveRefs holds the references that enable analyzers for some
-// root package.
-var positiveRefs = make(map[*load.AnalysisRef]bool)
-
-// vetAnalysisConfig returns go test's analysis configuration for
-// package p, from the -vet flag: the selected members of the vet
-// suite, or all of them for -vet=all.
+// vetFlagRef returns the reference of an explicit -vet flag, or nil in
+// its absence: a single reference to the selected members of the vet
+// suite, or all of them for -vet=all, which applies to every root
+// package (and replaces the declarations of the standard library; see
+// load.AnalyzersFor). Without the flag, go test's default checks are
+// declared by the go.vet files of the standard library,
+// GOROOT/src/go.vet for those that apply to every package ("global"),
+// and those of the packages whose use they check (e.g. printf for
+// "importers" of fmt) for the others.
 //
-// As with cmd/vet, packages in GOROOT are by default checked with
-// nearly all analyzers (see gorootAnalysisConfig).
-func vetAnalysisConfig(p *load.Package) *load.AnalysisConfig {
-	if p.Goroot && !testVet.explicit {
-		return gorootAnalysisConfig()
+// It is computed once, so that all root packages share a single
+// reference.
+var vetFlagRef = sync.OnceValue(func() *load.VetRef {
+	if !testVet.explicit {
+		return nil
 	}
-	return userAnalysisConfig()
-}
-
-var userAnalysisConfig = sync.OnceValue(func() *load.AnalysisConfig {
-	if testVet.explicit && testVet.flags == nil {
-		return load.VetAnalysisConfig(nil) // -vet=all
+	if testVet.flags == nil {
+		return load.VetSuiteRef(nil) // -vet=all
 	}
 	var names []string
 	for _, flag := range testVet.flags {
 		names = append(names, strings.TrimPrefix(flag, "-"))
 	}
-	return load.VetAnalysisConfig(names)
-})
-
-// gorootAnalysisConfig is the default configuration for packages in
-// GOROOT: all vet analyzers except unsafeptr (there is too much
-// unsafe.Pointer code that it does not like in low-level packages)
-// and unreachable (during testing it is common to make changes, such
-// as forced returns, that make code unreachable). See also
-// work.vetFlags.
-var gorootAnalysisConfig = sync.OnceValue(func() *load.AnalysisConfig {
-	config := load.VetAnalysisConfig(nil)
-	// TODO(adonovan): this list is temporary; it will soon move
-	// into a go.vet file in GOROOT/src.
-	for _, name := range []string{"unsafeptr", "unreachable"} {
-		config.Negative = append(config.Negative, &load.AnalysisRef{Negative: true, Name: name})
-	}
-	return config
+	return load.VetSuiteRef(names)
 })
 
 // addTestAnalysis adds an action to report the analyzers enabled for
@@ -83,11 +64,11 @@ func addTestAnalysis(ld *modload.Loader, b *work.Builder, p *load.Package, runAc
 		// vet checks. (This differs from cmd/vet, which -c ran.)
 		return
 	}
-	config := vetAnalysisConfig(p)
-	for _, a := range config.Positive {
-		positiveRefs[a] = true
+	refs := load.AnalyzersFor(p, vetFlagRef())
+	if !slices.ContainsFunc(refs, func(ref *load.VetRef) bool { return ref.Decl.Enable }) {
+		return // no analyzers enabled
 	}
-	a := b.AnalysisVetAction(ld, p, config)
+	a := b.AnalysisVetAction(ld, p, refs)
 	// Install will clean the build directory; make sure analysis runs first.
 	if installAction != nil {
 		installAction.Deps = append(installAction.Deps, a)
@@ -108,10 +89,7 @@ func buildAnalysisTool(ld *modload.Loader, ctx context.Context, b *work.Builder,
 	if !b.HasAnalysisActions() {
 		return
 	}
-	refs := slices.SortedFunc(maps.Keys(positiveRefs), load.CompareAnalysisRefs)
-	for _, err := range synthesizeAnalysisTool(ld, ctx, b, opts, refs) {
-		base.Errorf("go: %v", err)
-	}
+	synthesizeAnalysisTool(ld, ctx, b, opts, b.AnalysisRefs())
 }
 
 // analysisUsesCmdVet reports whether go test uses cmd/vet in place of
@@ -134,11 +112,12 @@ var analysisUsesCmdVet = sync.OnceValue(func() bool {
 })
 
 // synthesizeAnalysisTool synthesizes the main package of the analysis
-// tool, containing the variables referenced by refs, and adds the
-// actions to build it and query its metadata to b. It returns errors
-// loading the packages of the references.
-func synthesizeAnalysisTool(ld *modload.Loader, ctx context.Context, b *work.Builder, opts load.PackageOpts, refs []*load.AnalysisRef) []error {
-	pmain, src, errs := load.AnalysisToolPackage(ld, ctx, opts, refs)
+// tool, containing the variables referenced by the specified
+// references, and adds the actions to build it and query its
+// metadata to b. It records the problems of the references whose
+// packages could not be loaded (see load.VetRef.Problems).
+func synthesizeAnalysisTool(ld *modload.Loader, ctx context.Context, b *work.Builder, opts load.PackageOpts, refs []*load.VetRef) {
+	pmain, src := load.AnalysisToolPackage(ld, ctx, opts, refs)
 	dir := b.CompileAction(work.ModeBuild, work.ModeBuild, pmain).Objdir
 	if err := b.BackgroundShell().Mkdir(dir); err != nil {
 		base.Fatal(err)
@@ -153,5 +132,4 @@ func synthesizeAnalysisTool(ld *modload.Loader, ctx context.Context, b *work.Bui
 	link.Target = dir + "analysistool" + cfg.ExeSuffix
 	link.CacheExecutable = true
 	b.SetAnalysisTool(link)
-	return errs
 }

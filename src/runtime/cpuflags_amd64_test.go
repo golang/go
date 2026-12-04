@@ -5,15 +5,29 @@
 package runtime_test
 
 import (
-	"runtime"
+	"strings"
 	"testing"
 )
 
 func TestHasAVX(t *testing.T) {
 	t.Parallel()
+	// CheckAVX reports both the detected AVX feature and whether AVX
+	// instructions actually work. Use the subprocess's feature flag rather
+	// than this process's because GODEBUG (e.g., cpu.avx=off) may have
+	// disabled AVX in this process, while runTestProg clears GODEBUG for
+	// the subprocess.
 	output := runTestProg(t, "testprog", "CheckAVX")
-	ok := output == "OK\n"
-	if *runtime.X86HasAVX != ok {
-		t.Fatalf("x86HasAVX: %v, CheckAVX got:\n%s", *runtime.X86HasAVX, output)
+	var hasAVX bool
+	switch {
+	case strings.HasPrefix(output, "HasAVX: true\n"):
+		hasAVX = true
+	case strings.HasPrefix(output, "HasAVX: false\n"):
+		hasAVX = false
+	default:
+		t.Fatalf("unexpected CheckAVX output:\n%s", output)
+	}
+	ok := strings.HasSuffix(output, "\nOK\n")
+	if hasAVX != ok {
+		t.Fatalf("X86.HasAVX: %v, CheckAVX got:\n%s", hasAVX, output)
 	}
 }

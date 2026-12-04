@@ -38,6 +38,11 @@ stderr 'unused.go:5:12: result of fmt.Sprint call not used'
 stderr 'notests.go:5:39: fmt.Sprintf format %d has arg "x" of wrong type string'
 stdout '^FAIL\s+example.com/m/notests \[build failed\]$'
 
+# The "importers" declarations of std (here, printf for the importers
+# of fmt) apply to external test packages too.
+! go test ./xtest
+stderr 'xtest_test.go:5:22: fmt.Sprintf format %d has arg "x" of wrong type string'
+
 # printf runs on dependencies too, so it recognizes calls to printf
 # wrappers declared in other packages (using facts).
 ! go test ./wrapcall
@@ -230,3 +235,11 @@ package wrapcall
 import "example.com/m/wrapper"
 
 func F() { wrapper.Logf("%d", "x") }
+-- xtest/xtest.go --
+package xtest
+-- xtest/xtest_test.go --
+package xtest_test
+
+import "fmt"
+
+var _ = fmt.Sprintf("%d", "x")
