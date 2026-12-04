@@ -93,7 +93,7 @@ func BuildInit(ld *modload.Loader) {
 	// commands like go env, go version, and go help keep working with a
 	// saved CGO_ENABLED=bindings setting.
 	if cfg.BuildContext.CgoEnabled == build.CgoBindings {
-		if !platform.CgoSupported(cfg.Goos, cfg.Goarch) || platform.Broken(cfg.Goos, cfg.Goarch) {
+		if !platform.CgoSupported(cfg.Goos, cfg.Goarch) {
 			base.Fatalf("go: CGO_ENABLED=bindings is not supported on %s/%s", cfg.Goos, cfg.Goarch)
 		}
 		if cfg.Experiment != nil && !cfg.Experiment.CgoBindings {
