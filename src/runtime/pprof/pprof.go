@@ -678,21 +678,19 @@ func writeHeapInternal(w io.Writer, debug int, defaultSampleType string) error {
 	// and also try again if we're very unlucky.
 	// The loop should only execute one iteration in the common case.
 	var p []profilerecord.MemProfileRecord
-	var metrics profilerecord.MemProfileMetrics
 	n, ok := pprof_memProfileInternal(nil, true, nil)
 	for {
 		// Allocate room for a slightly bigger profile,
 		// in case a few more entries have been added
 		// since the call to MemProfile.
 		p = make([]profilerecord.MemProfileRecord, n+50)
-		n, ok = pprof_memProfileInternal(p, true, &metrics)
+		n, ok = pprof_memProfileInternal(p, true, nil)
 		if ok {
 			p = p[0:n]
 			break
 		}
 		// Profile grew; try again.
 	}
-	_ = metrics // reserved for future use by the procmem profile
 
 	if debug == 0 {
 		return writeHeapProto(w, p, int64(runtime.MemProfileRate), defaultSampleType)
