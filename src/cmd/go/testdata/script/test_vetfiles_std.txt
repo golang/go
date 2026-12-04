@@ -11,6 +11,7 @@ env GOEXPERIMENT=vetfiles
 
 echo {"Replace":{"$GOROOT/src/fmt/go.vet":"$WORK/gopath/src/fmt_go.vet","$GOROOT/src/internal/zzcheck/zzcheck.go":"$WORK/gopath/src/zzcheck.go","$GOROOT/src/fmt/zzpublic/zzpublic.go":"$WORK/gopath/src/zzpublic.go"}}
 cp stdout overlay.json
+replace '\\' '\\\\' overlay.json # escape Windows backslashes
 
 # A "." declaration in std applies to the std package itself.
 # (The analyzer is in an internal package of std, which fmt can see.)

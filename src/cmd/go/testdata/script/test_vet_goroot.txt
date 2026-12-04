@@ -9,7 +9,6 @@
 
 [short] skip 'builds and analyzes standard packages'
 [!compiler:gc] skip
-[GOOS:windows] skip 'the overlay JSON would need escaped backslashes'
 
 env GOEXPERIMENT=vetfiles
 
@@ -18,6 +17,7 @@ env GOEXPERIMENT=vetfiles
 # found by bools, which is in the default set.
 echo {"Replace":{"$GOROOT/src/strings/zz_test.go":"$WORK/gopath/src/xtest.go","$GOROOT/src/vendor/golang.org/x/net/http/httpguts/zz.go":"$WORK/gopath/src/stdvendor.go"}}
 cp stdout overlay.json
+replace '\\' '\\\\' overlay.json # escape Windows backslashes
 
 # An external test package of std.
 ! go test -overlay=overlay.json -run=^$ strings
