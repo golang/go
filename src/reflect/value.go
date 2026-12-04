@@ -2720,6 +2720,7 @@ func (v Value) grow(n int) {
 		panic("reflect.Value.Grow: slice overflow")
 	case p.Len+n > p.Cap:
 		t := v.typ().Elem()
+		mustBeAllocatable("Grow of slice of type", t)
 		*p = growslice(t, *p, n)
 	}
 }
@@ -3060,7 +3061,15 @@ func MakeSlice(typ Type, len, cap int) Value {
 		panic("reflect.MakeSlice: len > cap")
 	}
 
-	s := unsafeheader.Slice{Data: unsafe_NewArray(&(typ.Elem().(*rtype).t), cap), Len: len, Cap: cap}
+	et := &(typ.Elem().(*rtype).t)
+	if cap > 0 {
+		// A slice with no capacity has no backing array, so making
+		// one allocates no value of the element type and is allowed
+		// whatever that type is. Code that handles slices of any
+		// type makes such empty slices.
+		mustBeAllocatable("MakeSlice of slice of type", et)
+	}
+	s := unsafeheader.Slice{Data: unsafe_NewArray(et, cap), Len: len, Cap: cap}
 	return Value{&typ.(*rtype).t, unsafe.Pointer(&s), flagIndir | flag(Slice)}
 }
 
@@ -3160,14 +3169,25 @@ func New(typ Type) Value {
 		panic("reflect: New(nil)")
 	}
 	t := &typ.(*rtype).t
+	mustBeAllocatable("New of type", t)
 	pt := ptrTo(t)
-	if !pt.IsDirectIface() {
-		// This is a pointer to a not-in-heap type.
-		panic("reflect: New of type that may not be allocated in heap (possibly undefined cgo C type)")
-	}
 	ptr := unsafe_New(t)
 	fl := flag(Pointer)
 	return Value{pt, ptr, fl}
+}
+
+// mustBeAllocatable panics if t is a not-in-heap type.
+// what describes the operation that would allocate a value of type t.
+//
+// It must guard every allocation of a t that a *t or a []t can come to
+// refer to, because the garbage collector does not trace those and
+// would free the value while it is in use. A not-in-heap type may also
+// not be the key or element type of a map or the element type of a
+// channel, as in the compiler.
+func mustBeAllocatable(what string, t *abi.Type) {
+	if t.NotInHeap() {
+		panic("reflect: " + what + " that may not be allocated in heap (possibly undefined cgo C type)")
+	}
 }
 
 // NewAt returns a Value representing a pointer to a value of the

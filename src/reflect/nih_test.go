@@ -172,3 +172,82 @@ func TestNotInHeapPointerAndSliceTypes(t *testing.T) {
 		shouldPanic("reflect: New of type that may not be allocated in heap (possibly undefined cgo C type)", func() { New(typ) })
 	}
 }
+
+// mustPanicNotAllocatable checks that f panics with exactly the message
+// reflect uses to refuse an allocation of a not-in-heap type,
+// in which what describes the operation.
+func mustPanicNotAllocatable(t *testing.T, what string, f func()) {
+	t.Helper()
+	want := "reflect: " + what + " that may not be allocated in heap (possibly undefined cgo C type)"
+	defer func() {
+		t.Helper()
+		switch r := recover(); r {
+		case nil:
+			t.Errorf("%s: did not panic", what)
+		case want:
+		default:
+			t.Errorf("%s: panicked with %q, want %q", what, r, want)
+		}
+	}()
+	f()
+}
+
+// global_nihMem is memory outside the heap for tests
+// to treat as a value of a not-in-heap type.
+var global_nihMem [64]uint64
+
+// TestNotInHeapAlloc checks that not-in-heap types can't be heap
+// allocated through any of the ways reflect allocates.
+func TestNotInHeapAlloc(t *testing.T) {
+	addr := unsafe.Pointer(&global_nihMem)
+	for _, typ := range append(nihTypes(), TypeFor[*nih]().Elem()) {
+		st := SliceOf(typ)
+		existing := SliceAt(typ, addr, 1)
+		empty := New(st).Elem()
+		for _, tt := range []struct {
+			what string
+			f    func()
+		}{
+			{"New of type", func() { New(typ) }},
+			{"MakeSlice of slice of type", func() { MakeSlice(st, 0, 1) }},
+			{"Grow of slice of type", func() { empty.Grow(1) }},
+			{"Grow of slice of type", func() { Append(existing, existing.Index(0)) }},
+			{"Grow of slice of type", func() { AppendSlice(empty, existing) }},
+			{"ChanOf of type", func() { ChanOf(BothDir, typ) }},
+			{"MapOf with key type", func() { MapOf(typ, TypeFor[int]()) }},
+			{"MapOf with element type", func() { MapOf(TypeFor[int](), typ) }},
+		} {
+			mustPanicNotAllocatable(t, tt.what, tt.f)
+		}
+
+		// A slice with no capacity has no backing array to allocate.
+		if s := MakeSlice(st, 0, 0); s.Len() != 0 || s.Cap() != 0 {
+			t.Errorf("MakeSlice(%v, 0, 0) has len %d, cap %d", st, s.Len(), s.Cap())
+		}
+	}
+
+	// Pointers to not-in-heap types are ordinary values.
+	New(TypeFor[*nih]())
+	MakeSlice(TypeFor[[]*nih](), 1, 1)
+	MakeMap(MapOf(TypeFor[int](), TypeFor[*nih]()))
+}
+
+// nihVariadic returns the length of its variadic parameter.
+func nihVariadic(ns ...nih) int {
+	return len(ns)
+}
+
+// TestNotInHeapCallVariadic checks calls of a function whose variadic
+// parameter has a not-in-heap element type. Passing arguments for it
+// would allocate a slice of them, but passing none, or an existing
+// slice, allocates nothing.
+func TestNotInHeapCallVariadic(t *testing.T) {
+	f := ValueOf(nihVariadic)
+	if got := f.Call(nil)[0].Int(); got != 0 {
+		t.Errorf("Call with no variadic arguments returned %d, want 0", got)
+	}
+	if got := f.CallSlice([]Value{ValueOf(global_nihOuter.Arr[:])})[0].Int(); got != 2 {
+		t.Errorf("CallSlice with a slice of 2 returned %d, want 2", got)
+	}
+	mustPanicNotAllocatable(t, "MakeSlice of slice of type", func() { f.Call([]Value{ValueOf(&global_nih).Elem()}) })
+}

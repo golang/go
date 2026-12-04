@@ -1866,6 +1866,10 @@ func ChanOf(dir ChanDir, t Type) Type {
 	if typ.Size_ >= 1<<16 {
 		panic("reflect.ChanOf: element size too large")
 	}
+	// A channel allocates its elements. Check before looking in
+	// known types, so that no channel type with such an element
+	// type is usable, whether or not it is linked into the binary.
+	mustBeAllocatable("ChanOf of type", typ)
 
 	// Look in known types.
 	var s string
