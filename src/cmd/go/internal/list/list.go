@@ -237,25 +237,26 @@ When listing modules, the -f flag still specifies a format template
 applied to a Go struct, but now a Module struct:
 
     type Module struct {
-        Path       string        // module path
-        Query      string        // version query corresponding to this version
-        Version    string        // module version
-        Versions   []string      // available module versions
-        Replace    *Module       // replaced by this module
-        Time       *time.Time    // time version was created
-        Update     *Module       // available update (with -u)
-        Main       bool          // is this the main module?
-        Indirect   bool          // module is only indirectly needed by main module
-        Dir        string        // directory holding local copy of files, if any
-        GoMod      string        // path to go.mod file describing module, if any
-        GoVersion  string        // go version used in module
-        Retracted  []string      // retraction information, if any (with -retracted or -u)
-        Deprecated string        // deprecation message, if any (with -u)
-        Error      *ModuleError  // error loading module
-        Sum        string        // checksum for path, version (as in go.sum)
-        GoModSum   string        // checksum for go.mod (as in go.sum)
-        Origin     any           // provenance of module
-        Reuse      bool          // reuse of old module info is safe
+        Path        string        // module path
+        Query       string        // version query corresponding to this version
+        Version     string        // module version
+        Versions    []string      // available module versions
+        Replace     *Module       // replaced by this module
+        Time        *time.Time    // time version was created
+        Update      *Module       // available update (with -u)
+        MajorUpdate *Module       // latest version of the newest major version (with -u=major)
+        Main        bool          // is this the main module?
+        Indirect    bool          // module is only indirectly needed by main module
+        Dir         string        // directory holding local copy of files, if any
+        GoMod       string        // path to go.mod file describing module, if any
+        GoVersion   string        // go version used in module
+        Retracted   []string      // retraction information, if any (with -retracted or -u)
+        Deprecated  string        // deprecation message, if any (with -u)
+        Error       *ModuleError  // error loading module
+        Sum         string        // checksum for path, version (as in go.sum)
+        GoModSum    string        // checksum for go.mod (as in go.sum)
+        Origin      any           // provenance of module
+        Reuse       bool          // reuse of old module info is safe
     }
 
     type ModuleError struct {
@@ -298,6 +299,22 @@ For example, 'go list -m -u all' might print:
     rsc.io/pdf v0.1.1 (retracted) [v0.1.2]
 
 (For tools, 'go list -m -u -json all' may be more convenient to parse.)
+
+The -u=patch flag is like -u, but the Update field describes the latest
+patch release with the same major and minor version as the current one.
+
+The -u=major flag is like -u, but it also reports newer major versions.
+From v2 on, each major version of a module is a separate module whose path
+ends in the major version, such as rsc.io/quote/v3 for rsc.io/quote.
+When a newer major version is available, list -u=major sets the Module's
+MajorUpdate field to the latest version of the newest one, found by looking
+up each following major version until one does not exist. The String method
+formats it in brackets after any Update, with its module path.
+For example, 'go list -m -u=major all' might print:
+
+    my/main/module
+    rsc.io/quote v1.5.1 [v1.5.2] [rsc.io/quote/v4 v4.0.1]
+    gopkg.in/yaml.v2 v2.4.0 [gopkg.in/yaml.v3 v3.0.1]
 
 The -versions flag causes list to set the Module's Versions field
 to a list of all known versions of that module, ordered according
@@ -356,6 +373,7 @@ func init() {
 	work.AddBuildFlags(CmdList, work.OmitJSONFlag)
 	work.AddCoverFlags(CmdList, nil)
 	CmdList.Flag.Var(&listJsonFields, "json", "print the package data in JSON format; optionally specify a comma-separated list of field names to include")
+	CmdList.Flag.Var(&listU, "u", "add information about available upgrades; -u=patch reports patch releases and -u=major also reports newer major versions")
 }
 
 var (
@@ -371,7 +389,7 @@ var (
 	listRetracted  = CmdList.Flag.Bool("retracted", false, "show retracted modules")
 	listReuse      = CmdList.Flag.String("reuse", "", "reuse output from a previous list run stored in the named `file`")
 	listTest       = CmdList.Flag.Bool("test", false, "show not only the named packages but also their test binaries")
-	listU          = CmdList.Flag.Bool("u", false, "add information about available upgrades")
+	listU          upgradeFlag
 	listVersions   = CmdList.Flag.Bool("versions", false, "show the list of all known versions for a module")
 )
 
@@ -407,6 +425,27 @@ func (v *jsonFlag) IsBoolFlag() bool {
 	return true
 }
 
+// upgradeFlag is a custom flag.Value for -u, which may be given as
+// -u, -u=patch, or -u=major. Its value is "" when -u is not set and
+// "upgrade" for plain -u. runList rejects other values.
+type upgradeFlag string
+
+func (*upgradeFlag) IsBoolFlag() bool { return true } // allow -u
+
+func (v *upgradeFlag) Set(s string) error {
+	if b, err := strconv.ParseBool(s); err == nil {
+		*v = ""
+		if b {
+			*v = "upgrade"
+		}
+		return nil
+	}
+	*v = upgradeFlag(s)
+	return nil
+}
+
+func (v *upgradeFlag) String() string { return string(*v) }
+
 func (v *jsonFlag) needAll() bool {
 	return len(*v) == 0
 }
@@ -439,6 +478,11 @@ func runList(ctx context.Context, cmd *base.Command, args []string) {
 
 	if *listFmt != "" && listJson {
 		base.Fatalf("go list -f cannot be used with -json")
+	}
+	switch listU {
+	case "", "upgrade", "patch", "major":
+	default:
+		base.Fatalf("go: unknown upgrade flag -u=%s", listU)
 	}
 	if *listReuse != "" && !*listM {
 		base.Fatalf("go list -reuse cannot be used without -m")
@@ -556,7 +600,7 @@ func runList(ctx context.Context, cmd *base.Command, args []string) {
 			if *listVersions {
 				base.Fatalf(actionDisabledFormat, "determine available versions")
 			}
-			if *listU {
+			if listU != "" {
 				base.Fatalf(actionDisabledFormat, "determine available upgrades")
 			}
 
@@ -574,7 +618,13 @@ func runList(ctx context.Context, cmd *base.Command, args []string) {
 		}
 
 		var mode modload.ListMode
-		if *listU {
+		switch listU {
+		case "patch":
+			mode |= modload.ListUPatch
+		case "major":
+			mode |= modload.ListUMajor
+		}
+		if listU != "" {
 			mode |= modload.ListU | modload.ListRetracted | modload.ListDeprecated
 		}
 		if *listRetracted {
@@ -608,7 +658,7 @@ func runList(ctx context.Context, cmd *base.Command, args []string) {
 	}
 
 	// Package mode (not -m).
-	if *listU {
+	if listU != "" {
 		base.Fatalf("go list -u can only be used with -m")
 	}
 	if *listVersions {
