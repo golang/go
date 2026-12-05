@@ -5,6 +5,7 @@
 package http2_test
 
 import (
+	"math"
 	"net/http"
 	"testing"
 	"testing/synctest"
@@ -61,6 +62,26 @@ func testConfigTransportSettings(t *testing.T) {
 		SettingMaxHeaderListSize: maxHeaderBytes + (32 * 10),
 	})
 	tc.wantWindowUpdate(0, uint32(config.MaxReceiveBufferPerConnection))
+}
+
+func TestConfigTransportMaxReceiveBuffer(t *testing.T) {
+	// The connection window is the initial 65535 plus the update,
+	// and is at most 2^31-1.
+	const maxUpdate = math.MaxInt32 - 65535
+	for _, maxBuffer := range []int{maxUpdate, maxUpdate + 1, math.MaxInt32} {
+		synctest.Test(t, func(t *testing.T) {
+			tc := newTestClientConn(t, func(tr *http.Transport) {
+				tr.HTTP2 = &http.HTTP2Config{
+					MaxReceiveBufferPerConnection: maxBuffer,
+					MaxReceiveBufferPerStream:     math.MaxInt32,
+				}
+			})
+			tc.wantSettings(map[SettingID]uint32{
+				SettingInitialWindowSize: math.MaxInt32,
+			})
+			tc.wantWindowUpdate(0, maxUpdate)
+		})
+	}
 }
 
 func TestConfigPingTimeoutServer(t *testing.T) { synctest.Test(t, testConfigPingTimeoutServer) }
