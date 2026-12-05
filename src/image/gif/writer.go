@@ -175,10 +175,8 @@ func (e *encoder) writeHeader() {
 		e.buf[1] = 0xff // Application Label.
 		e.buf[2] = 0x0b // Block Size.
 		e.write(e.buf[:3])
-		_, err := io.WriteString(e.w, "NETSCAPE2.0") // Application Identifier.
-		if err != nil && e.err == nil {
-			e.err = err
-			return
+		if e.err == nil {
+			_, e.err = io.WriteString(e.w, "NETSCAPE2.0") // Application Identifier.
 		}
 		e.buf[0] = 0x03 // Block Size.
 		e.buf[1] = 0x01 // Sub-block Index.
@@ -318,6 +316,9 @@ func (e *encoder) writeImageBlock(pm *image.Paletted, delay int, disposal byte) 
 		litWidth = 2
 	}
 	e.writeByte(uint8(litWidth)) // LZW Minimum Code Size.
+	if e.err != nil {
+		return
+	}
 
 	bw := blockWriter{e: e}
 	bw.setup()
