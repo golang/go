@@ -753,3 +753,95 @@ func signedModShift(i int) int64 {
 	// arm64:-"CMP" -"CSEL"
 	return 1 << (i % 64)
 }
+
+// Reuse flags from constant shifts instead of emitting TESTQ/TESTL (issue #30272).
+
+func rsh64ZeroTest(x uint64) int {
+	i := 0
+	for {
+		// amd64:"SHRQ"
+		x >>= 1
+		// amd64:-"TESTQ"
+		if x == 0 {
+			break
+		}
+		i--
+	}
+	return i
+}
+
+func rsh32ZeroTest(x uint32) int {
+	i := 0
+	for {
+		// amd64:"SHRL"
+		x >>= 1
+		// amd64:-"TESTL"
+		if x == 0 {
+			break
+		}
+		i--
+	}
+	return i
+}
+
+func lsh64ZeroTest(x uint64) int {
+	i := 0
+	for {
+		// amd64:"SHLQ"
+		x <<= 4
+		// amd64:-"TESTQ"
+		if x == 0 {
+			break
+		}
+		i++
+	}
+	return i
+}
+
+func lsh32ZeroTest(x uint32) int {
+	i := 0
+	for {
+		// amd64:"SHLL"
+		x <<= 4
+		// amd64:-"TESTL"
+		if x == 0 {
+			break
+		}
+		i++
+	}
+	return i
+}
+
+func sar64ZeroTest(x int64) int {
+	i := 0
+	for {
+		// amd64:"SARQ"
+		x >>= 2
+		// amd64:-"TESTQ"
+		if x == 0 {
+			break
+		}
+		i++
+		if i > 100 {
+			break
+		}
+	}
+	return i
+}
+
+func sar32ZeroTest(x int32) int {
+	i := 0
+	for {
+		// amd64:"SARL"
+		x >>= 2
+		// amd64:-"TESTL"
+		if x == 0 {
+			break
+		}
+		i++
+		if i > 100 {
+			break
+		}
+	}
+	return i
+}

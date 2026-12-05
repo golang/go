@@ -769,6 +769,26 @@ func ssaGenValue(s *ssagen.State, v *ssa.Value) {
 		p.From.Offset = v.AuxInt
 		p.To.Type = obj.TYPE_REG
 		p.To.Reg = v.Reg()
+	case ssaop.OpAMD64SHLQconstflags, ssaop.OpAMD64SHLLconstflags,
+		ssaop.OpAMD64SHRQconstflags, ssaop.OpAMD64SHRLconstflags,
+		ssaop.OpAMD64SARQconstflags, ssaop.OpAMD64SARLconstflags:
+		var maxShift int64
+		switch v.Op {
+		case ssaop.OpAMD64SHLQconstflags, ssaop.OpAMD64SHRQconstflags, ssaop.OpAMD64SARQconstflags:
+			maxShift = 63
+		case ssaop.OpAMD64SHLLconstflags, ssaop.OpAMD64SHRLconstflags, ssaop.OpAMD64SARLconstflags:
+			maxShift = 31
+		default:
+			panic("unreachable")
+		}
+		if v.AuxInt < 1 || v.AuxInt > maxShift {
+			v.Fatalf("shift amount out of range [1,%d]: %d", maxShift, v.AuxInt)
+		}
+		p := s.Prog(v.Op.Asm())
+		p.From.Type = obj.TYPE_CONST
+		p.From.Offset = v.AuxInt
+		p.To.Type = obj.TYPE_REG
+		p.To.Reg = v.Reg0()
 	case ssaop.OpAMD64SBBQcarrymask, ssaop.OpAMD64SBBLcarrymask:
 		r := v.Reg()
 		p := s.Prog(v.Op.Asm())
