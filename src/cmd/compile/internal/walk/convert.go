@@ -447,7 +447,11 @@ func dataWordFuncName(from *types.Type) (fnname string, argType *types.Type, nee
 		switch {
 		case sc.IsString():
 			return "convTstring", types.Types[types.TSTRING], false
-		case sc.IsSlice():
+		case sc.IsSlice() && sc.HasPointers():
+			// The data pointer of a slice of a not-in-heap type is not
+			// a GC pointer, but convTslice copies the slice to memory
+			// in which it is one. Such a slice has no pointers and
+			// takes the generic pointer-free path below.
 			return "convTslice", types.NewSlice(types.Types[types.TUINT8]), false // the element type doesn't matter
 		}
 	}
