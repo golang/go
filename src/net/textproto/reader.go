@@ -173,7 +173,14 @@ func (r *Reader) readContinuedLineSlice(lim int64, validateFirstLine func([]byte
 	lim -= int64(len(r.buf))
 
 	// Read continuation lines.
-	for r.skipSpace() > 0 {
+	for {
+		n, err := r.skipSpace()
+		if err != nil {
+			return nil, err
+		}
+		if n == 0 {
+			break
+		}
 		r.buf = append(r.buf, ' ')
 		if int64(len(r.buf)) >= lim {
 			return nil, errMessageTooLarge
@@ -188,12 +195,18 @@ func (r *Reader) readContinuedLineSlice(lim int64, validateFirstLine func([]byte
 }
 
 // skipSpace skips R over all spaces and returns the number of bytes skipped.
-func (r *Reader) skipSpace() int {
+// It returns any error from reading R other than io.EOF, which ends the
+// line like any other non-space byte; the next read will report it again.
+func (r *Reader) skipSpace() (int, error) {
 	n := 0
 	for {
 		c, err := r.R.ReadByte()
 		if err != nil {
-			// Bufio will keep err until next read.
+			// Bufio does not keep err until the next read,
+			// so a non-EOF error must be returned here.
+			if err != io.EOF {
+				return n, err
+			}
 			break
 		}
 		if c != ' ' && c != '\t' {
@@ -202,7 +215,7 @@ func (r *Reader) skipSpace() int {
 		}
 		n++
 	}
-	return n
+	return n, nil
 }
 
 func (r *Reader) readCodeLine(expectCode int) (code int, continued bool, message string, err error) {
