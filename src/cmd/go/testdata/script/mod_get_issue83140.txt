@@ -1,0 +1,80 @@
+# Regression test for https://go.dev/issue/83140: 'go get' should not loop
+# forever when it must downgrade a module that it upgraded past a version
+# it had already rejected.
+#
+# Removing x downgrades a to v1.0.0 and removes b v1.0.0. a v1.0.0 requires
+# b v1.1.0, which is accepted as an upgrade and then found to require x too.
+# The only versions of b left to try are v1.0.0, already rejected, and none.
+
+go get example.net/x@none
+cmp go.mod go.mod.want
+
+-- go.mod --
+module example
+
+go 1.21
+
+require (
+	example.net/a v1.1.0
+	example.net/b v1.0.0
+	example.net/x v1.0.0 // indirect
+)
+
+replace (
+	example.net/a v1.0.0 => ./a1
+	example.net/a v1.1.0 => ./a2
+	example.net/a v1.2.0 => ./a3
+	example.net/b v1.0.0 => ./b1
+	example.net/b v1.1.0 => ./b2
+	example.net/x v1.0.0 => ./x1
+)
+-- go.mod.want --
+module example
+
+go 1.21
+
+require example.net/a v1.2.0
+
+replace (
+	example.net/a v1.0.0 => ./a1
+	example.net/a v1.1.0 => ./a2
+	example.net/a v1.2.0 => ./a3
+	example.net/b v1.0.0 => ./b1
+	example.net/b v1.1.0 => ./b2
+	example.net/x v1.0.0 => ./x1
+)
+-- a1/go.mod --
+module example.net/a
+
+go 1.21
+
+require example.net/b v1.1.0
+-- a2/go.mod --
+module example.net/a
+
+go 1.21
+
+require example.net/x v1.0.0
+-- a3/go.mod --
+module example.net/a
+
+go 1.21
+-- b1/go.mod --
+module example.net/b
+
+go 1.21
+
+require example.net/x v1.0.0
+-- b2/go.mod --
+module example.net/b
+
+go 1.21
+
+require (
+	example.net/a v1.2.0
+	example.net/x v1.0.0
+)
+-- x1/go.mod --
+module example.net/x
+
+go 1.21
