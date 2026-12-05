@@ -6,6 +6,7 @@ package hex
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"strings"
@@ -229,6 +230,48 @@ func TestDumper_earlyclose(t *testing.T) {
 	expected := ""
 	if out.String() != expected {
 		t.Fatalf("got:\n%#v\nwant:\n%#v", out.String(), expected)
+	}
+}
+
+// failingWriter fails the nth call to Write.
+type failingWriter struct {
+	bytes.Buffer
+	calls, n int
+}
+
+func (w *failingWriter) Write(p []byte) (int, error) {
+	w.calls++
+	if w.calls == w.n {
+		return 0, errors.New("write failed")
+	}
+	return w.Buffer.Write(p)
+}
+
+func TestDumper_writeerror(t *testing.T) {
+	var in [40]byte
+	for i := range in {
+		in[i] = byte(i + 30)
+	}
+
+	// The 18th write is the ASCII column of the first line,
+	// and the 19th is its first retry.
+	w := &failingWriter{n: 18}
+	dumper := Dumper(w)
+	if n, err := dumper.Write(in[:16]); n != 16 || err == nil {
+		t.Fatalf("Write = %d, %v; want 16, error", n, err)
+	}
+	w.n = 19
+	if n, err := dumper.Write(in[16:]); n != 0 || err == nil {
+		t.Fatalf("Write = %d, %v; want 0, error", n, err)
+	}
+	if n, err := dumper.Write(in[16:]); n != 24 || err != nil {
+		t.Fatalf("Write = %d, %v; want 24, nil", n, err)
+	}
+	if err := dumper.Close(); err != nil {
+		t.Fatalf("Close = %v", err)
+	}
+	if !bytes.Equal(w.Bytes(), expectedHexDump) {
+		t.Errorf("got:\n%s\nwant:\n%s", w.Bytes(), expectedHexDump)
 	}
 }
 

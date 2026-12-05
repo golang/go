@@ -352,6 +352,14 @@ func (h *dumper) Write(data []byte) (n int, err error) {
 	if h.closed {
 		return 0, errors.New("encoding/hex: dumper closed")
 	}
+	if h.used == 16 {
+		// A previous Write failed to write the ASCII column. Retry it.
+		_, err = h.w.Write(h.rightChars[:])
+		if err != nil {
+			return
+		}
+		h.used = 0
+	}
 
 	// Output lines look like:
 	// 00000010  2e 2f 30 31 32 33 34 35  36 37 38 39 3a 3b 3c 3d  |./0123456789:;<=|
