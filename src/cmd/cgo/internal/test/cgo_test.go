@@ -108,6 +108,7 @@ func TestThreadLock(t *testing.T)               { testThreadLockFunc(t) }
 func TestUnsignedInt(t *testing.T)              { testUnsignedInt(t) }
 func TestZeroArgCallback(t *testing.T)          { testZeroArgCallback(t) }
 func Test76340(t *testing.T)                    { test76340(t) }
+func Test83651(t *testing.T)                    { test83651(t) }
 func TestDITCgo(t *testing.T)                   { testDITCgo(t) }
 func TestDITCgoCallback(t *testing.T)           { testDITCgoCallback(t) }
 func TestDITCgoCallbackEnableDIT(t *testing.T)  { testDITCgoCallbackEnableDIT(t) }
