@@ -1780,7 +1780,27 @@ func (pc *persistConn) mapRoundTripError(req *transportRequest, startBytesWritte
 	// with a non-nil error it implies that the persistConn is either closed
 	// or closing. Waiting on pc.writeLoopDone is hence safe as all callers
 	// close closech which in turn ensures writeLoop returns.
-	<-pc.writeLoopDone
+	//
+	// Closing the connection does not unblock a writeLoop that is waiting
+	// in Request.Body.Read, though, so close the body too: Request.Body
+	// requires Close to unblock a Read waiting for input. The body is not
+	// needed after this error. A retry gets a new one from GetBody.
+	select {
+	case <-pc.writeLoopDone:
+	default:
+		req.mu.Lock()
+		hadErr := req.err != nil
+		req.mu.Unlock()
+		req.closeBody()
+		<-pc.writeLoopDone
+		if !hadErr {
+			// A body read error reported now was caused by closing
+			// the body above. Don't let it hide err.
+			req.mu.Lock()
+			req.err = nil
+			req.mu.Unlock()
+		}
+	}
 
 	// If the request was canceled, that's better than network
 	// failures that were likely the result of tearing down the
