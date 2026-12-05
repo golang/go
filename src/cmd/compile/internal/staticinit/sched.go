@@ -261,6 +261,25 @@ func (s *Schedule) staticcopy(curfunc *ir.Func, l *ir.Name, loff int64, rn *ir.N
 			return true
 		}
 
+	case ir.ONEW:
+		r := r.(*ir.UnaryExpr)
+		if _, ok := r.X.(*ir.DynamicType); ok {
+			return false
+		}
+		t := r.Type().Elem()
+		if t.NotInHeap() || t.HasShape() {
+			return false
+		}
+		types.CalcSize(t)
+		if t.Size() == 0 {
+			staticdata.InitAddr(l, loff, ir.Syms.Zerobase)
+			return true
+		}
+		if a, ok := s.Temps[r]; ok {
+			staticdata.InitAddr(l, loff, staticdata.GlobalLinksym(a))
+			return true
+		}
+
 	case ir.OSLICELIT:
 		r := r.(*ir.CompLitExpr)
 		// copy slice
@@ -393,6 +412,36 @@ func (s *Schedule) StaticAssign(curfunc *ir.Func, l *ir.Name, loff int64, r ir.N
 			return true
 		}
 		//dump("not static ptrlit", r);
+
+	case ir.ONEW:
+		if disableGlobalAddrs {
+			return false
+		}
+		r := r.(*ir.UnaryExpr)
+		if _, ok := r.X.(*ir.DynamicType); ok {
+			return false
+		}
+		t := r.Type().Elem()
+		if t.NotInHeap() || t.HasShape() {
+			return false
+		}
+		types.CalcSize(t)
+		if t.Size() == 0 {
+			staticdata.InitAddr(l, loff, ir.Syms.Zerobase)
+			return true
+		}
+		// Only allocate pointer-free types statically; a static temp
+		// containing pointers could retain heap objects indefinitely
+		// even if the global is later overwritten (#29068).
+		if t.HasPointers() {
+			return false
+		}
+		a := StaticName(t)
+		if s.Temps != nil {
+			s.Temps[r] = a
+		}
+		staticdata.InitAddr(l, loff, a.Linksym())
+		return true
 
 	case ir.OSTR2BYTES:
 		if disableGlobalAddrs {
