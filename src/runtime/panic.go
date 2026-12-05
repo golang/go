@@ -6,6 +6,7 @@ package runtime
 
 import (
 	"internal/abi"
+	"internal/cpu"
 	"internal/goarch"
 	"internal/runtime/atomic"
 	"internal/runtime/sys"
@@ -807,6 +808,15 @@ var panicnil = &godebugInc{name: "panicnil"}
 //
 //go:linkname gopanic
 func gopanic(e any) {
+	// The panicking code may have exited a function that uses wide vector
+	// registers without clearing their upper bits (for example via a fault,
+	// a bounds check, or a panic call where the compiler omitted
+	// VZEROUPPER). Clear them here so deferred functions and post-recover
+	// execution don't pay the AVX-SSE transition penalty.
+	if goarch.IsAmd64 != 0 && cpu.X86.HasAVX {
+		vzeroupper()
+	}
+
 	if e == nil {
 		if debug.panicnil.Load() != 1 {
 			e = new(PanicNilError)

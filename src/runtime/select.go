@@ -8,6 +8,8 @@ package runtime
 
 import (
 	"internal/abi"
+	"internal/cpu"
+	"internal/goarch"
 	"internal/runtime/sys"
 	"unsafe"
 )
@@ -101,6 +103,12 @@ func selparkcommit(gp *g, _ unsafe.Pointer) bool {
 }
 
 func block() {
+	// A function that uses wide vector registers may omit VZEROUPPER before
+	// calling block, since it never returns. Clear them before parking so
+	// other goroutines on this M don't pay the AVX-SSE transition penalty.
+	if goarch.IsAmd64 != 0 && cpu.X86.HasAVX {
+		vzeroupper()
+	}
 	gopark(nil, nil, waitReasonSelectNoCases, traceBlockForever, 1) // forever
 }
 

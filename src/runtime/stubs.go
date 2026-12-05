@@ -326,6 +326,12 @@ func goexit(neverCallThisFunction)
 // data dependency ordering.
 func publicationBarrier()
 
+// vzeroupper emits a VZEROUPPER instruction on amd64. It is a compiler
+// intrinsic and must only be called when cpu.X86.HasAVX is true.
+//
+//go:nosplit
+func vzeroupper() {}
+
 //go:linknamestd asmcgocall
 //go:noescape
 func asmcgocall(fn, arg unsafe.Pointer) int32
