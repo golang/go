@@ -36,6 +36,7 @@ import (
 	"cmd/internal/src"
 	"cmd/internal/sys"
 	"internal/abi"
+	"internal/buildcfg"
 	"log"
 	"math"
 	"path"
@@ -1005,6 +1006,26 @@ func loadG(ctxt *obj.Link, cursym *obj.LSym, p *obj.Prog, newprog obj.ProgAlloc)
 	return p, regg
 }
 
+// spillsWideVecReg reports whether any instruction after first, up to and
+// including last, stores from Y0-Y15 or Z0-Z15, the registers whose upper
+// bits VZEROUPPER clears.
+func spillsWideVecReg(first, last *obj.Prog) bool {
+	if !buildcfg.Experiment.SIMDStable {
+		// There are no vector types wider than 128 bits.
+		return false
+	}
+	for p := first; p != last; {
+		p = p.Link
+		if p.From.Type != obj.TYPE_REG {
+			continue
+		}
+		if r := p.From.Reg; REG_Y0 <= r && r <= REG_Y15 || REG_Z0 <= r && r <= REG_Z15 {
+			return true
+		}
+	}
+	return false
+}
+
 // Append code to p to check for stack split.
 // Appends to (does not overwrite) p.
 // Assumes g is in rg.
@@ -1185,6 +1206,22 @@ func stacksplit(ctxt *obj.Link, cursym *obj.LSym, p *obj.Prog, newprog obj.ProgA
 	pcdata := ctxt.EmitEntryStackMap(cursym, spfix, newprog)
 	spill := ctxt.StartUnsafePoint(pcdata, newprog)
 	pcdata = cursym.Func().SpillRegisterArgs(spill, newprog)
+
+	// A function that takes a vector wider than 128 bits in a register
+	// is entered with the upper bits of the vector registers in use, and
+	// morestack may grow the stack or switch to another goroutine, either
+	// of which runs legacy SSE code that is slow while they are in use
+	// (see go.dev/issue/83344). The register arguments were all just
+	// spilled, so clear the upper bits now. Spilling a Y or Z register
+	// needs AVX, so VZEROUPPER is available.
+	//
+	// The caller knows whether the bits are in use, so doing this here,
+	// rather than in the runtime, costs nothing in functions that don't
+	// take wide vector arguments.
+	if spillsWideVecReg(spill, pcdata) {
+		pcdata = obj.Appendp(pcdata, newprog)
+		pcdata.As = AVZEROUPPER
+	}
 
 	call := obj.Appendp(pcdata, newprog)
 	call.Pos = cursym.Func().Text.Pos
