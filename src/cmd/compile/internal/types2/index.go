@@ -175,7 +175,7 @@ func (check *Checker) indexExpr(x *operand, e *syntax.IndexExpr) (isFuncInst boo
 				return false
 			}
 			// track the minimal length for arrays, if any
-			if l >= 0 && l < length {
+			if l >= 0 && (length < 0 || l < length) {
 				length = l
 			}
 			return true
