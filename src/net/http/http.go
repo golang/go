@@ -264,13 +264,13 @@ type HTTP2Config struct {
 
 	// MaxReceiveBufferPerConnection is the maximum size of the
 	// flow control window for data received on a connection.
-	// A valid value is at least 64KiB and less than 4MiB.
+	// A valid value is between 65535 and 2^31-1, inclusive.
 	// If invalid, a default value is used.
 	MaxReceiveBufferPerConnection int
 
 	// MaxReceiveBufferPerStream is the maximum size of
 	// the flow control window for data received on a stream (request).
-	// A valid value is less than 4MiB.
+	// A valid value is at most 2^31-1.
 	// If zero or invalid, a default value is used.
 	MaxReceiveBufferPerStream int
 
