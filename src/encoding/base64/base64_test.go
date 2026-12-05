@@ -539,6 +539,21 @@ func TestDecoderIssue3577(t *testing.T) {
 	}
 }
 
+// tests that an error returned along with only newlines is not lost
+func TestDecoderNewlineError(t *testing.T) {
+	next := make(chan nextRead, 2)
+	wantErr := errors.New("my error")
+	next <- nextRead{2, wantErr}
+	next <- nextRead{0, io.EOF}
+	d := NewDecoder(StdEncoding, &faultInjectReader{
+		source: "\r\n",
+		nextc:  next,
+	})
+	if _, err := io.ReadAll(d); err != wantErr {
+		t.Errorf("got error %v; want %v", err, wantErr)
+	}
+}
+
 func TestDecoderIssue4779(t *testing.T) {
 	encoded := `CP/EAT8AAAEF
 AQEBAQEBAAAAAAAAAAMAAQIEBQYHCAkKCwEAAQUBAQEBAQEAAAAAAAAAAQACAwQFBgcICQoLEAAB
