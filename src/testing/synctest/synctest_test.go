@@ -61,6 +61,7 @@ func TestSkip(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			t.Skip("skip")
 		})
+		t.Error("test continued after a skip in the bubble")
 	}, `^PASS
 $`)
 }
@@ -72,7 +73,34 @@ func TestVerboseSkip(t *testing.T) {
 		})
 	}, `^=== RUN   TestVerboseSkip
     synctest_test.go:.* skip
---- PASS: TestVerboseSkip.*
+--- SKIP: TestVerboseSkip.*
+PASS
+$`)
+}
+
+func TestErrorSkip(t *testing.T) {
+	runTest(t, nil, func() {
+		synctest.Test(t, func(t *testing.T) {
+			t.Error("error")
+			t.Skip("skip")
+		})
+	}, `^--- FAIL: TestErrorSkip.*
+    synctest_test.go:.* error
+    synctest_test.go:.* skip
+FAIL
+$`)
+}
+
+func TestSubtestSkip(t *testing.T) {
+	runTest(t, []string{"-test.v"}, func() {
+		synctest.Subtest(t, "sub", func(t *testing.T) {
+			t.Skip("skip")
+		})
+	}, `^=== RUN   TestSubtestSkip
+=== RUN   TestSubtestSkip/sub
+    synctest_test.go:.* skip
+--- PASS: TestSubtestSkip.*
+    --- SKIP: TestSubtestSkip/sub.*
 PASS
 $`)
 }
