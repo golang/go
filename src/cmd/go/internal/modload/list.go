@@ -35,6 +35,8 @@ const (
 	ListDeprecated
 	ListVersions
 	ListRetractedVersions
+	ListUPatch // with ListU, report the latest patch release instead of the latest release
+	ListUMajor // with ListU, also report the latest release of the newest major version
 )
 
 // ListModules returns a description of the modules matching args, if known,
@@ -82,7 +84,14 @@ func ListModules(ld *Loader, ctx context.Context, args []string, mode ListMode, 
 				sem <- token{}
 				go func() {
 					if mode&ListU != 0 {
-						addUpdate(ld, ctx, m)
+						query := "upgrade"
+						if mode&ListUPatch != 0 {
+							query = "patch"
+						}
+						addUpdate(ld, ctx, m, query)
+						if mode&ListUMajor != 0 {
+							addMajorUpdate(ld, ctx, m)
+						}
 					}
 					if mode&ListVersions != 0 {
 						addVersions(ld, ctx, m, mode&ListRetractedVersions != 0)

@@ -1,0 +1,11 @@
+Written by hand.
+The v4 module of example.com/majorincompat.
+
+-- .mod --
+module example.com/majorincompat/v4
+-- .info --
+{"Version":"v4.0.0"}
+-- go.mod --
+module example.com/majorincompat/v4
+-- p.go --
+package p
