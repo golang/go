@@ -183,6 +183,16 @@ func tcCompLit(curfunc *ir.Func, n *ir.CompLitExpr) (res ir.Node) {
 		n.SetOp(ir.OARRAYLIT)
 
 	case types.TSLICE:
+		// A slice literal allocates its backing array, so like make
+		// it cannot have a not-in-heap element type. This is also
+		// where the slice of arguments for a variadic call is checked,
+		// because that is built as a slice literal (see MakeDotArgs).
+		// The element type's not-in-heap bit is only final once its
+		// size has been computed.
+		types.CalcSize(t.Elem())
+		if t.Elem().NotInHeap() {
+			base.Errorf("%v can't be allocated in Go; it is incomplete (or unallocatable)", t.Elem())
+		}
 		length := typecheckarraylit(curfunc, t.Elem(), -1, n.List, "slice literal")
 		n.SetOp(ir.OSLICELIT)
 		n.Len = length
