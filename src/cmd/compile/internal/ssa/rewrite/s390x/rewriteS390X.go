@@ -679,8 +679,6 @@ func RewriteValue(v *ssa.Value) bool {
 		return rewriteValue_OpS390XMOVDstore(v)
 	case ssaop.OpS390XMOVDstoreconst:
 		return rewriteValue_OpS390XMOVDstoreconst(v)
-	case ssaop.OpS390XMOVDstoreidx:
-		return rewriteValue_OpS390XMOVDstoreidx(v)
 	case ssaop.OpS390XMOVHZload:
 		return rewriteValue_OpS390XMOVHZload(v)
 	case ssaop.OpS390XMOVHZreg:
@@ -693,8 +691,6 @@ func RewriteValue(v *ssa.Value) bool {
 		return rewriteValue_OpS390XMOVHstore(v)
 	case ssaop.OpS390XMOVHstoreconst:
 		return rewriteValue_OpS390XMOVHstoreconst(v)
-	case ssaop.OpS390XMOVHstoreidx:
-		return rewriteValue_OpS390XMOVHstoreidx(v)
 	case ssaop.OpS390XMOVWBR:
 		return rewriteValue_OpS390XMOVWBR(v)
 	case ssaop.OpS390XMOVWZload:
@@ -709,8 +705,6 @@ func RewriteValue(v *ssa.Value) bool {
 		return rewriteValue_OpS390XMOVWstore(v)
 	case ssaop.OpS390XMOVWstoreconst:
 		return rewriteValue_OpS390XMOVWstoreconst(v)
-	case ssaop.OpS390XMOVWstoreidx:
-		return rewriteValue_OpS390XMOVWstoreidx(v)
 	case ssaop.OpS390XMULLD:
 		return rewriteValue_OpS390XMULLD(v)
 	case ssaop.OpS390XMULLDconst:
@@ -1368,6 +1362,7 @@ func rewriteValue_OpBswap16(v *ssa.Value) bool {
 	b := v.Block
 	typ := &b.Func.Config.Types
 	// match: (Bswap16 x:(MOVHZload [off] {sym} ptr mem))
+	// cond: ptr.Op != ssaop.OpSB
 	// result: @x.Block (MOVHZreg (MOVHBRload [off] {sym} ptr mem))
 	for {
 		x := v_0
@@ -1378,6 +1373,9 @@ func rewriteValue_OpBswap16(v *ssa.Value) bool {
 		sym := ssa.AuxToSym(x.Aux)
 		mem := x.Args[1]
 		ptr := x.Args[0]
+		if !(ptr.Op != ssaop.OpSB) {
+			break
+		}
 		b = x.Block
 		v0 := b.NewValue0(x.Pos, ssaop.OpS390XMOVHZreg, typ.UInt64)
 		v.CopyOf(v0)
@@ -1388,25 +1386,29 @@ func rewriteValue_OpBswap16(v *ssa.Value) bool {
 		v0.AddArg(v1)
 		return true
 	}
-	// match: (Bswap16 x:(MOVHZloadidx [off] {sym} ptr idx mem))
-	// result: @x.Block (MOVHZreg (MOVHBRloadidx [off] {sym} ptr idx mem))
+	// match: (Bswap16 x:(MOVHZload [off] {sym} ptr:(SB) mem))
+	// result: @x.Block (MOVHZreg (MOVHBRload (MOVDaddr <ptr.Type> [off] {sym} ptr) mem))
 	for {
 		x := v_0
-		if x.Op != ssaop.OpS390XMOVHZloadidx {
+		if x.Op != ssaop.OpS390XMOVHZload {
 			break
 		}
 		off := ssa.AuxIntToInt32(x.AuxInt)
 		sym := ssa.AuxToSym(x.Aux)
-		mem := x.Args[2]
+		mem := x.Args[1]
 		ptr := x.Args[0]
-		idx := x.Args[1]
+		if ptr.Op != ssaop.OpSB {
+			break
+		}
 		b = x.Block
-		v0 := b.NewValue0(v.Pos, ssaop.OpS390XMOVHZreg, typ.UInt64)
+		v0 := b.NewValue0(x.Pos, ssaop.OpS390XMOVHZreg, typ.UInt64)
 		v.CopyOf(v0)
-		v1 := b.NewValue0(v.Pos, ssaop.OpS390XMOVHBRloadidx, typ.Int16)
-		v1.AuxInt = ssa.Int32ToAuxInt(off)
-		v1.Aux = ssa.SymToAux(sym)
-		v1.AddArg3(ptr, idx, mem)
+		v1 := b.NewValue0(x.Pos, ssaop.OpS390XMOVHBRload, typ.UInt16)
+		v2 := b.NewValue0(x.Pos, ssaop.OpS390XMOVDaddr, ptr.Type)
+		v2.AuxInt = ssa.Int32ToAuxInt(off)
+		v2.Aux = ssa.SymToAux(sym)
+		v2.AddArg(ptr)
+		v1.AddArg2(v2, mem)
 		v0.AddArg(v1)
 		return true
 	}
@@ -8969,7 +8971,7 @@ func rewriteValue_OpS390XMOVDBR(v *ssa.Value) bool {
 	b := v.Block
 	typ := &b.Func.Config.Types
 	// match: (MOVDBR x:(MOVDload [off] {sym} ptr mem))
-	// cond: x.Uses == 1
+	// cond: x.Uses == 1 && ptr.Op != ssaop.OpSB
 	// result: @x.Block (MOVDBRload [off] {sym} ptr mem)
 	for {
 		x := v_0
@@ -8980,7 +8982,7 @@ func rewriteValue_OpS390XMOVDBR(v *ssa.Value) bool {
 		sym := ssa.AuxToSym(x.Aux)
 		mem := x.Args[1]
 		ptr := x.Args[0]
-		if !(x.Uses == 1) {
+		if !(x.Uses == 1 && ptr.Op != ssaop.OpSB) {
 			break
 		}
 		b = x.Block
@@ -8989,30 +8991,6 @@ func rewriteValue_OpS390XMOVDBR(v *ssa.Value) bool {
 		v0.AuxInt = ssa.Int32ToAuxInt(off)
 		v0.Aux = ssa.SymToAux(sym)
 		v0.AddArg2(ptr, mem)
-		return true
-	}
-	// match: (MOVDBR x:(MOVDloadidx [off] {sym} ptr idx mem))
-	// cond: x.Uses == 1
-	// result: @x.Block (MOVDBRloadidx [off] {sym} ptr idx mem)
-	for {
-		x := v_0
-		if x.Op != ssaop.OpS390XMOVDloadidx {
-			break
-		}
-		off := ssa.AuxIntToInt32(x.AuxInt)
-		sym := ssa.AuxToSym(x.Aux)
-		mem := x.Args[2]
-		ptr := x.Args[0]
-		idx := x.Args[1]
-		if !(x.Uses == 1) {
-			break
-		}
-		b = x.Block
-		v0 := b.NewValue0(v.Pos, ssaop.OpS390XMOVDBRloadidx, typ.Int64)
-		v.CopyOf(v0)
-		v0.AuxInt = ssa.Int32ToAuxInt(off)
-		v0.Aux = ssa.SymToAux(sym)
-		v0.AddArg3(ptr, idx, mem)
 		return true
 	}
 	return false
@@ -9347,7 +9325,7 @@ func rewriteValue_OpS390XMOVDstore(v *ssa.Value) bool {
 		return true
 	}
 	// match: (MOVDstore [off] {sym} ptr r:(MOVDBR x) mem)
-	// cond: r.Uses == 1
+	// cond: r.Uses == 1 && ptr.Op != ssaop.OpSB
 	// result: (MOVDBRstore [off] {sym} ptr x mem)
 	for {
 		off := ssa.AuxIntToInt32(v.AuxInt)
@@ -9359,7 +9337,7 @@ func rewriteValue_OpS390XMOVDstore(v *ssa.Value) bool {
 		}
 		x := r.Args[0]
 		mem := v_2
-		if !(r.Uses == 1) {
+		if !(r.Uses == 1 && ptr.Op != ssaop.OpSB) {
 			break
 		}
 		v.Reset(ssaop.OpS390XMOVDBRstore)
@@ -9414,36 +9392,6 @@ func rewriteValue_OpS390XMOVDstoreconst(v *ssa.Value) bool {
 		v.AuxInt = ssa.ValAndOffToAuxInt(sc.AddOffset32(off))
 		v.Aux = ssa.SymToAux(ssa.MergeSym(sym1, sym2))
 		v.AddArg2(ptr, mem)
-		return true
-	}
-	return false
-}
-func rewriteValue_OpS390XMOVDstoreidx(v *ssa.Value) bool {
-	v_3 := v.Args[3]
-	v_2 := v.Args[2]
-	v_1 := v.Args[1]
-	v_0 := v.Args[0]
-	// match: (MOVDstoreidx [off] {sym} ptr idx r:(MOVDBR x) mem)
-	// cond: r.Uses == 1
-	// result: (MOVDBRstoreidx [off] {sym} ptr idx x mem)
-	for {
-		off := ssa.AuxIntToInt32(v.AuxInt)
-		sym := ssa.AuxToSym(v.Aux)
-		ptr := v_0
-		idx := v_1
-		r := v_2
-		if r.Op != ssaop.OpS390XMOVDBR {
-			break
-		}
-		x := r.Args[0]
-		mem := v_3
-		if !(r.Uses == 1) {
-			break
-		}
-		v.Reset(ssaop.OpS390XMOVDBRstoreidx)
-		v.AuxInt = ssa.Int32ToAuxInt(off)
-		v.Aux = ssa.SymToAux(sym)
-		v.AddArg4(ptr, idx, x, mem)
 		return true
 	}
 	return false
@@ -9966,6 +9914,7 @@ func rewriteValue_OpS390XMOVHstore(v *ssa.Value) bool {
 	v_2 := v.Args[2]
 	v_1 := v.Args[1]
 	v_0 := v.Args[0]
+	b := v.Block
 	// match: (MOVHstore [off] {sym} ptr (MOVHreg x) mem)
 	// result: (MOVHstore [off] {sym} ptr x mem)
 	for {
@@ -10068,6 +10017,7 @@ func rewriteValue_OpS390XMOVHstore(v *ssa.Value) bool {
 		return true
 	}
 	// match: (MOVHstore [off] {sym} ptr (Bswap16 val) mem)
+	// cond: ptr.Op != ssaop.OpSB
 	// result: (MOVHBRstore [off] {sym} ptr val mem)
 	for {
 		off := ssa.AuxIntToInt32(v.AuxInt)
@@ -10078,10 +10028,32 @@ func rewriteValue_OpS390XMOVHstore(v *ssa.Value) bool {
 		}
 		val := v_1.Args[0]
 		mem := v_2
+		if !(ptr.Op != ssaop.OpSB) {
+			break
+		}
 		v.Reset(ssaop.OpS390XMOVHBRstore)
 		v.AuxInt = ssa.Int32ToAuxInt(off)
 		v.Aux = ssa.SymToAux(sym)
 		v.AddArg3(ptr, val, mem)
+		return true
+	}
+	// match: (MOVHstore [off] {sym} ptr:(SB) (Bswap16 val) mem)
+	// result: (MOVHBRstore (MOVDaddr <ptr.Type> [off] {sym} ptr) val mem)
+	for {
+		off := ssa.AuxIntToInt32(v.AuxInt)
+		sym := ssa.AuxToSym(v.Aux)
+		ptr := v_0
+		if ptr.Op != ssaop.OpSB || v_1.Op != ssaop.OpBswap16 {
+			break
+		}
+		val := v_1.Args[0]
+		mem := v_2
+		v.Reset(ssaop.OpS390XMOVHBRstore)
+		v0 := b.NewValue0(v.Pos, ssaop.OpS390XMOVDaddr, ptr.Type)
+		v0.AuxInt = ssa.Int32ToAuxInt(off)
+		v0.Aux = ssa.SymToAux(sym)
+		v0.AddArg(ptr)
+		v.AddArg3(v0, val, mem)
 		return true
 	}
 	return false
@@ -10134,37 +10106,12 @@ func rewriteValue_OpS390XMOVHstoreconst(v *ssa.Value) bool {
 	}
 	return false
 }
-func rewriteValue_OpS390XMOVHstoreidx(v *ssa.Value) bool {
-	v_3 := v.Args[3]
-	v_2 := v.Args[2]
-	v_1 := v.Args[1]
-	v_0 := v.Args[0]
-	// match: (MOVHstoreidx [off] {sym} ptr idx (Bswap16 val) mem)
-	// result: (MOVHBRstoreidx [off] {sym} ptr idx val mem)
-	for {
-		off := ssa.AuxIntToInt32(v.AuxInt)
-		sym := ssa.AuxToSym(v.Aux)
-		ptr := v_0
-		idx := v_1
-		if v_2.Op != ssaop.OpBswap16 {
-			break
-		}
-		val := v_2.Args[0]
-		mem := v_3
-		v.Reset(ssaop.OpS390XMOVHBRstoreidx)
-		v.AuxInt = ssa.Int32ToAuxInt(off)
-		v.Aux = ssa.SymToAux(sym)
-		v.AddArg4(ptr, idx, val, mem)
-		return true
-	}
-	return false
-}
 func rewriteValue_OpS390XMOVWBR(v *ssa.Value) bool {
 	v_0 := v.Args[0]
 	b := v.Block
 	typ := &b.Func.Config.Types
 	// match: (MOVWBR x:(MOVWZload [off] {sym} ptr mem))
-	// cond: x.Uses == 1
+	// cond: x.Uses == 1 && ptr.Op != ssaop.OpSB
 	// result: @x.Block (MOVWZreg (MOVWBRload [off] {sym} ptr mem))
 	for {
 		x := v_0
@@ -10175,7 +10122,7 @@ func rewriteValue_OpS390XMOVWBR(v *ssa.Value) bool {
 		sym := ssa.AuxToSym(x.Aux)
 		mem := x.Args[1]
 		ptr := x.Args[0]
-		if !(x.Uses == 1) {
+		if !(x.Uses == 1 && ptr.Op != ssaop.OpSB) {
 			break
 		}
 		b = x.Block
@@ -10185,32 +10132,6 @@ func rewriteValue_OpS390XMOVWBR(v *ssa.Value) bool {
 		v1.AuxInt = ssa.Int32ToAuxInt(off)
 		v1.Aux = ssa.SymToAux(sym)
 		v1.AddArg2(ptr, mem)
-		v0.AddArg(v1)
-		return true
-	}
-	// match: (MOVWBR x:(MOVWZloadidx [off] {sym} ptr idx mem))
-	// cond: x.Uses == 1
-	// result: @x.Block (MOVWZreg (MOVWBRloadidx [off] {sym} ptr idx mem))
-	for {
-		x := v_0
-		if x.Op != ssaop.OpS390XMOVWZloadidx {
-			break
-		}
-		off := ssa.AuxIntToInt32(x.AuxInt)
-		sym := ssa.AuxToSym(x.Aux)
-		mem := x.Args[2]
-		ptr := x.Args[0]
-		idx := x.Args[1]
-		if !(x.Uses == 1) {
-			break
-		}
-		b = x.Block
-		v0 := b.NewValue0(v.Pos, ssaop.OpS390XMOVWZreg, typ.UInt64)
-		v.CopyOf(v0)
-		v1 := b.NewValue0(v.Pos, ssaop.OpS390XMOVWBRloadidx, typ.Int32)
-		v1.AuxInt = ssa.Int32ToAuxInt(off)
-		v1.Aux = ssa.SymToAux(sym)
-		v1.AddArg3(ptr, idx, mem)
 		v0.AddArg(v1)
 		return true
 	}
@@ -10882,7 +10803,7 @@ func rewriteValue_OpS390XMOVWstore(v *ssa.Value) bool {
 		return true
 	}
 	// match: (MOVWstore [off] {sym} ptr r:(MOVWBR x) mem)
-	// cond: r.Uses == 1
+	// cond: r.Uses == 1 && ptr.Op != ssaop.OpSB
 	// result: (MOVWBRstore [off] {sym} ptr x mem)
 	for {
 		off := ssa.AuxIntToInt32(v.AuxInt)
@@ -10894,7 +10815,7 @@ func rewriteValue_OpS390XMOVWstore(v *ssa.Value) bool {
 		}
 		x := r.Args[0]
 		mem := v_2
-		if !(r.Uses == 1) {
+		if !(r.Uses == 1 && ptr.Op != ssaop.OpSB) {
 			break
 		}
 		v.Reset(ssaop.OpS390XMOVWBRstore)
@@ -10949,36 +10870,6 @@ func rewriteValue_OpS390XMOVWstoreconst(v *ssa.Value) bool {
 		v.AuxInt = ssa.ValAndOffToAuxInt(sc.AddOffset32(off))
 		v.Aux = ssa.SymToAux(ssa.MergeSym(sym1, sym2))
 		v.AddArg2(ptr, mem)
-		return true
-	}
-	return false
-}
-func rewriteValue_OpS390XMOVWstoreidx(v *ssa.Value) bool {
-	v_3 := v.Args[3]
-	v_2 := v.Args[2]
-	v_1 := v.Args[1]
-	v_0 := v.Args[0]
-	// match: (MOVWstoreidx [off] {sym} ptr idx r:(MOVWBR x) mem)
-	// cond: r.Uses == 1
-	// result: (MOVWBRstoreidx [off] {sym} ptr idx x mem)
-	for {
-		off := ssa.AuxIntToInt32(v.AuxInt)
-		sym := ssa.AuxToSym(v.Aux)
-		ptr := v_0
-		idx := v_1
-		r := v_2
-		if r.Op != ssaop.OpS390XMOVWBR {
-			break
-		}
-		x := r.Args[0]
-		mem := v_3
-		if !(r.Uses == 1) {
-			break
-		}
-		v.Reset(ssaop.OpS390XMOVWBRstoreidx)
-		v.AuxInt = ssa.Int32ToAuxInt(off)
-		v.Aux = ssa.SymToAux(sym)
-		v.AddArg4(ptr, idx, x, mem)
 		return true
 	}
 	return false

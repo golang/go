@@ -1369,17 +1369,14 @@
 (STM2 [i] {s} p (SRDconst [32] x) x mem) => (MOVDstore [i] {s} p x mem)
 
 // Fold bit reversal into loads.
-(MOVWBR x:(MOVWZload    [off] {sym} ptr     mem)) && x.Uses == 1 => @x.Block (MOVWZreg (MOVWBRload    [off] {sym} ptr     mem)) // need zero extension?
-(MOVWBR x:(MOVWZloadidx [off] {sym} ptr idx mem)) && x.Uses == 1 => @x.Block (MOVWZreg (MOVWBRloadidx [off] {sym} ptr idx mem)) // need zero extension?
-(MOVDBR x:(MOVDload     [off] {sym} ptr     mem)) && x.Uses == 1 => @x.Block (MOVDBRload    [off] {sym} ptr     mem)
-(MOVDBR x:(MOVDloadidx  [off] {sym} ptr idx mem)) && x.Uses == 1 => @x.Block (MOVDBRloadidx [off] {sym} ptr idx mem)
+(MOVWBR x:(MOVWZload    [off] {sym} ptr     mem)) && x.Uses == 1 && ptr.Op != ssaop.OpSB => @x.Block (MOVWZreg (MOVWBRload    [off] {sym} ptr     mem)) // need zero extension?
+(MOVDBR x:(MOVDload     [off] {sym} ptr     mem)) && x.Uses == 1 && ptr.Op != ssaop.OpSB => @x.Block (MOVDBRload    [off] {sym} ptr     mem)
 
 // Fold bit reversal into stores.
-(MOV(D|W)store    [off] {sym} ptr     r:(MOV(D|W)BR x) mem) && r.Uses == 1 => (MOV(D|W)BRstore    [off] {sym} ptr     x mem)
-(MOV(D|W)storeidx [off] {sym} ptr idx r:(MOV(D|W)BR x) mem) && r.Uses == 1 => (MOV(D|W)BRstoreidx [off] {sym} ptr idx x mem)
+(MOV(D|W)store    [off] {sym} ptr     r:(MOV(D|W)BR x) mem) && r.Uses == 1 && ptr.Op != ssaop.OpSB => (MOV(D|W)BRstore    [off] {sym} ptr     x mem)
 
 // Special bswap16 rules
-(Bswap16 x:(MOVHZload    [off] {sym} ptr     mem)) => @x.Block (MOVHZreg (MOVHBRload    [off] {sym} ptr     mem))
-(Bswap16 x:(MOVHZloadidx [off] {sym} ptr idx mem)) => @x.Block (MOVHZreg (MOVHBRloadidx [off] {sym} ptr idx mem))
-(MOVHstore    [off] {sym} ptr     (Bswap16 val) mem) => (MOVHBRstore    [off] {sym} ptr     val mem)
-(MOVHstoreidx [off] {sym} ptr idx (Bswap16 val) mem) => (MOVHBRstoreidx [off] {sym} ptr idx val mem)
+(Bswap16 x:(MOVHZload    [off] {sym} ptr     mem)) && ptr.Op != ssaop.OpSB => @x.Block (MOVHZreg (MOVHBRload    [off] {sym} ptr     mem))
+(Bswap16 x:(MOVHZload    [off] {sym} ptr:(SB) mem)) => @x.Block (MOVHZreg (MOVHBRload (MOVDaddr <ptr.Type> [off] {sym} ptr) mem))
+(MOVHstore    [off] {sym} ptr     (Bswap16 val) mem) && ptr.Op != ssaop.OpSB => (MOVHBRstore    [off] {sym} ptr     val mem)
+(MOVHstore    [off] {sym} ptr:(SB) (Bswap16 val) mem) => (MOVHBRstore (MOVDaddr <ptr.Type> [off] {sym} ptr) val mem)
