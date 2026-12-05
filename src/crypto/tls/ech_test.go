@@ -12,11 +12,238 @@ import (
 	"encoding/hex"
 	"errors"
 	"io"
+	"net"
 	"strings"
 	"testing"
 
 	"golang.org/x/crypto/cryptobyte"
 )
+
+func TestParseECHExt(t *testing.T) {
+	for _, tc := range []struct {
+		name, encoded string
+		wantErr       error
+	}{
+		{"empty", "", errMalformedECHExt},
+		{"inner", "01", nil},
+		{"innerTrailingData", "0100", errMalformedECHExt},
+		{"unknownType", "02", errInvalidECHExt},
+		{"outer", "000001000107000201020003030405", nil},
+		{"outerEmptyEnc", "00000100010700000003030405", nil},
+		{"outerTrailingByte", "00000100010700020102000303040500", errMalformedECHExt},
+		{"outerTrailingBytes", "00000100010700020102000303040500ff", errMalformedECHExt},
+		{"outerEmptyEncTrailingData", "0000010001070000000303040500", errMalformedECHExt},
+		{"truncatedEnc", "000001000107000201", errMalformedECHExt},
+		{"truncatedPayload", "0000010001070002010200030304", errMalformedECHExt},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ext, err := hex.DecodeString(tc.encoded)
+			if err != nil {
+				t.Fatal(err)
+			}
+			echType, cs, id, enc, payload, err := parseECHExt(ext)
+			if !errors.Is(err, tc.wantErr) {
+				t.Fatalf("parseECHExt: got %v, want %v", err, tc.wantErr)
+			}
+			if err != nil || echType == innerECHExt {
+				return
+			}
+			if cs != (echCipher{KDFID: 1, AEADID: 1}) || id != 7 || !bytes.Equal(payload, []byte{3, 4, 5}) {
+				t.Fatalf("unexpected outer extension: ciphersuite=%v id=%v payload=%x", cs, id, payload)
+			}
+			if tc.name == "outer" && !bytes.Equal(enc, []byte{1, 2}) || tc.name == "outerEmptyEnc" && len(enc) != 0 {
+				t.Fatalf("unexpected encapsulated key: %x", enc)
+			}
+			// Parsed slices must not alias the extension on the wire.
+			original := bytes.Clone(ext)
+			clear(enc)
+			clear(payload)
+			if !bytes.Equal(ext, original) {
+				t.Fatal("mutating parsed fields changed the raw extension")
+			}
+		})
+	}
+}
+
+// newTestECHKey returns an X25519 ECH key with config ID 7 and public name
+// public.example.
+func newTestECHKey(t *testing.T) (hpke.PrivateKey, EncryptedClientHelloKey) {
+	key, err := hpke.DHKEM(ecdh.X25519()).GenerateKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	privateKey, err := key.Bytes()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var b cryptobyte.Builder
+	b.AddUint16(extensionEncryptedClientHello)
+	b.AddUint16LengthPrefixed(func(b *cryptobyte.Builder) {
+		b.AddUint8(7) // config_id
+		b.AddUint16(key.KEM().ID())
+		b.AddUint16LengthPrefixed(func(b *cryptobyte.Builder) { b.AddBytes(key.PublicKey().Bytes()) })
+		b.AddUint16LengthPrefixed(func(b *cryptobyte.Builder) {
+			b.AddUint16(hpke.HKDFSHA256().ID())
+			b.AddUint16(hpke.AES128GCM().ID())
+		})
+		b.AddUint8(0) // maximum_name_length
+		b.AddUint8LengthPrefixed(func(b *cryptobyte.Builder) { b.AddBytes([]byte("public.example")) })
+		b.AddUint16(0) // extensions
+	})
+	return key, EncryptedClientHelloKey{Config: b.BytesOrPanic(), PrivateKey: privateKey}
+}
+
+func TestECHOuterTrailingData(t *testing.T) {
+	key, echKey := newTestECHKey(t)
+	config, privateKey := echKey.Config, echKey.PrivateKey
+	for _, trailing := range []bool{false, true} {
+		name := "valid"
+		if trailing {
+			name = "trailingData"
+		}
+		t.Run(name, func(t *testing.T) {
+			enc, sender, err := hpke.NewSender(key.PublicKey(), hpke.HKDFSHA256(), hpke.AES128GCM(), append([]byte("tls ech\x00"), config...))
+			if err != nil {
+				t.Fatal(err)
+			}
+			inner := &clientHelloMsg{
+				vers:                 VersionTLS12,
+				random:               make([]byte, 32),
+				serverName:           "secret.example",
+				cipherSuites:         []uint16{TLS_AES_128_GCM_SHA256},
+				compressionMethods:   []uint8{0},
+				supportedVersions:    []uint16{VersionTLS13},
+				encryptedClientHello: []byte{uint8(innerECHExt)},
+			}
+			encodedInner, err := encodeInnerClientHello(inner, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			outer := inner.clone()
+			outer.serverName = "public.example"
+			setPayload := func(payload []byte) {
+				t.Helper()
+				ext, err := generateOuterECHExt(7, hpke.HKDFSHA256().ID(), hpke.AES128GCM().ID(), enc, payload)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if trailing {
+					ext = append(ext, 0xff)
+				}
+				outer.encryptedClientHello = ext
+			}
+			// Seal against the outer hello including the suffix. Merely appending
+			// a byte after sealing would instead cause HPKE decryption to fail.
+			setPayload(make([]byte, len(encodedInner)+16)) // AES-GCM tag length
+			aad, err := outer.marshal()
+			if err != nil {
+				t.Fatal(err)
+			}
+			payload, err := sender.Seal(aad[4:], encodedInner)
+			if err != nil {
+				t.Fatal(err)
+			}
+			setPayload(payload)
+			wire, err := outer.marshal()
+			if err != nil {
+				t.Fatal(err)
+			}
+			outer = new(clientHelloMsg)
+			if !outer.unmarshal(wire) {
+				t.Fatal("failed to unmarshal outer ClientHello")
+			}
+			server := Server(&discardConn{}, testConfigServer())
+			got, _, err := server.processECHClientHello(outer, []EncryptedClientHelloKey{{Config: config, PrivateKey: privateKey}})
+			if trailing {
+				if !errors.Is(err, errInvalidECHExt) || !errors.Is(server.out.err, alertDecodeError) || server.echAccepted {
+					t.Fatalf("trailing data: error=%v alert=%v ECHAccepted=%v", err, server.out.err, server.echAccepted)
+				}
+			} else if err != nil || !server.echAccepted || got.serverName != inner.serverName {
+				t.Fatalf("valid ECH: hello=%v error=%v ECHAccepted=%v", got, err, server.echAccepted)
+			}
+		})
+	}
+}
+
+// echTrailingDataConn appends a byte to the encrypted_client_hello
+// extension of the second ClientHello written through it.
+type echTrailingDataConn struct {
+	net.Conn
+	t            *testing.T
+	clientHellos int
+}
+
+func (c *echTrailingDataConn) Write(b []byte) (int, error) {
+	var out []byte
+	for rest := b; len(rest) > 0; {
+		if len(rest) < recordHeaderLen {
+			c.t.Errorf("partial record header in write of %d bytes", len(b))
+			return 0, errors.New("partial record")
+		}
+		n := recordHeaderLen + (int(rest[3])<<8 | int(rest[4]))
+		header, payload := rest[:recordHeaderLen], rest[recordHeaderLen:n]
+		rest = rest[n:]
+		if recordType(header[0]) == recordTypeHandshake && payload[0] == typeClientHello {
+			c.clientHellos++
+			if c.clientHellos == 2 {
+				var ch clientHelloMsg
+				if !ch.unmarshal(payload) {
+					c.t.Error("failed to parse the second ClientHello")
+					return 0, errors.New("unparsable ClientHello")
+				}
+				ch.encryptedClientHello = append(ch.encryptedClientHello, 0xff)
+				var err error
+				if payload, err = ch.marshal(); err != nil {
+					return 0, err
+				}
+				header = []byte{header[0], header[1], header[2], byte(len(payload) >> 8), byte(len(payload))}
+			}
+		}
+		out = append(append(out, header...), payload...)
+	}
+	if _, err := c.Conn.Write(out); err != nil {
+		return 0, err
+	}
+	return len(b), nil
+}
+
+func TestECHOuterTrailingDataAfterHelloRetryRequest(t *testing.T) {
+	_, echKey := newTestECHKey(t)
+	configList := cryptobyte.NewBuilder(nil)
+	configList.AddUint16LengthPrefixed(func(b *cryptobyte.Builder) { b.AddBytes(echKey.Config) })
+
+	serverConfig := testConfigServer().Clone()
+	serverConfig.MinVersion = VersionTLS13
+	serverConfig.EncryptedClientHelloKeys = []EncryptedClientHelloKey{echKey}
+	// The client sends no P-256 key share, so the server asks it to retry.
+	serverConfig.CurvePreferences = []CurveID{CurveP256}
+	clientConfig := &Config{
+		ServerName:                     "secret.example",
+		MinVersion:                     VersionTLS13,
+		InsecureSkipVerify:             true,
+		EncryptedClientHelloConfigList: configList.BytesOrPanic(),
+	}
+
+	c, s := localPipe(t)
+	conn := &echTrailingDataConn{Conn: c, t: t}
+	serverErr := make(chan error, 1)
+	go func() {
+		serverErr <- Server(s, serverConfig).Handshake()
+		s.Close()
+	}()
+	clientErr := Client(conn, clientConfig).Handshake()
+	c.Close()
+
+	if err := <-serverErr; err == nil || !strings.Contains(err.Error(), "client sent invalid encrypted client hello extension") {
+		t.Errorf("server error: got %v, want an invalid encrypted client hello extension error", err)
+	}
+	if !errors.Is(clientErr, alertDecodeError) {
+		t.Errorf("client error: got %v, want a decode_error alert", clientErr)
+	}
+	if conn.clientHellos != 2 {
+		t.Errorf("client sent %d ClientHellos, want 2", conn.clientHellos)
+	}
+}
 
 func TestDecodeECHConfigLists(t *testing.T) {
 	for _, tc := range []struct {
