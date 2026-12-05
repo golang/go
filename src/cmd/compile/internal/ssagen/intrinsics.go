@@ -2154,6 +2154,12 @@ func opLen4_31(op ssaop.Op, t *types.Type) func(s *state, n *ir.CallExpr, args [
 }
 
 func immJumpTable(s *state, idx *ssa.Value, intrinsicCall *ir.CallExpr, genOp func(*state, int)) *ssa.Value {
+	return immJumpTableValid(s, idx, intrinsicCall, nil, genOp, nil)
+}
+
+// immJumpTableValid emits a 256-entry jump table on idx. If valid is non-nil,
+// indices where valid(i) is false share a single block populated by genInvalid.
+func immJumpTableValid(s *state, idx *ssa.Value, intrinsicCall *ir.CallExpr, valid func(int) bool, genOp func(*state, int), genInvalid func(*state)) *ssa.Value {
 	if !idx.Type.IsKind(types.TUINT8) && !idx.Type.IsKind(types.TUINT64) {
 		panic("immJumpTable expects uint8 or uint64 value")
 	}
@@ -2164,11 +2170,12 @@ func immJumpTable(s *state, idx *ssa.Value, intrinsicCall *ir.CallExpr, genOp fu
 
 	if base.Ctxt.Retpoline {
 		// Note spectre=all implies retpoline which requires binary search instead of table switch.
-		return branchTableImm8(s, idx, intrinsicCall, genOp)
+		return branchTableN(s, idx, intrinsicCall, valid, genOp, genInvalid, 256, true)
 	}
 
 	// Make blocks we'll need.
 	bEnd := s.f.NewBlock(block.BlockPlain)
+	var bInvalid *ssa.Block
 
 	// We will exhaust 0-255, so no need to check the bounds.
 	t := types.Types[types.TUINTPTR]
@@ -2181,13 +2188,35 @@ func immJumpTable(s *state, idx *ssa.Value, intrinsicCall *ir.CallExpr, genOp fu
 	b.SetControl(idx)
 	targets := [256]*ssa.Block{}
 	for i := range 256 {
+		if valid != nil && !valid(i) {
+			if bInvalid == nil {
+				bInvalid = s.f.NewBlock(block.BlockPlain)
+			}
+			b.AddEdgeTo(bInvalid)
+			continue
+		}
 		t := s.f.NewBlock(block.BlockPlain)
 		targets[i] = t
 		b.AddEdgeTo(t)
 	}
 	s.endBlock()
 
+	if bInvalid != nil {
+		s.startBlock(bInvalid)
+		genInvalid(s)
+		if s.curBlock != nil {
+			if s.curBlock.Kind != block.BlockExit {
+				s.curBlock.AddEdgeTo(bEnd)
+			}
+			s.endBlock()
+		}
+	}
+
 	for i, t := range targets {
+		if t == nil {
+			// Invalid-index edge.
+			continue
+		}
 		s.startBlock(t)
 		genOp(s, i)
 		if t.Kind != block.BlockExit {
@@ -2201,14 +2230,10 @@ func immJumpTable(s *state, idx *ssa.Value, intrinsicCall *ir.CallExpr, genOp fu
 	return ret
 }
 
-func branchTableImm8(s *state, idx *ssa.Value, intrinsicCall *ir.CallExpr, genOp func(*state, int)) *ssa.Value {
-	return branchTableN(s, idx, intrinsicCall, genOp, 256, true)
-}
-
-func branchTableN(s *state, idx *ssa.Value, intrinsicCall *ir.CallExpr, genOp func(*state, int), immLimit uint64, preChecked bool) *ssa.Value {
+func branchTableN(s *state, idx *ssa.Value, intrinsicCall *ir.CallExpr, valid func(int) bool, genOp func(*state, int), genInvalid func(*state), immLimit uint64, preChecked bool) *ssa.Value {
 	// Make blocks we'll need.
 	bEnd := s.f.NewBlock(block.BlockPlain)
-	bPanic := s.f.NewBlock(block.BlockPlain)
+	var bInvalid *ssa.Block
 
 	jt := s.f.NewBlock(block.BlockPlain)
 
@@ -2217,19 +2242,16 @@ func branchTableN(s *state, idx *ssa.Value, intrinsicCall *ir.CallExpr, genOp fu
 
 	if !preChecked {
 		// Begin with a bounds check
+		bInvalid = s.f.NewBlock(block.BlockPlain)
 		width := s.uintptrConstant(immLimit)
 		cmp := s.newValue2(s.ssaOp(ir.OLT, t), types.Types[types.TBOOL], idx, width)
 		bb := s.endBlock()
 		bb.Kind = block.BlockIf
 		bb.SetControl(cmp)
 		bb.AddEdgeTo(jt)             // in range - use jump table
-		bb.AddEdgeTo(bPanic)         // out of range - panic
-		bb.Likely = ssa.BranchLikely // panic is unlikely
-
-		s.startBlock(bPanic)
-		s.rtcall(ir.Syms.PanicSimdImm, false, nil)
-	}
-	if s.curBlock != nil {
+		bb.AddEdgeTo(bInvalid)       // out of range - invalid
+		bb.Likely = ssa.BranchLikely // invalid index is unlikely
+	} else {
 		bb := s.endBlock()
 		bb.AddEdgeTo(jt)
 	}
@@ -2238,20 +2260,40 @@ func branchTableN(s *state, idx *ssa.Value, intrinsicCall *ir.CallExpr, genOp fu
 	jt.Kind = block.BlockPlain
 	jt.Pos = intrinsicCall.Pos()
 
-	branchTableNInner(s, idx, 0, immLimit, genOp, bEnd)
+	branchTableNInner(s, idx, 0, immLimit, valid, genOp, bEnd, &bInvalid)
+
+	if bInvalid != nil {
+		s.startBlock(bInvalid)
+		genInvalid(s)
+		if s.curBlock != nil {
+			if s.curBlock.Kind != block.BlockExit {
+				s.curBlock.AddEdgeTo(bEnd)
+			}
+			s.endBlock()
+		}
+	}
 
 	s.startBlock(bEnd)
 	ret := s.variable(intrinsicCall, intrinsicCall.Type())
 	return ret
 }
 
-func branchTableNInner(s *state, idx *ssa.Value, lowInclusive, len uint64, genOp func(*state, int), bEnd *ssa.Block) {
+func branchTableNInner(s *state, idx *ssa.Value, lowInclusive, len uint64, valid func(int) bool, genOp func(*state, int), bEnd *ssa.Block, bInvalid **ssa.Block) {
 	t := types.Types[types.TUINTPTR]
 	if len == 0 {
 		panic("empty branch table")
 	}
 	if len == 1 {
-		genOp(s, int(lowInclusive+len-1))
+		i := int(lowInclusive)
+		if valid != nil && !valid(i) {
+			if *bInvalid == nil {
+				*bInvalid = s.f.NewBlock(block.BlockPlain)
+			}
+			s.curBlock.AddEdgeTo(*bInvalid)
+			s.endBlock()
+			return
+		}
+		genOp(s, i)
 		if s.curBlock != nil { // if genOp was "panic" then curBlock is already ended and nil
 			if s.curBlock.Kind != block.BlockExit {
 				s.curBlock.AddEdgeTo(bEnd)
@@ -2271,9 +2313,9 @@ func branchTableNInner(s *state, idx *ssa.Value, lowInclusive, len uint64, genOp
 	bb.AddEdgeTo(bMatch)
 	bb.AddEdgeTo(bNext)
 	s.startBlock(bMatch)
-	branchTableNInner(s, idx, lowInclusive, len/2, genOp, bEnd)
+	branchTableNInner(s, idx, lowInclusive, len/2, valid, genOp, bEnd, bInvalid)
 	s.startBlock(bNext)
-	branchTableNInner(s, idx, lowInclusive+len/2, len-len/2, genOp, bEnd)
+	branchTableNInner(s, idx, lowInclusive+len/2, len-len/2, valid, genOp, bEnd, bInvalid)
 }
 
 // immJumpTableN emits a jump table to one of a number of indexed cases, from zero to n-1.
@@ -2285,7 +2327,9 @@ func immJumpTableN(s *state, idx *ssa.Value, intrinsicCall *ir.CallExpr, immLimi
 	}
 
 	if base.Flag.N != 0 || !Arch.LinkArch.CanJumpTable || base.Ctxt.Retpoline {
-		return branchTableN(s, idx, intrinsicCall, genOp, immLimit, false)
+		return branchTableN(s, idx, intrinsicCall, nil, genOp, func(s *state) {
+			s.rtcall(ir.Syms.PanicSimdImm, false, nil)
+		}, immLimit, false)
 	}
 
 	// Make blocks we'll need.
@@ -2421,15 +2465,18 @@ func opLen2Imm8_II(op ssaop.Op, t *types.Type, _ int) func(s *state, n *ir.CallE
 		four := s.constInt64(types.Types[types.TUINT8], 4)
 		shifted := s.newValue2(ssaop.OpLsh8x8, types.Types[types.TUINT8], args[2], four)
 		combined := s.newValue2(ssaop.OpAdd8, types.Types[types.TUINT8], args[1], shifted)
-		return immJumpTable(s, combined, n, func(sNew *state, idx int) {
-			// Encode as int8 due to requirement of AuxInt, check its comment for details.
-			// TODO for "zeroing" values, panic instead.
-			if idx & ^(3+3<<4) == 0 {
+		return immJumpTableValid(s, combined, n,
+			func(idx int) bool {
+				// TODO for "zeroing" values, panic instead.
+				return idx & ^(3+3<<4) == 0
+			},
+			func(sNew *state, idx int) {
+				// Encode as int8 due to requirement of AuxInt, check its comment for details.
 				s.vars[n] = sNew.newValue2I(op, t, int64(int8(idx)), args[0], args[3])
-			} else {
+			},
+			func(sNew *state) {
 				sNew.rtcall(ir.Syms.PanicSimdImm, false, nil)
-			}
-		})
+			})
 	}
 }
 
