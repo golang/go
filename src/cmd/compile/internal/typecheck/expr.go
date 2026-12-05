@@ -76,8 +76,7 @@ func tcArith(n ir.Node, op ir.Op, l, r ir.Node) (ir.Node, ir.Node, *types.Type) 
 
 				types.CalcSize(l.Type())
 				if r.Type().IsInterface() == l.Type().IsInterface() || l.Type().Size() >= 1<<16 {
-					l = ir.NewConvExpr(base.Pos, aop, r.Type(), l)
-					l.SetTypecheck(1)
+					l = newConvExpr(base.Pos, aop, r.Type(), l)
 				}
 
 				t = r.Type()
@@ -95,8 +94,7 @@ func tcArith(n ir.Node, op ir.Op, l, r ir.Node) (ir.Node, ir.Node, *types.Type) 
 
 				types.CalcSize(r.Type())
 				if r.Type().IsInterface() == l.Type().IsInterface() || r.Type().Size() >= 1<<16 {
-					r = ir.NewConvExpr(base.Pos, aop, l.Type(), r)
-					r.SetTypecheck(1)
+					r = newConvExpr(base.Pos, aop, l.Type(), r)
 				}
 
 				t = l.Type()
@@ -382,6 +380,9 @@ func tcConv(curfunc *ir.Func, n *ir.ConvExpr) ir.Node {
 
 	n.SetOp(op)
 	switch n.Op() {
+	case ir.OCONVIFACE:
+		checkConvIface(n.Pos(), t)
+
 	case ir.OCONVNOP:
 		if t.Kind() == n.Type().Kind() {
 			switch t.Kind() {
