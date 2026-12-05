@@ -251,3 +251,61 @@ func TestNotInHeapCallVariadic(t *testing.T) {
 	}
 	mustPanicNotAllocatable(t, "MakeSlice of slice of type", func() { f.Call([]Value{ValueOf(&global_nih).Elem()}) })
 }
+
+// nihPtrs holds a pointer to not-in-heap memory next to a GC pointer.
+type nihPtrs struct {
+	p *nih
+	q *int
+}
+
+// nihFunc has parameters and results that refer to not-in-heap memory
+// mixed with ones that hold GC pointers.
+type nihFunc func(p *nih, s []nih, q *int, t []int, o nihPtrs) (*nih, []nih, *int, nihPtrs)
+
+// nihFuncScalars is nihFunc with each word that refers to not-in-heap
+// memory replaced by a uintptr, which is how it must be passed.
+type nihFuncScalars func(p uintptr, s struct{ p, len, cap uintptr }, q *int, t []int, o struct {
+	p uintptr
+	q *int
+}) (uintptr, struct{ p, len, cap uintptr }, *int, struct {
+	p uintptr
+	q *int
+})
+
+// TestNotInHeapFuncLayout checks that reflect passes words that refer
+// to not-in-heap memory as integers, not as GC pointers, in registers
+// and on the stack.
+func TestNotInHeapFuncLayout(t *testing.T) {
+	type layout struct {
+		size, argSize, retOffset   uintptr
+		stack, gc, inRegs, outRegs []byte
+	}
+	layoutOf := func(typ, rcvr Type) layout {
+		ft, argSize, retOffset, stack, gc, inRegs, outRegs, _ := FuncLayout(typ, rcvr)
+		return layout{ft.Size(), argSize, retOffset, stack, gc, inRegs, outRegs}
+	}
+	check := func(t *testing.T) {
+		// A method's receiver is passed as it is stored in an interface.
+		// For a *nih that is a pointer to the *nih, which is a GC pointer
+		// like any other, so compare it with a *int receiver.
+		for _, rcvr := range []Type{nil, TypeFor[*nih]()} {
+			wantRcvr := rcvr
+			if rcvr != nil {
+				wantRcvr = TypeFor[*int]()
+			}
+			got := layoutOf(TypeFor[nihFunc](), rcvr)
+			want := layoutOf(TypeFor[nihFuncScalars](), wantRcvr)
+			if !DeepEqual(got, want) {
+				t.Errorf("receiver %v: layout = %+v, want %+v", rcvr, got, want)
+			}
+		}
+	}
+	// With the platform's own register assignment, which leaves
+	// some of the values on the stack once the registers run out.
+	t.Run("Default", check)
+	// With everything on the stack.
+	t.Run("Stack", func(t *testing.T) {
+		defer SetArgRegs(SetArgRegs(0, 0, 0))
+		check(t)
+	})
+}

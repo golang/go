@@ -166,6 +166,10 @@ func (a *abiSeq) addRcvr(rcvr *abi.Type) (*abiStep, bool) {
 	// The receiver is always one word.
 	a.valueStart = append(a.valueStart, len(a.steps))
 	var ok, ptr bool
+	// The receiver is passed the way it is stored in an interface. A
+	// pointer to a not-in-heap type is not direct-iface, so it is passed
+	// as a pointer to the pointer, which is an ordinary GC pointer, unlike
+	// the same pointer passed as an argument (see regAssign).
 	if !rcvr.IsDirectIface() || rcvr.Pointers() {
 		ok = a.assignIntN(0, goarch.PtrSize, 1, 0b1)
 		ptr = true
@@ -197,7 +201,16 @@ func (a *abiSeq) addRcvr(rcvr *abi.Type) (*abiStep, bool) {
 // complete register-assignment algorithm for the Go ABI.
 func (a *abiSeq) regAssign(t *abi.Type, offset uintptr) bool {
 	switch Kind(t.Kind()) {
-	case UnsafePointer, Pointer, Chan, Map, Func:
+	case Pointer:
+		if !t.Pointers() {
+			// A pointer to a not-in-heap type is not a GC pointer.
+			// It may hold any bit pattern, so it must travel as an
+			// integer and never be shown to the garbage collector.
+			// The compiler passes it the same way.
+			return a.assignIntN(offset, t.Size(), 1, 0b0)
+		}
+		return a.assignIntN(offset, t.Size(), 1, 0b1)
+	case UnsafePointer, Chan, Map, Func:
 		return a.assignIntN(offset, t.Size(), 1, 0b1)
 	case Bool, Int, Uint, Int8, Uint8, Int16, Uint16, Int32, Uint32, Uintptr:
 		return a.assignIntN(offset, t.Size(), 1, 0b0)
@@ -219,6 +232,11 @@ func (a *abiSeq) regAssign(t *abi.Type, offset uintptr) bool {
 	case Interface:
 		return a.assignIntN(offset, goarch.PtrSize, 2, 0b10)
 	case Slice:
+		if !t.Pointers() {
+			// Likewise the data pointer of a slice of a
+			// not-in-heap type.
+			return a.assignIntN(offset, goarch.PtrSize, 3, 0b000)
+		}
 		return a.assignIntN(offset, goarch.PtrSize, 3, 0b001)
 	case Array:
 		tt := (*arrayType)(unsafe.Pointer(t))
