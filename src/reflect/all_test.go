@@ -8405,6 +8405,21 @@ func TestValue_Comparable(t *testing.T) {
 			false,
 		},
 		{
+			ValueOf([0]NonComparableStruct{}),
+			false,
+			false,
+		},
+		{
+			ValueOf([0][1][]int{}),
+			false,
+			false,
+		},
+		{
+			ValueOf([0]ComparableStruct{}),
+			true,
+			false,
+		},
+		{
 			ValueOf([2]struct{ I any }{{1}, {1}}),
 			true,
 			false,

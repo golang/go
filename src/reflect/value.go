@@ -3240,16 +3240,19 @@ func (v Value) Comparable() bool {
 		return false
 
 	case Array:
-		switch v.Type().Elem().Kind() {
+		t := v.Type()
+		if !t.Comparable() {
+			return false
+		}
+		switch t.Elem().Kind() {
 		case Interface, Array, Struct:
-			for i := 0; i < v.Type().Len(); i++ {
+			for i := range t.Len() {
 				if !v.Index(i).Comparable() {
 					return false
 				}
 			}
-			return true
 		}
-		return v.Type().Comparable()
+		return true
 
 	case Interface:
 		return v.IsNil() || v.Elem().Comparable()
