@@ -1350,6 +1350,46 @@ var unmarshalTests = []struct {
 			D bool    `json:"D,string"`
 		}{},
 	},
+
+	// An error from an unmarshal method stops unmarshaling
+	// and takes precedence over an earlier UnmarshalTypeError.
+	// See https://go.dev/issue/83395.
+	{
+		CaseName: Name("UnmarshalJSONErrorStops"),
+		in:       `{"A":{},"B":"after"}`,
+		ptr: new(struct {
+			A MustNotUnmarshalJSON
+			B string
+		}),
+		err: errors.New("MustNotUnmarshalJSON was used"),
+	},
+	{
+		CaseName: Name("UnmarshalTextErrorStops"),
+		in:       `{"A":true,"B":"x","C":"after"}`,
+		ptr: new(struct {
+			A int
+			B MustNotUnmarshalText
+			C string
+		}),
+		err: errors.New("MustNotUnmarshalText was used"),
+	},
+	{
+		CaseName: Name("UnmarshalJSONErrorStopsSlice"),
+		in:       `[{},{},{}]`,
+		ptr:      new([]MustNotUnmarshalJSON),
+		out:      []MustNotUnmarshalJSON{{}},
+		err:      errors.New("MustNotUnmarshalJSON was used"),
+	},
+	{
+		CaseName: Name("TimeErrorStops"),
+		in:       `{"A":true,"T":"not a time","B":"after"}`,
+		ptr: new(struct {
+			A int
+			T time.Time
+			B string
+		}),
+		err: &time.ParseError{Layout: time.RFC3339, Value: "not a time", LayoutElem: "2006", ValueElem: "not a time"},
+	},
 }
 
 func TestMarshal(t *testing.T) {
@@ -2585,6 +2625,14 @@ func TestPrefilled(t *testing.T) {
 		ptr:      new(any(float64(0))),
 		out:      new(any(float64(0))),
 		wantErr:  &UnmarshalTypeError{Value: "number 1e1000", Type: reflect.TypeFor[float64](), Offset: len64("1e1000")},
+	}, {
+		// A time.Time is zeroed if parsing fails.
+		// See https://go.dev/issue/83393.
+		CaseName: Name(""),
+		in:       `"2020-01-02"`,
+		ptr:      new(time.Date(2016, 2, 2, 21, 0, 0, 0, time.UTC)),
+		out:      new(time.Time{}),
+		wantErr:  &time.ParseError{Layout: time.RFC3339, Value: "2020-01-02", LayoutElem: "T"},
 	}}
 	for _, tt := range tests {
 		t.Run(tt.Name, func(t *testing.T) {
