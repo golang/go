@@ -27,6 +27,7 @@ var filePrefixes = []string{
 	"issue37621",
 	"issue38649",
 	"issue39534",
+	"issue41072",
 	"issue48396",
 }
 
