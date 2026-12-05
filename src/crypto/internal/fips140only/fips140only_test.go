@@ -5,6 +5,7 @@
 package fips140only_test
 
 import (
+	"bytes"
 	"crypto"
 	"crypto/aes"
 	"crypto/cipher"
@@ -14,11 +15,15 @@ import (
 	"crypto/ecdsa"
 	"crypto/ed25519"
 	"crypto/elliptic"
+	cryptofips140 "crypto/fips140"
 	"crypto/hkdf"
 	"crypto/hmac"
 	"crypto/hpke"
 	"crypto/internal/cryptotest"
 	"crypto/internal/fips140"
+	fipsrsa "crypto/internal/fips140/rsa"
+	fipssha256 "crypto/internal/fips140/sha256"
+	fipssha512 "crypto/internal/fips140/sha512"
 	"crypto/internal/fips140only"
 	"crypto/md5"
 	"crypto/mlkem"
@@ -302,6 +307,51 @@ bXVL8iKLrG91IYQByUHZIn3WVAd2bfi4MfKagRt0ggd4
 		expectErr(t, errRet2(rsaKey.Decrypt(nil, oaepCiphertext, &rsa.OAEPOptions{Hash: h})))
 		expectErr(t, errRet2(rsaKey.Decrypt(nil, oaepCiphertext, &rsa.OAEPOptions{Hash: crypto.SHA256, MGFHash: h})))
 	})
+
+	longSalt := &rsa.PSSOptions{SaltLength: sha256.Size + 1}
+	expectErr(t, errRet2(rsa.SignPSS(rand.Reader, rsaKey, crypto.SHA256, make([]byte, 32), longSalt)))
+	var sigPSSLongSalt []byte
+	// Sign in another goroutine so this one's service indicator stays set.
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		cryptofips140.WithoutEnforcement(func() {
+			sigPSSLongSalt, err = rsa.SignPSS(rand.Reader, rsaKey, crypto.SHA256, make([]byte, 32), longSalt)
+		})
+	}()
+	<-done
+	expectNoErr(t, err)
+	expectErr(t, rsa.VerifyPSS(&rsaKey.PublicKey, crypto.SHA256, make([]byte, 32), sigPSSLongSalt, longSalt))
+	sigPSSBad := bytes.Clone(sigPSS)
+	sigPSSBad[len(sigPSSBad)/2] ^= 1
+	for _, opts := range []*rsa.PSSOptions{nil, {SaltLength: rsa.PSSSaltLengthAuto}} {
+		for _, sig := range [][]byte{sigPSSLongSalt, sigPSSBad} {
+			if err := rsa.VerifyPSS(&rsaKey.PublicKey, crypto.SHA256, make([]byte, 32), sig, opts); err != rsa.ErrVerification {
+				t.Errorf("VerifyPSS with auto salt length: got %v, want %v", err, rsa.ErrVerification)
+			}
+		}
+	}
+	// Other signers may use any salt up to the hash size, including none,
+	// which crypto/rsa cannot produce.
+	fipsKey, err := fipsrsa.NewPrivateKey(rsaKey.N.Bytes(), rsaKey.E, rsaKey.D.Bytes(), rsaKey.Primes[0].Bytes(), rsaKey.Primes[1].Bytes())
+	expectNoErr(t, err)
+	for _, tc := range []struct {
+		hash    crypto.Hash
+		newHash func() hash.Hash
+	}{
+		{crypto.SHA256, func() hash.Hash { return fipssha256.New() }},
+		{crypto.SHA512, func() hash.Hash { return fipssha512.New() }},
+	} {
+		digest := make([]byte, tc.hash.Size())
+		for _, saltLength := range []int{0, 1, 16, tc.hash.Size()} {
+			sig, err := fipsrsa.SignPSS(rand.Reader, fipsKey, tc.newHash(), digest, saltLength)
+			expectNoErr(t, err)
+			expectNoErr(t, rsa.VerifyPSS(&rsaKey.PublicKey, tc.hash, digest, sig, nil))
+		}
+	}
+	if err := rsa.VerifyPSS(&rsaKey.PublicKey, crypto.SHA256, make([]byte, 20), sigPSS, nil); err != rsa.ErrVerification {
+		t.Errorf("VerifyPSS with a short digest: got %v, want %v", err, rsa.ErrVerification)
+	}
 
 	k, err := mlkem.GenerateKey768()
 	expectNoErr(t, err)
