@@ -21,6 +21,18 @@ func IsPathSeparator(c uint8) bool {
 	return c == '\\' || c == '/'
 }
 
+// isDevicePath reports whether path begins with a device prefix:
+// \\.\, \\?\ or \??\.
+func isDevicePath(path string) bool {
+	if len(path) < 4 || !IsPathSeparator(path[0]) || !IsPathSeparator(path[3]) {
+		return false
+	}
+	if IsPathSeparator(path[1]) {
+		return path[2] == '.' || path[2] == '?'
+	}
+	return path[1] == '?' && path[2] == '?'
+}
+
 // splitPath returns the base name and parent directory.
 func splitPath(path string) (string, string) {
 	if path == "" {
@@ -35,9 +47,11 @@ func splitPath(path string) (string, string) {
 			// This is a path relative to the current volume, like \foo.
 			// Include the initial \ in the prefix.
 			prefixlen = 1
-		} else if path[prefixlen-1] == ':' {
-			// This is an absolute path on a named drive, like c:\foo.
-			// Include the initial \ in the prefix.
+		} else if path[prefixlen-1] == ':' || isDevicePath(path) {
+			// This is an absolute path on a named drive, like c:\foo,
+			// or on a volume named by a device path, like \\?\Volume{...}\foo.
+			// Include the initial \ in the prefix: the volume name alone
+			// names the device, not its root directory.
 			prefixlen++
 		}
 	}
