@@ -30,6 +30,12 @@ import (
 // messages cause too much work in session ticket decryption attempts.
 const maxClientPSKIdentities = 5
 
+// maxTicketAgeSkew is how far the ticket age reported by the client may be
+// from the server's own measure of it for the server to accept 0-RTT data.
+// It bounds how long after the original connection early data can be
+// replayed. See RFC 8446, Section 8.3.
+const maxTicketAgeSkew = 10 * time.Second
+
 type echServerContext struct {
 	hpkeContext *hpke.Recipient
 	configID    uint8
@@ -415,7 +421,9 @@ func (hs *serverHandshakeStateTLS13) checkForResumption() error {
 
 		if c.quic != nil && hs.clientHello.earlyData && i == 0 &&
 			sessionState.EarlyData && sessionState.cipherSuite == hs.suite.id &&
-			sessionState.alpnProtocol == c.clientProtocol {
+			sessionState.alpnProtocol == c.clientProtocol &&
+			ticketAgeMatches(identity.obfuscatedTicketAge, sessionState.ageAdd,
+				c.config.time().Sub(createdAt)) {
 			hs.earlyData = true
 
 			transcript := hs.suite.hash.New()
@@ -442,6 +450,15 @@ func (hs *serverHandshakeStateTLS13) checkForResumption() error {
 	}
 
 	return nil
+}
+
+// ticketAgeMatches reports whether the ticket age the client reported,
+// obfuscated with ageAdd, is within maxTicketAgeSkew of serverAge, the time
+// since the server issued the ticket.
+func ticketAgeMatches(obfuscatedAge, ageAdd uint32, serverAge time.Duration) bool {
+	clientAge := time.Duration(obfuscatedAge-ageAdd) * time.Millisecond
+	skew := serverAge - clientAge
+	return -maxTicketAgeSkew <= skew && skew <= maxTicketAgeSkew
 }
 
 // cloneHash uses [hash.Cloner] to clone in. If [hash.Cloner]
@@ -1007,10 +1024,20 @@ func (c *Conn) sendSessionTicket(earlyData bool, extra [][]byte) error {
 
 	m := new(newSessionTicketMsgTLS13)
 
+	// ticket_age_add is a random 32-bit value. See RFC 8446, Section 4.6.1.
+	// It is stored in the ticket so that the age the client reports when it
+	// resumes can be checked before accepting 0-RTT data.
+	ageAdd := make([]byte, 4)
+	if _, err := c.config.rand().Read(ageAdd); err != nil {
+		return err
+	}
+	m.ageAdd = byteorder.LEUint32(ageAdd)
+
 	state := c.sessionState()
 	state.secret = psk
 	state.EarlyData = earlyData
 	state.Extra = extra
+	state.ageAdd = m.ageAdd
 	if c.config.WrapSession != nil {
 		var err error
 		m.label, err = c.config.WrapSession(c.connectionStateLocked(), state)
@@ -1029,15 +1056,6 @@ func (c *Conn) sendSessionTicket(earlyData bool, extra [][]byte) error {
 		}
 	}
 	m.lifetime = uint32(maxSessionTicketLifetime / time.Second)
-
-	// ticket_age_add is a random 32-bit value. See RFC 8446, section 4.6.1
-	// The value is not stored anywhere; we never need to check the ticket age
-	// because 0-RTT is not supported.
-	ageAdd := make([]byte, 4)
-	if _, err := c.config.rand().Read(ageAdd); err != nil {
-		return err
-	}
-	m.ageAdd = byteorder.LEUint32(ageAdd)
 
 	if earlyData {
 		// RFC 9001, Section 4.6.1
