@@ -36,7 +36,7 @@ func OpenInRoot(dir, name string) (*File, error) {
 //
 // Methods on Root can only access files and directories beneath a root directory.
 // If any component of a file name passed to a method of Root references a location
-// outside the root, the method returns an error.
+// outside the root, the method returns an error matching [ErrPathEscapes].
 // File names may reference the directory itself (.).
 //
 // Methods on Root will follow symbolic links, but symbolic links may not
@@ -310,7 +310,7 @@ func splitPathInRoot(s string, prefix, suffix []string) (_ []string, endsInSlash
 		return nil, false, errors.New("empty path")
 	}
 	if IsPathSeparator(s[0]) {
-		return nil, false, errPathEscapes
+		return nil, false, ErrPathEscapes
 	}
 
 	if runtime.GOOS == "windows" {
