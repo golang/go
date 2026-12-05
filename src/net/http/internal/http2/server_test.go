@@ -4153,22 +4153,22 @@ func testServerParkedIdleTimeout(t *testing.T) {
 	st.wantGoAway(0, ErrCodeNo)
 }
 
-func TestServerParkingDisabledByGODEBUG(t *testing.T) {
+func TestServerParkingIgnoresRemovedGODEBUG(t *testing.T) {
 	t.Setenv("GODEBUG", "http2serveparking=0")
-	synctest.Test(t, testServerParkingDisabledByGODEBUG)
+	synctest.Test(t, testServerParkingIgnoresRemovedGODEBUG)
 }
-func testServerParkingDisabledByGODEBUG(t *testing.T) {
+func testServerParkingIgnoresRemovedGODEBUG(t *testing.T) {
 	st := newServerTester(t, func(w http.ResponseWriter, r *http.Request) {})
 	defer st.Close()
 
 	st.greet()
-	st.wantParked(false)
+	st.wantParked(true)
 	st.bodylessReq1()
 	st.wantHeaders(wantHeader{
 		streamID:  1,
 		endStream: true,
 	})
-	st.wantParked(false)
+	st.wantParked(true)
 }
 
 func TestServerParksWithFlowControlledData(t *testing.T) {
