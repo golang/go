@@ -1299,6 +1299,16 @@ func TestMetaFrameHeader(t *testing.T) {
 				":path", "/",
 			)),
 		},
+		15: {
+			// The two header list budgets must not overflow uint32
+			// when added together.
+			name: "max_header_list_size_2GiB",
+			w: func(f *Framer) {
+				write(f, encodeHeaderRaw(t, ":method", "GET", ":path", "/"))
+			},
+			maxHeaderListSize: 1 << 31,
+			want:              want(FlagHeadersEndHeaders, 2, ":method", "GET", ":path", "/"),
+		},
 	}
 	for i, tt := range tests {
 		buf := new(bytes.Buffer)
