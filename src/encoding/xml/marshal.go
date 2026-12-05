@@ -508,7 +508,10 @@ func (p *printer) marshalValue(val reflect.Value, finfo *fieldInfo, startTemplat
 		if xmlname.name != "" {
 			start.Name.Space, start.Name.Local = xmlname.xmlns, xmlname.name
 		} else {
-			fv := xmlname.value(val, dontInitNilPointers)
+			fv, err := xmlname.value(val, dontInitNilPointers)
+			if err != nil {
+				return err
+			}
 			if v, ok := reflect.TypeAssert[Name](fv); ok && v.Local != "" {
 				start.Name = v
 			}
@@ -535,7 +538,10 @@ func (p *printer) marshalValue(val reflect.Value, finfo *fieldInfo, startTemplat
 		if finfo.flags&fAttr == 0 {
 			continue
 		}
-		fv := finfo.value(val, dontInitNilPointers)
+		fv, err := finfo.value(val, dontInitNilPointers)
+		if err != nil {
+			return err
+		}
 
 		if finfo.flags&fOmitEmpty != 0 && (!fv.IsValid() || isEmptyValue(fv)) {
 			continue
@@ -853,7 +859,10 @@ func (p *printer) marshalStruct(tinfo *typeInfo, val reflect.Value) error {
 		if finfo.flags&fAttr != 0 {
 			continue
 		}
-		vf := finfo.value(val, dontInitNilPointers)
+		vf, err := finfo.value(val, dontInitNilPointers)
+		if err != nil {
+			return err
+		}
 		if !vf.IsValid() {
 			// The field is behind an embedded struct field that's
 			// nil. Skip it.
