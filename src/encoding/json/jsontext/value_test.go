@@ -8,12 +8,40 @@ package jsontext
 
 import (
 	"io"
+	"math"
 	"strings"
 	"testing"
 
 	"encoding/json/internal/jsontest"
 	"encoding/json/internal/jsonwire"
 )
+
+func TestAppendFloatNonFinite(t *testing.T) {
+	for _, tt := range []struct {
+		x              float64
+		want32, want64 string
+	}{
+		{math.NaN(), `"NaN"`, `"NaN"`},
+		{math.Inf(1), `"Infinity"`, `"Infinity"`},
+		{math.Inf(-1), `"-Infinity"`, `"-Infinity"`},
+		{math.MaxFloat64, `"Infinity"`, "1.7976931348623157e+308"},
+		{-math.MaxFloat64, `"-Infinity"`, "-1.7976931348623157e+308"},
+	} {
+		for _, tc := range []struct {
+			bits int
+			want string
+		}{
+			{32, tt.want32},
+			{64, tt.want64},
+		} {
+			const prefix = "["
+			got := string(AppendFloat([]byte(prefix), tt.x, tc.bits))
+			if want := prefix + tc.want; got != want {
+				t.Errorf("AppendFloat(%q, %v, %d) = %q, want %q", prefix, tt.x, tc.bits, got, want)
+			}
+		}
+	}
+}
 
 type valueTestdataEntry struct {
 	name                jsontest.CaseName

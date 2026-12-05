@@ -10,6 +10,7 @@ import (
 	"bytes"
 	"errors"
 	"io"
+	"math"
 	"slices"
 	"sync"
 
@@ -18,6 +19,7 @@ import (
 )
 
 // AppendFloat appends src to dst as a JSON number per RFC 8259, section 6.
+// For 32-bit precision, src is first converted to float32.
 //
 // Except for -0, which is formatted as -0 instead of 0,
 // the output is identical to ECMA-262, 10th edition, section 7.1.12.1
@@ -30,8 +32,20 @@ import (
 // of precision unless the recipient can know from other context
 // that the encoded number uses 32 bits of precision.
 func AppendFloat(dst []byte, src float64, bits int) []byte {
-	if bits != 32 && bits != 64 {
+	switch bits {
+	case 32:
+		src = float64(float32(src))
+	case 64:
+	default:
 		panic("illegal AppendFloat bit size")
+	}
+	switch {
+	case math.IsNaN(src):
+		return append(dst, `"NaN"`...)
+	case math.IsInf(src, 1):
+		return append(dst, `"Infinity"`...)
+	case math.IsInf(src, -1):
+		return append(dst, `"-Infinity"`...)
 	}
 	return jsonwire.AppendFloat(dst, src, bits)
 }
