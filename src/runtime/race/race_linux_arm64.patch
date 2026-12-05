@@ -61,3 +61,38 @@ index 01bb7b34f43a2..1e791ff765fec 100644
    // Final position in the last part for finished threads.
    Event* final_pos = nullptr;
    // Number of trace parts allocated on behalf of this trace specifically.
+From 2930d9f4295571c01469741d8dc18ea0c4fd7ab5 Mon Sep 17 00:00:00 2001
+From: Andy Bonventre <andybons@gmail.com>
+Date: Thu, 3 Sep 2026 13:17:02 -0400
+Subject: [PATCH] [tsan] Accept a 47-bit VMA for the Go runtime on
+ linux/aarch64
+
+Backport of llvm/llvm-project 2930d9f42955 (#220040) to 51bfeff0e4b0.
+---
+diff --git a/compiler-rt/lib/tsan/rtl/tsan_platform.h b/compiler-rt/lib/tsan/rtl/tsan_platform.h
+--- a/compiler-rt/lib/tsan/rtl/tsan_platform.h
++++ b/compiler-rt/lib/tsan/rtl/tsan_platform.h
+@@ -594,7 +594,7 @@
+   static const uptr kShadowAdd = 0x200000000000ull;
+ };
+ 
+-/* Go on linux/aarch64 (48-bit VMA) and darwin/aarch64 (47-bit VMA)
++/* Go on linux/aarch64 (47- and 48-bit VMA) and darwin/aarch64 (47-bit VMA)
+ 0000 0000 1000 - 0000 1000 0000: executable
+ 0000 1000 0000 - 00c0 0000 0000: -
+ 00c0 0000 0000 - 00e0 0000 0000: heap
+diff --git a/compiler-rt/lib/tsan/rtl/tsan_platform_linux.cpp b/compiler-rt/lib/tsan/rtl/tsan_platform_linux.cpp
+--- a/compiler-rt/lib/tsan/rtl/tsan_platform_linux.cpp
++++ b/compiler-rt/lib/tsan/rtl/tsan_platform_linux.cpp
+@@ -225,9 +225,9 @@
+     Die();
+   }
+ #else
+-  if (vmaSize != 48) {
++  if (vmaSize != 47 && vmaSize != 48) {
+     Printf("FATAL: ThreadSanitizer: unsupported VMA range\n");
+-    Printf("FATAL: Found %zd - Supported 48\n", vmaSize);
++    Printf("FATAL: Found %zd - Supported 47 and 48\n", vmaSize);
+     Die();
+   }
+ #endif
