@@ -126,11 +126,11 @@ func (int32Type) ConvertValue(v any) (Value, error) {
 		}
 		return int64(u64), nil
 	case reflect.String:
-		i, err := strconv.Atoi(rv.String())
+		i, err := strconv.ParseInt(rv.String(), 10, 32)
 		if err != nil {
 			return nil, fmt.Errorf("sql/driver: value %q can't be converted to int32", v)
 		}
-		return int64(i), nil
+		return i, nil
 	}
 	return nil, fmt.Errorf("sql/driver: unsupported value %v (type %T) converting to int32", v, v)
 }
