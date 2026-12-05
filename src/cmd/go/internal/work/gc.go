@@ -395,6 +395,26 @@ func (a *Action) trimpath() string {
 		rewrite += d + "=>"
 	}
 
+	// Rewrite the rest of the module or of GOPATH/src too, for a file outside
+	// the package directory, such as an included assembly file.
+	if cfg.BuildTrimpath && !trimpathInvariant(a.Package) {
+		if m := a.Package.Module; m != nil {
+			dir := m.Dir
+			if dir == "" {
+				// The module is in the vendor directory.
+				rel := strings.TrimPrefix(a.Package.Internal.OrigImportPath, m.Path)
+				dir = strings.TrimSuffix(a.Package.Dir, filepath.FromSlash(rel))
+			}
+			to := m.Path
+			if m.Version != "" {
+				to += "@" + m.Version
+			}
+			rewrite += ";" + dir + "=>" + to
+		} else if !a.Package.Goroot && a.Package.Root != "" {
+			rewrite += ";" + filepath.Join(a.Package.Root, "src") + "=>"
+		}
+	}
+
 	return rewrite
 }
 
