@@ -19,6 +19,10 @@ View the trace in a web browser:
 
 	go tool trace trace.out
 
+On the User-defined regions page, enter a regular expression to find regions
+by name. Select View timeline to see the matches on their goroutines,
+including regions from different tasks and regions without a task.
+
 Generate a pprof-like profile from the trace:
 
 	go tool trace -pprof=TYPE trace.out > TYPE.pprof
