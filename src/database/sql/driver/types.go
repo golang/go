@@ -269,9 +269,14 @@ func (defaultConverter) ConvertValue(v any) (Value, error) {
 		// indirect pointers
 		if rv.IsNil() {
 			return nil, nil
-		} else {
-			return defaultConverter{}.ConvertValue(rv.Elem().Interface())
 		}
+		rv = rv.Elem()
+		if !rv.CanInterface() {
+			// The value cannot be stored in an interface,
+			// so it is of no type that can be converted.
+			return nil, fmt.Errorf("unsupported type %s, a %s", rv.Type(), rv.Kind())
+		}
+		return defaultConverter{}.ConvertValue(rv.Interface())
 	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
 		return rv.Int(), nil
 	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32:

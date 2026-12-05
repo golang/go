@@ -5,6 +5,7 @@
 package driver
 
 import (
+	"internal/runtime/sys"
 	"reflect"
 	"testing"
 	"time"
@@ -29,6 +30,15 @@ type (
 	t  time.Time
 	is []int
 )
+
+// notInHeap is a type that may not be allocated in the heap, like a C
+// type whose definition cgo has not seen.
+type notInHeap struct {
+	_ sys.NotInHeap
+	x int
+}
+
+var notInHeapValue notInHeap
 
 var valueConverterTests = []valueConverterTest{
 	{Bool, "true", true, ""},
@@ -58,6 +68,7 @@ var valueConverterTests = []valueConverterTest{
 	{DefaultParameterConverter, s("a"), "a", ""},
 	{DefaultParameterConverter, t(now), nil, "unsupported type driver.t, a struct"},
 	{DefaultParameterConverter, is{1}, nil, "unsupported type driver.is, a slice of int"},
+	{DefaultParameterConverter, &notInHeapValue, nil, "unsupported type driver.notInHeap, a struct"},
 	{DefaultParameterConverter, dec{exponent: -6}, dec{exponent: -6}, ""},
 }
 
