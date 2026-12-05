@@ -7559,6 +7559,12 @@ type nameTest struct {
 	want string
 }
 
+// localType returns a nil pointer to a type declared in a generic function.
+func localType[T any]() any {
+	type L struct{}
+	return (*L)(nil)
+}
+
 var nameTests = []nameTest{
 	{(*int32)(nil), "int32"},
 	{(*D1)(nil), "D1"},
@@ -7577,6 +7583,7 @@ var nameTests = []nameTest{
 	{(*B[struct {
 		X int `json:"]"`
 	}])(nil), `B[struct { X int "json:\"]\"" }]`},
+	{localType[A](), "L[reflect_test.A]"},
 	{(*TheNameOfThisTypeIsExactly255BytesLongSoWhenTheCompilerPrependsTheReflectTestPackageNameAndExtraStarTheLinkerRuntimeAndReflectPackagesWillHaveToCorrectlyDecodeTheSecondLengthByte0123456789_0123456789_0123456789_0123456789_0123456789_012345678)(nil), "TheNameOfThisTypeIsExactly255BytesLongSoWhenTheCompilerPrependsTheReflectTestPackageNameAndExtraStarTheLinkerRuntimeAndReflectPackagesWillHaveToCorrectlyDecodeTheSecondLengthByte0123456789_0123456789_0123456789_0123456789_0123456789_012345678"},
 }
 

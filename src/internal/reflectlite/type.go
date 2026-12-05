@@ -285,7 +285,9 @@ func (t rtype) Name() string {
 	}
 	s := t.String()
 	nameStart := 0
-	// Any type arguments start at the first '['.
+	// s is pkg.Name, optionally followed by type arguments in brackets.
+	// Type arguments can contain any text (such as struct tags), so
+	// look for the package qualifier only before the first '['.
 	for i := 0; i < len(s) && s[i] != '['; i++ {
 		if s[i] == '.' {
 			nameStart = i + 1
