@@ -2403,6 +2403,41 @@ func testTransportStreamEndsWhileBodyIsBeingWritten(t *testing.T) {
 	rt.wantStatus(413)
 }
 
+func TestTransportConnFlowControlWindow(t *testing.T) {
+	synctest.Test(t, testTransportConnFlowControlWindow)
+}
+func testTransportConnFlowControlWindow(t *testing.T) {
+	const maxBuffer = 1 << 20
+	tc := newTestClientConn(t, func(tr *http.Transport) {
+		tr.HTTP2 = &http.HTTP2Config{
+			MaxReceiveBufferPerConnection: maxBuffer,
+			MaxReceiveBufferPerStream:     maxBuffer,
+			MaxReadFrameSize:              16 << 20, // 16MiB
+		}
+	})
+	tc.greet()
+
+	// The connection window is the initial 65535 bytes plus maxBuffer,
+	// so the server may fill the window of one stream
+	// and send 65535 bytes more on another.
+	for _, size := range []int{maxBuffer, 65535} {
+		req, _ := http.NewRequest("GET", "https://dummy.tld/", nil)
+		rt := tc.roundTrip(req)
+		tc.wantFrameType(FrameHeaders)
+		tc.writeHeaders(HeadersFrameParam{
+			StreamID:   rt.streamID(),
+			EndHeaders: true,
+			EndStream:  false,
+			BlockFragment: tc.makeHeaderBlockFragment(
+				":status", "200",
+			),
+		})
+		rt.wantStatus(200)
+		tc.writeData(rt.streamID(), false, make([]byte, size))
+		tc.wantIdle()
+	}
+}
+
 func TestTransportFlowControl(t *testing.T) { synctest.Test(t, testTransportFlowControl) }
 func testTransportFlowControl(t *testing.T) {
 	const maxBuffer = 64 << 10 // 64KiB

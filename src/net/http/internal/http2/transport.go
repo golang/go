@@ -444,8 +444,11 @@ func (t *Transport) newClientConn(c net.Conn, internalStateHook func() error) (*
 
 	cc.bw.Write(clientPreface)
 	cc.fr.WriteSettings(initialSettings...)
-	cc.fr.WriteWindowUpdate(0, uint32(conf.MaxReceiveBufferPerConnection))
-	cc.inflow.init(int32(conf.MaxReceiveBufferPerConnection) + initialWindowSize)
+	// The connection starts with initialWindowSize inflow tokens,
+	// and the window must not exceed 2^31-1.
+	connFlow := min(int32(conf.MaxReceiveBufferPerConnection), math.MaxInt32-initialWindowSize)
+	cc.fr.WriteWindowUpdate(0, uint32(connFlow))
+	cc.inflow.init(connFlow + initialWindowSize)
 	cc.bw.Flush()
 	if cc.werr != nil {
 		cc.Close()
