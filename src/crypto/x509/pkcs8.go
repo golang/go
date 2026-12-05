@@ -91,26 +91,53 @@ func ParsePKCS8PrivateKey(der []byte) (key any, err error) {
 		if l := len(privKey.PrivateKey); l == 0 {
 			return nil, fmt.Errorf("x509: invalid ML-DSA private key length: %d", l)
 		}
-		switch privKey.PrivateKey[0] {
-		case 0x80: // IMPLICIT [0] OCTET STRING (seed)
-		case 0x04: // OCTET STRING (expandedKey)
-			return nil, errors.New("x509: semi-expanded ML-DSA private keys without seed are not supported")
-		case 0x30: // SEQUENCE (both)
-			return nil, errors.New(`x509: ML-DSA private keys with both seed and expanded key are not supported, use e.g. "openssl pkey -provparam ml-dsa.output_formats=seed-only" to convert to a seed-only key`)
-		default:
-			return nil, fmt.Errorf("x509: invalid ML-DSA private key: invalid ASN.1 tag %02x", privKey.PrivateKey[0])
-		}
-		if l := len(privKey.PrivateKey); l != 2+mldsa.PrivateKeySize {
-			return nil, fmt.Errorf("x509: invalid ML-DSA private key length: %d", l)
-		}
-		if privKey.PrivateKey[1] != mldsa.PrivateKeySize {
-			return nil, fmt.Errorf("x509: invalid ML-DSA private key ASN.1 encoding")
-		}
 		params, ok := mldsaParametersFromOID(privKey.Algo.Algorithm)
 		if !ok {
 			return nil, errors.New("x509: unknown ML-DSA parameters")
 		}
-		return mldsa.NewPrivateKey(params, privKey.PrivateKey[2:])
+		var seed, expandedKey []byte
+		switch privKey.PrivateKey[0] {
+		case 0x80: // IMPLICIT [0] OCTET STRING (seed)
+			if l := len(privKey.PrivateKey); l != 2+mldsa.PrivateKeySize {
+				return nil, fmt.Errorf("x509: invalid ML-DSA private key length: %d", l)
+			}
+			if privKey.PrivateKey[1] != mldsa.PrivateKeySize {
+				return nil, fmt.Errorf("x509: invalid ML-DSA private key ASN.1 encoding")
+			}
+			seed = privKey.PrivateKey[2:]
+		case 0x04: // OCTET STRING (expandedKey)
+			return nil, errors.New("x509: semi-expanded ML-DSA private keys without seed are not supported")
+		case 0x30: // SEQUENCE (both)
+			// OpenSSL writes this format by default. RFC 9881, Section 8.2
+			// says to check that the expanded key matches the seed, and to
+			// reject the key if it does not. Only the seed is kept.
+			var both struct {
+				Seed        []byte
+				ExpandedKey []byte
+			}
+			if rest, err := asn1.Unmarshal(privKey.PrivateKey, &both); err != nil {
+				return nil, fmt.Errorf("x509: invalid ML-DSA private key: %v", err)
+			} else if len(rest) != 0 {
+				return nil, errors.New("x509: invalid ML-DSA private key: trailing data")
+			}
+			if l := len(both.Seed); l != mldsa.PrivateKeySize {
+				return nil, fmt.Errorf("x509: invalid ML-DSA private key seed length: %d", l)
+			}
+			if l := len(both.ExpandedKey); l != mldsaExpandedKeySize(params) {
+				return nil, fmt.Errorf("x509: invalid ML-DSA expanded private key length: %d", l)
+			}
+			seed, expandedKey = both.Seed, both.ExpandedKey
+		default:
+			return nil, fmt.Errorf("x509: invalid ML-DSA private key: invalid ASN.1 tag %02x", privKey.PrivateKey[0])
+		}
+		key, err := mldsa.NewPrivateKey(params, seed)
+		if err != nil {
+			return nil, err
+		}
+		if expandedKey != nil && !mldsaExpandedKeyMatchesSeed(params, seed, expandedKey) {
+			return nil, errors.New("x509: invalid ML-DSA private key: expanded key does not match seed")
+		}
+		return key, nil
 
 	case privKey.Algo.Algorithm.Equal(oidPublicKeyX25519):
 		if l := len(privKey.Algo.Parameters.FullBytes); l != 0 {
