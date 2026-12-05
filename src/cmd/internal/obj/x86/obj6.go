@@ -577,6 +577,7 @@ func rewriteToUseGot(ctxt *obj.Link, p *obj.Prog, newprog obj.ProgAlloc) {
 	p1.To.Reg = reg
 
 	p2.As = p.As
+	p2.Scond = p.Scond
 	p2.From = p.From
 	p2.To = p.To
 	p2.RestArgs = p.RestArgs
