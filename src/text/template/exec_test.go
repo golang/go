@@ -9,6 +9,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"internal/runtime/sys"
 	"io"
 	"iter"
 	"reflect"
@@ -2210,6 +2211,118 @@ func BenchmarkExecuteMethodCall(b *testing.B) {
 	for b.Loop() {
 		if err := tmpl.Execute(io.Discard, data); err != nil {
 			b.Fatal(err)
+		}
+	}
+}
+
+// notInHeap is a type that may not be allocated in the heap, like a C
+// type whose definition cgo has not seen.
+type notInHeap struct {
+	_ sys.NotInHeap
+	X int
+}
+
+// notInHeapStringer is such a type with a String method.
+type notInHeapStringer struct {
+	_ sys.NotInHeap
+	X int
+}
+
+func (p *notInHeapStringer) String() string { return fmt.Sprint("stringer ", p.X) }
+
+type notInHeapData struct {
+	N  notInHeap
+	P  *notInHeap
+	A  [2]notInHeap
+	S  []notInHeap
+	T  notInHeapStringer
+	PT *notInHeapStringer
+}
+
+var (
+	notInHeapPointee  = notInHeap{X: 2}
+	notInHeapElems    = [2]notInHeap{{X: 5}, {X: 6}}
+	notInHeapStringee = notInHeapStringer{X: 8}
+
+	notInHeapTestData = notInHeapData{
+		N:  notInHeap{X: 1},
+		P:  &notInHeapPointee,
+		A:  [2]notInHeap{{X: 3}, {X: 4}},
+		S:  notInHeapElems[:],
+		T:  notInHeapStringer{X: 7},
+		PT: &notInHeapStringee,
+	}
+)
+
+// TestPrintNotInterfaceable tests that printing a value that cannot be
+// stored in an interface is an execution error rather than a panic, and
+// that a pointer to such a value is printed as fmt prints the pointer.
+func TestPrintNotInterfaceable(t *testing.T) {
+	exec := func(text string, data any) (string, error) {
+		t.Helper()
+		tmpl, err := New("X").Parse(text)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var buf strings.Builder
+		err = tmpl.Execute(&buf, data)
+		return buf.String(), err
+	}
+	const cantPrint = "can't print"
+
+	// A value obtained through an unexported field cannot be stored
+	// in an interface.
+	hidden := reflect.ValueOf(&struct {
+		x int
+		p *int
+	}{1, new(int)}).Elem()
+	for i := range hidden.NumField() {
+		_, err := exec("{{.}}", hidden.Field(i))
+		if err == nil || !strings.Contains(err.Error(), cantPrint) {
+			t.Errorf("printing unexported field %d: got error %v, want one containing %q", i, err, cantPrint)
+		}
+	}
+
+	data := &notInHeapTestData
+
+	// Self-check that the field we're testing with cannot be converted
+	// to an interface. Otherwise this test is not doing what we intend.
+	if reflect.ValueOf(data).Elem().FieldByName("N").CanInterface() {
+		t.Fatal("CanInterface reports true for a not-in-heap value")
+	}
+
+	// The fields and methods of such a value can be printed.
+	for _, tt := range []struct{ text, want string }{
+		{"{{.N.X}} {{.P.X}} {{(index .A 1).X}} {{range .S}}{{.X}}{{end}}", "1 2 4 56"},
+		{"{{.T}} {{.PT}} {{print .PT}}", "stringer 7 stringer 8 stringer 8"},
+	} {
+		got, err := exec(tt.text, data)
+		if err != nil || got != tt.want {
+			t.Errorf("%s: got %q, %v, want %q", tt.text, got, err, tt.want)
+		}
+	}
+
+	// A pointer to such a value is not dereferenced, and is instead
+	// printed as a pointer.
+	want := fmt.Sprint(data.P)
+	for _, text := range []string{"{{.P}}", "{{with .P}}{{.}}{{end}}"} {
+		if got, err := exec(text, data); err != nil || got != want {
+			t.Errorf("%s: got %q, %v, want %q", text, got, err, want)
+		}
+	}
+
+	// The value itself cannot be printed.
+	for _, text := range []string{
+		"{{.N}}",
+		"{{index .A 1}}",
+		"{{range .S}}{{.}}{{end}}",
+		"{{with .N}}{{.}}{{end}}",
+		"{{$x := .N}}{{$x}}",
+		"{{or .N 1}}",
+	} {
+		_, err := exec(text, data)
+		if err == nil || !strings.Contains(err.Error(), cantPrint) {
+			t.Errorf("%s: got error %v, want one containing %q", text, err, cantPrint)
 		}
 	}
 }

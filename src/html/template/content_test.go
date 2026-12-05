@@ -7,6 +7,8 @@ package template
 import (
 	"bytes"
 	"fmt"
+	"internal/runtime/sys"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -454,5 +456,63 @@ func TestEscapingNilNonemptyInterfaces(t *testing.T) {
 
 	if !bytes.Equal(want.Bytes(), got.Bytes()) {
 		t.Errorf("expected %q got %q", string(want.Bytes()), string(got.Bytes()))
+	}
+}
+
+// notInHeap is a type that may not be allocated in the heap, like a C
+// type whose definition cgo has not seen.
+type notInHeap struct {
+	_ sys.NotInHeap
+	X int
+}
+
+var (
+	notInHeapPointee  = notInHeap{X: 2}
+	notInHeapTestData = struct {
+		N notInHeap
+		P *notInHeap
+	}{notInHeap{X: 1}, &notInHeapPointee}
+)
+
+// TestNotInterfaceable tests that a pointer to a value that cannot be
+// stored in an interface is escaped as the pointer is formatted, and
+// that escaping such a value itself is an error rather than a panic.
+func TestNotInterfaceable(t *testing.T) {
+	exec := func(text string) (string, error) {
+		t.Helper()
+		tmpl, err := New("x").Parse(text)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var buf strings.Builder
+		err = tmpl.Execute(&buf, &notInHeapTestData)
+		return buf.String(), err
+	}
+
+	// Self-check that the field we're testing with cannot be converted
+	// to an interface. Otherwise this test is not doing what we intend.
+	if reflect.ValueOf(&notInHeapTestData).Elem().FieldByName("N").CanInterface() {
+		t.Fatal("CanInterface reports true for a not-in-heap value")
+	}
+
+	// A pointer to such a value is not dereferenced, and is instead
+	// escaped as a pointer. In JavaScript, it is marshaled as JSON,
+	// which follows pointers.
+	text := strings.ReplaceAll(fmt.Sprint(notInHeapTestData.P), "&", "&amp;")
+	for _, tt := range []struct{ text, want string }{
+		{`<p>{{.P}}</p>`, `<p>` + text + `</p>`},
+		{`<p title="{{.P}}"></p>`, `<p title="` + text + `"></p>`},
+		{`<script>var x = {{.P}};</script>`, `<script>var x = {"X":2};</script>`},
+	} {
+		if got, err := exec(tt.text); err != nil || got != tt.want {
+			t.Errorf("%s: got %q, %v, want %q", tt.text, got, err, tt.want)
+		}
+	}
+
+	// The value itself cannot be escaped.
+	for _, text := range []string{`<p>{{.N}}</p>`, `<script>var x = {{.N}};</script>`} {
+		if _, err := exec(text); err == nil {
+			t.Errorf("%s: got no error, want one", text)
+		}
 	}
 }
