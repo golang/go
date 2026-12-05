@@ -413,6 +413,7 @@ func newAbiDesc(t *funcType, rcvr *abi.Type) abiDesc {
 	if abi.FloatArgRegs > 0 {
 		checkNoSIMD(t)
 	}
+	checkInOutAllocatable(t)
 
 	// We need to add space for this argument to
 	// the frame so that it can spill args into it.
@@ -519,6 +520,27 @@ func checkNoSIMD(t *funcType) {
 		if containsSIMD(res) {
 			panicSIMD(t)
 		}
+	}
+}
+
+// checkInOutAllocatable panics if any parameter or result of t has a
+// not-in-heap type.
+//
+// To call a function, or to run a function made by MakeFunc, reflect
+// copies each argument and result between Values and the argument
+// frame, and the Values of results and of MakeFunc arguments refer to
+// memory that reflect allocates. A value of not-in-heap type may not
+// be copied like that.
+//
+// A method receiver is not checked: it is always passed as a single
+// pointer-shaped word (see addRcvr), which for a value receiver points
+// to the value where it is.
+func checkInOutAllocatable(t *funcType) {
+	for _, arg := range t.InSlice() {
+		mustBeAllocatable("function with parameter of type", arg)
+	}
+	for _, res := range t.OutSlice() {
+		mustBeAllocatable("function with result of type", res)
 	}
 }
 

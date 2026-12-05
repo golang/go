@@ -11,6 +11,7 @@ import (
 	. "reflect"
 	"runtime/cgo"
 	"slices"
+	"sort"
 	"testing"
 	"unsafe"
 )
@@ -309,3 +310,87 @@ func TestNotInHeapFuncLayout(t *testing.T) {
 		check(t)
 	})
 }
+
+// TestNotInHeapCopy checks that reflect refuses to copy a value of a
+// not-in-heap type into memory of its own, and still operates on such
+// values where they are.
+func TestNotInHeapCopy(t *testing.T) {
+	const conv = "conversion to interface of value of type"
+	f := func() {}
+	v := ValueOf(&global_nih).Elem()
+	typ := v.Type()
+	if v.CanInterface() || v.CanConvert(typ) {
+		t.Errorf("CanInterface() = %v, CanConvert() = %v, want false, false", v.CanInterface(), v.CanConvert(typ))
+	}
+	var i any
+	for _, tt := range []struct {
+		what string
+		f    func()
+	}{
+		{conv, func() { v.Interface() }},
+		{conv, func() { TypeAssert[any](v) }},
+		{conv, func() { ValueOf(&i).Elem().Set(v) }},
+		{"Convert of value of type", func() { v.Convert(typ) }},
+		// A function with such a parameter or result cannot be
+		// written in Go, so take one from another function.
+		{"function with parameter of type", func() {
+			NewAt(FuncOf([]Type{typ}, nil, false), unsafe.Pointer(&f)).Elem().Call([]Value{v})
+		}},
+		{"function with result of type", func() {
+			MakeFunc(FuncOf(nil, []Type{typ}, false), func([]Value) []Value { return nil })
+		}},
+	} {
+		mustPanicNotAllocatable(t, tt.what, tt.f)
+	}
+
+	// The value can still be used where it is, and a zero value, which is
+	// not addressable, can still be made and copied in place.
+	v.Set(v)
+	if z := Zero(typ); !z.IsZero() || z.CanAddr() {
+		t.Errorf("Zero: IsZero() = %v, CanAddr() = %v, want true, false", z.IsZero(), z.CanAddr())
+	}
+	if !v.Equal(v) || v.IsZero() {
+		t.Errorf("Equal(itself) = %v, IsZero() = %v, want true, false", v.Equal(v), v.IsZero())
+	}
+	if !DeepEqual(v.Addr().Interface(), v.Addr().Interface()) {
+		t.Errorf("DeepEqual of pointers to the value = false")
+	}
+
+	// A slice cannot be converted to an array of a not-in-heap type,
+	// which would copy the elements, but can be converted to a pointer
+	// to one.
+	s := ValueOf(global_nihOuter.Arr[:])
+	arrayType := TypeFor[*[2]nih]().Elem()
+	mustPanicNotAllocatable(t, "Convert to type", func() { s.Convert(arrayType) })
+	if !s.CanConvert(PointerTo(arrayType)) {
+		t.Errorf("CanConvert([]nih to *[2]nih) = false, want true")
+	}
+
+	// Elements are set, zeroed, copied and swapped in place. Swapper,
+	// and sort.Slice, which uses its own copy of it, swap an element
+	// larger than a word through a temporary, but swapping is still an
+	// operation in place, like *p, *q = *q, *p.
+	outers := global_nihOuters[:]
+	for i, x := range []int{2, 0, 1} {
+		outers[i].N.x = x
+	}
+	ov := ValueOf(outers)
+	for _, step := range []struct {
+		name string
+		f    func()
+		want [3]int
+	}{
+		{"Copy", func() { Copy(ov.Slice(1, 2), ov.Slice(0, 1)) }, [3]int{2, 2, 1}},
+		{"SetZero", func() { ov.Index(1).SetZero() }, [3]int{2, 0, 1}},
+		{"Swapper", func() { Swapper(outers)(0, 1) }, [3]int{0, 2, 1}},
+		{"sort.Slice", func() { sort.Slice(outers, func(i, j int) bool { return outers[i].N.x < outers[j].N.x }) }, [3]int{0, 1, 2}},
+	} {
+		step.f()
+		if got := [3]int{outers[0].N.x, outers[1].N.x, outers[2].N.x}; got != step.want {
+			t.Errorf("after %s: elements have x = %v, want %v", step.name, got, step.want)
+		}
+	}
+}
+
+// global_nihOuters is modified in place by TestNotInHeapCopy.
+var global_nihOuters [3]nihOuter

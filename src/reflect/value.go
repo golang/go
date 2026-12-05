@@ -1508,7 +1508,7 @@ func (v Value) CanInterface() bool {
 	if v.flag == 0 {
 		panic(&ValueError{"reflect.Value.CanInterface", Invalid})
 	}
-	return v.flag&flagRO == 0
+	return v.flag&flagRO == 0 && !v.typ().NotInHeap()
 }
 
 // Interface returns v's current value as an interface{}.
@@ -1532,6 +1532,7 @@ func valueInterface(v Value, safe bool) any {
 		// writable or methods or function that should not be callable.
 		panic("reflect.Value.Interface: cannot return value obtained from unexported field or method")
 	}
+	mustBeAllocatable("conversion to interface of value of type", v.typ())
 
 	if v.kind() == Interface {
 		// Special case: return the element inside the interface.
@@ -1565,6 +1566,7 @@ func TypeAssert[T any](v Value) (T, bool) {
 		// writable or methods or function that should not be callable.
 		panic("reflect.TypeAssert: cannot return value obtained from unexported field or method")
 	}
+	mustBeAllocatable("conversion to interface of value of type", v.typ())
 
 	typ := abi.TypeFor[T]()
 
@@ -3146,6 +3148,20 @@ func Zero(typ Type) Value {
 		panic("reflect: Zero(nil)")
 	}
 	t := &typ.(*rtype).t
+	// Zero is allowed for a not-in-heap type, one that contains
+	// runtime/cgo.Incomplete, although reflect otherwise refuses to copy
+	// values of such a type into memory of its own. The result is not
+	// addressable, so it can only be read or copied in place with Set.
+	// For a type of up to abi.ZeroValSize bytes, which includes the
+	// incomplete C types cgo declares (they have size zero in Go), it
+	// refers to shared zero memory and allocates nothing. A larger zero
+	// value is allocated in the heap, which is safe: the only reference
+	// to it is the Value's own pointer, which the GC traces. The danger
+	// with a not-in-heap value in the heap is a *T referring to it, which
+	// the GC does not trace, and since the result is not addressable, no
+	// *T can be made from it. Generic code such as decoders often resets
+	// a value with v.Set(Zero(v.Type())), so rejecting Zero would break
+	// such code for these types.
 	fl := flag(t.Kind())
 	if !t.IsDirectIface() {
 		var p unsafe.Pointer
@@ -3184,6 +3200,11 @@ func New(typ Type) Value {
 // would free the value while it is in use. A not-in-heap type may also
 // not be the key or element type of a map or the element type of a
 // channel, as in the compiler.
+//
+// It must also guard every operation that copies a value of type t
+// into memory that reflect allocates for it, such as storing it in an
+// interface or passing it to a function. A value of such a type can
+// only be used where it is.
 func mustBeAllocatable(what string, t *abi.Type) {
 	if t.NotInHeap() {
 		panic("reflect: " + what + " that may not be allocated in heap (possibly undefined cgo C type)")
@@ -3238,11 +3259,14 @@ func (v Value) assignTo(context string, dst *abi.Type, target unsafe.Pointer) Va
 // If the usual Go conversion rules do not allow conversion
 // of the value v to type t, or if converting v to type t panics, Convert panics.
 func (v Value) Convert(t Type) Value {
-	t = toType(t.common())
-	op := convertOp(t.common(), v.typ())
+	tt := t.common()
+	t = toType(tt)
+	op := convertOp(tt, v.typ())
 	if op == nil {
 		panic("reflect.Value.Convert: value of type " + stringFor(v.typ()) + " cannot be converted to type " + t.String())
 	}
+	mustBeAllocatable("Convert of value of type", v.typ())
+	mustBeAllocatable("Convert to type", tt)
 	return op(v, t)
 }
 
@@ -3252,6 +3276,11 @@ func (v Value) CanConvert(t Type) bool {
 	vt := v.Type()
 	t = toType(t.common())
 	if !vt.ConvertibleTo(t) {
+		return false
+	}
+	// Converting from or to a type that may not be allocated in the
+	// heap would copy a value of that type, so Convert panics.
+	if vt.common().NotInHeap() || t.common().NotInHeap() {
 		return false
 	}
 	// Converting from slice to array or to pointer-to-array can panic

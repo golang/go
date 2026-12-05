@@ -64,6 +64,9 @@ func Swapper(slice any) func(i, j int) {
 	}
 
 	s := (*unsafeheader.Slice)(v.ptr)
+	// This is allowed even for a not-in-heap element type: a swap
+	// operates on the elements in place, like *p, *q = *q, *p, and tmp
+	// is never visible outside the returned function.
 	tmp := unsafe_New(typ) // swap scratch space
 
 	return func(i, j int) {
