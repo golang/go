@@ -5779,6 +5779,15 @@ func (s *state) storeTypeScalars(t *types.Type, left, right *ssa.Value, skip ski
 		lenAddr := s.newValue1I(ssaop.OpOffPtr, s.f.Config.Types.IntPtr, s.config.PtrSize, left)
 		s.store(types.Types[types.TINT], lenAddr, len)
 	case t.IsSlice():
+		if t.Elem().NotInHeap() && skip&skipPtr == 0 {
+			// The data pointer of a slice of a not-in-heap type is
+			// not a GC pointer, so storeTypePtrs does not store it.
+			// Like a pointer to a not-in-heap type (issue 42032),
+			// it is a scalar.
+			elType := types.NewPtr(t.Elem())
+			ptr := s.newValue1(ssaop.OpSlicePtr, elType, right)
+			s.store(elType, left, ptr)
+		}
 		if skip&skipLen == 0 {
 			len := s.newValue1(ssaop.OpSliceLen, types.Types[types.TINT], right)
 			lenAddr := s.newValue1I(ssaop.OpOffPtr, s.f.Config.Types.IntPtr, s.config.PtrSize, left)
@@ -5822,6 +5831,9 @@ func (s *state) storeTypePtrs(t *types.Type, left, right *ssa.Value) {
 		ptr := s.newValue1(ssaop.OpStringPtr, s.f.Config.Types.BytePtr, right)
 		s.store(s.f.Config.Types.BytePtr, left, ptr)
 	case t.IsSlice():
+		if t.Elem().NotInHeap() {
+			break // stored by storeTypeScalars
+		}
 		elType := types.NewPtr(t.Elem())
 		ptr := s.newValue1(ssaop.OpSlicePtr, elType, right)
 		s.store(elType, left, ptr)
