@@ -17,15 +17,18 @@ import (
 
 // Exec replaces the current process with an invocation of exe with the current
 // command-line arguments and environment, or runs it as a subprocess and exits
-// on platforms without syscall.Exec. name is used in error messages.
+// on Windows and Plan 9. name is used in error messages.
 func Exec(name, exe string) {
 	// On Windows, there is no syscall.Exec, so the best we can do
 	// is run a subprocess and exit with the same status.
 	// Doing the same on Unix would be a problem because it wouldn't
 	// propagate signals and such, but there are no signals on Windows.
+	// On Plan 9, syscall.Exec replaces only the calling process:
+	// the other processes running the go command stay behind and
+	// keep its standard output and error open, so run a subprocess.
 	// We also use the exec case when GODEBUG=gotoolchainexec=0,
 	// to allow testing this code even when not on Windows.
-	if godebug.New("#gotoolchainexec").Value() == "0" || runtime.GOOS == "windows" {
+	if godebug.New("#gotoolchainexec").Value() == "0" || runtime.GOOS == "windows" || runtime.GOOS == "plan9" {
 		cmd := exec.Command(exe, os.Args[1:]...)
 		cmd.Stdin = os.Stdin
 		cmd.Stdout = os.Stdout
