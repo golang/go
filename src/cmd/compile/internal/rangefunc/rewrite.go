@@ -1070,6 +1070,13 @@ func (r *rewriter) computeBranchNext() {
 	forStack = append(forStack, nil)
 	syntax.Inspect(r.body, func(n syntax.Node) bool {
 		if n != nil {
+			if lit, ok := n.(*syntax.FuncLit); ok && !r.rangefuncBodyClosures[lit] {
+				// Labels in a function literal are in a different scope
+				// and cannot be the target of a branch in this function.
+				// (Function literals generated for range-over-func loop
+				// bodies hold this function's statements and are visited.)
+				return false
+			}
 			stack = append(stack, n)
 			if nfor, ok := forRangeFunc(n); ok {
 				forStack = append(forStack, nfor)
@@ -1077,15 +1084,7 @@ func (r *rewriter) computeBranchNext() {
 			if n, ok := n.(*syntax.LabeledStmt); ok {
 				l := n.Label.Value
 				labels = append(labels, l)
-				f := forStack[len(forStack)-1]
-				if _, existed := r.labelLoop[l]; existed {
-					// The typechecker has already validated that labels are unique within this scope.
-					// If a duplicate label 'X' is encountered, it must reside in a nested scope
-					// (e.g., inside a function literal). Because nested labels do not affect
-					// the current control flow analysis, they can be safely ignored.
-				} else {
-					r.labelLoop[l] = f
-				}
+				r.labelLoop[l] = forStack[len(forStack)-1]
 			}
 		} else {
 			n := stack[len(stack)-1]
