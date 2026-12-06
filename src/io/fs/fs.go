@@ -216,6 +216,37 @@ const (
 	ModePerm FileMode = 0777 // Unix permission bits
 )
 
+// Common Unix file and directory permission values for [FileMode].
+//
+// File and Dir in the names describe typical uses. The values contain only
+// permission bits; the Dir constants do not include [ModeDir].
+//
+// On Unix, the process's umask can remove permissions when a file or directory
+// is created. Other systems may use only some of these bits.
+const (
+	// PermFilePrivate lets only the owner read and write a file (0o600).
+	PermFilePrivate FileMode = 0o600
+
+	// PermFilePublic lets the owner read and write a file, and everyone else
+	// read it (0o644).
+	PermFilePublic FileMode = 0o644
+
+	// PermFileShared lets the owner and group read and write a file, and
+	// everyone else read it (0o664).
+	PermFileShared FileMode = 0o664
+
+	// PermDirPrivate gives only the owner full access to a directory (0o700).
+	PermDirPrivate FileMode = 0o700
+
+	// PermDirPublic gives the owner full access to a directory, and lets
+	// everyone else list its contents and enter it (0o755).
+	PermDirPublic FileMode = 0o755
+
+	// PermDirShared gives the owner and group full access to a directory, and
+	// lets everyone else list its contents and enter it (0o775).
+	PermDirShared FileMode = 0o775
+)
+
 func (m FileMode) String() string {
 	const str = "dalTLDpSugct?"
 	var buf [32]byte // Mode is uint32.
