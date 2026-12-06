@@ -344,6 +344,13 @@ definitions and declarations, then the two output files will produce
 duplicate symbols and the linker will fail. To avoid this, definitions
 must be placed in preambles in other files, or in C source files.
 
+Do not forward-declare a Go function exported with //export in a C
+preamble. A handwritten declaration can conflict with the declaration
+that cgo generates (for example, due to mismatched linkage or
+platform-specific attributes). Instead, put C code that refers to the
+exported function in a separate C source file in the package and include
+"_cgo_export.h" there.
+
 # Passing pointers
 
 Go is a garbage collected language, and the garbage collector needs to
