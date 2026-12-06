@@ -63,8 +63,7 @@ func notesleep(n *note) {
 	} else {
 		// Sleep for an arbitrary-but-moderate interval to poll libc interceptors.
 		const ns = 10e6
-		for atomic.Loaduintptr(&n.key) == 0 {
-			semasleep(ns)
+		for semasleep(ns) < 0 {
 			asmcgocall(*cgo_yield, nil)
 		}
 	}
