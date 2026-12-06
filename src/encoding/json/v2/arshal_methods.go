@@ -323,7 +323,8 @@ func makeMethodUnmarshaler(fncs *unmarshaler, t reflect.Type) *unmarshaler {
 		return fncs
 	}
 
-	if _, ok := implements(t, textUnmarshalerType); ok {
+	_, hasUnmarshalText := implements(t, textUnmarshalerType)
+	if hasUnmarshalText {
 		fncs.nonDefault = true
 		fncs.fnc = func(dec *jsontext.Decoder, va alwaysAddressableValue, uo *jsonopts.Struct) error {
 			xd := export.Decoder(dec)
@@ -361,9 +362,10 @@ func makeMethodUnmarshaler(fncs *unmarshaler, t reflect.Type) *unmarshaler {
 		fncs.nonDefault = true
 		prevUnmarshal := fncs.fnc
 		fncs.fnc = func(dec *jsontext.Decoder, va alwaysAddressableValue, uo *jsonopts.Struct) error {
-			if uo.Flags.Get(jsonflags.CallMethodsWithLegacySemantics) &&
+			if !hasUnmarshalText && uo.Flags.Get(jsonflags.CallMethodsWithLegacySemantics) &&
 				export.Decoder(dec).Tokens.Last.NeedObjectName() {
-				// Do not call UnmarshalJSON on map keys.
+				// v1 only considers methods on a map key if its pointer
+				// implements TextUnmarshaler. Then UnmarshalJSON takes precedence.
 				return prevUnmarshal(dec, va, uo)
 			}
 			val, err := dec.ReadValue()
