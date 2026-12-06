@@ -801,13 +801,15 @@ func (state *DebugState) processValue(v *Value, vSlots []SlotID, vReg *ssabase.R
 	case v.Op == ssaop.OpStoreReg:
 		home := state.F.GetHome(v.ID).(LocalSlot)
 		stackOffset := state.StackOffset(home)<<1 | 1
+		srcReg, ok := state.F.GetHome(v.Args[0].ID).(*ssabase.Register)
+		if !ok {
+			break
+		}
 		for _, slot := range vSlots {
 			last := locs.slots[slot]
-			if last.absent() {
-				if state.LoggingLevel > 1 {
-					state.Logf("at %v: unexpected spill of unnamed register %s\n", v, vReg)
-				}
-				break
+			if !last.Registers.HasReg(ssaop.Register(srcReg.Num)) {
+				// Skip slots not currently in the spilled register.
+				continue
 			}
 
 			setSlot(slot, VarLoc{last.Registers, StackOffset(stackOffset)})
