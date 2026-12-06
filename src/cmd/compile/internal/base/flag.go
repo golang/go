@@ -190,7 +190,7 @@ func ParseFlags() {
 	Debug.PGOInline = 1
 	Debug.PGODevirtualize = 2
 	Debug.SyncFrames = -1            // disable sync markers by default
-	Debug.VariableMakeThreshold = 32 // 32 byte default for stack allocated make results
+	Debug.VariableMakeThreshold = 32 // 32 byte default for stack allocated make results (must be 0 or a runtime size class <= 128, or <= 512 on 64-bit)
 	Debug.ZeroCopy = 1
 	Debug.RangeFuncCheck = 1
 	Debug.MergeLocals = 1
