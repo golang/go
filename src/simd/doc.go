@@ -24,6 +24,11 @@ There are also simd "mask" types that abstract the mask registers
 present in some architectures, otherwise these will be implemented
 as bit masks.
 
+SIMD vector and mask types have variable size: their size is determined
+at runtime (see [VectorBits]). Consequently, the result of calling
+[unsafe.Sizeof] on a value of one of these types is not a constant and
+cannot be used as an array length or in a constant expression.
+
 # Obtaining SIMD values
 
 The zero value of a SIMD vector type is valid and represents a zero vector.
