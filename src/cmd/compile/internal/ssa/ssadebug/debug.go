@@ -313,6 +313,7 @@ func BuildFuncDebug(ctxt *obj.Link, f *ssa.Func, loggingLevel int, stackOffset f
 
 	// Recreate the LocalSlot for each stack-only variable.
 	// This would probably be better as an output from stackframe.
+	var varDefs []*ir.Name // variables with both named values and an OpVarDef
 	for _, b := range f.Blocks {
 		for _, v := range b.Values {
 			if v.Op == ssaop.OpVarDef {
@@ -326,6 +327,8 @@ func BuildFuncDebug(ctxt *obj.Link, f *ssa.Func, loggingLevel int, stackOffset f
 					state.Slots = append(state.Slots, slot)
 					state.VarParts[n] = []ssa.SlotID{ssa.SlotID(len(state.Slots) - 1)}
 					state.Vars = append(state.Vars, n)
+				} else {
+					varDefs = append(varDefs, n)
 				}
 			}
 		}
@@ -360,9 +363,23 @@ func BuildFuncDebug(ctxt *obj.Link, f *ssa.Func, loggingLevel int, stackOffset f
 
 	state.InitializeCache(f, len(state.VarParts), len(state.Slots))
 
+	// Track only one variable for each group backed by the same SSA values.
+	var locFor []int32
+	if n := len(state.Vars); n > 1 {
+		// Allocate locFor (n) plus an odd-sized hash table (2n+1, load < 50%).
+		buf := f.Cache.AllocInt32Slice(3*n + 1)
+		defer f.Cache.FreeInt32Slice(buf)
+		locFor = buf[:n]
+		coalesceVarLocs(state, f, varDefs, locFor, buf[n:])
+	}
 	for i, slot := range f.Names {
 		if ir.IsSynthetic(slot.N) || !ssa.IsVarWantedForDebug(slot.N) {
 			continue
+		}
+		if locFor != nil {
+			if varID := state.SlotVars[i]; locFor[varID] != int32(varID) {
+				continue
+			}
 		}
 		for _, value := range f.NamedValues[slot] {
 			state.ValueNames[value.ID] = append(state.ValueNames[value.ID], ssa.SlotID(i))
@@ -371,12 +388,69 @@ func BuildFuncDebug(ctxt *obj.Link, f *ssa.Func, loggingLevel int, stackOffset f
 
 	blockLocs := state.Liveness()
 	state.BuildLocationLists(blockLocs)
+	for varID, src := range locFor {
+		state.Lists[varID] = state.Lists[src]
+	}
 
 	// Populate "rval" with what we've computed.
 	rval.Slots = state.Slots
 	rval.VarSlots = state.VarSlots
 	rval.Vars = state.Vars
 	rval.LocationLists = state.Lists
+}
+
+// coalesceVarLocs sets locFor[v] to the earliest variable whose pieces have
+// the same sizes and naming SSA values as v, or to v itself. Variables backed
+// by the same SSA values always have identical location lists unless an
+// OpVarDef assigns one its own stack slot directly. table is scratch space
+// for open-addressed hashing and must have len(table) > len(locFor).
+func coalesceVarLocs(state *ssa.DebugState, f *ssa.Func, varDefs []*ir.Name, locFor, table []int32) {
+	// table hashes each variable's parts so that those with equal parts
+	// can share the same canonical variable in locFor.
+	clear(table)
+	for varID := range locFor {
+		locFor[varID] = int32(varID)
+	}
+	for _, n := range varDefs {
+		// OpVarDef assigns the variable its own stack slot directly.
+		locFor[state.SlotVars[state.VarParts[n][0]]] = -1
+	}
+	same := func(a, b ssa.SlotID) bool {
+		sa, sb := state.Slots[a], state.Slots[b]
+		return sa.Type.Size() == sb.Type.Size() && slices.Equal(f.NamedValues[sa], f.NamedValues[sb])
+	}
+	const fnvOffset, fnvPrime uint32 = 2166136261, 16777619
+	for varID, parts := range state.VarSlots {
+		// A variable given a stack slot by OpVarDef keeps its own location list.
+		if locFor[varID] < 0 {
+			locFor[varID] = int32(varID)
+			continue
+		}
+		hash, named := (fnvOffset^uint32(len(parts)))*fnvPrime, false
+		for _, part := range parts {
+			for _, v := range f.NamedValues[state.Slots[part]] {
+				hash = (hash ^ uint32(v.ID)) * fnvPrime
+				named = true
+			}
+		}
+		if !named {
+			continue
+		}
+		// Open-addressed table of 1-based variable IDs.
+		for i := hash % uint32(len(table)); ; {
+			if table[i] == 0 {
+				table[i] = int32(varID) + 1
+				break
+			}
+			if other := table[i] - 1; slices.EqualFunc(parts, state.VarSlots[other], same) {
+				locFor[varID] = other
+				break
+			}
+			if i++; i == uint32(len(table)) {
+				i = 0
+			}
+		}
+	}
 }
 
 // varOffset returns the offset of slot within the user variable it was
