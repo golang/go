@@ -161,6 +161,7 @@ func (cfw *CoverageDataWriter) writeSegmentPreamble(args map[string]string, ws *
 // AppendSegment appends a new segment to a counter data, with a new
 // args section followed by a payload of counter data clauses.
 func (cfw *CoverageDataWriter) AppendSegment(args map[string]string, visitor CounterVisitor) error {
+	cfw.csh = coverage.CounterSegmentHeader{}
 	cfw.stab = &stringtab.Writer{}
 	cfw.stab.InitWriter()
 	cfw.stab.Lookup("")
