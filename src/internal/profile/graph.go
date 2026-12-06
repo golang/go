@@ -19,7 +19,6 @@ package profile
 
 import (
 	"fmt"
-	"sort"
 	"strings"
 )
 
@@ -458,19 +457,6 @@ func (g *Graph) String() string {
 	return strings.Join(s, "\n")
 }
 
-// Sort returns a slice of the edges in the map, in a consistent
-// order. The sort order is first based on the edge weight
-// (higher-to-lower) and then by the node names to avoid flakiness.
-func (em EdgeMap) Sort() []*Edge {
-	el := make(edgeList, 0, len(em))
-	for _, w := range em {
-		el = append(el, w)
-	}
-
-	sort.Sort(el)
-	return el
-}
-
 // Sum returns the total weight for a set of nodes.
 func (em EdgeMap) Sum() int64 {
 	var ret int64
@@ -478,38 +464,4 @@ func (em EdgeMap) Sum() int64 {
 		ret += edge.Weight
 	}
 	return ret
-}
-
-type edgeList []*Edge
-
-func (el edgeList) Len() int {
-	return len(el)
-}
-
-func (el edgeList) Less(i, j int) bool {
-	if el[i].Weight != el[j].Weight {
-		return abs64(el[i].Weight) > abs64(el[j].Weight)
-	}
-
-	from1 := el[i].Src.Info.PrintableName()
-	from2 := el[j].Src.Info.PrintableName()
-	if from1 != from2 {
-		return from1 < from2
-	}
-
-	to1 := el[i].Dest.Info.PrintableName()
-	to2 := el[j].Dest.Info.PrintableName()
-
-	return to1 < to2
-}
-
-func (el edgeList) Swap(i, j int) {
-	el[i], el[j] = el[j], el[i]
-}
-
-func abs64(i int64) int64 {
-	if i < 0 {
-		return -i
-	}
-	return i
 }
