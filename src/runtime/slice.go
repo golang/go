@@ -528,6 +528,10 @@ func growsliceBuf(oldPtr unsafe.Pointer, newLen, oldCap, num int, et *_type, buf
 	// Instead, we try to just bump up to the next size class.
 	// This will ensure that we don't waste any space when we eventually
 	// call moveSlice with the resulting slice.
+	// The compiler requires -d=variablemakethreshold to be a runtime size
+	// class <= gc.MinSizeForMallocHeader (128 on 32-bit, 512 on 64-bit)
+	// so roundupsize does not add gc.MallocHeaderSize for pointerful types,
+	// ensuring newCap <= bufLen.
 	newCap := int(roundupsize(uintptr(newLen)*et.Size_, !et.Pointers()) / et.Size_)
 
 	// Zero slice beyond newLen.
