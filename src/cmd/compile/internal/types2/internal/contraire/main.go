@@ -7,7 +7,7 @@
 package main
 
 import (
-	"cmd/compile/internal/contraire"
+	"cmd/compile/internal/types2/internal/contraire"
 	"encoding/json"
 	"flag"
 	"fmt"
