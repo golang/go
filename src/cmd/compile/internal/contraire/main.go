@@ -43,9 +43,6 @@ var (
 	// (Optional) Write output to a file; otherwise print a summary.
 	outPath = flag.String("out", "", "path to output JSON file")
 
-	// (Optional) Sets type-checking to use go/parser and go/types.
-	std = flag.Bool("std", false, "use go/types")
-
 	// ============================= Worker Flags =============================
 
 	// Instructs the binary to execute in worker mode. If true, trials, outPath,
@@ -61,7 +58,7 @@ func main() {
 	flag.Parse()
 
 	if *worker {
-		if err := contraire.RunWorker(*trials, *cfgPath, *outPath, *lockPath, *std); err != nil {
+		if err := contraire.RunWorker(*trials, *cfgPath, *outPath, *lockPath); err != nil {
 			log.Fatal(err)
 		}
 		return
@@ -86,7 +83,7 @@ func main() {
 		}
 	}
 
-	out, err := contraire.RunDriver(exe, os.TempDir(), *trials, *workers, *timeout, cfg, *std)
+	out, err := contraire.RunDriver(exe, os.TempDir(), *trials, *workers, *timeout, cfg)
 	if err != nil {
 		log.Fatal(err)
 	}

@@ -20,7 +20,7 @@ import (
 
 // RunDriver manages workers that generate and type-check programs. It returns a
 // summary of the workers' outputs (or an error).
-func RunDriver(workerExe, workDir string, trials, workers int, timeout time.Duration, cfg *Config, std bool) (*Output, error) {
+func RunDriver(workerExe, workDir string, trials, workers int, timeout time.Duration, cfg *Config) (*Output, error) {
 	if trials < 1 {
 		return nil, errors.New("trials must be positive")
 	}
@@ -63,7 +63,7 @@ func RunDriver(workerExe, workDir string, trials, workers int, timeout time.Dura
 		if i < remainder {
 			trials++
 		}
-		if err := w.newShard(trials, cfgPath, std); err != nil {
+		if err := w.newShard(trials, cfgPath); err != nil {
 			return nil, err
 		}
 	}
@@ -86,7 +86,7 @@ func RunDriver(workerExe, workDir string, trials, workers int, timeout time.Dura
 				if trialsLeft == 0 {
 					delete(active, i)
 				} else {
-					if err := w.newShard(trialsLeft, cfgPath, std); err != nil {
+					if err := w.newShard(trialsLeft, cfgPath); err != nil {
 						return nil, err
 					}
 				}
@@ -137,7 +137,7 @@ type shard struct {
 	trialsDone int          // mutable
 }
 
-func (w *worker) newShard(trials int, cfgPath string, std bool) error {
+func (w *worker) newShard(trials int, cfgPath string) error {
 	if err := w.initDir(); err != nil {
 		return err
 	}
@@ -149,9 +149,6 @@ func (w *worker) newShard(trials int, cfgPath string, std bool) error {
 	}
 	if cfgPath != "" {
 		args = append(args, "-cfg", cfgPath)
-	}
-	if std {
-		args = append(args, "-std")
 	}
 	cmd := exec.Command(w.workerExe, args...)
 	if err := cmd.Start(); err != nil {

@@ -49,24 +49,22 @@ func TestContraire(t *testing.T) {
 		}
 	}
 
-	for _, std := range [...]bool{false, true} {
-		out, err := RunDriver(exe, dir, 100_000, runtime.GOMAXPROCS(0), 1*time.Second, nil, std)
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Logf("std=%v trials=%d successes=%d typeErrors=%d", std, out.TrialsDone, out.Successes, out.TypeErrors)
+	out, err := RunDriver(exe, dir, 100_000, runtime.GOMAXPROCS(0), 1*time.Second, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("trials=%d successes=%d typeErrors=%d", out.TrialsDone, out.Successes, out.TypeErrors)
 
-		if out.ParseErrors > 0 {
-			report(parseErrorIssue, "std=%v: got %d parse errors, want 0", std, out.ParseErrors)
-		}
-		if out.Panic != nil {
-			report(panicIssue, "std=%v: panic:\n%s", std, out.Panic.Source)
-		}
-		if out.Crash != nil {
-			report(crashIssue, "std=%v: crash:\n%s", std, out.Crash.Source)
-		}
-		if out.Hang != nil {
-			report(hangIssue, "std=%v: hang:\n%s", std, out.Hang.Source)
-		}
+	if out.ParseErrors > 0 {
+		report(parseErrorIssue, "got %d parse errors, want 0", out.ParseErrors)
+	}
+	if out.Panic != nil {
+		report(panicIssue, "panic:\n%s", out.Panic.Source)
+	}
+	if out.Crash != nil {
+		report(crashIssue, "crash:\n%s", out.Crash.Source)
+	}
+	if out.Hang != nil {
+		report(hangIssue, "hang:\n%s", out.Hang.Source)
 	}
 }

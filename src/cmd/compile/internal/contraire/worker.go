@@ -11,17 +11,13 @@ import (
 	"cmd/compile/internal/types2"
 	"encoding/json"
 	"fmt"
-	"go/ast"
-	"go/parser"
-	"go/token"
-	"go/types"
 	"os"
 	"strings"
 	"syscall"
 )
 
 // RunWorker executes a shard of trials sequentially.
-func RunWorker(trials int, cfgPath, outPath, lockPath string, std bool) error {
+func RunWorker(trials int, cfgPath, outPath, lockPath string) error {
 	if trials < 1 {
 		return fmt.Errorf("trials %d must be positive", trials)
 	}
@@ -90,7 +86,7 @@ func RunWorker(trials int, cfgPath, outPath, lockPath string, std bool) error {
 	)
 	for trialsDone < trials {
 		// Type-check the in-hand program.
-		switch check(next.Source, std) {
+		switch check(next.Source) {
 		case parseErr:
 			parseErrors++
 		case typeErr:
@@ -136,35 +132,13 @@ const (
 )
 
 // check parses and type-checks src.
-func check(src string, std bool) (out tcOutcome) {
+func check(src string) (out tcOutcome) {
 	defer func() {
 		if r := recover(); r != nil {
 			out = panik
 		}
 	}()
 
-	if std {
-		return checkStd(src)
-	}
-	return checkGC(src)
-}
-
-// checkStd parses and type-checks src using the standard library's facilities.
-func checkStd(src string) tcOutcome {
-	fset := token.NewFileSet()
-	f, err := parser.ParseFile(fset, "p.go", src, 0)
-	if err != nil {
-		return parseErr
-	}
-	conf := types.Config{Error: func(error) {}}
-	if _, err := conf.Check("p", fset, []*ast.File{f}, nil); err != nil {
-		return typeErr
-	}
-	return success
-}
-
-// checkGC parses and type-checks src using the compiler's facilities.
-func checkGC(src string) tcOutcome {
 	f, err := syntax.Parse(syntax.NewFileBase("p.go"), strings.NewReader(src), nil, nil, 0)
 	if err != nil {
 		return parseErr
