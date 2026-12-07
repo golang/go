@@ -75,7 +75,7 @@ func RunDriver(workerExe, workDir string, trials, workers int, timeout time.Dura
 	ticker := time.NewTicker(timeout)
 	defer ticker.Stop()
 
-	acc := &Output{}
+	acc := &Output{Invariants: make(map[string]*ScoredProg)}
 	for len(active) > 0 {
 		<-ticker.C
 		for i, w := range active {

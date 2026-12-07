@@ -12,8 +12,10 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"maps"
 	"os"
 	"runtime"
+	"slices"
 	"time"
 )
 
@@ -111,6 +113,9 @@ func main() {
 		}
 		if out.Hang != nil {
 			fmt.Printf("hang:\n%s\n", out.Hang.Source)
+		}
+		for _, id := range slices.Sorted(maps.Keys(out.Invariants)) {
+			fmt.Printf("invariant %s:\n%s\n", id, out.Invariants[id].Source)
 		}
 	}
 }

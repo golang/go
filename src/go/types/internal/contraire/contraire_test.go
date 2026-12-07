@@ -12,8 +12,10 @@ package contraire
 import (
 	"fmt"
 	"internal/testenv"
+	"maps"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"testing"
 	"time"
 )
@@ -25,6 +27,7 @@ const (
 	panicIssue      = ""
 	crashIssue      = ""
 	hangIssue       = "https://go.dev/issue/83845"
+	invariantIssue  = ""
 )
 
 func TestContraire(t *testing.T) {
@@ -69,5 +72,8 @@ func TestContraire(t *testing.T) {
 	}
 	if out.Hang != nil {
 		report(hangIssue, "hang:\n%s", out.Hang.Source)
+	}
+	for _, id := range slices.Sorted(maps.Keys(out.Invariants)) {
+		report(invariantIssue, "invariant %s:\n%s", id, out.Invariants[id].Source)
 	}
 }

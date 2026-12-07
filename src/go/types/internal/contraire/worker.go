@@ -78,15 +78,17 @@ func RunWorker(trials int, cfgPath, outPath, lockPath string) error {
 	}
 
 	var (
-		trialsDone  int
-		parseErrors int
-		typeErrors  int
-		successes   int
-		minPanic    *ScoredProg
+		trialsDone    int
+		parseErrors   int
+		typeErrors    int
+		successes     int
+		minPanic      *ScoredProg
+		minInvariants = make(map[string]*ScoredProg)
 	)
 	for trialsDone < trials {
-		// Type-check the in-hand program.
-		switch check(next.Source) {
+		// Type-check and validate the in-hand program.
+		out, invIDs := check(next.Source)
+		switch out {
 		case parseErr:
 			parseErrors++
 		case typeErr:
@@ -95,6 +97,9 @@ func RunWorker(trials int, cfgPath, outPath, lockPath string) error {
 			successes++
 		case panik:
 			minPanic = minProg(minPanic, next)
+		}
+		for _, id := range invIDs {
+			minInvariants[id] = minProg(minInvariants[id], next)
 		}
 		trialsDone++
 
@@ -113,6 +118,7 @@ func RunWorker(trials int, cfgPath, outPath, lockPath string) error {
 			TypeErrors:  typeErrors,
 			Successes:   successes,
 			Panic:       minPanic,
+			Invariants:  minInvariants,
 		}); err != nil {
 			return err
 		}
