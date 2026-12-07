@@ -60,7 +60,11 @@ func setConfigDefaults(conf *Config, server bool) {
 	} else {
 		setDefault(&conf.MaxReceiveBufferPerStream, 1, math.MaxInt32, transportDefaultStreamFlow)
 	}
-	setDefault(&conf.MaxReadFrameSize, minMaxFrameSize, maxFrameSize, defaultMaxReadFrameSize)
+	if server {
+		setDefault(&conf.MaxReadFrameSize, minMaxFrameSize, maxFrameSize, defaultMaxReadFrameSize)
+	} else {
+		setDefault(&conf.MaxReadFrameSize, minMaxFrameSize, maxFrameSize, minMaxFrameSize)
+	}
 	setDefault(&conf.PingTimeout, 1, math.MaxInt64, 15*time.Second)
 }
 

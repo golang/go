@@ -2410,7 +2410,7 @@ func testTransportFlowControl(t *testing.T) {
 		tr.HTTP2 = &http.HTTP2Config{
 			MaxReceiveBufferPerConnection: maxBuffer,
 			MaxReceiveBufferPerStream:     maxBuffer,
-			MaxReadFrameSize:              16 << 20, // 16MiB
+			MaxReadFrameSize:              MaxFrameSize,
 		}
 	})
 	tc.greet()
@@ -3496,19 +3496,17 @@ func TestTransportMaxFrameReadSize(t *testing.T) {
 		maxReadFrameSize uint32
 		want             uint32
 	}{{
+		maxReadFrameSize: 0,
+		want:             MinMaxFrameSize,
+	}, {
 		maxReadFrameSize: 64000,
 		want:             64000,
 	}, {
 		maxReadFrameSize: 1024,
-		// Setting x/net/Transport.MaxReadFrameSize to an out of range value clips.
-		//
-		// Setting net/http.Transport.HTTP2Config.MaxReadFrameSize to
-		// an out of range value reverts to the default (the more common
-		// behavior for out of range fields).
-		//
-		// This test's expectation changed when the http2 package moved into
-		// net/http, since the configuration field set changed.
-		want: DefaultMaxReadFrameSize,
+		want:             MinMaxFrameSize,
+	}, {
+		maxReadFrameSize: MaxFrameSize + 1,
+		want:             MinMaxFrameSize,
 	}} {
 		synctestSubtest(t, fmt.Sprint(test.maxReadFrameSize), func(t *testing.T) {
 			tc := newTestClientConn(t, func(h2 *http.HTTP2Config) {
