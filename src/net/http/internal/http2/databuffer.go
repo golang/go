@@ -89,8 +89,9 @@ func (b *dataBuffer) Read(p []byte) (int, error) {
 		ntotal += n
 		b.r += n
 		b.size -= n
-		// If the first chunk has been consumed, advance to the next chunk.
-		if b.r == len(b.chunks[0]) {
+		// If the first chunk has been fully consumed, release it.
+		// Advance to the next chunk, if any.
+		if fullyConsumed := n == len(readFrom); fullyConsumed {
 			putDataBufferChunk(b.chunks[0])
 			end := len(b.chunks) - 1
 			copy(b.chunks[:end], b.chunks[1:])
