@@ -1,6 +1,6 @@
 # Without GOEXPERIMENT=vetfiles, go test runs cmd/vet, as it always has:
 # the analysis driver, the go.vet files of the standard library and of
-# the user have no effect.
+# the user, and the -debug-vet flags have no effect.
 
 [short] skip 'runs go test'
 
@@ -10,6 +10,9 @@ stderr '[/\\]vet(\.exe)?"? .*vet\.cfg'
 
 # A go.vet file, even an invalid one, is ignored.
 go test ./q
+
+! go test -debug-vetconfig ./p
+stderr 'go: -debug-vetconfig requires GOEXPERIMENT=vetfiles'
 
 # With the setting, the analysis driver runs instead of cmd/vet, and
 # the go.vet files are read.

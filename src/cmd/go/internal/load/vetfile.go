@@ -68,7 +68,7 @@ func readVetFile(dir, dirPath string, std bool) []*VetRef {
 		}
 		var refs []*VetRef
 		for _, decl := range f.Decls {
-			refs = append(refs, &VetRef{Decl: decl, Std: std})
+			refs = append(refs, &VetRef{Decl: decl, Std: std, DirPath: dirPath})
 		}
 		return refs
 	})

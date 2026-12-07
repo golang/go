@@ -302,6 +302,10 @@ func (b *Builder) HasAnalysisActions() bool { return len(b.analysis.actions) > 0
 // (see AnalysisVetAction), in order of first appearance.
 func (b *Builder) AnalysisRefs() []*load.VetRef { return b.analysis.refs }
 
+// AnalysisMetaAction returns the analysismeta action created by
+// SetAnalysisTool, or nil if there is none.
+func (b *Builder) AnalysisMetaAction() *Action { return b.analysis.meta }
+
 // analysisMeta is the actor for the analysismeta action.
 // It runs the tool's metadata query, plans the analysis,
 // and reports reference problems.

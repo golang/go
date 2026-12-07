@@ -55,6 +55,7 @@ const analysisVetPackage = "internal/analysis/suite/vet"
 type VetRef struct {
 	Decl    *vetfile.Decl // syntactic declaration in go.vet file
 	Std     bool          // declaration is in the standard library
+	DirPath string        // import path of the directory of the declaring file, if any
 	matched bool          // whether this ref negated a positive ref for some root package
 
 	// Problems records problems with the reference encountered

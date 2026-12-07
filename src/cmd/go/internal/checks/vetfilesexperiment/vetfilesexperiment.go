@@ -81,6 +81,7 @@ func isExperimentFile(pkg *types.Package, filename string) bool {
 	// cmd/go/internal/vetfile/vetfile_test.go
 	// cmd/go/internal/work/analysis.go
 	// cmd/go/internal/work/analysis_profile.go
+	// cmd/go/internal/work/analysis_vetconfig.go
 
 	if path == "cmd/go/internal/vetfile" {
 		return true // entire package
