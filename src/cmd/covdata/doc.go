@@ -76,5 +76,26 @@ specifics on usage of a given mode):
 	$ go tool covdata debugdump -i=indir
 	<human readable output>
 	$
+
+All modes accept the -pkg flag, which restricts the operation to
+packages matching a comma-separated list of package patterns (see
+"go help packages"). Coverage data records the import path of each
+package, and an import path pattern is matched against these import
+paths:
+
+	$ go tool covdata percent -i=profiledir -pkg=cov-example/...
+	cov-example/p	coverage: 41.1% of statements
+	$
+
+A relative or absolute pattern, like ./..., names directories, so
+covdata runs "go list" in the current directory to find the import
+paths of the packages the pattern matches. The pattern thus matches
+the same packages as for "go test" run in the current directory.
+Build constraints apply as well: a pattern with a wildcard, like
+./..., does not match a package with all of its files excluded by
+build constraints, so to match packages built with build tags, set
+the same tags in GOFLAGS:
+
+	$ GOFLAGS=-tags=integration go tool covdata percent -i=profiledir -pkg=./...
 */
 package main
