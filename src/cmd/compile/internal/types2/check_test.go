@@ -32,6 +32,7 @@ package types2_test
 import (
 	"bytes"
 	"cmd/compile/internal/syntax"
+	"cmd/compile/internal/types2/internal/validate"
 	"flag"
 	"fmt"
 	"go/build"
@@ -193,7 +194,7 @@ func testFiles(t *testing.T, filenames []string, srcs [][]byte, colDelta uint, m
 	// errlist holds parse errors from parseFiles (and type-checking errors from
 	// conf.Error when !listErrors); err is the first type-checking error from Check.
 	hasErrors := len(errlist) > 0 || err != nil
-	if vs := CheckInvariants(pkg, &info, hasErrors); len(vs) > 0 {
+	if vs := validate.CheckInvariants(pkg, &info, hasErrors); len(vs) > 0 {
 		for _, v := range vs {
 			t.Errorf("%s: invariant failure: %v", pkgName, v.Err)
 		}

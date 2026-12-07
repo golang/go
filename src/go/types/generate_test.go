@@ -156,6 +156,11 @@ var filemap = map[string]action{
 	// "initorder.go": fixErrErrorfCall, // disabled for now due to unresolved error_ use implications for gopls
 	"instantiate.go":      func(f *ast.File) { fixTokenPos(f); fixCheckErrorfCall(f); fixSprintf(f) },
 	"instantiate_test.go": func(f *ast.File) { renameImportPath(f, `"cmd/compile/internal/types2"->"go/types"`) },
+	"internal/validate/validate.go": func(f *ast.File) {
+		renameImportPath(f, `"cmd/compile/internal/types2"->"go/types"`)
+		renameSelectorExprs(f, "ident.Value->ident.Name")
+		renameIdents(f, "types2->types")
+	},
 	"literals.go": func(f *ast.File) {
 		insertImportPath(f, `"go/token"`)
 		renameImportPath(f, `"cmd/compile/internal/syntax"->"go/ast"`)

@@ -645,6 +645,9 @@ var depsRules = `
 	encoding/binary, go/types
 	< go/types/exportdata;
 
+	FMT, go/types
+	< go/types/internal/validate;
+
 	FMT, flag, go/types, time
 	< go/analysis;
 

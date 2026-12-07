@@ -10,6 +10,7 @@ package types2_test
 import (
 	"bytes"
 	"cmd/compile/internal/syntax"
+	"cmd/compile/internal/types2/internal/validate"
 	"errors"
 	"fmt"
 	"go/build"
@@ -431,7 +432,7 @@ func typecheckFiles(path string, filenames []string, importer Importer) (*Packag
 	}
 
 	// Perform checks of API invariants.
-	if vs := CheckInvariants(pkg, &info, false); len(vs) > 0 {
+	if vs := validate.CheckInvariants(pkg, &info, false); len(vs) > 0 {
 		errs := make([]error, len(vs))
 		for i, v := range vs {
 			errs[i] = v.Err
