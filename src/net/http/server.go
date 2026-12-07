@@ -2350,7 +2350,7 @@ func (h unencryptedHTTP2Request) ServeHTTP(rw ResponseWriter, req *Request) {
 	if req.RemoteAddr == "" {
 		req.RemoteAddr = h.c.RemoteAddr().String()
 	}
-	h.srv.serveHTTP(rw, req, h.srv.Handler)
+	h.srv.serveHTTP(rw, req, false, h.srv.Handler)
 }
 
 // unencryptedNetConnInTLSConn is used to pass an unencrypted net.Conn to
@@ -2420,10 +2420,26 @@ func (c *conn) serveHTTP2(ctx context.Context, sawClientPreface bool) {
 		c.bufr = nil
 	}
 
-	c.server.serveHTTP2Conn(ctx, c.rwc, c.server.Handler, sawClientPreface, nil, nil, func() {
-		c.close()
-		c.setState(c.rwc, StateClosed, runHooks)
-	})
+	c.server.serveHTTP2Conn(ctx, {
+		conn:             c.rwc,
+		handler:          c.server.Handler,
+		sawClientPreface: sawClientPreface,
+		onClose: func() {
+			c.close()
+			c.setState(c.rwc, StateClosed, runHooks)
+		}})
+}
+
+// serveHTTP2ConnOpts is defined here rather than in http2server.go,
+// because we need the type even when not including the HTTP/2 server.
+type serveHTTP2ConnOpts struct {
+	conn                  net.Conn
+	handler               Handler
+	disableOptionsHandler bool     // set to disable the OPTIONS * handler
+	sawClientPreface      bool     // set when the client preface has already been consumed
+	upgradeReq            *Request // h2c upgrade request
+	settings              []byte   // h2c upgrade settings
+	onClose               func()
 }
 
 func (w *response) sendExpectationFailed() {
@@ -3580,7 +3596,7 @@ func (c ConnState) String() string {
 //
 //go:linkname badServeHTTP net/http.serverHandler.ServeHTTP
 func badServeHTTP(srv *Server, rw ResponseWriter, req *Request) {
-	srv.serveHTTP(rw, req, srv.Handler)
+	srv.serveHTTP(rw, req, false, srv.Handler)
 }
 
 // AllowQuerySemicolons returns a handler that serves requests by converting any
@@ -3828,10 +3844,10 @@ func (s *Server) ServeTLS(l net.Listener, certFile, keyFile string) error {
 // HandleRequest returns a non-nil error if the handler panics.
 // It returns [ErrAbortHandler] if the handler panicked with that value.
 func (s *Server) HandleRequest(w ResponseWriter, req *Request) error {
-	return s.handleRequest(w, req, s.Handler)
+	return s.handleRequest(w, req, false, s.Handler)
 }
 
-func (s *Server) handleRequest(w ResponseWriter, req *Request, h Handler) (err error) {
+func (s *Server) handleRequest(w ResponseWriter, req *Request, disableOptionsHandler bool, h Handler) (err error) {
 	didPanic := true
 	defer func() {
 		if !didPanic {
@@ -3850,16 +3866,16 @@ func (s *Server) handleRequest(w ResponseWriter, req *Request, h Handler) (err e
 		}
 		err = fmt.Errorf("http: panic serving %v: %v", req.RemoteAddr, e)
 	}()
-	s.serveHTTP(w, req, h)
+	s.serveHTTP(w, req, disableOptionsHandler, h)
 	didPanic = false
 	return nil
 }
 
-func (s *Server) serveHTTP(rw ResponseWriter, req *Request, handler Handler) {
+func (s *Server) serveHTTP(rw ResponseWriter, req *Request, disableOptionsHandler bool, handler Handler) {
 	if handler == nil {
 		handler = DefaultServeMux
 	}
-	if !s.DisableGeneralOptionsHandler && req.RequestURI == "*" && req.Method == "OPTIONS" {
+	if !s.DisableGeneralOptionsHandler && !disableOptionsHandler && req.RequestURI == "*" && req.Method == "OPTIONS" {
 		handler = globalOptionsHandler{}
 	}
 
@@ -4083,7 +4099,7 @@ type http3ServerHandler struct {
 // ServeHTTP ensures that http3ServerHandler implements the Handler interface,
 // and gives an HTTP/3 server implementation access to the net/http handler.
 func (h *http3ServerHandler) ServeHTTP(w ResponseWriter, r *Request) {
-	h.srv.serveHTTP(w, r, h.srv.Handler)
+	h.srv.serveHTTP(w, r, false, h.srv.Handler)
 }
 
 // Addr gives an HTTP/3 server implementation the address that it should listen
@@ -4424,7 +4440,7 @@ func (h initALPNRequest) ServeHTTP(rw ResponseWriter, req *Request) {
 	if req.RemoteAddr == "" {
 		req.RemoteAddr = h.c.RemoteAddr().String()
 	}
-	h.srv.serveHTTP(rw, req, h.srv.Handler)
+	h.srv.serveHTTP(rw, req, false, h.srv.Handler)
 }
 
 // loggingConn is used for debugging.
