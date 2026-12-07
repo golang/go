@@ -85,6 +85,26 @@ stderr 'analyzer "bad" \(via bad\) is undocumented'
 stdout '^FAIL\s+example.com/m/ok\s.*\[build failed\]$'
 stdout '^FAIL\s+example.com/m/bad\s.*\[build failed\]$'
 
+# A reference to a missing variable makes the analysis tool fail to
+# compile. The generated source positions each variable at its first
+# reference (by a //line directive), so the compiler reports the
+# error there; the second reference to Missing goes unreported. A
+# disable in the import closure is linked, so it is checked too.
+! go test ./missing
+stderr '^# analysistool$'
+stderr 'missing[/\\]go.vet:1: undefined: a0.Missing$'
+! stderr 'missing[/\\]go.vet:2:'
+stderr 'missing[/\\]go.vet:3: undefined: a0.Missing2$'
+! stderr 'analysistool.go'
+! stderr 'missing.go:1:1: alpha'
+stdout '^ok '
+
+# A referenced package that fails to build is reported by the
+# compiler, but nothing reports the reference.
+! go test ./broken
+stderr 'brokencheck[/\\]brokencheck.go:8:[0-9]+: undefined: nonesuch$'
+! stderr 'broken[/\\]go.vet'
+
 # The global scope (go test's default checks) is permitted only in
 # GOROOT/src/go.vet; disable does not accept it at all.
 ! go test ./globalbad
@@ -232,6 +252,31 @@ enable . example.com/m/alpha.Suite
 enable . example.com/m/alpha.Analyzer[*]
 enable . example.com/m/alpha.Suite[alpha,nonesuch]
 disable . example.com/m/alpha.Suite[nonesuch2]
+-- missing/missing.go --
+package missing
+-- missing/missing_test.go --
+package missing
+-- missing/go.vet --
+enable . example.com/m/alpha.Missing
+enable ./... example.com/m/alpha.Missing
+disable . example.com/m/alpha.Missing2
+enable . example.com/m/alpha.Analyzer
+-- brokencheck/brokencheck.go --
+package brokencheck
+
+import "go/analysis"
+
+var Analyzer = &analysis.Analyzer{
+	Name: "broken",
+	Doc:  "doc",
+	Run:  func(pass *analysis.Pass) (any, error) { return nonesuch, nil },
+}
+-- broken/broken.go --
+package broken
+-- broken/broken_test.go --
+package broken
+-- broken/go.vet --
+enable . example.com/m/brokencheck.Analyzer
 -- globalbad/go.vet --
 enable global example.com/m/alpha.Analyzer
 disable global "alpha"
