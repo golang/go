@@ -106,3 +106,18 @@ TEXT x_cgo_init<>(SB),NOSPLIT|NOFRAME,$0-0
 	RET
 GLOBL _cgo_init(SB), NOPTR, $8
 DATA _cgo_init+0(SB)/8, $x_cgo_init<>(SB)
+
+#ifdef const_tsanEnabled
+// x_cgo_yield calls strncpy(&cgoYieldDst, &cgoYieldSrc, 0) using the C ABI
+// so TSAN libc interceptors deliver pending asynchronous signals.
+TEXT x_cgo_yield<>(SB),NOSPLIT|NOFRAME,$0-0
+	MOV	$·cgoYieldDst(SB), X10
+	MOV	$·cgoYieldSrc(SB), X11
+	MOV	ZERO, X12
+	MOV	$·libc_strncpy(SB), X6
+	MOV	(X6), X6
+	JMP	(X6)
+
+GLOBL _cgo_yield(SB), NOPTR, $8
+DATA _cgo_yield+0(SB)/8, $x_cgo_yield<>(SB)
+#endif

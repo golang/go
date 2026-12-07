@@ -1,6 +1,7 @@
-# Test that runtime/cgo uses pure-Go files under GOEXPERIMENT=runtimecgopurego
-# even when -msan or -fsanitize=thread is enabled, and falls back to C files
-# only when GOEXPERIMENT=noruntimecgopurego is set.
+# Test that cmd/go adds the "tsan" tool tag when -fsanitize=thread is present
+# in CC, CGO_CPPFLAGS, or CGO_CFLAGS, and that runtime/cgo uses pure-Go files
+# under GOEXPERIMENT=runtimecgopurego (selecting cgo_tsan.go / cgo_msan.go) and
+# falls back to C files only when GOEXPERIMENT=noruntimecgopurego is set.
 
 env GOOS=linux
 env GOARCH=amd64
@@ -10,29 +11,107 @@ env CC=
 env CGO_CPPFLAGS=
 env CGO_CFLAGS=
 
-# Default: pure-Go runtime/cgo (no C files).
-go list -f '{{.CFiles}}' runtime/cgo
-stdout '^\[\]$'
+# Default: no tsan tag, pure-Go runtime/cgo with cgo_notsan.go (no C files).
+go list -f '{{.CFiles}} {{.GoFiles}}' runtime/cgo
+stdout '^\[\] .*cgo_notsan\.go'
+! stdout 'cgo_tsan\.go'
 
-# CGO_CFLAGS=-fsanitize=thread still uses pure-Go runtime/cgo.
+# CGO_CFLAGS=-fsanitize=thread enables tsan tag and selects cgo_tsan.go.
+env CGO_CFLAGS='-O2 -fsanitize=undefined,thread'
+go list -f '{{.CFiles}} {{.GoFiles}}' runtime/cgo
+stdout '^\[\] .*cgo_tsan\.go'
+! stdout 'cgo_notsan\.go'
+
+# Later -fno-sanitize=thread disables tsan tag.
+env CGO_CFLAGS='-fsanitize=thread -fno-sanitize=thread'
+go list -f '{{.GoFiles}}' runtime/cgo
+stdout 'cgo_notsan\.go'
+
+# CC flags enable tsan tag, and later CGO_CFLAGS can override them.
+env CGO_CFLAGS=
+env CC='clang -fsanitize=thread'
+go list -f '{{.GoFiles}}' runtime/cgo
+stdout 'cgo_tsan\.go'
+env CGO_CFLAGS=-fno-sanitize=all
+go list -f '{{.GoFiles}}' runtime/cgo
+stdout 'cgo_notsan\.go'
+
+# -fsanitize=thread cannot be combined with -race, -msan, or -asan.
+env CC=
 env CGO_CFLAGS=-fsanitize=thread
-go list -f '{{.CFiles}}' runtime/cgo
-stdout '^\[\]$'
+! go list -race runtime/cgo
+stderr 'go: may not use -race and tsan \(-fsanitize=thread\) simultaneously'
+! go list -msan runtime/cgo
+stderr 'go: may not use -msan and tsan \(-fsanitize=thread\) simultaneously'
+! go list -asan runtime/cgo
+stderr 'go: may not use -asan and tsan \(-fsanitize=thread\) simultaneously'
+
+# Unsupported TSAN platforms do not enable the tsan tag.
+env GOOS=aix
+env GOARCH=ppc64
+go list -f '{{.GoFiles}}' runtime/cgo
+stdout 'cgo_notsan\.go'
+! stdout 'cgo_tsan\.go'
+env GOOS=ios
+env GOARCH=arm64
+go list -f '{{.GoFiles}}' runtime/cgo
+stdout 'cgo_notsan\.go'
+! stdout 'cgo_tsan\.go'
+env GOOS=android
+env GOARCH=arm64
+go list -f '{{.GoFiles}}' runtime/cgo
+stdout 'cgo_notsan\.go'
+! stdout 'cgo_tsan\.go'
+env GOOS=linux
+env GOARCH=amd64
+env CGO_CFLAGS=
 
 # -msan still uses pure-Go runtime/cgo (and includes cgo_msan.go).
-env CGO_CFLAGS=
-go list -msan -f '{{.CFiles}}' runtime/cgo
-stdout '^\[\]$'
-go list -msan -f '{{.GoFiles}}' runtime/cgo
-stdout 'cgo_msan\.go'
+go list -msan -f '{{.CFiles}} {{.GoFiles}}' runtime/cgo
+stdout '^\[\] .*cgo_msan\.go'
 
 # GOEXPERIMENT=noruntimecgopurego uses C runtime/cgo files.
 env GOEXPERIMENT=noruntimecgopurego
 go list -f '{{.CFiles}}' runtime/cgo
 stdout 'gcc_libinit_unix.c'
 
+# Pure-Go runtime/cgo with tsan emits preferlinkext.
+env GOEXPERIMENT=runtimecgopurego
+env GOCACHE=$WORK/gocache
+mkdir $GOCACHE
+
+env CGO_CFLAGS=
+env CGO_LDFLAGS=-fsanitize=thread
+go build -n -x runtime/cgo
+! stderr preferlinkext
+
+env CGO_CFLAGS=-fsanitize=thread
+go build -n -x runtime/cgo
+stderr preferlinkext
+
+# GORESTRICTEDBUILD=1 rejects TSAN enabled via C compiler flags,
+# but allows builds when CGO_ENABLED=0.
+env GORESTRICTEDBUILD=1
+! go build -o $devnull ./pure
+stderr 'tsan \(-fsanitize=thread\) is not allowed when GORESTRICTEDBUILD=1'
+env CGO_ENABLED=0
+go build -n -o $devnull ./pure
+env CGO_ENABLED=1
+env GORESTRICTEDBUILD=0
+
+[short] stop
+
+# Building runtime/cgo with tsan succeeds, hits the build cache on rebuild,
+# and uses a distinct cache entry from -tags=tsan without preferlinkext.
+go build -x runtime/cgo
+stderr preferlinkext
+go build -x runtime/cgo
+! stderr preferlinkext
+
 -- go.mod --
 module m
 
--- p.go --
-package p
+-- pure/main.go --
+package main
+
+func main() {}

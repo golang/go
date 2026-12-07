@@ -307,6 +307,14 @@ env GOARCH=ppc64
 ! go build -o $WORK/aix_ppc64_binding.exe ./usecgobindingpkg
 stderr 'cgo bindings on aix/ppc64 require external linking, which is not allowed when GORESTRICTEDBUILD=1'
 
+# C/C++ TSAN enabled via C compiler flags is rejected when GORESTRICTEDBUILD=1.
+env GOOS=linux
+env GOARCH=amd64
+env CGO_ENABLED=1
+env CGO_CFLAGS=-fsanitize=thread
+! go build -o $devnull ./pure
+stderr 'tsan \(-fsanitize=thread\) is not allowed when GORESTRICTEDBUILD=1'
+
 -- go.mod --
 module example.com/restricted
 

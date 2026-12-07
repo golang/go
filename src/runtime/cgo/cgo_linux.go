@@ -8,8 +8,6 @@ package cgo
 
 import (
 	"internal/goarch"
-	"internal/runtime/atomic"
-	"runtime"
 	"unsafe"
 )
 
@@ -78,15 +76,9 @@ var _cgoClearenv = cgoClearenv
 
 //go:norace
 func cgoClearenv() {
-	if acq := atomic.LoadAcquintptr(tsanAcquireFnPtr); acq != 0 {
-		runtime.LockOSThread()
-		tsanCallSlow(acq)
-		asmcgocall(uintptr(libc_clearenv), 0, 0, 0, 0, 0, 0)
-		tsanRelease()
-		runtime.UnlockOSThread()
-		return
-	}
+	tsanAcquireLock()
 	asmcgocall(uintptr(libc_clearenv), 0, 0, 0, 0, 0, 0)
+	tsanReleaseUnlock()
 }
 
 //go:linknamestd _cgoSyscall runtime.cgoSyscall

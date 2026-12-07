@@ -131,28 +131,23 @@ TEXT ·x_cgo_callers(SB),NOSPLIT|NOFRAME,$0
 	MOVV	$32, R5			// sizeof(arg)
 	JAL	(R12)
 #endif
-	MOVV	$·tsanAcquireFnPtr(SB), R12
+#ifdef const_tsanEnabled
+	MOVV	$·tsanAcquireFn(SB), R12
 	MOVV	(R12), R12
-	MOVV	(R12), R12
-	BEQ	R12, R0, callers_acq_done
-	DBAR
 	MOVV	$·cgoSyncPtr(SB), R4
 	MOVV	(R4), R4
 	JAL	(R12)
-callers_acq_done:
+#endif
 	MOVV	64(R3), R12		// cgoTraceback
 	MOVV	R3, R4			// &arg
 	JAL	(R12)			// (*cgoTraceback)(&arg)
-
-	MOVV	$·tsanReleaseFnPtr(SB), R12
+#ifdef const_tsanEnabled
+	MOVV	$·tsanReleaseFn(SB), R12
 	MOVV	(R12), R12
-	MOVV	(R12), R12
-	BEQ	R12, R0, callers_rel_done
-	DBAR
 	MOVV	$·cgoSyncPtr(SB), R4
 	MOVV	(R4), R4
 	JAL	(R12)
-callers_rel_done:
+#endif
 	MOVV	32(R3), R4		// restore sig
 	MOVV	40(R3), R5		// restore info
 	MOVV	48(R3), R6		// restore context
@@ -165,3 +160,18 @@ callers_rel_done:
 
 GLOBL _cgo_callers(SB), NOPTR, $8
 DATA _cgo_callers+0(SB)/8, $·x_cgo_callers(SB)
+
+#ifdef const_tsanEnabled
+// x_cgo_yield calls strncpy(&cgoYieldDst, &cgoYieldSrc, 0) using the C ABI
+// so TSAN libc interceptors deliver pending asynchronous signals.
+TEXT x_cgo_yield<>(SB),NOSPLIT|NOFRAME,$0-0
+	MOVV	$·cgoYieldDst(SB), R4
+	MOVV	$·cgoYieldSrc(SB), R5
+	MOVV	R0, R6
+	MOVV	$·libc_strncpy(SB), R12
+	MOVV	(R12), R12
+	JMP	(R12)
+
+GLOBL _cgo_yield(SB), NOPTR, $8
+DATA _cgo_yield+0(SB)/8, $x_cgo_yield<>(SB)
+#endif

@@ -164,28 +164,23 @@ TEXT ·x_cgo_callers(SB),NOSPLIT|NOFRAME,$0-0
 	MOVQ	$32, SI		// sizeof(arg)
 	CALL	AX
 #endif
-	LEAQ	·tsanAcquireFnPtr(SB), AX
+#ifdef const_tsanEnabled
+	LEAQ	·tsanAcquireFn(SB), AX
 	MOVQ	(AX), AX
-	MOVQ	(AX), AX
-	TESTQ	AX, AX
-	JZ	callers_acq_done
 	LEAQ	·cgoSyncPtr(SB), DI
 	MOVQ	(DI), DI
 	CALL	AX
-callers_acq_done:
+#endif
 	MOVQ	SP, DI		// &arg
 	MOVQ	64(SP), AX	// cgoTraceback
 	CALL	AX		// (*cgoTraceback)(&arg)
-
-	LEAQ	·tsanReleaseFnPtr(SB), AX
+#ifdef const_tsanEnabled
+	LEAQ	·tsanReleaseFn(SB), AX
 	MOVQ	(AX), AX
-	MOVQ	(AX), AX
-	TESTQ	AX, AX
-	JZ	callers_rel_done
 	LEAQ	·cgoSyncPtr(SB), DI
 	MOVQ	(DI), DI
 	CALL	AX
-callers_rel_done:
+#endif
 	MOVQ	32(SP), DI	// restore sig
 	MOVQ	40(SP), SI	// restore info
 	MOVQ	48(SP), DX	// restore context
@@ -198,20 +193,17 @@ callers_rel_done:
 GLOBL _cgo_callers(SB), NOPTR, $8
 DATA _cgo_callers+0(SB)/8, $·x_cgo_callers(SB)
 
-#ifdef GOOS_darwin
-#define CGO_DARWIN
-#endif
-#ifdef GOOS_ios
-#define CGO_DARWIN
-#endif
-#ifdef CGO_DARWIN
-// cgoTSanYield calls strncpy(&cgoYieldDst, &cgoYieldSrc, 0) using the C ABI
+#ifdef const_tsanEnabled
+// x_cgo_yield calls strncpy(&cgoYieldDst, &cgoYieldSrc, 0) using the C ABI
 // so TSAN libc interceptors deliver pending asynchronous signals.
-TEXT ·cgoTSanYield(SB),NOSPLIT|NOFRAME,$0-0
+TEXT x_cgo_yield<>(SB),NOSPLIT|NOFRAME,$0-0
 	LEAQ	·cgoYieldDst(SB), DI
 	LEAQ	·cgoYieldSrc(SB), SI
 	XORL	DX, DX
 	LEAQ	·libc_strncpy(SB), AX
 	MOVQ	(AX), AX
 	JMP	AX
+
+GLOBL _cgo_yield(SB), NOPTR, $8
+DATA _cgo_yield+0(SB)/8, $x_cgo_yield<>(SB)
 #endif

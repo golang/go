@@ -10,113 +10,8 @@ import (
 	"internal/goos"
 	"internal/runtime/atomic"
 	"internal/runtime/sys"
-	"runtime"
 	"unsafe"
 )
-
-// Export TSAN hook pointers and _cgo_sync statically so cmd/cgo's constructor
-// in _cgo_export.c can populate them when C code is compiled with
-// -fsanitize=thread.
-//
-//go:cgo_export_static _cgo_tsan_acquire_fn
-//go:cgo_export_static _cgo_tsan_release_fn
-//go:cgo_export_static _cgo_sync
-//go:cgo_export_static _cgo_yield
-
-//go:linkname tsanAcquireFn _cgo_tsan_acquire_fn
-//go:linkname tsanReleaseFn _cgo_tsan_release_fn
-//go:linkname cgoSync _cgo_sync
-//go:linkname cgoYield _cgo_yield
-var (
-	tsanAcquireFn uintptr
-	tsanReleaseFn uintptr
-	cgoSync       int64
-	cgoYield      uintptr
-)
-
-// Access the statically exported TSAN variables through non-exported pointers
-// so .text does not reference global data symbols directly (which fails under
-// -buildmode=c-shared -Wl,-Bsymbolic-functions).
-var (
-	tsanAcquireFnPtr = &tsanAcquireFn
-	tsanReleaseFnPtr = &tsanReleaseFn
-	cgoSyncPtr       = &cgoSync
-	cgoYieldPtr      = &cgoYield
-)
-
-// tsanCallSlow, tsanCallNoGSlow, and tsanCallModeSlow are out-of-line slow
-// paths so the fast-path nil checks in tsanAcquire/tsanRelease/tsanCall inline.
-//
-//go:noinline
-//go:nosplit
-//go:norace
-//go:nocheckptr
-func tsanCallSlow(fn uintptr) {
-	runtime_asmcgocall(*(*unsafe.Pointer)(unsafe.Pointer(&fn)), unsafe.Pointer(cgoSyncPtr))
-}
-
-//go:noinline
-//go:nosplit
-//go:norace
-//go:nocheckptr
-func tsanCallNoGSlow(fn uintptr) {
-	runtime_asmcgocall_no_g(*(*unsafe.Pointer)(unsafe.Pointer(&fn)), unsafe.Pointer(cgoSyncPtr))
-}
-
-//go:noinline
-//go:nosplit
-//go:norace
-//go:nocheckptr
-func tsanCallModeSlow(fn uintptr, noG bool) {
-	if noG {
-		runtime_asmcgocall_no_g(*(*unsafe.Pointer)(unsafe.Pointer(&fn)), unsafe.Pointer(cgoSyncPtr))
-	} else {
-		runtime_asmcgocall(*(*unsafe.Pointer)(unsafe.Pointer(&fn)), unsafe.Pointer(cgoSyncPtr))
-	}
-}
-
-// tsanCall calls *fnp(&_cgo_sync), if set, on the system stack, or on the
-// current stack if noG is set.
-//
-//go:nosplit
-//go:norace
-func tsanCall(fnp *uintptr, noG bool) {
-	if fn := atomic.LoadAcquintptr(fnp); fn != 0 {
-		tsanCallModeSlow(fn, noG)
-	}
-}
-
-//go:nosplit
-//go:norace
-func tsanAcquire() {
-	if fn := atomic.LoadAcquintptr(tsanAcquireFnPtr); fn != 0 {
-		tsanCallSlow(fn)
-	}
-}
-
-//go:nosplit
-//go:norace
-func tsanAcquireNoG() {
-	if fn := atomic.LoadAcquintptr(tsanAcquireFnPtr); fn != 0 {
-		tsanCallNoGSlow(fn)
-	}
-}
-
-//go:nosplit
-//go:norace
-func tsanRelease() {
-	if fn := atomic.LoadAcquintptr(tsanReleaseFnPtr); fn != 0 {
-		tsanCallSlow(fn)
-	}
-}
-
-//go:nosplit
-//go:norace
-func tsanReleaseNoG() {
-	if fn := atomic.LoadAcquintptr(tsanReleaseFnPtr); fn != 0 {
-		tsanCallNoGSlow(fn)
-	}
-}
 
 //go:linkname _cgo_libc_setenv _cgo_libc_setenv
 var _cgo_libc_setenv byte
@@ -196,7 +91,7 @@ var libc_sigaltstack = unsafe.Pointer(&_cgo_libc_sigaltstack)
 
 // libc_dlopen, libc_dlsym, and libc_dlerror are imported for
 // Open only when the cgobindings experiment is enabled (see library_*.go),
-// except on Android (TLS initialization) and Darwin (TSAN libInit detection).
+// except on Android, where runtime/cgo initialization uses them.
 
 //go:linkname _cgo_libc_dlopen _cgo_libc_dlopen
 var _cgo_libc_dlopen byte
@@ -231,15 +126,9 @@ var _cgoSetenv = cgoSetenv
 
 //go:norace
 func cgoSetenv(k, v unsafe.Pointer) {
-	if acq := atomic.LoadAcquintptr(tsanAcquireFnPtr); acq != 0 {
-		runtime.LockOSThread()
-		tsanCallSlow(acq)
-		asmcgocall(uintptr(libc_setenv), uintptr(k), uintptr(v), 1, 0, 0, 0)
-		tsanRelease()
-		runtime.UnlockOSThread()
-		return
-	}
+	tsanAcquireLock()
 	asmcgocall(uintptr(libc_setenv), uintptr(k), uintptr(v), 1, 0, 0, 0)
+	tsanReleaseUnlock()
 }
 
 //go:linknamestd _cgoUnsetenv runtime.cgoUnsetenv
@@ -247,15 +136,9 @@ var _cgoUnsetenv = cgoUnsetenv
 
 //go:norace
 func cgoUnsetenv(k unsafe.Pointer) {
-	if acq := atomic.LoadAcquintptr(tsanAcquireFnPtr); acq != 0 {
-		runtime.LockOSThread()
-		tsanCallSlow(acq)
-		asmcgocall(uintptr(libc_unsetenv), uintptr(k), 0, 0, 0, 0, 0)
-		tsanRelease()
-		runtime.UnlockOSThread()
-		return
-	}
+	tsanAcquireLock()
 	asmcgocall(uintptr(libc_unsetenv), uintptr(k), 0, 0, 0, 0, 0)
+	tsanReleaseUnlock()
 }
 
 //go:linknamestd _cgoGetStackBound runtime.cgoGetStackBound

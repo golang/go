@@ -80,6 +80,9 @@ func BuildInit(ld *modload.Loader) {
 		if cfg.BuildMSan {
 			base.Fatalf("go: -msan is not allowed when GORESTRICTEDBUILD=1")
 		}
+		if cfg.BuildTSan {
+			base.Fatalf("go: tsan (-fsanitize=thread) is not allowed when GORESTRICTEDBUILD=1")
+		}
 		if cfg.BuildLinkshared {
 			base.Fatalf("go: -linkshared is not allowed when GORESTRICTEDBUILD=1")
 		}
@@ -195,6 +198,21 @@ func instrumentInit() {
 	}
 	if cfg.BuildMSan && cfg.BuildASan {
 		fmt.Fprintf(os.Stderr, "go: may not use -msan and -asan simultaneously\n")
+		base.SetExitStatus(2)
+		base.Exit()
+	}
+	if cfg.BuildRace && cfg.BuildTSan {
+		fmt.Fprintf(os.Stderr, "go: may not use -race and tsan (-fsanitize=thread) simultaneously\n")
+		base.SetExitStatus(2)
+		base.Exit()
+	}
+	if cfg.BuildMSan && cfg.BuildTSan {
+		fmt.Fprintf(os.Stderr, "go: may not use -msan and tsan (-fsanitize=thread) simultaneously\n")
+		base.SetExitStatus(2)
+		base.Exit()
+	}
+	if cfg.BuildASan && cfg.BuildTSan {
+		fmt.Fprintf(os.Stderr, "go: may not use -asan and tsan (-fsanitize=thread) simultaneously\n")
 		base.SetExitStatus(2)
 		base.Exit()
 	}

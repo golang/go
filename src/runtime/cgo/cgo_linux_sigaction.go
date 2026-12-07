@@ -66,7 +66,7 @@ func cgoSigaction(signum uintptr, goact, oldgoact *goSigaction, noG bool) int32 
 	// See the comment on fixSigactionForCgo.
 	const _SA_RESTORER = 0x4000000
 
-	tsanCall(tsanAcquireFnPtr, noG)
+	tsanAcquireMode(noG)
 
 	var oldact cSigaction
 	var actPtr, oldactPtr uintptr
@@ -89,7 +89,7 @@ func cgoSigaction(signum uintptr, goact, oldgoact *goSigaction, noG bool) int32 
 		// runtime.rt_sigaction expects _cgo_sigaction to return errno on error.
 		errnoPtr := sigactionCall(noG, uintptr(libc_errno_location), 0, 0, 0)
 		errno := *(*int32)(unsafe.Pointer(errnoPtr))
-		tsanCall(tsanReleaseFnPtr, noG)
+		tsanReleaseMode(noG)
 		return errno
 	}
 
@@ -103,6 +103,6 @@ func cgoSigaction(signum uintptr, goact, oldgoact *goSigaction, noG bool) int32 
 		msanUnpoisonMode(noG, unsafe.Pointer(oldgoact), unsafe.Sizeof(*oldgoact))
 	}
 
-	tsanCall(tsanReleaseFnPtr, noG)
+	tsanReleaseMode(noG)
 	return ret
 }

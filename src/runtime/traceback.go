@@ -1853,38 +1853,6 @@ func printOneCgoTraceback(pc uintptr, commitFrame func() (pr, stop bool), arg *c
 	}
 }
 
-// callCgoTracebackFunc calls a SetCgoTraceback callback fn(arg), wrapping it
-// in TSAN acquire/release when GOEXPERIMENT=runtimecgopurego and C/C++ TSAN
-// are active.
-func callCgoTracebackFunc(fn, arg unsafe.Pointer) {
-	sysStack := panicking.Load() > 0 || getg().m.curg != getg()
-	if goexperiment.RuntimeCgoPurego && iscgo {
-		if acq := atomic.Loadp(unsafe.Pointer(cgo_tsan_acquire_fn)); acq != nil {
-			rel := atomic.Loadp(unsafe.Pointer(cgo_tsan_release_fn))
-			sync := unsafe.Pointer(cgo_sync)
-			if sysStack {
-				asmcgocall(acq, sync)
-				asmcgocall(fn, arg)
-				asmcgocall(rel, sync)
-			} else {
-				lockOSThread()
-				asmcgocall(acq, sync)
-				cgocall(fn, arg)
-				asmcgocall(rel, sync)
-				unlockOSThread()
-			}
-			return
-		}
-	}
-	if sysStack {
-		// We do not want to call into the scheduler when panicking
-		// or when on the system stack.
-		asmcgocall(fn, arg)
-	} else {
-		cgocall(fn, arg)
-	}
-}
-
 // callCgoSymbolizer calls the cgoSymbolizer function.
 //
 // Preconditions: cgoSymbolizerAvailable returns true.

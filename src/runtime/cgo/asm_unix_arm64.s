@@ -168,28 +168,25 @@ TEXT ·x_cgo_callers(SB),NOSPLIT|NOFRAME,$0
 	MOVD	$32, R1			// sizeof(arg)
 	BL	(R9)
 #endif
-	MOVD	$·tsanAcquireFnPtr(SB), R9
+#ifdef const_tsanEnabled
+	MOVD	$·tsanAcquireFn(SB), R9
 	MOVD	(R9), R9
-	LDAR	(R9), R9
-	CBZ	R9, callers_acq_done
 	MOVD	$·cgoSyncPtr(SB), R0
 	MOVD	(R0), R0
 	MOVD	72(RSP), R27
 	BL	(R9)
-callers_acq_done:
+#endif
 	LDP	64(RSP), (R9, R27)	// restore cgoTraceback, R27 (clobbered above under -dynlink)
 	MOVD	RSP, R0			// &arg
 	BL	(R9)			// (*cgoTraceback)(&arg)
-
-	MOVD	$·tsanReleaseFnPtr(SB), R9
+#ifdef const_tsanEnabled
+	MOVD	$·tsanReleaseFn(SB), R9
 	MOVD	(R9), R9
-	LDAR	(R9), R9
-	CBZ	R9, callers_rel_done
 	MOVD	$·cgoSyncPtr(SB), R0
 	MOVD	(R0), R0
 	MOVD	72(RSP), R27
 	BL	(R9)
-callers_rel_done:
+#endif
 	MOVD	72(RSP), R27		// restore R27 (clobbered above under -dynlink)
 	LDP	32(RSP), (R0, R1)	// restore sig, info
 	LDP	48(RSP), (R2, R5)	// restore context, sigtramp
@@ -201,20 +198,17 @@ callers_rel_done:
 GLOBL _cgo_callers(SB), NOPTR, $8
 DATA _cgo_callers+0(SB)/8, $·x_cgo_callers(SB)
 
-#ifdef GOOS_darwin
-#define CGO_DARWIN
-#endif
-#ifdef GOOS_ios
-#define CGO_DARWIN
-#endif
-#ifdef CGO_DARWIN
-// cgoTSanYield calls strncpy(&cgoYieldDst, &cgoYieldSrc, 0) using the C ABI
+#ifdef const_tsanEnabled
+// x_cgo_yield calls strncpy(&cgoYieldDst, &cgoYieldSrc, 0) using the C ABI
 // so TSAN libc interceptors deliver pending asynchronous signals.
-TEXT ·cgoTSanYield(SB),NOSPLIT|NOFRAME,$0-0
+TEXT x_cgo_yield<>(SB),NOSPLIT|NOFRAME,$0-0
 	MOVD	$·cgoYieldDst(SB), R0
 	MOVD	$·cgoYieldSrc(SB), R1
 	MOVD	ZR, R2
 	MOVD	$·libc_strncpy(SB), R9
 	MOVD	(R9), R9
 	B	(R9)
+
+GLOBL _cgo_yield(SB), NOPTR, $8
+DATA _cgo_yield+0(SB)/8, $x_cgo_yield<>(SB)
 #endif

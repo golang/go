@@ -331,6 +331,10 @@ func (b *Builder) buildActionID(a *Action) cache.ActionID {
 			fmt.Fprintf(h, "GOEXPERIMENT=%q\n", cfg.CleanGOEXPERIMENT)
 		}
 
+		if cfg.BuildTSan && p.Standard && p.ImportPath == "runtime/cgo" && !p.UsesCgo() {
+			fmt.Fprintf(h, "tsan preferlinkext\n")
+		}
+
 		// TODO(rsc): Convince compiler team not to add more magic environment variables,
 		// or perhaps restrict the environment variables passed to subprocesses.
 		// Because these are clumsy, undocumented special-case hacks
@@ -1008,6 +1012,17 @@ func (b *Builder) buildObject(ctx context.Context, a *Action) error {
 			}
 		}
 		objects = append(objects, sysoPath)
+	}
+
+	if cfg.BuildToolchainName == "gc" && cfg.BuildTSan && p.Standard && p.ImportPath == "runtime/cgo" && !p.UsesCgo() {
+		// Pure-Go runtime/cgo with TSAN imports __tsan_acquire and __tsan_release
+		// with no library name, so request external linking to resolve them from
+		// static or dynamic libtsan.
+		tokenFile := objdir + "preferlinkext"
+		if err := sh.writeFile(tokenFile, nil); err != nil {
+			return err
+		}
+		objects = append(objects, tokenFile)
 	}
 
 	// Pack into archive in objdir directory.

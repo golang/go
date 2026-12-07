@@ -36,7 +36,7 @@ var _cgoSigaction = cgoSigaction
 //go:norace
 //go:nocheckptr
 func cgoSigaction(signum uintptr, goact, oldgoact *freebsdSigaction, noG bool) int32 {
-	tsanCall(tsanAcquireFnPtr, noG)
+	tsanAcquireMode(noG)
 
 	var act, oldact freebsdSigaction
 	var actPtr, oldactPtr uintptr
@@ -54,7 +54,7 @@ func cgoSigaction(signum uintptr, goact, oldgoact *freebsdSigaction, noG bool) i
 	if ret == -1 {
 		errnoPtr := asmcgocallMode(noG, uintptr(libc_errno_location), 0, 0, 0, 0, 0, 0)
 		errno := *(*int32)(unsafe.Pointer(errnoPtr))
-		tsanCall(tsanReleaseFnPtr, noG)
+		tsanReleaseMode(noG)
 		return errno
 	}
 
@@ -63,6 +63,6 @@ func cgoSigaction(signum uintptr, goact, oldgoact *freebsdSigaction, noG bool) i
 		msanUnpoisonMode(noG, unsafe.Pointer(oldgoact), unsafe.Sizeof(*oldgoact))
 	}
 
-	tsanCall(tsanReleaseFnPtr, noG)
+	tsanReleaseMode(noG)
 	return ret
 }
