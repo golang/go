@@ -200,6 +200,7 @@ type clientStream struct {
 	bufPipe       pipe // buffered pipe with the flow-controlled response payload
 	requestedGzip bool
 	isHead        bool
+	isConnect     bool
 
 	abortOnce sync.Once
 	abort     chan struct{} // closed to signal stream should end immediately
@@ -770,6 +771,7 @@ func (cc *ClientConn) roundTrip(req *ClientRequest, streamf func(*clientStream))
 		ctx:                  ctx,
 		reqCancel:            req.Cancel,
 		isHead:               req.Method == "HEAD",
+		isConnect:            req.Method == "CONNECT",
 		reqBody:              req.Body,
 		reqBodyContentLength: actualContentLength(req),
 		trace:                httptrace.ContextClientTrace(ctx),
@@ -2092,6 +2094,10 @@ func (rl *clientConnReadLoop) handleResponse(cs *clientStream, f *MetaHeadersFra
 			res.Header["Content-Length"] = clens[:1]
 			res.ContentLength = int64(cl)
 		}
+	}
+
+	if cs.isConnect && statusCode >= 200 && statusCode < 300 {
+		res.ContentLength = -1
 	}
 
 	if res.ContentLength < 0 && f.StreamEnded() && !cs.isHead {
