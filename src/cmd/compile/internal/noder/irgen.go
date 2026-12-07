@@ -27,9 +27,10 @@ var versionErrorRx = regexp.MustCompile(`requires go[0-9]+\.[0-9]+ or later`)
 // parsed source files and then returns the result.
 // The map result value indicates which closures are generated from the bodies of range function loops.
 // The slice result value lists the package-level declarations that the
-// midway rewrite kept only for type checking and export data
+// midway rewrite kept only for type checking and export data, and the
+// final map identifies FuncDecls rewritten into SIMD dispatchers
 // (see [midway.RewriteWrapper]).
-func checkFiles(m posMap, noders []*noder) (*types2.Package, *types2.Info, map[*syntax.FuncLit]bool, []string) {
+func checkFiles(m posMap, noders []*noder) (*types2.Package, *types2.Info, map[*syntax.FuncLit]bool, []string, map[*syntax.FuncDecl]bool) {
 	if base.SyntaxErrors() != 0 {
 		base.ErrorExit()
 	}
@@ -52,6 +53,7 @@ func checkFiles(m posMap, noders []*noder) (*types2.Package, *types2.Info, map[*
 
 	didMidway := false
 	var midwayOriginals []string
+	var midwayDispatchers map[*syntax.FuncDecl]bool
 	var initOrderPlan *midway.InitOrderPlan
 
 recheck:
@@ -196,7 +198,7 @@ recheck:
 		didMidway = true
 		// Perform midway transformation on AST directly
 		var plan *midway.InitOrderPlan
-		if midwayOriginals, plan = midway.RewriteWrapper(pkg, info, files); plan != nil {
+		if midwayOriginals, midwayDispatchers, plan = midway.RewriteWrapper(pkg, info, files); plan != nil {
 			initOrderPlan = plan
 			// midway made changes; type checking must be repeated.
 			if len(base.Debug.AstDump) > 0 {
@@ -237,7 +239,7 @@ recheck:
 		dumpSyntax(pkg, info, files, "rangefunc")
 	}
 
-	return pkg, info, rangeInfo, midwayOriginals
+	return pkg, info, rangeInfo, midwayOriginals, midwayDispatchers
 }
 
 func dumpSyntax(pkg *types2.Package, info *types2.Info, files []*syntax.File, phase string) {

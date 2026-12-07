@@ -174,14 +174,16 @@ type Rewriter struct {
 	info         *types2.Info
 	sizes        []int
 	blankCounter int
+	dispatchers  map[*syntax.FuncDecl]bool
 }
 
 func NewRewriter(pkg *types2.Package, info *types2.Info, analyzer *Analyzer, sizes []int) *Rewriter {
 	return &Rewriter{
-		pkg:      pkg,
-		info:     info,
-		analyzer: analyzer,
-		sizes:    sizes,
+		pkg:         pkg,
+		info:        info,
+		analyzer:    analyzer,
+		sizes:       sizes,
+		dispatchers: make(map[*syntax.FuncDecl]bool),
 	}
 }
 
@@ -259,6 +261,7 @@ func (r *Rewriter) generateDispatchers(fileAST *syntax.File) {
 				d.Recv.Name = syntax.NewName(d.Recv.Pos(), "recv@")
 			}
 			d.Body = r.createDispatcherBody(d, sig)
+			r.dispatchers[d] = true
 			newDecls = append(newDecls, d)
 
 		case *syntax.VarDecl:
@@ -915,26 +918,27 @@ func (a *Analyzer) originals() []string {
 // the re-checked types2.Info after typechecking finishes.
 //
 // It also returns the names of the package-level declarations that are
-// originals (see the comment at the top of this file). Every method of an
-// original type is also an original.
-func RewriteWrapper(pkg *types2.Package, info *types2.Info, files []*syntax.File) (originals []string, initOrderPlan *InitOrderPlan) {
+// originals (see the comment at the top of this file) and the set of
+// FuncDecls whose bodies were replaced with SIMD dispatchers. Every method
+// of an original type is also an original.
+func RewriteWrapper(pkg *types2.Package, info *types2.Info, files []*syntax.File) (originals []string, dispatchers map[*syntax.FuncDecl]bool, initOrderPlan *InitOrderPlan) {
 	if !buildcfg.Experiment.SIMDStable {
-		return nil, nil
+		return nil, nil, nil
 	}
 
 	switch buildcfg.GOARCH {
 	case "wasm", "amd64", "arm64":
 	default:
-		return nil, nil
+		return nil, nil, nil
 	}
 
 	sizes := rewriteSizes()
 	if len(sizes) == 0 {
-		return nil, nil
+		return nil, nil, nil
 	}
 	analyzer := NewAnalyzer(pkg, info)
 	if !analyzer.Analyze(files) {
-		return nil, nil
+		return nil, nil, nil
 	}
 
 	CheckPositions(files, "before midway")
@@ -945,5 +949,5 @@ func RewriteWrapper(pkg *types2.Package, info *types2.Info, files []*syntax.File
 
 	CheckPositions(files, "after midway")
 
-	return analyzer.originals(), plan
+	return analyzer.originals(), rewriter.dispatchers, plan
 }

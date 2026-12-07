@@ -7,11 +7,13 @@
 package simd_test
 
 import (
+	"fmt"
 	"internal/testenv"
 	"os"
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -146,6 +148,33 @@ func TestB81614(t *testing.T) {
 
 func TestLoadPart(t *testing.T) {
 	common(t, "testdata", "loadpart_test.go", "")
+}
+
+func TestRecoverCrossPackage(t *testing.T) {
+	common(t, "testdata", "recover_test.go", "")
+}
+
+func TestSimdHelper(t *testing.T) {
+	testenv.MustHaveGoRun(t)
+	cmd := testenv.Command(t, testenv.GoToolPath(t), "test", "-C", "testdata", "-v", "-run", "^TestSimdHelperLog$", "recover_test.go")
+	cmd.Env = append(cmd.Environ(), "GOEXPERIMENT="+testdataGOEXPERIMENT())
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("go test failed: %v\n%s", err, out)
+	}
+	s := string(out)
+	m := regexp.MustCompile(`EXPECTED_CALLER_LINE=(\d+)`).FindStringSubmatch(s)
+	if m == nil {
+		t.Fatalf("missing EXPECTED_CALLER_LINE in output:\n%s", s)
+	}
+	line, err := strconv.Atoi(m[1])
+	if err != nil {
+		t.Fatalf("bad line number %q: %v", m[1], err)
+	}
+	want := fmt.Sprintf("recover_test.go:%d: SIMD_HELPER_LOG", line)
+	if !strings.Contains(s, want) {
+		t.Errorf("t.Helper() did not attribute log to caller %q:\n%s", want, s)
+	}
 }
 
 // TestOriginalsNotCompiled checks that the compiler generates nothing for
