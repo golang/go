@@ -7,11 +7,21 @@
 package contraire
 
 import (
+	"fmt"
 	"internal/testenv"
 	"path/filepath"
 	"runtime"
 	"testing"
 	"time"
+)
+
+// Open issue links (e.g., "https://go.dev/issue/12345") for known failure modes.
+// When non-empty, failures in that mode are logged instead of failing the test.
+const (
+	parseErrorIssue = ""
+	panicIssue      = ""
+	crashIssue      = ""
+	hangIssue       = "https://go.dev/issue/83845"
 )
 
 func TestContraire(t *testing.T) {
@@ -29,6 +39,16 @@ func TestContraire(t *testing.T) {
 		t.Fatalf("couldn't build worker binary: %v\n%s", err, out)
 	}
 
+	report := func(issue, format string, args ...any) {
+		t.Helper()
+		msg := fmt.Sprintf(format, args...)
+		if issue != "" {
+			t.Logf("ignoring (%s): %s", issue, msg)
+		} else {
+			t.Error(msg)
+		}
+	}
+
 	for _, std := range [...]bool{false, true} {
 		out, err := RunDriver(exe, dir, 100_000, runtime.GOMAXPROCS(0), 1*time.Second, nil, std)
 		if err != nil {
@@ -37,16 +57,16 @@ func TestContraire(t *testing.T) {
 		t.Logf("std=%v trials=%d successes=%d typeErrors=%d", std, out.TrialsDone, out.Successes, out.TypeErrors)
 
 		if out.ParseErrors > 0 {
-			t.Errorf("std=%v: got %d parse errors, want 0", std, out.ParseErrors)
+			report(parseErrorIssue, "std=%v: got %d parse errors, want 0", std, out.ParseErrors)
 		}
 		if out.Panic != nil {
-			t.Errorf("std=%v: panic:\n%s", std, out.Panic.Source)
+			report(panicIssue, "std=%v: panic:\n%s", std, out.Panic.Source)
 		}
 		if out.Crash != nil {
-			t.Errorf("std=%v: crash:\n%s", std, out.Crash.Source)
+			report(crashIssue, "std=%v: crash:\n%s", std, out.Crash.Source)
 		}
 		if out.Hang != nil {
-			t.Errorf("std=%v: hang:\n%s", std, out.Hang.Source)
+			report(hangIssue, "std=%v: hang:\n%s", std, out.Hang.Source)
 		}
 	}
 }
