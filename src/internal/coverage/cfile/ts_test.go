@@ -41,7 +41,7 @@ func TestTestSupport(t *testing.T) {
 	textfile := filepath.Join(t.TempDir(), "file.txt")
 	var sb strings.Builder
 	err := ProcessCoverTestDir(tgcd, textfile,
-		testing.CoverMode(), "", &sb, nil)
+		testing.CoverMode(), "", &sb, nil, "")
 	if err != nil {
 		t.Fatalf("bad: %v", err)
 	}
@@ -144,7 +144,7 @@ func TestAuxMetaDataFiles(t *testing.T) {
 	mfile, token := genAuxMeta(t, othermetadir)
 
 	// Write a metafiles file.
-	metafiles := filepath.Join(tgcd, coverage.MetaFilesFileName)
+	metafiles := filepath.Join(td, coverage.MetaFilesFileName)
 	mfc := coverage.MetaFileCollection{
 		ImportPaths:       []string{"command-line-arguments"},
 		MetaFileFragments: []string{mfile},
@@ -161,12 +161,17 @@ func TestAuxMetaDataFiles(t *testing.T) {
 	var sb strings.Builder
 	textfile := filepath.Join(td, "file2.txt")
 	err = ProcessCoverTestDir(tgcd, textfile,
-		testing.CoverMode(), "", &sb, nil)
+		testing.CoverMode(), "", &sb, nil, metafiles)
 	if err != nil {
 		t.Fatalf("bad: %v", err)
 	}
-	if err = os.Remove(metafiles); err != nil {
-		t.Fatalf("removing metafiles file: %v", err)
+
+	// The aux meta-data file must have been copied into the coverage
+	// directory. Remove it there so that it does not end up in the
+	// coverage data of this test.
+	copied := filepath.Join(tgcd, filepath.Base(mfile))
+	if err := os.Remove(copied); err != nil {
+		t.Fatalf("aux meta-data file not copied into coverage directory: %v", err)
 	}
 
 	// Look for the expected things in the coverage profile.

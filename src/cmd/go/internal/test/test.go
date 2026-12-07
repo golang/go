@@ -1654,14 +1654,10 @@ func (r *runTestActor) Act(b *work.Builder, ctx context.Context, a *work.Action)
 		}
 		coverdirArg = append(coverdirArg, "-test.gocoverdir="+gcd)
 		if r.writeCoverMetaAct != nil {
-			// Copy the meta-files file over into the test's coverdir
-			// directory so that the coverage runtime support will be
-			// able to find it.
-			src := r.writeCoverMetaAct.Objdir + coverage.MetaFilesFileName
-			dst := filepath.Join(gcd, coverage.MetaFilesFileName)
-			if err := sh.CopyFile(dst, src, 0666, false); err != nil {
-				return err
-			}
+			// Pass the meta-files file by its own path and not inside
+			// the coverage directory, because the user can pass another
+			// coverage directory to the test binary with -test.gocoverdir.
+			coverdirArg = append(coverdirArg, "-test.gocovermetafiles="+r.writeCoverMetaAct.Objdir+coverage.MetaFilesFileName)
 		}
 		// Even though we are passing the -test.gocoverdir option to
 		// the test binary, also set GOCOVERDIR as well. This is

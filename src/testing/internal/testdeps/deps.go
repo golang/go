@@ -253,18 +253,18 @@ var CoverSelectedPackages []string
 // only when -cover is in effect (as opposed to importing for all tests).
 var (
 	CoverSnapshotFunc           func() float64
-	CoverProcessTestDirFunc     func(dir string, cfile string, cm string, cpkg string, w io.Writer, selpkgs []string) error
+	CoverProcessTestDirFunc     func(dir string, cfile string, cm string, cpkg string, w io.Writer, selpkgs []string, metafiles string) error
 	CoverMarkProfileEmittedFunc func(val bool)
 )
 
-func (TestDeps) InitRuntimeCoverage() (mode string, tearDown func(string, string) (string, error), snapcov func() float64) {
+func (TestDeps) InitRuntimeCoverage() (mode string, tearDown func(string, string, string) (string, error), snapcov func() float64) {
 	if CoverMode == "" {
 		return
 	}
 	return CoverMode, coverTearDown, CoverSnapshotFunc
 }
 
-func coverTearDown(coverprofile string, gocoverdir string) (string, error) {
+func coverTearDown(coverprofile string, gocoverdir string, gocovermetafiles string) (string, error) {
 	var err error
 	if gocoverdir == "" {
 		gocoverdir, err = os.MkdirTemp("", "gocoverdir")
@@ -275,7 +275,7 @@ func coverTearDown(coverprofile string, gocoverdir string) (string, error) {
 	}
 	CoverMarkProfileEmittedFunc(true)
 	cmode := CoverMode
-	if err := CoverProcessTestDirFunc(gocoverdir, coverprofile, cmode, Covered, os.Stdout, CoverSelectedPackages); err != nil {
+	if err := CoverProcessTestDirFunc(gocoverdir, coverprofile, cmode, Covered, os.Stdout, CoverSelectedPackages, gocovermetafiles); err != nil {
 		return "error generating coverage report", err
 	}
 	return "", nil
