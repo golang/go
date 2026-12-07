@@ -43,6 +43,12 @@ package gotestchecker
 // Other accesses, from background goroutines, or that bypass the os
 // package, are not reported, nor is os.Setenv; this is a means of
 // detecting mistakes, not a sandbox.
+//
+// Accesses by the CPU profiler's goroutine (see profile.go) are the
+// tool's own, not an analyzer's, and are ignored: on platforms other
+// than Darwin and Windows, it reads /proc/self/maps and the mapped
+// executables, and since it starts asynchronously, it may do so
+// after the logger has been installed.
 
 import (
 	"fmt"
@@ -237,6 +243,9 @@ func (l *hermeticLogger) report(msg string) {
 	if l.stopped.Load() {
 		return // stop has been called
 	}
+	if onProfilerGoroutine() {
+		return // the tool's own access (see top of file)
+	}
 
 	err := fmt.Errorf("%s (use -debug-vethermetic=false to skip check)\n%s",
 		msg, trimStack(debug.Stack(), runPass))
@@ -265,15 +274,7 @@ func inDir(file, dir string) bool {
 // analyzer, or the call occurs in a background goroutine).
 func (l *hermeticLogger) culprit() *analysis.Analyzer {
 	// Get the whole stack: runPass is near the bottom.
-	pcs := make([]uintptr, 64)
-	for {
-		n := runtime.Callers(2, pcs) // skip Callers and culprit
-		if n < len(pcs) {
-			pcs = pcs[:n]
-			break
-		}
-		pcs = make([]uintptr, 2*len(pcs))
-	}
+	pcs := callers()
 
 	// Walk the stack looking for the Analyzer.Run function
 	// called directly by the runPass wrapper.
@@ -294,5 +295,40 @@ func (l *hermeticLogger) culprit() *analysis.Analyzer {
 			return nil // not beneath runPass
 		}
 		callee = frame.Entry
+	}
+}
+
+// callers returns the PCs of the whole stack of the calling
+// goroutine, excluding callers itself.
+func callers() []uintptr {
+	pcs := make([]uintptr, 64)
+	for {
+		n := runtime.Callers(2, pcs) // skip Callers and callers
+		if n < len(pcs) {
+			return pcs[:n]
+		}
+		pcs = make([]uintptr, 2*len(pcs))
+	}
+}
+
+// onProfilerGoroutine reports whether the calling goroutine is the
+// CPU profile writer started by [pprof.StartCPUProfile] (see
+// profile.go). Its accesses are the tool's own, not an analyzer's,
+// but it starts asynchronously and so may make them (e.g. reading
+// /proc/self/maps on Linux) after the logger has been installed.
+func onProfilerGoroutine() bool {
+	// The writer function is the goroutine's entry point, so it
+	// is at the bottom of the stack. (It is unexported, so we
+	// must identify it by name.)
+	const profileWriter = "runtime/pprof.profileWriter"
+	frames := runtime.CallersFrames(callers())
+	for {
+		frame, more := frames.Next()
+		if frame.Function == profileWriter {
+			return true
+		}
+		if !more {
+			return false
+		}
 	}
 }

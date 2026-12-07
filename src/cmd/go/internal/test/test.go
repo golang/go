@@ -563,6 +563,7 @@ var (
 	testV            testVFlag                         // -v flag
 	testVet          = vetFlag{flags: defaultVetFlags} // -vet flag
 	testVetConfig    bool                              // -debug-vetconfig flag
+	testVetProfile   bool                              // -debug-vetprofile flag
 )
 
 type testVFlag struct {
@@ -725,6 +726,22 @@ func runTest(ctx context.Context, cmd *base.Command, args []string) {
 	work.VetTool = base.Tool("vet")
 	if testVetConfig && !cfg.Experiment.VetFiles {
 		base.Fatalf("go: -debug-vetconfig requires GOEXPERIMENT=vetfiles")
+	}
+	if testVetProfile && !cfg.Experiment.VetFiles {
+		base.Fatalf("go: -debug-vetprofile requires GOEXPERIMENT=vetfiles")
+	}
+	if testVetConfig && testVetProfile {
+		base.Fatalf("go: cannot use -debug-vetconfig with -debug-vetprofile")
+	}
+	if testVetProfile {
+		// Profile go test's analysis into a fresh directory,
+		// whose name is reported in the summary
+		// (see work.PrintAnalysisProfile).
+		dir, err := os.MkdirTemp("", "go-vetprofile-")
+		if err != nil {
+			base.Fatalf("go: -debug-vetprofile: %v", err)
+		}
+		cfg.DebugVetProfile = dir
 	}
 
 	pkgOpts := load.PackageOpts{ModResolveTests: true}
@@ -1160,6 +1177,12 @@ func runTest(ctx context.Context, cmd *base.Command, args []string) {
 	}
 
 	b.Do(ctx, root)
+
+	if cfg.Experiment.VetFiles && cfg.DebugVetProfile != "" {
+		if err := b.PrintAnalysisProfile(os.Stderr, cfg.DebugVetProfile); err != nil {
+			base.Errorf("go: -debug-vetprofile: %v", err)
+		}
+	}
 }
 
 var windowsBadWords = []string{

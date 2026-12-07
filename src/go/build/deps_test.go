@@ -683,12 +683,6 @@ var depsRules = `
 
 	go/types !< internal/analysis/gotestchecker/protocol;
 
-	# go test's analysis driver
-	golang.org/x/tools/..., golang.org/x/tools/go/types/objectpath,
-	go/types/exportdata, runtime/debug,
-	internal/analysis/gotestchecker/protocol
-	< internal/analysis/gotestchecker;
-
 	# go/importer
 	DEBUG, crypto/sha256, go/build, go/types, text/scanner
 	< internal/exportdata, internal/pkgbits;
@@ -766,6 +760,14 @@ var depsRules = `
 
 	OS, compress/gzip, internal/lazyregexp
 	< internal/profile;
+
+	# The driver for analysis in go test, which builds analysis tools
+	# containing the vet suite.
+	golang.org/x/tools/..., golang.org/x/tools/go/types/objectpath,
+	go/types/exportdata, runtime/debug, runtime/pprof,
+	internal/profile,
+	internal/analysis/gotestchecker/protocol
+	< internal/analysis/gotestchecker;
 
 	html, internal/profile, net/http, runtime/pprof, runtime/trace
 	< net/http/pprof;

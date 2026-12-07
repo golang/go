@@ -40,7 +40,8 @@ func (b *Builder) PrintVetConfig(w io.Writer) {
 // into the tool, by index: its Name, followed, if the name is shared
 // by several linked analyzers, by a number ("inspect#2") that is
 // deterministic for a given set of analyzers (the order of indexes).
-// Labels are unique. The analyzer tree defines each number.
+// Labels are unique. The table of analyzer names (or the analyzer
+// tree) defines each number.
 func (b *Builder) analyzerLabels() []string {
 	st := &b.analysis
 	byName := make(map[string][]int)

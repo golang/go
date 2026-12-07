@@ -1,0 +1,61 @@
+# Tests of the hidden go test -debug-vetprofile flag, which profiles
+# go test's analysis.
+
+[short] skip 'builds and runs an analysis tool'
+
+env GOEXPERIMENT=vetfiles
+
+! go test -debug-vetconfig -debug-vetprofile ./a
+stderr 'cannot use -debug-vetconfig with -debug-vetprofile'
+
+# Each analyzed package gets a CPU profile and a stats file in a fresh
+# directory, and the summary, which names the directory, is printed to
+# stderr, preceded by the table
+# of analyzer names and their Run functions. Packages whose analysis
+# results are all cached are not analyzed, so, as for a build, -a is
+# needed to measure the full cost.
+go test -a -debug-vetprofile ./a
+stdout '^ok\s+example.com/m/a'
+stderr '^vet profile: analyzers:$'
+stderr '^  inspect\s+\S+/inspect\.\S+$'
+stderr '^  printf\s+\S+/printf\.\S+$'
+! stderr 'vet config'
+stderr '^vet profile: \d+ packages analyzed \(1 vetted, \d+ dependencies\), total CPU'
+! stderr '^  cached:'
+stderr '^  by phase:'
+stderr '^  profiles: .*go-vetprofile-'
+stderr 'go tool pprof -http=: .*go-vetprofile-.*\*\.pprof$'
+
+# Without -a, the analysis cache is consulted as usual, and the
+# summary reports the packages that were not profiled.
+go test -debug-vetprofile ./a
+stderr '^vet profile: no packages were analyzed$'
+stderr '^  cached: \d+ packages not analyzed; use -a to profile them$'
+
+# The cached results are unaffected by profiling: a normal run
+# analyzes nothing.
+go test -x ./a
+! stderr 'analysistool(\.exe)?"? .*analysis\.cfg'
+
+-- go.mod --
+module example.com/m
+
+go 1.26
+-- lib/lib.go --
+package lib
+
+import "fmt"
+
+func F() string { return fmt.Sprint(1) }
+-- a/a.go --
+package a
+
+import "example.com/m/lib"
+
+func G() string { return lib.F() }
+-- a/a_test.go --
+package a
+
+import "testing"
+
+func Test(t *testing.T) {}

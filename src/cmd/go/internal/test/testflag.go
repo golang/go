@@ -42,6 +42,8 @@ func init() {
 	cf.BoolVar(&testJSON, "json", false, "log verbose output and test results in JSON")
 	cf.Var(&testVet, "vet", "comma-separated list of vet `checks` to apply; \"off\" to disable, \"all\" to run all checks")
 	cf.BoolVar(&testVetConfig, "debug-vetconfig", false, "") // undocumented; see [work.PrintVetConfig]
+
+	cf.BoolVar(&testVetProfile, "debug-vetprofile", false, "") // undocumented; see [work.PrintAnalysisProfile]
 	cf.BoolVar(&cfg.DebugVetHermetic, "debug-vethermetic", true, "fail analyzers that access files other than their inputs, read environment variables, or change directory")
 
 	// Register flags to be forwarded to the test binary. We retain variables for

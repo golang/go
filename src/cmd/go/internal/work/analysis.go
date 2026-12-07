@@ -88,11 +88,13 @@ import (
 	"fmt"
 	"internal/analysis/gotestchecker/protocol"
 	"maps"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
+	"sync/atomic"
 
 	"cmd/go/internal/cache"
 	"cmd/go/internal/cfg"
@@ -151,6 +153,10 @@ type analysisState struct {
 	// plan is set by the analysismeta action, before any
 	// analysisvet action runs, if the metadata is available.
 	plan *analysisPlan
+
+	// cached counts the analysisvet actions all of whose results
+	// were found in the cache, so that the tool did not run.
+	cached atomic.Int64
 }
 
 // An analysisPlan holds the metadata of the analysis tool's analyzers
@@ -989,6 +995,10 @@ func (b *Builder) analysisVet(ctx context.Context, a *Action) error {
 			areq.TypeExport = a.Objdir + "types"
 			areq.TypeErrors = a.Objdir + "typeerrors"
 		}
+		if cfg.DebugVetProfile != "" {
+			// Profile is not an input to any cache key.
+			areq.Profile = filepath.Join(cfg.DebugVetProfile, url.PathEscape(vcfg0.ID))
+		}
 		for i, index := range missing {
 			areq.Outputs[index] = fmt.Sprintf("%spass%d", a.Objdir, i)
 			if reported(index) {
@@ -1066,6 +1076,10 @@ func (b *Builder) analysisVet(ctx context.Context, a *Action) error {
 			}
 			res.passes[index] = out
 		}
+	} else {
+		// Every result was found in the cache, so the tool did
+		// not run (and, under -debug-vetprofile, was not profiled).
+		b.analysis.cached.Add(1)
 	}
 	a.Provider = res
 
