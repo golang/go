@@ -193,13 +193,13 @@ func EndPos(n Node) Pos {
 		case *IndexExpr:
 			m = n.Index
 		case *SliceExpr:
+			m = n.X
 			for i := len(n.Index) - 1; i >= 0; i-- {
 				if x := n.Index[i]; x != nil {
 					m = x
-					continue
+					break
 				}
 			}
-			m = n.X
 		case *AssertExpr:
 			m = n.Type
 		case *TypeSwitchGuard:
