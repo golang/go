@@ -648,6 +648,9 @@ var depsRules = `
 	FMT, go/types
 	< go/types/internal/validate;
 
+	FMT, OS, encoding/json, go/types, math/rand
+	< go/types/internal/contraire;
+
 	FMT, flag, go/types, time
 	< go/analysis;
 
