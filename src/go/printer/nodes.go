@@ -765,7 +765,7 @@ func reduceDepth(depth int) int {
 //  3. If there are no level 4 operators or no level 5 operators, then the
 //     cutoff is 6 (always use spaces) in Normal mode
 //     and 4 (never use spaces) in Compact mode.
-func (p *printer) binaryExpr(x *ast.BinaryExpr, prec1, cutoff, depth int) {
+func (p *printer) binaryExpr(pos token.Pos, x *ast.BinaryExpr, prec1, cutoff, depth int) {
 	prec := x.Op.Precedence()
 	if prec < prec1 {
 		// parenthesis needed
@@ -783,7 +783,7 @@ func (p *printer) binaryExpr(x *ast.BinaryExpr, prec1, cutoff, depth int) {
 
 	ws := indent
 	l := parenIfContinued(x.X, x.Op)
-	p.expr1(l, prec, depth+diffPrec(l, prec))
+	p.expr1(pos, l, prec, depth+diffPrec(l, prec))
 	if printBlank {
 		p.print(blank)
 	}
@@ -802,7 +802,7 @@ func (p *printer) binaryExpr(x *ast.BinaryExpr, prec1, cutoff, depth int) {
 	if printBlank {
 		p.print(blank)
 	}
-	p.expr1(x.Y, prec+1, depth+1)
+	p.expr1(x.Y.Pos(), x.Y, prec+1, depth+1)
 	if ws == ignore {
 		p.print(unindent)
 	}
@@ -813,8 +813,16 @@ func isBinary(expr ast.Expr) bool {
 	return ok
 }
 
-func (p *printer) expr1(expr ast.Expr, prec1, depth int) {
-	p.setPos(expr.Pos())
+func (p *printer) expr1(pos token.Pos, expr ast.Expr, prec1, depth int) {
+	// Set reusePos to false if there are any formatting discrepancies
+	// caused by the fix for go.dev/issue/83351.
+	// This constant can be removed for Go 1.29.
+	const reusePos = true
+	if reusePos {
+		p.setPos(pos)
+	} else {
+		p.setPos(expr.Pos())
+	}
 
 	switch x := expr.(type) {
 	case *ast.BadExpr:
@@ -828,7 +836,7 @@ func (p *printer) expr1(expr ast.Expr, prec1, depth int) {
 			p.internalError("depth < 1:", depth)
 			depth = 1
 		}
-		p.binaryExpr(x, prec1, cutoff(x, depth), depth)
+		p.binaryExpr(pos, x, prec1, cutoff(x, depth), depth)
 
 	case *ast.KeyValueExpr:
 		p.expr(x.Key)
@@ -868,7 +876,7 @@ func (p *printer) expr1(expr ast.Expr, prec1, depth int) {
 				// TODO(gri) Remove this code if it cannot be reached.
 				p.print(blank)
 			}
-			p.expr1(x.X, prec, depth)
+			p.expr1(x.X.Pos(), x.X, prec, depth)
 		}
 
 	case *ast.BasicLit:
@@ -902,10 +910,10 @@ func (p *printer) expr1(expr ast.Expr, prec1, depth int) {
 		}
 
 	case *ast.SelectorExpr:
-		p.selectorExpr(x, depth, false)
+		p.selectorExpr(pos, x, depth, false)
 
 	case *ast.TypeAssertExpr:
-		p.expr1(parenIfContinued(x.X, token.PERIOD), token.HighestPrec, depth)
+		p.expr1(pos, parenIfContinued(x.X, token.PERIOD), token.HighestPrec, depth)
 		p.print(token.PERIOD)
 		p.setPos(x.Lparen)
 		p.print(token.LPAREN)
@@ -919,7 +927,7 @@ func (p *printer) expr1(expr ast.Expr, prec1, depth int) {
 
 	case *ast.IndexExpr:
 		// TODO(gri): should treat[] like parentheses and undo one level of depth
-		p.expr1(parenIfContinued(x.X, token.LBRACK), token.HighestPrec, 1)
+		p.expr1(pos, parenIfContinued(x.X, token.LBRACK), token.HighestPrec, 1)
 		p.setPos(x.Lbrack)
 		p.print(token.LBRACK)
 		p.exprLev++
@@ -931,7 +939,7 @@ func (p *printer) expr1(expr ast.Expr, prec1, depth int) {
 	case *ast.IndexListExpr:
 		// TODO(gri): as for IndexExpr, should treat [] like parentheses and undo
 		// one level of depth
-		p.expr1(parenIfContinued(x.X, token.LBRACK), token.HighestPrec, 1)
+		p.expr1(pos, parenIfContinued(x.X, token.LBRACK), token.HighestPrec, 1)
 		p.setPos(x.Lbrack)
 		p.print(token.LBRACK)
 		p.exprLev++
@@ -942,7 +950,7 @@ func (p *printer) expr1(expr ast.Expr, prec1, depth int) {
 
 	case *ast.SliceExpr:
 		// TODO(gri): should treat[] like parentheses and undo one level of depth
-		p.expr1(parenIfContinued(x.X, token.LBRACK), token.HighestPrec, 1)
+		p.expr1(pos, parenIfContinued(x.X, token.LBRACK), token.HighestPrec, 1)
 		p.setPos(x.Lbrack)
 		p.print(token.LBRACK)
 		p.exprLev++
@@ -1003,7 +1011,7 @@ func (p *printer) expr1(expr ast.Expr, prec1, depth int) {
 		if paren {
 			p.print(token.LPAREN)
 		}
-		wasIndented := p.possibleSelectorExpr(x.Fun, token.HighestPrec, depth)
+		wasIndented := p.possibleSelectorExpr(pos, x.Fun, token.HighestPrec, depth)
 		if paren {
 			p.print(token.RPAREN)
 		}
@@ -1031,7 +1039,7 @@ func (p *printer) expr1(expr ast.Expr, prec1, depth int) {
 	case *ast.CompositeLit:
 		// untyped composite literals have no type
 		if x.Type != nil {
-			p.expr1(x.Type, token.HighestPrec, depth)
+			p.expr1(pos, x.Type, token.HighestPrec, depth)
 		}
 		p.level++
 		p.setPos(x.Lbrace)
@@ -1168,18 +1176,18 @@ func normalizedNumber(lit *ast.BasicLit) *ast.BasicLit {
 	return &ast.BasicLit{ValuePos: lit.ValuePos, Kind: lit.Kind, Value: x}
 }
 
-func (p *printer) possibleSelectorExpr(expr ast.Expr, prec1, depth int) bool {
+func (p *printer) possibleSelectorExpr(pos token.Pos, expr ast.Expr, prec1, depth int) bool {
 	if x, ok := expr.(*ast.SelectorExpr); ok {
-		return p.selectorExpr(x, depth, true)
+		return p.selectorExpr(pos, x, depth, true)
 	}
-	p.expr1(expr, prec1, depth)
+	p.expr1(pos, expr, prec1, depth)
 	return false
 }
 
 // selectorExpr handles an *ast.SelectorExpr node and reports whether x spans
 // multiple lines.
-func (p *printer) selectorExpr(x *ast.SelectorExpr, depth int, isMethod bool) bool {
-	p.expr1(parenIfContinued(x.X, token.PERIOD), token.HighestPrec, depth)
+func (p *printer) selectorExpr(pos token.Pos, x *ast.SelectorExpr, depth int, isMethod bool) bool {
+	p.expr1(pos, parenIfContinued(x.X, token.PERIOD), token.HighestPrec, depth)
 	p.print(token.PERIOD)
 	if line := p.lineFor(x.Sel.Pos()); p.pos.IsValid() && p.pos.Line < line {
 		p.print(indent, newline)
@@ -1249,7 +1257,7 @@ func continuesResult(x ast.Expr, tok token.Token) bool {
 }
 
 func (p *printer) expr0(x ast.Expr, depth int) {
-	p.expr1(x, token.LowestPrec, depth)
+	p.expr1(x.Pos(), x, token.LowestPrec, depth)
 }
 
 // expr0cc is like expr0 but with special handling if x is in a control clause
@@ -1268,12 +1276,12 @@ func (p *printer) expr0cc(x ast.Expr, depth int, cond bool) {
 		if needsParens(nx) {
 			if px != nil {
 				// parentheses exist, use them
-				p.expr1(px, token.LowestPrec, depth)
+				p.expr1(px.Pos(), px, token.LowestPrec, depth)
 			} else {
 				// no parentheses, introduce them
 				p.print(token.LPAREN)
 				p.exprLev++
-				p.expr1(nx, token.LowestPrec, depth)
+				p.expr1(nx.Pos(), nx, token.LowestPrec, depth)
 				p.exprLev--
 				p.print(token.RPAREN)
 			}
@@ -1281,19 +1289,19 @@ func (p *printer) expr0cc(x ast.Expr, depth int, cond bool) {
 		}
 		// no parentheses needed - strip them if in a condition
 		if cond {
-			p.expr1(nx, token.LowestPrec, depth)
+			p.expr1(nx.Pos(), nx, token.LowestPrec, depth)
 			return
 		}
 		// otherwise handle as usual (fall through)
 	}
 
 	// not in a control clause - no special handling
-	p.expr1(x, token.LowestPrec, depth)
+	p.expr1(x.Pos(), x, token.LowestPrec, depth)
 }
 
 func (p *printer) expr(x ast.Expr) {
 	const depth = 1
-	p.expr1(x, token.LowestPrec, depth)
+	p.expr1(x.Pos(), x, token.LowestPrec, depth)
 }
 
 // ----------------------------------------------------------------------------
