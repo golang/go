@@ -729,7 +729,10 @@ func BuildFuncDebugNoOptimized(ctxt *obj.Link, f *ssa.Func, loggingEnabled bool,
 			if n == f.CloSlot {
 				reg = cloReg
 			} else {
-				reg = ssa.ObjRegForAbiReg(r, f.Config)
+				// DWARFRegisters is indexed by base arch register
+				// (e.g., X0, not Y0 or Z0), so pass a nil type to
+				// get the base register.
+				reg = ssa.ObjRegForAbiReg(r, nil, f.Config)
 			}
 			dwreg := ctxt.Arch.DWARFRegisters[reg]
 			if dwreg < 32 {

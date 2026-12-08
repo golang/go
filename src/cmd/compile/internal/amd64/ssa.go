@@ -1401,17 +1401,12 @@ func ssaGenValue(s *ssagen.State, v *ssa.Value) {
 		for _, ap := range v.Block.Func.RegArgs {
 			// Pass the spill/unspill information along to the assembler, offset by size of return PC pushed on stack.
 			addr := ssagen.SpillSlotAddr(ap, x86.REG_SP, v.Block.Func.Config.PtrSize)
-			reg := ap.Reg
-			t := ap.Type
-			sz := t.Size()
-			if t.IsSIMD() {
-				reg = simdRegBySize(reg, sz)
-			}
+			sz := ap.Type.Size()
 			// These spills execute in the prologue, so only the
 			// entry block's CPU features apply.
 			avx := v.Block.Func.Entry.CPUfeatures.HasFeature(ssa.CPUavx)
 			s.FuncInfo().AddSpill(
-				obj.RegSpill{Reg: reg, Addr: addr, Unspill: loadByRegWidth(reg, sz, avx), Spill: storeByRegWidth(reg, sz, avx)})
+				obj.RegSpill{Reg: ap.Reg, Addr: addr, Unspill: loadByRegWidth(ap.Reg, sz, avx), Spill: storeByRegWidth(ap.Reg, sz, avx)})
 		}
 		v.Block.Func.RegArgs = nil
 		ssagen.CheckArgReg(v)

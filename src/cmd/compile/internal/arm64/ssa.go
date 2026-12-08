@@ -731,13 +731,7 @@ func ssaGenValue(s *ssagen.State, v *ssa.Value) {
 				}
 			}
 			// Pass the spill/unspill information along to the assembler.
-			// a.Reg comes from ssa.ObjRegForAbiReg, so it's a base register.
-			// Map it to a SIMD register if appropriate.
-			reg := a.Reg
-			if a.Type.IsSIMD() {
-				reg = simdObjReg(reg, a.Type)
-			}
-			s.FuncInfo().AddSpill(obj.RegSpill{Reg: reg, Addr: addr, Unspill: loadByType(a.Type), Spill: storeByType(a.Type)})
+			s.FuncInfo().AddSpill(obj.RegSpill{Reg: a.Reg, Addr: addr, Unspill: loadByType(a.Type), Spill: storeByType(a.Type)})
 		}
 
 	case ssaop.OpARM64ADD,
