@@ -604,3 +604,12 @@ func TestWasmEndToEnd(t *testing.T) {
 
 	testEndToEnd(t, "wasm", "wasm")
 }
+
+func TestWasmErrors(t *testing.T) {
+	// CALL inside a Block is only rejected without stack switching.
+	defer func(old bool) { buildcfg.GOWASM.StackSwitch = old }(buildcfg.GOWASM.StackSwitch)
+	buildcfg.GOWASM.StackSwitch = false
+
+	testErrors(t, "wasm", "wasmerror")
+	testErrors(t, "wasm32", "wasmerror")
+}
