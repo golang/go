@@ -1894,7 +1894,7 @@ func ssaGenValue(s *ssagen.State, v *ssa.Value) {
 		p.From.Reg = v.Args[0].Reg()
 		p.AddRestSourceReg(x86.REG_X15)
 		p.To.Type = obj.TYPE_REG
-		p.To.Reg = simdReg(v)
+		p.To.Reg = v.Reg()
 
 	case ssaop.OpAMD64VMOVQload, ssaop.OpAMD64VMOVDload,
 		ssaop.OpAMD64VMOVSSload, ssaop.OpAMD64VMOVSDload:
@@ -1903,11 +1903,11 @@ func ssaGenValue(s *ssagen.State, v *ssa.Value) {
 		p.From.Reg = v.Args[0].Reg()
 		ssagen.AddAux(&p.From, v)
 		p.To.Type = obj.TYPE_REG
-		p.To.Reg = simdReg(v)
+		p.To.Reg = v.Reg()
 
 	case ssaop.OpAMD64VMOVSSconst, ssaop.OpAMD64VMOVSDconst:
 		// for loading constants directly into SIMD registers
-		x := simdReg(v)
+		x := v.Reg()
 		p := s.Prog(v.Op.Asm())
 		p.From.Type = obj.TYPE_FCONST
 		p.From.Val = math.Float64frombits(uint64(v.AuxInt))
@@ -1920,7 +1920,7 @@ func ssaGenValue(s *ssagen.State, v *ssa.Value) {
 		p.From.Type = obj.TYPE_REG
 		p.From.Reg = v.Args[0].Reg()
 		p.To.Type = obj.TYPE_REG
-		p.To.Reg = simdReg(v)
+		p.To.Reg = v.Reg()
 
 	case ssaop.OpAMD64VMOVDQUload128, ssaop.OpAMD64VMOVDQUload256, ssaop.OpAMD64VMOVDQUload512,
 		ssaop.OpAMD64KMOVBload, ssaop.OpAMD64KMOVWload, ssaop.OpAMD64KMOVDload, ssaop.OpAMD64KMOVQload:
@@ -1929,12 +1929,12 @@ func ssaGenValue(s *ssagen.State, v *ssa.Value) {
 		p.From.Reg = v.Args[0].Reg()
 		ssagen.AddAux(&p.From, v)
 		p.To.Type = obj.TYPE_REG
-		p.To.Reg = simdOrMaskReg(v)
+		p.To.Reg = v.Reg()
 	case ssaop.OpAMD64VMOVDQUstore128, ssaop.OpAMD64VMOVDQUstore256, ssaop.OpAMD64VMOVDQUstore512,
 		ssaop.OpAMD64KMOVBstore, ssaop.OpAMD64KMOVWstore, ssaop.OpAMD64KMOVDstore, ssaop.OpAMD64KMOVQstore:
 		p := s.Prog(v.Op.Asm())
 		p.From.Type = obj.TYPE_REG
-		p.From.Reg = simdOrMaskReg(v.Args[1])
+		p.From.Reg = v.Args[1].Reg()
 		p.To.Type = obj.TYPE_MEM
 		p.To.Reg = v.Args[0].Reg()
 		ssagen.AddAux(&p.To, v)
@@ -1945,17 +1945,17 @@ func ssaGenValue(s *ssagen.State, v *ssa.Value) {
 		p.From.Reg = v.Args[0].Reg()
 		ssagen.AddAux(&p.From, v)
 		p.To.Type = obj.TYPE_REG
-		p.To.Reg = simdReg(v)
-		p.AddRestSourceReg(simdReg(v.Args[1])) // masking simd reg
+		p.To.Reg = v.Reg()
+		p.AddRestSourceReg(v.Args[1].Reg()) // masking simd reg
 
 	case ssaop.OpAMD64VPMASK32store128, ssaop.OpAMD64VPMASK64store128, ssaop.OpAMD64VPMASK32store256, ssaop.OpAMD64VPMASK64store256:
 		p := s.Prog(v.Op.Asm())
 		p.From.Type = obj.TYPE_REG
-		p.From.Reg = simdReg(v.Args[2])
+		p.From.Reg = v.Args[2].Reg()
 		p.To.Type = obj.TYPE_MEM
 		p.To.Reg = v.Args[0].Reg()
 		ssagen.AddAux(&p.To, v)
-		p.AddRestSourceReg(simdReg(v.Args[1])) // masking simd reg
+		p.AddRestSourceReg(v.Args[1].Reg()) // masking simd reg
 
 	case ssaop.OpAMD64VPMASK64load512, ssaop.OpAMD64VPMASK32load512, ssaop.OpAMD64VPMASK16load512, ssaop.OpAMD64VPMASK8load512:
 		p := s.Prog(v.Op.Asm())
@@ -1963,7 +1963,7 @@ func ssaGenValue(s *ssagen.State, v *ssa.Value) {
 		p.From.Reg = v.Args[0].Reg()
 		ssagen.AddAux(&p.From, v)
 		p.To.Type = obj.TYPE_REG
-		p.To.Reg = simdReg(v)
+		p.To.Reg = v.Reg()
 		p.AddRestSourceReg(v.Args[1].Reg()) // simd mask reg
 		x86.ParseSuffix(p, "Z")             // must be zero if not in mask
 
@@ -1982,7 +1982,7 @@ func ssaGenValue(s *ssagen.State, v *ssa.Value) {
 	case ssaop.OpAMD64VPMASK64store512, ssaop.OpAMD64VPMASK32store512, ssaop.OpAMD64VPMASK16store512, ssaop.OpAMD64VPMASK8store512:
 		p := s.Prog(v.Op.Asm())
 		p.From.Type = obj.TYPE_REG
-		p.From.Reg = simdReg(v.Args[2])
+		p.From.Reg = v.Args[2].Reg()
 		p.To.Type = obj.TYPE_MEM
 		p.To.Reg = v.Args[0].Reg()
 		ssagen.AddAux(&p.To, v)
@@ -2004,7 +2004,7 @@ func ssaGenValue(s *ssagen.State, v *ssa.Value) {
 		p.From.Type = obj.TYPE_REG
 		p.From.Reg = v.Args[0].Reg()
 		p.To.Type = obj.TYPE_REG
-		p.To.Reg = simdReg(v)
+		p.To.Reg = v.Reg()
 
 	case ssaop.OpAMD64VPMOVVec8x16ToM,
 		ssaop.OpAMD64VPMOVVec8x32ToM,
@@ -2026,7 +2026,7 @@ func ssaGenValue(s *ssagen.State, v *ssa.Value) {
 		ssaop.OpAMD64VMOVMSKPD256:
 		p := s.Prog(v.Op.Asm())
 		p.From.Type = obj.TYPE_REG
-		p.From.Reg = simdReg(v.Args[0])
+		p.From.Reg = v.Args[0].Reg()
 		p.To.Type = obj.TYPE_REG
 		p.To.Reg = v.Reg()
 
@@ -2044,9 +2044,9 @@ func ssaGenValue(s *ssagen.State, v *ssa.Value) {
 		// See also CMP[BWDQ].
 		p := s.Prog(v.Op.Asm())
 		p.From.Type = obj.TYPE_REG
-		p.From.Reg = simdReg(v.Args[0])
+		p.From.Reg = v.Args[0].Reg()
 		p.To.Type = obj.TYPE_REG
-		p.To.Reg = simdReg(v.Args[1])
+		p.To.Reg = v.Args[1].Reg()
 
 	default:
 		if !ssaGenSIMDValue(s, v) {
@@ -2120,9 +2120,9 @@ func zeroX15(s *ssagen.State) {
 func simdV11(s *ssagen.State, v *ssa.Value) *obj.Prog {
 	p := s.Prog(v.Op.Asm())
 	p.From.Type = obj.TYPE_REG
-	p.From.Reg = simdReg(v.Args[0])
+	p.From.Reg = v.Args[0].Reg()
 	p.To.Type = obj.TYPE_REG
-	p.To.Reg = simdReg(v)
+	p.To.Reg = v.Reg()
 	return p
 }
 
@@ -2132,10 +2132,10 @@ func simdV21(s *ssagen.State, v *ssa.Value) *obj.Prog {
 	p.From.Type = obj.TYPE_REG
 	// Vector registers operands follows a right-to-left order.
 	// e.g. VPSUBD X1, X2, X3 means X3 = X2 - X1.
-	p.From.Reg = simdReg(v.Args[1])
-	p.AddRestSourceReg(simdReg(v.Args[0]))
+	p.From.Reg = v.Args[1].Reg()
+	p.AddRestSourceReg(v.Args[0].Reg())
 	p.To.Type = obj.TYPE_REG
-	p.To.Reg = simdReg(v)
+	p.To.Reg = v.Reg()
 	return p
 }
 
@@ -2148,9 +2148,9 @@ func simdVfpv(s *ssagen.State, v *ssa.Value) *obj.Prog {
 	// Vector registers operands follows a right-to-left order.
 	// e.g. VPSUBD X1, X2, X3 means X3 = X2 - X1.
 	p.From.Reg = v.Args[1].Reg()
-	p.AddRestSourceReg(simdReg(v.Args[0]))
+	p.AddRestSourceReg(v.Args[0].Reg())
 	p.To.Type = obj.TYPE_REG
-	p.To.Reg = simdReg(v)
+	p.To.Reg = v.Reg()
 	return p
 }
 
@@ -2158,10 +2158,10 @@ func simdVfpv(s *ssagen.State, v *ssa.Value) *obj.Prog {
 func simdV2k(s *ssagen.State, v *ssa.Value) *obj.Prog {
 	p := s.Prog(v.Op.Asm())
 	p.From.Type = obj.TYPE_REG
-	p.From.Reg = simdReg(v.Args[1])
-	p.AddRestSourceReg(simdReg(v.Args[0]))
+	p.From.Reg = v.Args[1].Reg()
+	p.AddRestSourceReg(v.Args[0].Reg())
 	p.To.Type = obj.TYPE_REG
-	p.To.Reg = maskReg(v)
+	p.To.Reg = v.Reg()
 	return p
 }
 
@@ -2169,16 +2169,16 @@ func simdV2k(s *ssagen.State, v *ssa.Value) *obj.Prog {
 func simdV2kv(s *ssagen.State, v *ssa.Value) *obj.Prog {
 	p := s.Prog(v.Op.Asm())
 	p.From.Type = obj.TYPE_REG
-	p.From.Reg = simdReg(v.Args[1])
-	p.AddRestSourceReg(simdReg(v.Args[0]))
+	p.From.Reg = v.Args[1].Reg()
+	p.AddRestSourceReg(v.Args[0].Reg())
 	// These "simd*" series of functions assumes:
 	// Any "K" register that serves as the write-mask
 	// or "predicate" for "predicated AVX512 instructions"
 	// sits right at the end of the operand list.
 	// TODO: verify this assumption.
-	p.AddRestSourceReg(maskReg(v.Args[2]))
+	p.AddRestSourceReg(v.Args[2].Reg())
 	p.To.Type = obj.TYPE_REG
-	p.To.Reg = simdReg(v)
+	p.To.Reg = v.Reg()
 	return p
 }
 
@@ -2186,15 +2186,15 @@ func simdV2kv(s *ssagen.State, v *ssa.Value) *obj.Prog {
 func simdV2kvResultInArg0(s *ssagen.State, v *ssa.Value) *obj.Prog {
 	p := s.Prog(v.Op.Asm())
 	p.From.Type = obj.TYPE_REG
-	p.From.Reg = simdReg(v.Args[1])
+	p.From.Reg = v.Args[1].Reg()
 	// These "simd*" series of functions assumes:
 	// Any "K" register that serves as the write-mask
 	// or "predicate" for "predicated AVX512 instructions"
 	// sits right at the end of the operand list.
 	// TODO: verify this assumption.
-	p.AddRestSourceReg(maskReg(v.Args[2]))
+	p.AddRestSourceReg(v.Args[2].Reg())
 	p.To.Type = obj.TYPE_REG
-	p.To.Reg = simdReg(v)
+	p.To.Reg = v.Reg()
 	return p
 }
 
@@ -2203,10 +2203,10 @@ func simdV2kvResultInArg0Imm8(s *ssagen.State, v *ssa.Value) *obj.Prog {
 	p := s.Prog(v.Op.Asm())
 	p.From.Offset = int64(v.AuxUInt8())
 	p.From.Type = obj.TYPE_CONST
-	p.AddRestSourceReg(simdReg(v.Args[1]))
-	p.AddRestSourceReg(maskReg(v.Args[2]))
+	p.AddRestSourceReg(v.Args[1].Reg())
+	p.AddRestSourceReg(v.Args[2].Reg())
 	p.To.Type = obj.TYPE_REG
-	p.To.Reg = simdReg(v)
+	p.To.Reg = v.Reg()
 	return p
 }
 
@@ -2217,10 +2217,10 @@ func simdVfpkv(s *ssagen.State, v *ssa.Value) *obj.Prog {
 	p := s.Prog(v.Op.Asm())
 	p.From.Type = obj.TYPE_REG
 	p.From.Reg = v.Args[1].Reg()
-	p.AddRestSourceReg(simdReg(v.Args[0]))
-	p.AddRestSourceReg(maskReg(v.Args[2]))
+	p.AddRestSourceReg(v.Args[0].Reg())
+	p.AddRestSourceReg(v.Args[2].Reg())
 	p.To.Type = obj.TYPE_REG
-	p.To.Reg = simdReg(v)
+	p.To.Reg = v.Reg()
 	return p
 }
 
@@ -2228,11 +2228,11 @@ func simdVfpkv(s *ssagen.State, v *ssa.Value) *obj.Prog {
 func simdV2kk(s *ssagen.State, v *ssa.Value) *obj.Prog {
 	p := s.Prog(v.Op.Asm())
 	p.From.Type = obj.TYPE_REG
-	p.From.Reg = simdReg(v.Args[1])
-	p.AddRestSourceReg(simdReg(v.Args[0]))
-	p.AddRestSourceReg(maskReg(v.Args[2]))
+	p.From.Reg = v.Args[1].Reg()
+	p.AddRestSourceReg(v.Args[0].Reg())
+	p.AddRestSourceReg(v.Args[2].Reg())
 	p.To.Type = obj.TYPE_REG
-	p.To.Reg = maskReg(v)
+	p.To.Reg = v.Reg()
 	return p
 }
 
@@ -2240,10 +2240,10 @@ func simdV2kk(s *ssagen.State, v *ssa.Value) *obj.Prog {
 func simdVkv(s *ssagen.State, v *ssa.Value) *obj.Prog {
 	p := s.Prog(v.Op.Asm())
 	p.From.Type = obj.TYPE_REG
-	p.From.Reg = simdReg(v.Args[0])
-	p.AddRestSourceReg(maskReg(v.Args[1]))
+	p.From.Reg = v.Args[0].Reg()
+	p.AddRestSourceReg(v.Args[1].Reg())
 	p.To.Type = obj.TYPE_REG
-	p.To.Reg = simdReg(v)
+	p.To.Reg = v.Reg()
 	return p
 }
 
@@ -2252,9 +2252,9 @@ func simdV11Imm8(s *ssagen.State, v *ssa.Value) *obj.Prog {
 	p := s.Prog(v.Op.Asm())
 	p.From.Offset = int64(v.AuxUInt8())
 	p.From.Type = obj.TYPE_CONST
-	p.AddRestSourceReg(simdReg(v.Args[0]))
+	p.AddRestSourceReg(v.Args[0].Reg())
 	p.To.Type = obj.TYPE_REG
-	p.To.Reg = simdReg(v)
+	p.To.Reg = v.Reg()
 	return p
 }
 
@@ -2263,10 +2263,10 @@ func simdVkvImm8(s *ssagen.State, v *ssa.Value) *obj.Prog {
 	p := s.Prog(v.Op.Asm())
 	p.From.Offset = int64(v.AuxUInt8())
 	p.From.Type = obj.TYPE_CONST
-	p.AddRestSourceReg(simdReg(v.Args[0]))
-	p.AddRestSourceReg(maskReg(v.Args[1]))
+	p.AddRestSourceReg(v.Args[0].Reg())
+	p.AddRestSourceReg(v.Args[1].Reg())
 	p.To.Type = obj.TYPE_REG
-	p.To.Reg = simdReg(v)
+	p.To.Reg = v.Reg()
 	return p
 }
 
@@ -2275,10 +2275,10 @@ func simdV21Imm8(s *ssagen.State, v *ssa.Value) *obj.Prog {
 	p := s.Prog(v.Op.Asm())
 	p.From.Offset = int64(v.AuxUInt8())
 	p.From.Type = obj.TYPE_CONST
-	p.AddRestSourceReg(simdReg(v.Args[1]))
-	p.AddRestSourceReg(simdReg(v.Args[0]))
+	p.AddRestSourceReg(v.Args[1].Reg())
+	p.AddRestSourceReg(v.Args[0].Reg())
 	p.To.Type = obj.TYPE_REG
-	p.To.Reg = simdReg(v)
+	p.To.Reg = v.Reg()
 	return p
 }
 
@@ -2288,9 +2288,9 @@ func simdVgpvImm8(s *ssagen.State, v *ssa.Value) *obj.Prog {
 	p.From.Offset = int64(v.AuxUInt8())
 	p.From.Type = obj.TYPE_CONST
 	p.AddRestSourceReg(v.Args[1].Reg())
-	p.AddRestSourceReg(simdReg(v.Args[0]))
+	p.AddRestSourceReg(v.Args[0].Reg())
 	p.To.Type = obj.TYPE_REG
-	p.To.Reg = simdReg(v)
+	p.To.Reg = v.Reg()
 	return p
 }
 func simdVgpvImm(s *ssagen.State, v *ssa.Value) *obj.Prog {
@@ -2308,10 +2308,10 @@ func simdV2kImm8(s *ssagen.State, v *ssa.Value) *obj.Prog {
 	p := s.Prog(v.Op.Asm())
 	p.From.Offset = int64(v.AuxUInt8())
 	p.From.Type = obj.TYPE_CONST
-	p.AddRestSourceReg(simdReg(v.Args[1]))
-	p.AddRestSourceReg(simdReg(v.Args[0]))
+	p.AddRestSourceReg(v.Args[1].Reg())
+	p.AddRestSourceReg(v.Args[0].Reg())
 	p.To.Type = obj.TYPE_REG
-	p.To.Reg = maskReg(v)
+	p.To.Reg = v.Reg()
 	return p
 }
 
@@ -2320,11 +2320,11 @@ func simdV2kkImm8(s *ssagen.State, v *ssa.Value) *obj.Prog {
 	p := s.Prog(v.Op.Asm())
 	p.From.Offset = int64(v.AuxUInt8())
 	p.From.Type = obj.TYPE_CONST
-	p.AddRestSourceReg(simdReg(v.Args[1]))
-	p.AddRestSourceReg(simdReg(v.Args[0]))
-	p.AddRestSourceReg(maskReg(v.Args[2]))
+	p.AddRestSourceReg(v.Args[1].Reg())
+	p.AddRestSourceReg(v.Args[0].Reg())
+	p.AddRestSourceReg(v.Args[2].Reg())
 	p.To.Type = obj.TYPE_REG
-	p.To.Reg = maskReg(v)
+	p.To.Reg = v.Reg()
 	return p
 }
 
@@ -2332,11 +2332,11 @@ func simdV2kvImm8(s *ssagen.State, v *ssa.Value) *obj.Prog {
 	p := s.Prog(v.Op.Asm())
 	p.From.Offset = int64(v.AuxUInt8())
 	p.From.Type = obj.TYPE_CONST
-	p.AddRestSourceReg(simdReg(v.Args[1]))
-	p.AddRestSourceReg(simdReg(v.Args[0]))
-	p.AddRestSourceReg(maskReg(v.Args[2]))
+	p.AddRestSourceReg(v.Args[1].Reg())
+	p.AddRestSourceReg(v.Args[0].Reg())
+	p.AddRestSourceReg(v.Args[2].Reg())
 	p.To.Type = obj.TYPE_REG
-	p.To.Reg = simdReg(v)
+	p.To.Reg = v.Reg()
 	return p
 }
 
@@ -2344,10 +2344,10 @@ func simdV2kvImm8(s *ssagen.State, v *ssa.Value) *obj.Prog {
 func simdV31ResultInArg0(s *ssagen.State, v *ssa.Value) *obj.Prog {
 	p := s.Prog(v.Op.Asm())
 	p.From.Type = obj.TYPE_REG
-	p.From.Reg = simdReg(v.Args[2])
-	p.AddRestSourceReg(simdReg(v.Args[1]))
+	p.From.Reg = v.Args[2].Reg()
+	p.AddRestSourceReg(v.Args[1].Reg())
 	p.To.Type = obj.TYPE_REG
-	p.To.Reg = simdReg(v)
+	p.To.Reg = v.Reg()
 	return p
 }
 
@@ -2356,11 +2356,11 @@ func simdV31ResultInArg0Imm8(s *ssagen.State, v *ssa.Value) *obj.Prog {
 	p.From.Offset = int64(v.AuxUInt8())
 	p.From.Type = obj.TYPE_CONST
 
-	p.AddRestSourceReg(simdReg(v.Args[2]))
-	p.AddRestSourceReg(simdReg(v.Args[1]))
+	p.AddRestSourceReg(v.Args[2].Reg())
+	p.AddRestSourceReg(v.Args[1].Reg())
 	// p.AddRestSourceReg(x86.REG_K0)
 	p.To.Type = obj.TYPE_REG
-	p.To.Reg = simdReg(v)
+	p.To.Reg = v.Reg()
 	return p
 }
 
@@ -2378,9 +2378,9 @@ func simdV31loadResultInArg0Imm8(s *ssagen.State, v *ssa.Value) *obj.Prog {
 	ssagen.AddAux2(&m, v, sc.Off64())
 	p.AddRestSource(m)
 
-	p.AddRestSourceReg(simdReg(v.Args[1]))
+	p.AddRestSourceReg(v.Args[1].Reg())
 	p.To.Type = obj.TYPE_REG
-	p.To.Reg = simdReg(v)
+	p.To.Reg = v.Reg()
 	return p
 }
 
@@ -2388,11 +2388,11 @@ func simdV31loadResultInArg0Imm8(s *ssagen.State, v *ssa.Value) *obj.Prog {
 func simdV3kvResultInArg0(s *ssagen.State, v *ssa.Value) *obj.Prog {
 	p := s.Prog(v.Op.Asm())
 	p.From.Type = obj.TYPE_REG
-	p.From.Reg = simdReg(v.Args[2])
-	p.AddRestSourceReg(simdReg(v.Args[1]))
-	p.AddRestSourceReg(maskReg(v.Args[3]))
+	p.From.Reg = v.Args[2].Reg()
+	p.AddRestSourceReg(v.Args[1].Reg())
+	p.AddRestSourceReg(v.Args[3].Reg())
 	p.To.Type = obj.TYPE_REG
-	p.To.Reg = simdReg(v)
+	p.To.Reg = v.Reg()
 	return p
 }
 
@@ -2400,7 +2400,7 @@ func simdVgpImm8(s *ssagen.State, v *ssa.Value) *obj.Prog {
 	p := s.Prog(v.Op.Asm())
 	p.From.Offset = int64(v.AuxUInt8())
 	p.From.Type = obj.TYPE_CONST
-	p.AddRestSourceReg(simdReg(v.Args[0]))
+	p.AddRestSourceReg(v.Args[0].Reg())
 	p.To.Type = obj.TYPE_REG
 	p.To.Reg = v.Reg()
 	return p
@@ -2418,11 +2418,11 @@ func simdVgpImm(s *ssagen.State, v *ssa.Value) *obj.Prog {
 func simdV31(s *ssagen.State, v *ssa.Value) *obj.Prog {
 	p := s.Prog(v.Op.Asm())
 	p.From.Type = obj.TYPE_REG
-	p.From.Reg = simdReg(v.Args[2])
-	p.AddRestSourceReg(simdReg(v.Args[1]))
-	p.AddRestSourceReg(simdReg(v.Args[0]))
+	p.From.Reg = v.Args[2].Reg()
+	p.AddRestSourceReg(v.Args[1].Reg())
+	p.AddRestSourceReg(v.Args[0].Reg())
 	p.To.Type = obj.TYPE_REG
-	p.To.Reg = simdReg(v)
+	p.To.Reg = v.Reg()
 	return p
 }
 
@@ -2430,12 +2430,12 @@ func simdV31(s *ssagen.State, v *ssa.Value) *obj.Prog {
 func simdV3kv(s *ssagen.State, v *ssa.Value) *obj.Prog {
 	p := s.Prog(v.Op.Asm())
 	p.From.Type = obj.TYPE_REG
-	p.From.Reg = simdReg(v.Args[2])
-	p.AddRestSourceReg(simdReg(v.Args[1]))
-	p.AddRestSourceReg(simdReg(v.Args[0]))
-	p.AddRestSourceReg(maskReg(v.Args[3]))
+	p.From.Reg = v.Args[2].Reg()
+	p.AddRestSourceReg(v.Args[1].Reg())
+	p.AddRestSourceReg(v.Args[0].Reg())
+	p.AddRestSourceReg(v.Args[3].Reg())
 	p.To.Type = obj.TYPE_REG
-	p.To.Reg = simdReg(v)
+	p.To.Reg = v.Reg()
 	return p
 }
 
@@ -2445,9 +2445,9 @@ func simdVkvload(s *ssagen.State, v *ssa.Value) *obj.Prog {
 	p.From.Type = obj.TYPE_MEM
 	p.From.Reg = v.Args[0].Reg()
 	ssagen.AddAux(&p.From, v)
-	p.AddRestSourceReg(maskReg(v.Args[1]))
+	p.AddRestSourceReg(v.Args[1].Reg())
 	p.To.Type = obj.TYPE_REG
-	p.To.Reg = simdReg(v)
+	p.To.Reg = v.Reg()
 	return p
 }
 
@@ -2457,9 +2457,9 @@ func simdV21load(s *ssagen.State, v *ssa.Value) *obj.Prog {
 	p.From.Type = obj.TYPE_MEM
 	p.From.Reg = v.Args[1].Reg()
 	ssagen.AddAux(&p.From, v)
-	p.AddRestSourceReg(simdReg(v.Args[0]))
+	p.AddRestSourceReg(v.Args[0].Reg())
 	p.To.Type = obj.TYPE_REG
-	p.To.Reg = simdReg(v)
+	p.To.Reg = v.Reg()
 	return p
 }
 
@@ -2469,9 +2469,9 @@ func simdV31loadResultInArg0(s *ssagen.State, v *ssa.Value) *obj.Prog {
 	p.From.Type = obj.TYPE_MEM
 	p.From.Reg = v.Args[2].Reg()
 	ssagen.AddAux(&p.From, v)
-	p.AddRestSourceReg(simdReg(v.Args[1]))
+	p.AddRestSourceReg(v.Args[1].Reg())
 	p.To.Type = obj.TYPE_REG
-	p.To.Reg = simdReg(v)
+	p.To.Reg = v.Reg()
 	return p
 }
 
@@ -2481,10 +2481,10 @@ func simdV3kvloadResultInArg0(s *ssagen.State, v *ssa.Value) *obj.Prog {
 	p.From.Type = obj.TYPE_MEM
 	p.From.Reg = v.Args[2].Reg()
 	ssagen.AddAux(&p.From, v)
-	p.AddRestSourceReg(simdReg(v.Args[1]))
-	p.AddRestSourceReg(maskReg(v.Args[3]))
+	p.AddRestSourceReg(v.Args[1].Reg())
+	p.AddRestSourceReg(v.Args[3].Reg())
 	p.To.Type = obj.TYPE_REG
-	p.To.Reg = simdReg(v)
+	p.To.Reg = v.Reg()
 	return p
 }
 
@@ -2494,10 +2494,10 @@ func simdV2kvload(s *ssagen.State, v *ssa.Value) *obj.Prog {
 	p.From.Type = obj.TYPE_MEM
 	p.From.Reg = v.Args[1].Reg()
 	ssagen.AddAux(&p.From, v)
-	p.AddRestSourceReg(simdReg(v.Args[0]))
-	p.AddRestSourceReg(maskReg(v.Args[2]))
+	p.AddRestSourceReg(v.Args[0].Reg())
+	p.AddRestSourceReg(v.Args[2].Reg())
 	p.To.Type = obj.TYPE_REG
-	p.To.Reg = simdReg(v)
+	p.To.Reg = v.Reg()
 	return p
 }
 
@@ -2507,9 +2507,9 @@ func simdV2kload(s *ssagen.State, v *ssa.Value) *obj.Prog {
 	p.From.Type = obj.TYPE_MEM
 	p.From.Reg = v.Args[1].Reg()
 	ssagen.AddAux(&p.From, v)
-	p.AddRestSourceReg(simdReg(v.Args[0]))
+	p.AddRestSourceReg(v.Args[0].Reg())
 	p.To.Type = obj.TYPE_REG
-	p.To.Reg = maskReg(v)
+	p.To.Reg = v.Reg()
 	return p
 }
 
@@ -2520,7 +2520,7 @@ func simdV11load(s *ssagen.State, v *ssa.Value) *obj.Prog {
 	p.From.Reg = v.Args[0].Reg()
 	ssagen.AddAux(&p.From, v)
 	p.To.Type = obj.TYPE_REG
-	p.To.Reg = simdReg(v)
+	p.To.Reg = v.Reg()
 	return p
 }
 
@@ -2534,7 +2534,7 @@ func simdV11loadImm8(s *ssagen.State, v *ssa.Value) *obj.Prog {
 	ssagen.AddAux2(&m, v, sc.Off64())
 	p.AddRestSource(m)
 	p.To.Type = obj.TYPE_REG
-	p.To.Reg = simdReg(v)
+	p.To.Reg = v.Reg()
 	return p
 }
 
@@ -2547,9 +2547,9 @@ func simdVkvloadImm8(s *ssagen.State, v *ssa.Value) *obj.Prog {
 	m := obj.Addr{Type: obj.TYPE_MEM, Reg: v.Args[0].Reg()}
 	ssagen.AddAux2(&m, v, sc.Off64())
 	p.AddRestSource(m)
-	p.AddRestSourceReg(maskReg(v.Args[1]))
+	p.AddRestSourceReg(v.Args[1].Reg())
 	p.To.Type = obj.TYPE_REG
-	p.To.Reg = simdReg(v)
+	p.To.Reg = v.Reg()
 	return p
 }
 
@@ -2562,9 +2562,9 @@ func simdV21loadImm8(s *ssagen.State, v *ssa.Value) *obj.Prog {
 	m := obj.Addr{Type: obj.TYPE_MEM, Reg: v.Args[1].Reg()}
 	ssagen.AddAux2(&m, v, sc.Off64())
 	p.AddRestSource(m)
-	p.AddRestSourceReg(simdReg(v.Args[0]))
+	p.AddRestSourceReg(v.Args[0].Reg())
 	p.To.Type = obj.TYPE_REG
-	p.To.Reg = simdReg(v)
+	p.To.Reg = v.Reg()
 	return p
 }
 
@@ -2577,9 +2577,9 @@ func simdV2kloadImm8(s *ssagen.State, v *ssa.Value) *obj.Prog {
 	m := obj.Addr{Type: obj.TYPE_MEM, Reg: v.Args[1].Reg()}
 	ssagen.AddAux2(&m, v, sc.Off64())
 	p.AddRestSource(m)
-	p.AddRestSourceReg(simdReg(v.Args[0]))
+	p.AddRestSourceReg(v.Args[0].Reg())
 	p.To.Type = obj.TYPE_REG
-	p.To.Reg = maskReg(v)
+	p.To.Reg = v.Reg()
 	return p
 }
 
@@ -2592,10 +2592,10 @@ func simdV2kkloadImm8(s *ssagen.State, v *ssa.Value) *obj.Prog {
 	m := obj.Addr{Type: obj.TYPE_MEM, Reg: v.Args[1].Reg()}
 	ssagen.AddAux2(&m, v, sc.Off64())
 	p.AddRestSource(m)
-	p.AddRestSourceReg(simdReg(v.Args[0]))
-	p.AddRestSourceReg(maskReg(v.Args[2]))
+	p.AddRestSourceReg(v.Args[0].Reg())
+	p.AddRestSourceReg(v.Args[2].Reg())
 	p.To.Type = obj.TYPE_REG
-	p.To.Reg = maskReg(v)
+	p.To.Reg = v.Reg()
 	return p
 }
 
@@ -2608,10 +2608,10 @@ func simdV2kvloadImm8(s *ssagen.State, v *ssa.Value) *obj.Prog {
 	m := obj.Addr{Type: obj.TYPE_MEM, Reg: v.Args[1].Reg()}
 	ssagen.AddAux2(&m, v, sc.Off64())
 	p.AddRestSource(m)
-	p.AddRestSourceReg(simdReg(v.Args[0]))
-	p.AddRestSourceReg(maskReg(v.Args[2]))
+	p.AddRestSourceReg(v.Args[0].Reg())
+	p.AddRestSourceReg(v.Args[2].Reg())
 	p.To.Type = obj.TYPE_REG
-	p.To.Reg = simdReg(v)
+	p.To.Reg = v.Reg()
 	return p
 }
 
@@ -2619,9 +2619,9 @@ func simdV2kvloadImm8(s *ssagen.State, v *ssa.Value) *obj.Prog {
 func simdV21ResultInArg0(s *ssagen.State, v *ssa.Value) *obj.Prog {
 	p := s.Prog(v.Op.Asm())
 	p.From.Type = obj.TYPE_REG
-	p.From.Reg = simdReg(v.Args[1])
+	p.From.Reg = v.Args[1].Reg()
 	p.To.Type = obj.TYPE_REG
-	p.To.Reg = simdReg(v)
+	p.To.Reg = v.Reg()
 	return p
 }
 
@@ -2630,9 +2630,9 @@ func simdV21ResultInArg0Imm8(s *ssagen.State, v *ssa.Value) *obj.Prog {
 	p := s.Prog(v.Op.Asm())
 	p.From.Offset = int64(v.AuxUInt8())
 	p.From.Type = obj.TYPE_CONST
-	p.AddRestSourceReg(simdReg(v.Args[1]))
+	p.AddRestSourceReg(v.Args[1].Reg())
 	p.To.Type = obj.TYPE_REG
-	p.To.Reg = simdReg(v)
+	p.To.Reg = v.Reg()
 	return p
 }
 
@@ -2816,14 +2816,6 @@ func simdObjReg(reg int16, t *types.Type) int16 {
 	return reg
 }
 
-func simdReg(v *ssa.Value) int16 {
-	t := v.Type
-	if !t.IsSIMD() {
-		base.Fatalf("simdReg: not a simd type; v=%s, b=b%d, f=%s", v.LongString(), v.Block.ID, v.Block.Func.Name)
-	}
-	return v.Reg()
-}
-
 // simdRegBySize returns the X/Y/Z register operand of the given byte width
 // corresponding to vector register reg (which may be X, Y, or Z).
 func simdRegBySize(reg int16, size int64) int16 {
@@ -2875,7 +2867,7 @@ func simdNarrowArg(p *obj.Prog, arg *ssa.Value, size int64) {
 	// always vreg inputs. If arg's register matches no source operand, or
 	// more than one, we can't tell which operand to change, so fail rather
 	// than guess.
-	want := simdReg(arg)
+	want := arg.Reg()
 	var found *obj.Addr
 	match := func(a *obj.Addr) {
 		if a.Type != obj.TYPE_REG || a.Reg != want {
@@ -2894,37 +2886,4 @@ func simdNarrowArg(p *obj.Prog, arg *ssa.Value, size int64) {
 		base.Fatalf("simdNarrowArg: %v is not a source of %v", arg, p)
 	}
 	found.Reg = simdRegBySize(arg.Reg(), size)
-}
-
-// XXX k mask
-func maskReg(v *ssa.Value) int16 {
-	t := v.Type
-	if !t.IsSIMD() {
-		base.Fatalf("maskReg: not a simd type; v=%s, b=b%d, f=%s", v.LongString(), v.Block.ID, v.Block.Func.Name)
-	}
-	switch t.Size() {
-	case 8:
-		return v.Reg()
-	}
-	panic("unreachable")
-}
-
-// XXX k mask + vec
-func simdOrMaskReg(v *ssa.Value) int16 {
-	t := v.Type
-	if t.Size() <= 8 {
-		return maskReg(v)
-	}
-	return simdReg(v)
-}
-
-// XXX this is used for shift operations only.
-// regalloc will issue OpCopy with incorrect type, but the assigned
-// register should be correct, and this function is merely checking
-// the sanity of this part.
-func simdCheckRegOnly(v *ssa.Value, regStart, regEnd int16) int16 {
-	if v.Reg() > regEnd || v.Reg() < regStart {
-		panic("simdCheckRegOnly: not the desired register")
-	}
-	return v.Reg()
 }

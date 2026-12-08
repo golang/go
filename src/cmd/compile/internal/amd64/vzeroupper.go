@@ -241,7 +241,9 @@ func funcUsesWideVecs(f *ssa.Func) bool {
 			// Any SSA instruction that uses a Y or Z register either
 			// produces a wide-typed value (checked here) or takes one
 			// as an operand (which is itself a value in f, or a
-			// function parameter checked above); see simdReg.
+			// function parameter checked above). Value.Reg (via
+			// simdObjReg) picks the register width from the value's
+			// type.
 			if isWideVec(v.Type) {
 				return true
 			}
