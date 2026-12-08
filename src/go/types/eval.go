@@ -48,9 +48,9 @@ func Eval(fset *token.FileSet, pkg *Package, pos token.Pos, expr string) (_ Type
 // An error is returned if pos is not within the package or
 // if the node cannot be type-checked.
 //
-// CheckExpr does not modify pkg. A function literal in expr gets a scope
-// parented at the scope containing pos, but that scope is not added to the
-// package scope tree.
+// CheckExpr does not modify the scope tree of pkg: expr is checked in a
+// copy of the scope containing pos, and the scopes recorded in info for
+// function literals in expr descend from that copy.
 //
 // Note: [Eval] and CheckExpr should not be used instead of running Check
 // to compute types and values, but in addition to Check, as these
@@ -87,11 +87,17 @@ func CheckExpr(fset *token.FileSet, pkg *Package, pos token.Pos, expr ast.Expr, 
 		}
 	}
 
+	// Check expr in a copy of scope so that scopes opened while
+	// checking expr (function literals) are not added to pkg's
+	// scope tree.
+	if scope != Universe {
+		scope = copyScope(scope, pos)
+	}
+
 	// initialize checker
 	check := NewChecker(nil, fset, pkg, info)
 	check.scope = scope
 	check.exprPos = pos
-	check.isolatedScope = scope
 	defer check.handleBailout(&err)
 
 	// evaluate node
@@ -101,4 +107,18 @@ func CheckExpr(fset *token.FileSet, pkg *Package, pos token.Pos, expr ast.Expr, 
 	check.recordUntyped()
 
 	return nil
+}
+
+// copyScope returns a copy of s with the same parent and no children.
+// The copy holds the objects of s that are in scope at pos, or all of
+// them if pos is invalid. It is not added to the children of its parent.
+func copyScope(s *Scope, pos token.Pos) *Scope {
+	c := &Scope{parent: s.parent, pos: s.pos, end: s.end, comment: s.comment, isFunc: s.isFunc}
+	for name := range s.objects {
+		obj := s.Lookup(name)
+		if !pos.IsValid() || cmpPos(obj.scopePos(), pos) <= 0 {
+			c.insert(name, obj)
+		}
+	}
+	return c
 }

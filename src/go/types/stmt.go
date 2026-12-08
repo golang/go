@@ -153,12 +153,7 @@ func (check *Checker) multipleDefaults(list []ast.Stmt) {
 }
 
 func (check *Checker) openScope(node ast.Node, comment string) {
-	var scope *Scope
-	if check.isolatedScope != nil && check.scope == check.isolatedScope {
-		scope = &Scope{parent: check.scope, pos: node.Pos(), end: node.End(), comment: comment}
-	} else {
-		scope = NewScope(check.scope, node.Pos(), node.End(), comment)
-	}
+	scope := NewScope(check.scope, node.Pos(), node.End(), comment)
 	check.recordScope(node, scope)
 	check.scope = scope
 }
