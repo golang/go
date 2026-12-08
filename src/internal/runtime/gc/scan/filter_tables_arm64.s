@@ -9,7 +9,8 @@ DATA ·arm64ScanConsts+0x0010(SB)/8, $0x0000000800000080
 DATA ·arm64ScanConsts+0x0018(SB)/8, $0x0000000800000100
 GLOBL ·arm64ScanConsts(SB), RODATA|NOPTR, $32
 
-// 2-register NEON VTBL 4-pointer compaction table for FilterNilARM64.
+// 2-register NEON VTBL 4-pointer compaction table shared by FilterNilARM64
+// and scanSpanPackedARM64.
 DATA ·arm64Compress4Table+0x0000(SB)/8, $0x0000000000000000
 DATA ·arm64Compress4Table+0x0008(SB)/8, $0x0000000000000000
 DATA ·arm64Compress4Table+0x0010(SB)/8, $0x0000000000000000
