@@ -112,10 +112,15 @@ func CheckExpr(fset *token.FileSet, pkg *Package, pos token.Pos, expr ast.Expr, 
 // copyScope returns a copy of s with the same parent and no children.
 // The copy holds the objects of s that are in scope at pos, or all of
 // them if pos is invalid. It is not added to the children of its parent.
+//
+// TODO: this function should eventually live in scope.go
 func copyScope(s *Scope, pos token.Pos) *Scope {
 	c := &Scope{parent: s.parent, pos: s.pos, end: s.end, comment: s.comment, isFunc: s.isFunc}
-	for name := range s.objects {
-		obj := s.Lookup(name)
+	for name, obj := range s.objects {
+		// Lazy objects only appear in imported scopes, never in the
+		// scope of a package being checked.
+		_, lazy := obj.(*lazyObject)
+		assert(!lazy)
 		if !pos.IsValid() || cmpPos(obj.scopePos(), pos) <= 0 {
 			c.insert(name, obj)
 		}
