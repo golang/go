@@ -9,14 +9,19 @@ import (
 	"unsafe"
 )
 
-// Counter is a concurrent counter of int64, uint64, or float64 values.
+// Counter is a concurrent accumulator for int64, uint64, or float64 values.
 //
-// Counter is specialized for frequent, contended writes and infrequent
-// reads. Prefer Counter over a [sync/atomic] or [Mutex] protected counter for
-// improved performance when writes are much more common than reads,
-// and approximate (unsynchronized) reads are acceptable for the
-// use case. Value takes time proportional to the maximum GOMAXPROCS
-// seen by the counter.
+// Counter is specialized for frequent, concurrent writes and infrequent
+// reads. Prefer Counter over a [sync/atomic] value or a [Mutex]-protected
+// value when writes are more common than reads and approximate
+// (unsynchronized) reads are acceptable.
+//
+// Adding to a Counter is roughly five to ten times the cost of adding to an
+// unprotected global counter, and roughly twice the cost of adding to an
+// uncontended [sync/atomic] counter, but is concurrent-safe and maintains the
+// same cost regardless of how many concurrent goroutines are adding to the
+// Counter. Value takes time proportional to GOMAXPROCS in the worst case,
+// but may be more efficient if few goroutines have added to the Counter.
 //
 // The zero Counter has value 0 and is ready for use.
 // A Counter must not be copied after first use.
@@ -60,9 +65,10 @@ func (c *Counter[T]) Add(delta T) {
 // subset of concurrent [Counter.Add] calls. Informally, Value returns only an
 // approximate sum of all [Counter.Add] calls.
 //
-// While callers may use external synchronization to make [Counter.Add]
-// synchronized before Value, note that the sum still occurs in an
-// arbitrary order. For float64, the value may still differ from
+// Value will observe all Add calls that are synchronized before Value
+// through other means. Hence, callers may get an exact sum by
+// performing their own synchronization between Add and Value.
+// Note that for float64 Counters, the value may still differ from
 // sequential addition due to rounding or overflow.
 //
 // Value takes time proportional to GOMAXPROCS.
