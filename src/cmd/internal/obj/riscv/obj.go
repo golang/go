@@ -4920,7 +4920,7 @@ func instructionsForProg(p *obj.Prog, compress bool) []*instruction {
 		}
 		inss = instructionsForRotate(p, ins)
 
-	case ASLLI, ASRLI, ASRAI:
+	case ASLLI, ASRLI, ASRAI, ASLLIUW, ABCLRI, ABEXTI, ABINVI, ABSETI:
 		if ins.imm < 0 || ins.imm > 63 {
 			p.Ctxt.Diag("%v: immediate out of range 0 to 63", p)
 		}
