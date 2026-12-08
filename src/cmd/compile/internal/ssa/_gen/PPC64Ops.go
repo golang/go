@@ -518,8 +518,8 @@ func init() {
 		// Zero128 produces a zero 128-bit vector value via XXLXOR VSx,VSx,VSx.
 		// It is the ppc64 lowering of the generic ZeroSIMD op, named to match
 		// the AMD64 convention (Zero128/256/512). The register allocator assigns
-		// the output register from the full VSX file (vsxReg); ssaGenValue
-		// translates it to the VSX name via simdReg when it lands in the F0-F31 bank.
+		// the output register from the full VSX file (vsxReg); Value.Reg (via
+		// ppc64's simdObjReg) returns the VSX name when it is allocated to F0-F31.
 		{name: "Zero128", argLength: 0, reg: regInfo{outputs: []regMask{vsxReg}}, asm: "XXLXOR", typ: "Vec128", rematerializeable: true},
 
 		// large or unaligned zeroing

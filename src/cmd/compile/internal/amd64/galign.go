@@ -22,6 +22,7 @@ func Init(arch *ssagen.ArchInfo) {
 	arch.SSAMarkMoves = ssaMarkMoves
 	arch.SSAGenValue = ssaGenValue
 	arch.SSAGenBlock = ssaGenBlock
+	arch.SIMDObjReg = simdObjReg
 	arch.LoadRegResult = loadRegResult
 	arch.SpillArgReg = spillArgReg
 }

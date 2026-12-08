@@ -691,11 +691,7 @@ func ssaGenValue(s *ssagen.State, v *ssa.Value) {
 		p := s.Prog(loadByType(v.Type))
 		ssagen.AddrAuto(&p.From, v.Args[0])
 		p.To.Type = obj.TYPE_REG
-		if v.Type.IsSIMD() && (v.Type.Size() == 32 || v.Type.Size() == 8) {
-			p.To.Reg = pzreg(v.Reg())
-		} else {
-			p.To.Reg = v.Reg()
-		}
+		p.To.Reg = v.Reg()
 	case ssaop.OpStoreReg:
 		if v.Type.IsFlags() {
 			v.Fatalf("store flags not implemented: %v", v.LongString())
@@ -703,11 +699,7 @@ func ssaGenValue(s *ssagen.State, v *ssa.Value) {
 		}
 		p := s.Prog(storeByType(v.Type))
 		p.From.Type = obj.TYPE_REG
-		if v.Type.IsSIMD() && (v.Type.Size() == 32 || v.Type.Size() == 8) {
-			p.From.Reg = pzreg(v.Args[0].Reg())
-		} else {
-			p.From.Reg = v.Args[0].Reg()
-		}
+		p.From.Reg = v.Args[0].Reg()
 		ssagen.AddrAuto(&p.To, v)
 	case ssaop.OpArgIntReg, ssaop.OpArgFloatReg:
 		ssagen.CheckArgReg(v)
@@ -738,12 +730,13 @@ func ssaGenValue(s *ssagen.State, v *ssa.Value) {
 					}
 				}
 			}
-			reg := a.Reg
-			if a.Type.IsSIMD() && a.Type.Size() == 32 {
-				// SVE argument: the assembler materializes the slot through REGTMP.
-				reg = pzreg(reg)
-			}
 			// Pass the spill/unspill information along to the assembler.
+			// a.Reg comes from ssa.ObjRegForAbiReg, so it's a base register.
+			// Map it to a SIMD register if appropriate.
+			reg := a.Reg
+			if a.Type.IsSIMD() {
+				reg = simdObjReg(reg, a.Type)
+			}
 			s.FuncInfo().AddSpill(obj.RegSpill{Reg: reg, Addr: addr, Unspill: loadByType(a.Type), Spill: storeByType(a.Type)})
 		}
 
@@ -807,12 +800,12 @@ func ssaGenValue(s *ssagen.State, v *ssa.Value) {
 		p.From.Scale = simdSVEVectorLengthScaled
 		ssagen.AddAux(&p.From, v)
 		p.To.Type = obj.TYPE_REG
-		p.To.Reg = pzreg(v.Reg())
+		p.To.Reg = v.Reg()
 	case ssaop.OpARM64ZSTRstore:
 		// Whole-register VL-scaled store of a scalable vector: ZSTR Zn, (mem).
 		p := s.Prog(v.Op.Asm())
 		p.From.Type = obj.TYPE_REG
-		p.From.Reg = pzreg(v.Args[1].Reg())
+		p.From.Reg = v.Args[1].Reg()
 		p.To.Type = obj.TYPE_MEM
 		p.To.Reg = v.Args[0].Reg()
 		p.To.Scale = simdSVEVectorLengthScaled
@@ -992,13 +985,13 @@ func ssaGenValue(s *ssagen.State, v *ssa.Value) {
 		ssagen.AddAux(&p.From, v)
 		p.AddRestSourceReg(pregMask(v.Args[1].Reg(), arm64.PRED_Z))
 		p.To.Type = obj.TYPE_REGLIST
-		p.To.Offset, _ = arm64.RegisterListOffset(int(pzreg(v.Reg())), 1, regListArr("Z", "B"), 0)
+		p.To.Offset, _ = arm64.RegisterListOffset(int(v.Reg()), 1, regListArr("Z", "B"), 0)
 	case ssaop.OpARM64ZST1BPredstore:
 		// Predicated contiguous byte store, e.g. ZST1B [Z0.B], P0, (VL*0)(R0).
 		// arg0=addr, arg1=Z, arg2=pred, arg3=mem.
 		p := s.Prog(v.Op.Asm())
 		p.From.Type = obj.TYPE_REGLIST
-		p.From.Offset, _ = arm64.RegisterListOffset(int(pzreg(v.Args[1].Reg())), 1, regListArr("Z", "B"), 0)
+		p.From.Offset, _ = arm64.RegisterListOffset(int(v.Args[1].Reg()), 1, regListArr("Z", "B"), 0)
 		p.AddRestSourceReg(v.Args[2].Reg()) // store uses a plain governing predicate (no .Z/.M)
 		p.To.Type = obj.TYPE_MEM
 		p.To.Reg = v.Args[0].Reg()
@@ -2352,7 +2345,7 @@ func simdZCpyMergingGp(s *ssagen.State, v *ssa.Value, arng int16) *obj.Prog {
 func simdZCpyMergingVec(s *ssagen.State, v *ssa.Value, arng int16) *obj.Prog {
 	p := s.Prog(v.Op.Asm())
 	p.From.Type = obj.TYPE_REG
-	p.From.Reg = v.Args[1].Reg() - arm64.REG_F0 + arm64.REG_V0
+	p.From.Reg = v.Args[1].RegBase() - arm64.REG_F0 + arm64.REG_V0
 	p.AddRestSourceReg(pregMask(v.Args[2].Reg(), arm64.PRED_M))
 	p.To.Type = obj.TYPE_REG
 	p.To.Reg = zregArng(v.Reg(), arng)
@@ -2402,9 +2395,9 @@ func simdZ2kvPred(s *ssagen.State, v *ssa.Value, arng int16) *obj.Prog {
 	default:
 		mp := s.Prog(arm64.AZMOVPRFX)
 		mp.From.Type = obj.TYPE_REG
-		mp.From.Reg = pzreg(x)
+		mp.From.Reg = x
 		mp.To.Type = obj.TYPE_REG
-		mp.To.Reg = pzreg(d)
+		mp.To.Reg = d
 	}
 	p := s.Prog(v.Op.Asm())
 	p.From.Type = obj.TYPE_REG
@@ -2931,20 +2924,29 @@ func move8(s *ssagen.State, src, dst, tmp int16, off int64) {
 }
 
 func zregArng(r int16, arng int16) int16 {
-	if r >= arm64.REG_F0 && r <= arm64.REG_F31 &&
+	if r >= arm64.REG_Z0 && r <= arm64.REG_Z31 &&
 		arng >= arm64.ARNG_B && arng <= arm64.ARNG_Q {
-		return arm64.REG_ZARNG + (r - arm64.REG_F0) | (arng << 5)
+		return arm64.REG_ZARNG + (r - arm64.REG_Z0) | (arng << 5)
 	}
 	panic("Bad Z reg with arrangement")
 }
 
 // zregArngElem is the element-indexed counterpart of zregArng: it encodes
 // Zn.<T> ready for an index (Zn.<T>[i], with the index carried separately in
-// the operand's Index field).
+// the operand's Index field). r may be Z0-Z31 (for an SVE vector) or F0-F31
+// (for a scalar float broadcast from lane 0 via ZDUP).
 func zregArngElem(r int16, arng int16) int16 {
-	if r >= arm64.REG_F0 && r <= arm64.REG_F31 &&
-		arng >= arm64.ARNG_B && arng <= arm64.ARNG_Q {
-		return arm64.REG_ZARNGELEM + (r - arm64.REG_F0) | (arng << 5)
+	var idx int16
+	switch {
+	case r >= arm64.REG_Z0 && r <= arm64.REG_Z31:
+		idx = r - arm64.REG_Z0
+	case r >= arm64.REG_F0 && r <= arm64.REG_F31:
+		idx = r - arm64.REG_F0
+	default:
+		panic("Bad Z reg with arrangement")
+	}
+	if arng >= arm64.ARNG_B && arng <= arm64.ARNG_Q {
+		return arm64.REG_ZARNGELEM + idx | (arng << 5)
 	}
 	panic("Bad Z reg with arrangement")
 }
@@ -2965,13 +2967,18 @@ func pregMask(r int16, mode int16) int16 {
 	panic("Bad P reg with arrangement")
 }
 
-func pzreg(r int16) int16 {
-	if r >= arm64.REG_F0 && r <= arm64.REG_F31 {
-		return r - arm64.REG_F0 + arm64.REG_Z0
-	} else if r >= arm64.REG_P0 && r <= arm64.REG_P15 {
-		return r
+// simdObjReg converts a base arch register number to the obj register operand
+// for SIMD type t. For 32-byte SVE vectors, SSA tracks registers by their base
+// F0-F31 number, while SVE instructions require Z0-Z31 (8-byte SVE predicates
+// already use P0-P15).
+func simdObjReg(reg int16, t *types.Type) int16 {
+	if t.Size() == 32 {
+		if reg >= arm64.REG_F0 && reg <= arm64.REG_F31 {
+			return reg - arm64.REG_F0 + arm64.REG_Z0
+		}
+		panic("Bad Z reg")
 	}
-	panic("Bad P or Z reg")
+	return reg
 }
 
 // regListArr constructs an vector register arrangement in a register list.

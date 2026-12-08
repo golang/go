@@ -88,6 +88,7 @@ func InitEnv() {
 
 func InitConfig(config *ssa.Config) {
 	ssaConfig = config
+	ssaConfig.SIMDObjReg = Arch.SIMDObjReg
 
 	if Arch.SoftFloat {
 		softfloatInit()
@@ -7230,7 +7231,7 @@ func genssa(htmlWriter ssa.HTMLWriter, f *ssa.Func, pp *objw.Progs) {
 			x := s.pp.Next
 			s.DebugFriendlySetPosFrom(v)
 
-			if v.Op.ResultInArg0() && v.ResultReg() != v.Args[0].Reg() {
+			if v.Op.ResultInArg0() && v.ResultRegBase() != v.Args[0].RegBase() {
 				v.Fatalf("input[0] and output not in same register %s", v.LongString())
 			}
 

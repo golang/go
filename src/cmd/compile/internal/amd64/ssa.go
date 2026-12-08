@@ -1356,10 +1356,6 @@ func ssaGenValue(s *ssagen.State, v *ssa.Value) {
 		arg := v.Args[0]
 		x := arg.Reg()
 		y := v.Reg()
-		if v.Type.IsSIMD() {
-			x = simdOrMaskReg(arg)
-			y = simdOrMaskReg(v)
-		}
 		if x != y {
 			width := v.Type.Size()
 			if width == 8 && isGPReg(y) && ssa.ZeroUpper32Bits(arg) {
@@ -1380,9 +1376,6 @@ func ssaGenValue(s *ssagen.State, v *ssa.Value) {
 		p := s.Prog(loadByRegWidth(r, v.Type.Size(), avxMove(v)))
 		ssagen.AddrAuto(&p.From, v.Args[0])
 		p.To.Type = obj.TYPE_REG
-		if v.Type.IsSIMD() {
-			r = simdOrMaskReg(v)
-		}
 		p.To.Reg = r
 
 	case ssaop.OpStoreReg:
@@ -1391,9 +1384,6 @@ func ssaGenValue(s *ssagen.State, v *ssa.Value) {
 			return
 		}
 		r := v.Args[0].Reg()
-		if v.Type.IsSIMD() {
-			r = simdOrMaskReg(v.Args[0])
-		}
 		p := s.Prog(storeByRegWidth(r, v.Type.Size(), avxMove(v)))
 		p.From.Type = obj.TYPE_REG
 		p.From.Reg = r
@@ -1640,7 +1630,7 @@ func ssaGenValue(s *ssagen.State, v *ssa.Value) {
 	case ssaop.OpAMD64LoweredEnlarge256, ssaop.OpAMD64LoweredEnlarge512:
 		// The input's register is already zero above the input's
 		// width.
-		if v.Reg() != v.Args[0].Reg() {
+		if v.RegBase() != v.Args[0].RegBase() {
 			v.Fatalf("input[0] and output not in same register %s", v.LongString())
 		}
 	case ssaop.OpAMD64ROUNDSD, ssaop.OpAMD64ROUNDSS:
@@ -2088,14 +2078,15 @@ func zeroX15Low(s *ssagen.State, avx bool) {
 
 // https://go.dev/issue/81609
 func simdBreakFalseDep(s *ssagen.State, v *ssa.Value) {
-	if v.Args[0].Reg() == v.Reg() {
+	if v.Args[0].RegBase() == v.RegBase() {
 		// The destination register *is* the source register,
 		// so there actually is a real dependency.
 		return
 	}
-	// Emit VPXORD as a SIMD zeroing idiom, see section 2.9.2 in:
+	// Emit 128-bit VPXORD as a SIMD zeroing idiom (zeroes the full vector),
+	// see section 2.9.2 in:
 	// Software Optimization Guide for the AMD Zen5 Microarchitecture.
-	r := v.Reg()
+	r := v.RegBase()
 	p := s.Prog(x86.AVPXORD)
 	p.From.Type = obj.TYPE_REG
 	p.From.Reg = r
@@ -2814,17 +2805,39 @@ func move16(s *ssagen.State, src, dst, tmp int16, off int64, avx bool) {
 	p.To.Offset = off
 }
 
-// XXX maybe make this part of v.Reg?
-// On the other hand, it is architecture-specific.
+// simdObjReg converts a base arch register number to the obj register operand
+// for SIMD type t. SSA tracks vector registers by their base X0-X31 number,
+// while obj instructions require X/Y/Z registers matching the vector width
+// (8-byte K masks already use K0-K7).
+func simdObjReg(reg int16, t *types.Type) int16 {
+	if t.Size() > 8 {
+		return simdRegBySize(reg, t.Size())
+	}
+	return reg
+}
+
 func simdReg(v *ssa.Value) int16 {
 	t := v.Type
 	if !t.IsSIMD() {
 		base.Fatalf("simdReg: not a simd type; v=%s, b=b%d, f=%s", v.LongString(), v.Block.ID, v.Block.Func.Name)
 	}
-	return simdRegBySize(v.Reg(), t.Size())
+	return v.Reg()
 }
 
+// simdRegBySize returns the X/Y/Z register operand of the given byte width
+// corresponding to vector register reg (which may be X, Y, or Z).
 func simdRegBySize(reg int16, size int64) int16 {
+	// Canonicalize Yn/Zn -> Xn
+	switch {
+	case x86.REG_X0 <= reg && reg <= x86.REG_X31:
+	case x86.REG_Y0 <= reg && reg <= x86.REG_Y31:
+		reg -= x86.REG_Y0 - x86.REG_X0
+	case x86.REG_Z0 <= reg && reg <= x86.REG_Z31:
+		reg -= x86.REG_Z0 - x86.REG_X0
+	default:
+		base.Fatalf("simdRegBySize: bad reg %v", reg)
+	}
+	// Map back to Xn/Yn/Zn
 	switch size {
 	case 16:
 		return reg
