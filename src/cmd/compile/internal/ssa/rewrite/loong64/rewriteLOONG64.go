@@ -2817,8 +2817,8 @@ func rewriteValue_OpLOONG64MOVBUreg(v *ssa.Value) bool {
 		v.CopyOf(r)
 		return true
 	}
-	// match: (MOVBUreg x:(XOR (MOVVconst [1]) y:(SGT _ _)))
-	// cond: ssa.WidenType(y, v.Type) && ssa.WidenType(x, v.Type)
+	// match: (MOVBUreg x:(XOR y:(MOVVconst [1]) z:(SGT _ _)))
+	// cond: ssa.WidenType(y, v.Type) && ssa.WidenType(z, v.Type) && ssa.WidenType(x, v.Type)
 	// result: x
 	for {
 		x := v_0
@@ -2829,11 +2829,12 @@ func rewriteValue_OpLOONG64MOVBUreg(v *ssa.Value) bool {
 		x_0 := x.Args[0]
 		x_1 := x.Args[1]
 		for _i0 := 0; _i0 <= 1; _i0, x_0, x_1 = _i0+1, x_1, x_0 {
-			if x_0.Op != ssaop.OpLOONG64MOVVconst || ssa.AuxIntToInt64(x_0.AuxInt) != 1 {
+			y := x_0
+			if y.Op != ssaop.OpLOONG64MOVVconst || ssa.AuxIntToInt64(y.AuxInt) != 1 {
 				continue
 			}
-			y := x_1
-			if y.Op != ssaop.OpLOONG64SGT || !(ssa.WidenType(y, v.Type) && ssa.WidenType(x, v.Type)) {
+			z := x_1
+			if z.Op != ssaop.OpLOONG64SGT || !(ssa.WidenType(y, v.Type) && ssa.WidenType(z, v.Type) && ssa.WidenType(x, v.Type)) {
 				continue
 			}
 			r := x
@@ -2845,8 +2846,8 @@ func rewriteValue_OpLOONG64MOVBUreg(v *ssa.Value) bool {
 		}
 		break
 	}
-	// match: (MOVBUreg x:(XOR (MOVVconst [1]) y:(SGTU _ _)))
-	// cond: ssa.WidenType(y, v.Type) && ssa.WidenType(x, v.Type)
+	// match: (MOVBUreg x:(XOR y:(MOVVconst [1]) z:(SGTU _ _)))
+	// cond: ssa.WidenType(y, v.Type) && ssa.WidenType(z, v.Type) && ssa.WidenType(x, v.Type)
 	// result: x
 	for {
 		x := v_0
@@ -2857,11 +2858,12 @@ func rewriteValue_OpLOONG64MOVBUreg(v *ssa.Value) bool {
 		x_0 := x.Args[0]
 		x_1 := x.Args[1]
 		for _i0 := 0; _i0 <= 1; _i0, x_0, x_1 = _i0+1, x_1, x_0 {
-			if x_0.Op != ssaop.OpLOONG64MOVVconst || ssa.AuxIntToInt64(x_0.AuxInt) != 1 {
+			y := x_0
+			if y.Op != ssaop.OpLOONG64MOVVconst || ssa.AuxIntToInt64(y.AuxInt) != 1 {
 				continue
 			}
-			y := x_1
-			if y.Op != ssaop.OpLOONG64SGTU || !(ssa.WidenType(y, v.Type) && ssa.WidenType(x, v.Type)) {
+			z := x_1
+			if z.Op != ssaop.OpLOONG64SGTU || !(ssa.WidenType(y, v.Type) && ssa.WidenType(z, v.Type) && ssa.WidenType(x, v.Type)) {
 				continue
 			}
 			r := x
