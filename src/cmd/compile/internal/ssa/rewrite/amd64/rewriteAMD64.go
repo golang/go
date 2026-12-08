@@ -42834,7 +42834,7 @@ func rewriteValue_OpAMD64SUBQconst(v *ssa.Value) bool {
 		return true
 	}
 	// match: (SUBQconst (SUBQconst x [d]) [c])
-	// cond: ssa.Is32Bit(int64(-c)-int64(d))
+	// cond: ssa.Is32Bit(-int64(c)-int64(d))
 	// result: (ADDQconst [-c-d] x)
 	for {
 		c := ssa.AuxIntToInt32(v.AuxInt)
@@ -42843,7 +42843,7 @@ func rewriteValue_OpAMD64SUBQconst(v *ssa.Value) bool {
 		}
 		d := ssa.AuxIntToInt32(v_0.AuxInt)
 		x := v_0.Args[0]
-		if !(ssa.Is32Bit(int64(-c) - int64(d))) {
+		if !(ssa.Is32Bit(-int64(c) - int64(d))) {
 			break
 		}
 		v.Reset(ssaop.OpAMD64ADDQconst)
