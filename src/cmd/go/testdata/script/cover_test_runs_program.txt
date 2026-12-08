@@ -1,0 +1,119 @@
+# Testcase for #60182. The coverage which a test reports includes the
+# coverage data of the programs built with -cover which the test runs,
+# for packages which the test binary includes with identical meta-data.
+
+[short] skip
+
+go build -cover -o $WORK${/}app$GOEXE ./cmd/app
+go build -cover -covermode=count -o $WORK${/}appcount$GOEXE ./cmd/app
+go build -cover -o $WORK${/}other$GOEXE ./cmd/other
+
+# The test alone covers 2 of the 3 statements of p.
+go test -count=1 -cover ./p
+stdout '^ok\s+M/p\s+\S+\s+coverage: 66.7% of statements'
+
+# The program which the test runs covers the remaining statement, which
+# the coverage profile shows as well.
+env PROG=$WORK${/}app$GOEXE
+go test -count=1 -coverprofile=cov.out ./p
+stdout '^ok\s+M/p\s+\S+\s+coverage: 100.0% of statements'
+go tool cover -func=cov.out
+stdout '^total:\s+\(statements\)\s+100.0%'
+
+# The program can use another counter mode than the test binary. A
+# coverage profile in set mode then still has only 0 and 1 as counts.
+go test -count=1 -covermode=atomic -cover ./p
+stdout '^ok\s+M/p\s+\S+\s+coverage: 100.0% of statements'
+env PROG=$WORK${/}appcount$GOEXE
+go test -count=1 -covermode=set -coverprofile=cov.out ./p
+stdout '^ok\s+M/p\s+\S+\s+coverage: 100.0% of statements'
+! grep ' [2-9]$' cov.out
+
+# A program which does not include p does not change the coverage.
+env PROG=$WORK${/}other$GOEXE
+go test -count=1 -cover ./p
+stdout '^ok\s+M/p\s+\S+\s+coverage: 66.7% of statements'
+
+# With -coverpkg, the program also covers its main package.
+env PROG=
+go test -count=1 -coverpkg=./... ./...
+stdout '^ok\s+M/p\s+\S+\s+coverage: 33.3% of statements in ./...'
+env PROG=$WORK${/}app$GOEXE
+go test -count=1 -coverpkg=./... ./...
+stdout '^ok\s+M/p\s+\S+\s+coverage: 83.3% of statements in ./...'
+
+# Coverage data which is in the coverage directory before the test runs
+# is not included.
+go test -c -cover -o $WORK${/}p.test$GOEXE ./p
+mkdir $WORK${/}stale
+env GOCOVERDIR=$WORK${/}stale
+exec $WORK${/}app$GOEXE
+env PROG=
+exec $WORK${/}p.test$GOEXE -test.gocoverdir=$WORK${/}stale
+stdout '^coverage: 66.7% of statements'
+env PROG=$WORK${/}app$GOEXE
+exec $WORK${/}p.test$GOEXE -test.gocoverdir=$WORK${/}stale
+stdout '^coverage: 100.0% of statements'
+
+# A program built from other source of p does not change the coverage.
+env GOCOVERDIR=
+cp newp.txt p/p.go
+go test -count=1 -cover ./p
+stdout '^ok\s+M/p\s+\S+\s+coverage: 75.0% of statements'
+
+-- go.mod --
+module M
+
+go 1.22
+-- p/p.go --
+package p
+
+func P(x int) int {
+	if x > 0 {
+		return 1
+	}
+	return 2
+}
+-- p/p_test.go --
+package p
+
+import (
+	"os"
+	"os/exec"
+	"testing"
+)
+
+func TestP(t *testing.T) {
+	P(1)
+	if prog := os.Getenv("PROG"); prog != "" {
+		if out, err := exec.Command(prog).CombinedOutput(); err != nil {
+			t.Fatalf("%v: %s", err, out)
+		}
+	}
+}
+-- cmd/app/main.go --
+package main
+
+import "M/p"
+
+func main() {
+	for i := 0; i < 3; i++ {
+		p.P(-1)
+	}
+}
+-- cmd/other/main.go --
+package main
+
+func main() {
+	println("other")
+}
+-- newp.txt --
+package p
+
+func P(x int) int {
+	y := x
+	if y > 0 {
+		return 1
+	}
+	return 2
+}
