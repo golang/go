@@ -90,6 +90,7 @@ saveAVX:
 	VMOVDQU Y13, 832(AX)
 	VMOVDQU Y14, 896(AX)
 	VMOVDQU Y15, 960(AX)
+	VZEROUPPER
 	JMP preempt
 saveAVX512:
 	VMOVDQU64 Z0, 0(AX)
@@ -132,7 +133,10 @@ saveAVX512:
 	KMOVQ K5, 2088(AX)
 	KMOVQ K6, 2096(AX)
 	KMOVQ K7, 2104(AX)
-	JMP preempt
+	// VZEROUPPER doesn't clear Z16-Z31 or the K registers, so it alone isn't
+	// enough in this path. Set BX to indicate that all state needs to be
+	// cleared and fall through to clearState.
+	MOVL $(const_xcr0_AX_YMM|const_xcr0_AX_ZMM_Hi256|const_xcr0_AX_Hi16_ZMM|const_xcr0_AX_OpMask), BX
 clearState:
 	// Return the saved components in BX to their initial state so the runtime
 	// and other goroutines on this M don't run with dirty upper state.

@@ -542,11 +542,15 @@ type xRegs struct {
 
 	label("saveAVX:")
 	lYRegs.save(g)
+	p("VZEROUPPER")
 	p("JMP preempt")
 
 	label("saveAVX512:")
 	lZRegs.save(g)
-	p("JMP preempt")
+	p("// VZEROUPPER doesn't clear Z16-Z31 or the K registers, so it alone isn't")
+	p("// enough in this path. Set BX to indicate that all state needs to be")
+	p("// cleared and fall through to clearState.")
+	p("MOVL $(const_xcr0_AX_YMM|const_xcr0_AX_ZMM_Hi256|const_xcr0_AX_Hi16_ZMM|const_xcr0_AX_OpMask), BX")
 
 	raw(`
 clearState:
