@@ -131,6 +131,6 @@ client.
 This package is not hardened against adversarial peers and is
 out of scope for the [Go Security Policy].
 
-[Go Security Policy]: https://go.dev/security/policylient.
+[Go Security Policy]: https://go.dev/security/policy.
 */
 package rpc
