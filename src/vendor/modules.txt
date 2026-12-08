@@ -1,4 +1,4 @@
-# golang.org/x/crypto v0.59.1-0.20261123192653-4dc4fb521066
+# golang.org/x/crypto v0.60.0
 ## explicit; go 1.26.0
 golang.org/x/crypto/chacha20
 golang.org/x/crypto/chacha20poly1305
@@ -9,7 +9,7 @@ golang.org/x/crypto/internal/alias
 golang.org/x/crypto/internal/poly1305
 # golang.org/x/mod v0.43.1-0.20261203225801-dd05bf97a6a5
 ## explicit; go 1.26.0
-# golang.org/x/net v0.63.1-0.20261119175338-fd4c9ad54137
+# golang.org/x/net v0.64.0
 ## explicit; go 1.26.0
 golang.org/x/net/dns/dnsmessage
 golang.org/x/net/http/httpguts

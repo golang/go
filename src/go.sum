@@ -1,11 +1,11 @@
 github.com/google/go-cmp v0.6.0 h1:ofyhxvXcZhMsU5ulbFiLKl/XBFqE1GSq7atu8tAmTRI=
 github.com/google/go-cmp v0.6.0/go.mod h1:17dUlkBOakJ0+DkrSSNjCkIjxS6bF9zb3elmeNGIjoY=
-golang.org/x/crypto v0.59.1-0.20261123192653-4dc4fb521066 h1:Ofz59C7AVXR9r3bQLgiADl5hUY9EqhXnm4ClSavKx5k=
-golang.org/x/crypto v0.59.1-0.20261123192653-4dc4fb521066/go.mod h1:veDyUwATGs3c+vN3VfTbzViMGXeTBk3WyhBOkn+F/4U=
+golang.org/x/crypto v0.60.0 h1:ZZMKc4TJTB73XU6H3cfAlI5bOWTnn47DUwAop52Vv/I=
+golang.org/x/crypto v0.60.0/go.mod h1:NhOHI5RBk/SM9yMD4GtHS6kNo+dnvAWYDXffMinM6+U=
 golang.org/x/mod v0.43.1-0.20261203225801-dd05bf97a6a5 h1:u6LG13Y7xtpSEjTHcR10buvRpeKP4a0p1pN9pIGMJFc=
 golang.org/x/mod v0.43.1-0.20261203225801-dd05bf97a6a5/go.mod h1:4ec1JnuyBz5+FIVhg86UsA39YG8BpnrZdJYSNHmGzHY=
-golang.org/x/net v0.63.1-0.20261119175338-fd4c9ad54137 h1:Rusti8zeC6xaHNurcFe38Kl+10hovqBrci8MBZt6Cl0=
-golang.org/x/net v0.63.1-0.20261119175338-fd4c9ad54137/go.mod h1:15JLg3IX1bLjHK264EZQEbIpTiR/KVLuo9CTRWd0pig=
+golang.org/x/net v0.64.0 h1:53ifrhEzp+ONK30skBCpjs0ucZyn/eIpWUhqQQjrFNM=
+golang.org/x/net v0.64.0/go.mod h1:gOcQcV4PHo2QhD63hJ2d6hB5KrznRWNqYXmFsfIVSWc=
 golang.org/x/sync v0.25.0 h1:dJnifr0nMV8/SBnBvdo4eSGGnrc3O4FFx6IqvtLcmRs=
 golang.org/x/sync v0.25.0/go.mod h1:sUUOizhqBxiL6pEWpqNLUiaJn1ShEbZ6BBqskPbjZm0=
 golang.org/x/sys v0.50.1-0.20261120131340-d4690d67735d h1:BnUHpJIYQMlea9tRBlnq96cb2l/I3eiJNgnLVf5zm04=
