@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"golang.org/x/net/http/httpguts"
 	"golang.org/x/net/quic"
@@ -38,17 +39,19 @@ type roundTripState struct {
 	headerSize  int64
 	trailerSize int64
 
-	mu               sync.Mutex
-	active           bool
-	done             roundTripDone
-	hasUnsent100Body bool
-	err              error
+	mu                     sync.Mutex
+	active                 bool
+	done                   roundTripDone
+	hasUnsent100Body       bool
+	respHeaderTimerStopped bool
+	respHeaderTimer        *time.Timer
+	err                    error
 }
 
 // abort terminates the RoundTrip.
 // It returns the first fatal error encountered by the RoundTrip call.
 func (rt *roundTripState) abort(err error) error {
-	if err, done := func() (error, bool) {
+	if doneErr, done := func() (error, bool) {
 		rt.mu.Lock()
 		defer rt.mu.Unlock()
 		if rt.err != nil {
@@ -61,9 +64,10 @@ func (rt *roundTripState) abort(err error) error {
 		}
 		rt.err = err
 		rt.active = false
+		rt.stopRespHeaderTimerLocked()
 		return err, false
 	}(); done {
-		return err
+		return doneErr
 	}
 	switch e := err.(type) {
 	case *connectionError:
@@ -100,6 +104,9 @@ func (rt *roundTripState) finish(done roundTripDone) {
 			unsent100 = rt.hasUnsent100Body
 		}
 	}()
+	if done == roundTripWriteDone {
+		rt.startRespHeaderTimer()
+	}
 	if !finished {
 		return
 	}
@@ -115,6 +122,40 @@ func (rt *roundTripState) closeReqBody() {
 		rt.onceCloseReqBody.Do(func() {
 			rt.reqBody.Close()
 		})
+	}
+}
+
+const errRespHeaderTimeout = timeoutError("http3: timeout awaiting response headers")
+
+func (rt *roundTripState) startRespHeaderTimer() {
+	d := rt.cc.tr.tr1.ResponseHeaderTimeout
+	if d <= 0 {
+		return
+	}
+	rt.mu.Lock()
+	defer rt.mu.Unlock()
+	// It is possible for us to stop the timer before it ever starts. A server
+	// might respond with 200 OK without reading a big request body that we are
+	// still uploading for example. Avoid starting the timer when this happens.
+	if !rt.active || rt.respHeaderTimerStopped {
+		return
+	}
+	rt.respHeaderTimer = time.AfterFunc(d, func() {
+		rt.abort(errRespHeaderTimeout)
+	})
+}
+
+func (rt *roundTripState) stopRespHeaderTimer() {
+	rt.mu.Lock()
+	defer rt.mu.Unlock()
+	rt.stopRespHeaderTimerLocked()
+}
+
+func (rt *roundTripState) stopRespHeaderTimerLocked() {
+	rt.respHeaderTimerStopped = true
+	if rt.respHeaderTimer != nil {
+		rt.respHeaderTimer.Stop()
+		rt.respHeaderTimer = nil
 	}
 }
 
@@ -247,8 +288,7 @@ func (cc *clientConn) RoundTrip(req *http.Request) (_ *http.Response, err error)
 	switch {
 	case rt.reqBody == http.NoBody && len(req.Trailer) == 0:
 		st.CloseWrite()
-		// rt.done is normally synchronized via rt.mu, but nothing else can touch it yet.
-		rt.done |= roundTripWriteDone
+		rt.finish(roundTripWriteDone)
 	case is100ContinueReq:
 		if err := st.Flush(); err != nil {
 			return nil, err
@@ -291,7 +331,7 @@ func (cc *clientConn) RoundTrip(req *http.Request) (_ *http.Response, err error)
 				}
 				continue
 			}
-
+			rt.stopRespHeaderTimer()
 			if rt.hasUnsent100Body {
 				// We're never going to send the body.
 				rt.closeReqBody()

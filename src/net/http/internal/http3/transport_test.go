@@ -801,13 +801,19 @@ func (tc *testClientConn) greet() {
 
 type testRoundTrip struct {
 	t       testing.TB
+	donec   chan struct{}
 	resp    *http.Response
 	respErr error
 }
 
 func (rt *testRoundTrip) done() bool {
 	synctest.Wait()
-	return rt.resp != nil || rt.respErr != nil
+	select {
+	case <-rt.donec:
+		return true
+	default:
+		return false
+	}
 }
 
 func (rt *testRoundTrip) result() (*http.Response, error) {
@@ -890,8 +896,12 @@ func (rt *testRoundTrip) wantBody(want []byte) {
 }
 
 func (tc *testClientConn) roundTrip(req *http.Request) *testRoundTrip {
-	rt := &testRoundTrip{t: tc.t}
+	rt := &testRoundTrip{
+		t:     tc.t,
+		donec: make(chan struct{}),
+	}
 	go func() {
+		defer close(rt.donec)
 		rt.resp, rt.respErr = tc.cc.RoundTrip(req)
 	}()
 	return rt

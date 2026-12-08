@@ -2494,7 +2494,7 @@ func testIssue4191_InfiniteGetToPutTimeout(t *testing.T, mode testMode) {
 }
 
 func TestTransportResponseHeaderTimeout(t *testing.T) {
-	runSynctest(t, testTransportResponseHeaderTimeout, http3SkippedMode)
+	runSynctest(t, testTransportResponseHeaderTimeout)
 }
 func testTransportResponseHeaderTimeout(t *testing.T, mode testMode) {
 	timeout := 2 * time.Millisecond
