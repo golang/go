@@ -21,7 +21,7 @@ import (
 // When non-empty, failures in that mode are logged instead of failing the test.
 const (
 	parseErrorIssue = ""
-	panicIssue      = "https://go.dev/issue/83876"
+	panicIssue      = ""
 	crashIssue      = ""
 	hangIssue       = "https://go.dev/issue/83845"
 	invariantIssue  = ""
