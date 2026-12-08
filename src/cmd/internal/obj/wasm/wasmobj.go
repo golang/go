@@ -1838,7 +1838,12 @@ func assemble(ctxt *obj.Link, s *obj.LSym, newprog obj.ProgAlloc) {
 			writeUleb128(w, uint64(p.To.Offset))
 
 		case ABrTable:
-			idxs := p.To.Val.([]uint64)
+			// Only preprocess builds the table of branch targets.
+			idxs, ok := p.To.Val.([]uint64)
+			if !ok {
+				ctxt.Diag("%v: BrTable is not supported in assembly", p)
+				continue
+			}
 			writeUleb128(w, uint64(len(idxs)-1))
 			for _, idx := range idxs {
 				writeUleb128(w, idx)
@@ -1948,24 +1953,21 @@ func assemble(ctxt *obj.Link, s *obj.LSym, newprog obj.ProgAlloc) {
 
 		case AI32Load, AI64Load, AF32Load, AF64Load, AI32Load8S, AI32Load8U, AI32Load16S, AI32Load16U,
 			AI64Load8S, AI64Load8U, AI64Load16S, AI64Load16U, AI64Load32S, AI64Load32U, AV128Load:
-			if p.From.Offset < 0 {
-				panic("negative offset for *Load")
-			}
 			if p.From.Type != obj.TYPE_CONST {
-				panic(fmt.Errorf("bad type for *Load, wanted TYPE_CONST, got %v", p.From.Type))
+				ctxt.Diag("%v: bad type for *Load, wanted TYPE_CONST, got %v", p, p.From.Type)
+				continue
 			}
-			if p.From.Offset > math.MaxUint32 {
+			if p.From.Offset < 0 || p.From.Offset > math.MaxUint32 {
 				ctxt.Diag("bad offset in %v", p)
+				continue
 			}
 			writeUleb128(w, align(p.As))
 			writeUleb128(w, uint64(p.From.Offset))
 
 		case AI32Store, AI64Store, AF32Store, AF64Store, AI32Store8, AI32Store16, AI64Store8, AI64Store16, AI64Store32, AV128Store:
-			if p.To.Offset < 0 {
-				panic("negative offset")
-			}
-			if p.To.Offset > math.MaxUint32 {
+			if p.To.Offset < 0 || p.To.Offset > math.MaxUint32 {
 				ctxt.Diag("bad offset in %v", p)
+				continue
 			}
 			writeUleb128(w, align(p.As))
 			writeUleb128(w, uint64(p.To.Offset))
