@@ -435,14 +435,18 @@ func TestPreprocessCompiledDefer(t *testing.T) {
 // of the exit sequence can't run.
 func TestUnwindHandlerControlFlow(t *testing.T) {
 	setStackSwitch(t, true)
-	ctxt := obj.Linknew(&Linkwasm)
-	ctxt.Arch.Init(ctxt) // sets deferreturn
-	_, diags := preprocessTest(t,
-		&obj.Prog{As: obj.ACALL, To: obj.Addr{Type: obj.TYPE_MEM, Name: obj.NAME_EXTERN, Sym: deferreturn}},
-		&obj.Prog{As: AI32Const, From: constAddr(0)},
-		&obj.Prog{As: AIf},
-		&obj.Prog{As: AEnd})
-	if !slices.ContainsFunc(*diags, func(d string) bool { return strings.Contains(d, "has control flow") }) {
-		t.Errorf("diagnostics = %q, want one about control flow after deferreturn", *diags)
+	for _, arch := range []*obj.LinkArch{&Linkwasm, &Linkwasm32} {
+		t.Run(arch.Name, func(t *testing.T) {
+			ctxt := obj.Linknew(arch)
+			ctxt.Arch.Init(ctxt) // sets deferreturn
+			_, diags := preprocessTestArch(t, arch,
+				&obj.Prog{As: obj.ACALL, To: obj.Addr{Type: obj.TYPE_MEM, Name: obj.NAME_EXTERN, Sym: deferreturn}},
+				&obj.Prog{As: AI32Const, From: constAddr(0)},
+				&obj.Prog{As: AIf},
+				&obj.Prog{As: AEnd})
+			if !slices.ContainsFunc(*diags, func(d string) bool { return strings.Contains(d, "has control flow") }) {
+				t.Errorf("diagnostics = %q, want one about control flow after deferreturn", *diags)
+			}
+		})
 	}
 }

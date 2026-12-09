@@ -1460,14 +1460,13 @@ func genWasmExportWrapper(ctxt *obj.Link, s *obj.LSym, appendp func(p *obj.Prog,
 	p = appendp(p, AI64Const, retAddr)
 	p = appendp(p, AI64Store, constAddr(0))
 	if buildcfg.GOWASM.StackSwitch {
-		if ctxt.Arch.PtrSize == 4 {
-			ctxt.Diag("%s: GOWASM=stackswitch requires 64-bit PCs for //go:wasmexport", s.Name)
-		}
 		// The Go function may suspend to switch goroutines, so it cannot
 		// run on the host's Wasm stack. wasm_export_call runs it from its
 		// entry PC in a continuation under wasm_host_loop until it returns
 		// to this wrapper.
-		p = appendp(p, AI64Const, obj.Addr{Type: obj.TYPE_ADDR, Name: obj.NAME_EXTERN, Sym: we.WrappedSym})
+		// On wasm32, the entry PC alone doesn't give the function:
+		// wasmPCAddr passes its handle in the high word (R_WASMPC).
+		p = appendp(p, AI64Const, wasmPCAddr(we.WrappedSym, 0))
 		p = appendp(p, ACall, obj.Addr{Type: obj.TYPE_MEM, Name: obj.NAME_EXTERN, Sym: wasmExportCall})
 	} else {
 		// Set PC_B parameter to function entry

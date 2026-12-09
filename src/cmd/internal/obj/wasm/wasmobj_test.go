@@ -7,6 +7,7 @@ package wasm
 import (
 	"bytes"
 	"cmd/internal/obj"
+	"cmd/internal/objabi"
 	"fmt"
 	"internal/buildcfg"
 	"slices"
@@ -301,14 +302,26 @@ func TestPreprocessTryTable(t *testing.T) {
 // progs followed by RET, and returns the link context and reported diagnostics.
 func preprocessTest(t *testing.T, progs ...*obj.Prog) (*obj.Link, *[]string) {
 	t.Helper()
-	return preprocessProgs(t, append(progs, &obj.Prog{As: obj.ARET})...)
+	return preprocessTestArch(t, &Linkwasm, progs...)
+}
+
+// preprocessTestArch is like preprocessTest, for arch.
+func preprocessTestArch(t *testing.T, arch *obj.LinkArch, progs ...*obj.Prog) (*obj.Link, *[]string) {
+	t.Helper()
+	return preprocessProgsArch(t, arch, append(progs, &obj.Prog{As: obj.ARET})...)
 }
 
 // preprocessProgs runs preprocess on a zero-frame NOSPLIT function containing
 // just progs, and returns the link context and reported diagnostics.
 func preprocessProgs(t *testing.T, progs ...*obj.Prog) (*obj.Link, *[]string) {
 	t.Helper()
-	ctxt := obj.Linknew(&Linkwasm)
+	return preprocessProgsArch(t, &Linkwasm, progs...)
+}
+
+// preprocessProgsArch is like preprocessProgs, for arch.
+func preprocessProgsArch(t *testing.T, arch *obj.LinkArch, progs ...*obj.Prog) (*obj.Link, *[]string) {
+	t.Helper()
+	ctxt := obj.Linknew(arch)
 	diags := new([]string)
 	ctxt.DiagFunc = func(format string, args ...any) {
 		*diags = append(*diags, fmt.Sprintf(format, args...))
@@ -334,6 +347,12 @@ func preprocessProgs(t *testing.T, progs ...*obj.Prog) (*obj.Link, *[]string) {
 // gives the call the expected return address and unwind branch.
 func TestPreprocessCall(t *testing.T) {
 	Linkwasm.Init(obj.Linknew(&Linkwasm)) // sets deferreturn and sigpanic
+	for _, arch := range []*obj.LinkArch{&Linkwasm, &Linkwasm32} {
+		t.Run(arch.Name, func(t *testing.T) { testPreprocessCall(t, arch) })
+	}
+}
+
+func testPreprocessCall(t *testing.T, arch *obj.LinkArch) {
 	call := func(name string) *obj.Prog {
 		return &obj.Prog{As: obj.ACALL, To: obj.Addr{Type: obj.TYPE_MEM, Name: obj.NAME_EXTERN, Sym: &obj.LSym{Name: name}}}
 	}
@@ -341,7 +360,7 @@ func TestPreprocessCall(t *testing.T) {
 	t.Run("in Block", func(t *testing.T) {
 		setStackSwitch(t, true)
 		c := call("test.g")
-		ctxt, diags := preprocessTest(t, &obj.Prog{As: ABlock}, c, &obj.Prog{As: AEnd})
+		ctxt, diags := preprocessTestArch(t, arch, &obj.Prog{As: ABlock}, c, &obj.Prog{As: AEnd})
 		if len(*diags) > 0 {
 			t.Fatalf("unexpected diagnostics: %v", *diags)
 		}
@@ -367,7 +386,7 @@ func TestPreprocessCall(t *testing.T) {
 
 	t.Run("in Block without GOWASM=stackswitch", func(t *testing.T) {
 		setStackSwitch(t, false)
-		_, diags := preprocessTest(t, &obj.Prog{As: ABlock}, call("test.g"), &obj.Prog{As: AEnd})
+		_, diags := preprocessTestArch(t, arch, &obj.Prog{As: ABlock}, call("test.g"), &obj.Prog{As: AEnd})
 		if len(*diags) != 1 || !strings.Contains((*diags)[0], "CALL can only be used on toplevel") {
 			t.Errorf("diagnostics = %q, want one about CALL on toplevel", *diags)
 		}
@@ -393,7 +412,7 @@ func TestPreprocessCall(t *testing.T) {
 				if callee == sigpanic.Name {
 					c.To.Sym = sigpanic
 				}
-				_, diags := preprocessProgs(t, tt.progs(c)...)
+				_, diags := preprocessProgsArch(t, arch, tt.progs(c)...)
 				if len(*diags) > 0 {
 					t.Fatalf("unexpected diagnostics: %v", *diags)
 				}
@@ -634,37 +653,17 @@ func TestAssembleContRefLocal(t *testing.T) {
 	}
 }
 
-// TestExportWrapperStackSwitch checks that, under GOWASM=stackswitch, the
-// wrapper of a //go:wasmexport function calls wasm_export_call with the
-// wrapped function's PC rather than calling the function directly.
+// TestExportWrapperStackSwitch checks that, with stack switching enabled,
+// the wrapper of a //go:wasmexport function calls wasm_export_call with
+// the wrapped function's PC rather than calling the function directly. On
+// wasm32, the PC is an R_WASMPC relocation, which packs the function's
+// handle with its entry PC; on wasm, it is an R_ADDR.
 func TestExportWrapperStackSwitch(t *testing.T) {
-	for _, on := range []bool{false, true} {
-		setStackSwitch(t, on)
-		ctxt := obj.Linknew(&Linkwasm)
-		ctxt.DiagFunc = t.Errorf
-		instinit(ctxt)
-		wrapped := ctxt.Lookup("test.f")
-		s := ctxt.Lookup("test.f.wrapper")
-		s.NewFuncInfo()
-		s.Func().WasmExport = &obj.WasmExport{WrappedSym: wrapped}
-		s.Func().Text = &obj.Prog{Ctxt: ctxt, As: obj.ATEXT, From: obj.Addr{Type: obj.TYPE_MEM, Name: obj.NAME_EXTERN, Sym: s}, To: obj.Addr{Type: obj.TYPE_TEXTSIZE, Val: int32(0)}}
-		preprocess(ctxt, s, ctxt.NewProg)
-		var calls []string
-		var pcArg bool
-		for p := s.Func().Text; p != nil; p = p.Link {
-			if p.As == ACall && p.To.Sym != nil {
-				calls = append(calls, p.To.Sym.Name)
-			}
-			if p.As == AI64Const && p.From.Type == obj.TYPE_ADDR && p.From.Sym == wrapped && p.Link != nil && p.Link.As == ACall && p.Link.To.Sym == wasmExportCall {
-				pcArg = true
-			}
-		}
-		if on {
-			if !slices.Contains(calls, "wasm_export_call") || slices.Contains(calls, "test.f") || !pcArg {
-				t.Errorf("stackswitch: calls %q, want wasm_export_call with test.f's PC", calls)
-			}
-		} else if slices.Contains(calls, "wasm_export_call") || !slices.Contains(calls, "test.f") {
-			t.Errorf("default: calls %q, want test.f and no wasm_export_call", calls)
+	for _, arch := range []*obj.LinkArch{&Linkwasm, &Linkwasm32} {
+		for _, on := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/stackswitch=%v", arch.Name, on), func(t *testing.T) {
+				testExportWrapperStackSwitch(t, arch, on)
+			})
 		}
 	}
 }
@@ -728,5 +727,55 @@ func TestMemarg(t *testing.T) {
 				t.Errorf("got ops %v, want %v", got, mt.want)
 			}
 		})
+	}
+}
+
+func testExportWrapperStackSwitch(t *testing.T, arch *obj.LinkArch, on bool) {
+	setStackSwitch(t, on)
+	ctxt := obj.Linknew(arch)
+	ctxt.DiagFunc = t.Errorf
+	instinit(ctxt)
+	wrapped := ctxt.Lookup("test.f")
+	s := ctxt.Lookup("test.f.wrapper")
+	s.NewFuncInfo()
+	s.Func().WasmExport = &obj.WasmExport{WrappedSym: wrapped}
+	s.Func().Text = &obj.Prog{Ctxt: ctxt, As: obj.ATEXT, From: obj.Addr{Type: obj.TYPE_MEM, Name: obj.NAME_EXTERN, Sym: s}, To: obj.Addr{Type: obj.TYPE_TEXTSIZE, Val: int32(0)}}
+	preprocess(ctxt, s, ctxt.NewProg)
+	var calls []string
+	var pcArg bool
+	for p := s.Func().Text; p != nil; p = p.Link {
+		if p.As == ACall && p.To.Sym != nil {
+			calls = append(calls, p.To.Sym.Name)
+		}
+		if p.As == AI64Const && p.From.Type == obj.TYPE_ADDR && p.From.Sym == wrapped && p.Link != nil && p.Link.As == ACall && p.Link.To.Sym == wasmExportCall {
+			pcArg = true
+		}
+	}
+	if !on {
+		if slices.Contains(calls, "wasm_export_call") || !slices.Contains(calls, "test.f") {
+			t.Errorf("default: calls %q, want test.f and no wasm_export_call", calls)
+		}
+		return
+	}
+	if !slices.Contains(calls, "wasm_export_call") || slices.Contains(calls, "test.f") || !pcArg {
+		t.Errorf("stackswitch: calls %q, want wasm_export_call with test.f's PC", calls)
+	}
+	assemble(ctxt, s, nil)
+	want := objabi.R_ADDR
+	if arch.PtrSize == 4 {
+		want = objabi.R_WASMPC
+	}
+	var n int
+	for _, r := range s.R {
+		if r.Sym != wrapped {
+			continue
+		}
+		n++
+		if r.Type != want || r.Siz != 8 {
+			t.Errorf("relocation for test.f's PC: type %v, size %d; want %v, size 8", r.Type, r.Siz, want)
+		}
+	}
+	if n != 1 {
+		t.Errorf("found %d relocations for test.f's PC, want 1", n)
 	}
 }
