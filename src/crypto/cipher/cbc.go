@@ -48,7 +48,7 @@ type cbcEncAble interface {
 
 var unwrapAESBlockFunc func(Block) (*aes.Block, bool)
 
-//go:linkname registerAESBlockUnwrap
+//go:linknamestd registerAESBlockUnwrap
 func registerAESBlockUnwrap(fn func(Block) (*aes.Block, bool)) {
 	unwrapAESBlockFunc = fn
 }

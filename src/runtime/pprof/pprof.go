@@ -1095,5 +1095,5 @@ func pprof_fpunwindExpand(dst, src []uintptr) int
 //go:linkname pprof_makeProfStack runtime.pprof_makeProfStack
 func pprof_makeProfStack() []uintptr
 
-//go:linkname pprof_setCPUProfileRate runtime.pprof_setCPUProfileRate
+//go:linknamestd pprof_setCPUProfileRate runtime.pprof_setCPUProfileRate
 func pprof_setCPUProfileRate(hz int)

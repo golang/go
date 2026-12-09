@@ -16,12 +16,12 @@ func wasmFuncEntryAddr() uintptr
 func wasmFuncCount() uintptr
 func wasmGoexitHandle() uintptr
 
-//go:linkname reflect_wasm32FuncHandleToPC reflect.wasm32FuncHandleToPC
+//go:linknamestd reflect_wasm32FuncHandleToPC reflect.wasm32FuncHandleToPC
 func reflect_wasm32FuncHandleToPC(handle uintptr) uintptr {
 	return funcValuePC(handle)
 }
 
-//go:linkname reflect_wasm32FuncPCToHandle reflect.wasm32FuncPCToHandle
+//go:linknamestd reflect_wasm32FuncPCToHandle reflect.wasm32FuncPCToHandle
 func reflect_wasm32FuncPCToHandle(pc uintptr) uintptr {
 	return funcHandle(pc)
 }

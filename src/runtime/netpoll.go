@@ -368,7 +368,7 @@ func poll_runtime_pollWait(pd *pollDesc, mode int) int {
 // The retry timer does not affect the write deadline.
 // See https://github.com/golang/go/issues/73919.
 //
-//go:linkname poll_runtime_pollWaitWriteTimeout internal/poll.runtime_pollWaitWriteTimeout
+//go:linknamestd poll_runtime_pollWaitWriteTimeout internal/poll.runtime_pollWaitWriteTimeout
 func poll_runtime_pollWaitWriteTimeout(pd *pollDesc, timeout int64) int {
 	if errcode := netpollcheckerr(pd, 'w'); errcode != pollNoError {
 		return errcode

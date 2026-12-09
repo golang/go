@@ -797,7 +797,7 @@ func newosproc(mp *m) {
 // finished. Unlike go followed by LockOSThread, it cannot acquire an existing
 // thread with outstanding I/O from an earlier goroutine.
 //
-//go:linkname poll_runtime_startThread internal/poll.runtime_startThread
+//go:linknamestd poll_runtime_startThread internal/poll.runtime_startThread
 func poll_runtime_startThread(fn func()) {
 	// A locked worker may need the template thread to replace its M when it
 	// parks. Set this up before publishing a worker, as LockOSThread does.
@@ -826,7 +826,7 @@ func poll_runtime_startThread(fn func()) {
 // minit initialized it before the worker started. The worker is permanently
 // locked to its thread, so unminit cannot close the handle until it returns.
 //
-//go:linkname poll_runtime_threadHandle internal/poll.runtime_threadHandle
+//go:linknamestd poll_runtime_threadHandle internal/poll.runtime_threadHandle
 //go:nosplit
 func poll_runtime_threadHandle() uintptr {
 	gp := getg()

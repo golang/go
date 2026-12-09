@@ -90,10 +90,10 @@ func mapaccess1(t *abi.MapType, m *maps.Map, key unsafe.Pointer) unsafe.Pointer
 //go:linkname mapaccess2
 func mapaccess2(t *abi.MapType, m *maps.Map, key unsafe.Pointer) (unsafe.Pointer, bool)
 
-//go:linkname mapaccess1_fat
+//go:linknamestd mapaccess1_fat
 func mapaccess1_fat(t *abi.MapType, m *maps.Map, key, zero unsafe.Pointer) unsafe.Pointer
 
-//go:linkname mapaccess2_fat
+//go:linknamestd mapaccess2_fat
 func mapaccess2_fat(t *abi.MapType, m *maps.Map, key, zero unsafe.Pointer) (unsafe.Pointer, bool)
 
 // mapassign is pushed from internal/runtime/maps. We could just call it, but
@@ -321,7 +321,7 @@ func mapclone(m any) any {
 // mapgrow for implementing maps.Grow and maps.Copy's presizing. n must
 // be non-negative; maps.Grow rejects negative counts before calling here.
 //
-//go:linkname mapgrow maps.grow
+//go:linknamestd mapgrow maps.grow
 func mapgrow(m any, n int) {
 	if n == 0 {
 		return

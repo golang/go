@@ -86,5 +86,5 @@ func init() {
 	})
 }
 
-//go:linkname registerAESBlockUnwrap crypto/cipher.registerAESBlockUnwrap
+//go:linknamestd registerAESBlockUnwrap crypto/cipher.registerAESBlockUnwrap
 func registerAESBlockUnwrap(func(cipher.Block) (*aes.Block, bool))

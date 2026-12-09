@@ -222,7 +222,7 @@ func CPUProfile() []byte {
 // to enable CPU profiling without logging an error if the user has already
 // configured the profiling rate.
 //
-//go:linkname pprof_setCPUProfileRate
+//go:linknamestd pprof_setCPUProfileRate
 func pprof_setCPUProfileRate(hz int) {
 	setCPUProfileRate(hz, false)
 }
