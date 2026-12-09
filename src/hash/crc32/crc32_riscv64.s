@@ -89,7 +89,7 @@ TEXT ·ieeeUpdateCLMUL(SB), NOSPLIT, $0-44
 
 	// Byte-align to a 16-byte boundary: (-X6)&15 is both the alignment check
 	// (0 when already aligned) and the number of bytes to consume.
-	SUB	X6, X0, X24		// X24 = -X6
+	NEG	X6, X24			// X24 = -X6
 	ANDI	$15, X24, X24		// X24 = bytes until next 16-byte boundary
 	BEQ	X24, ZERO, ieee_aligned
 
@@ -203,7 +203,7 @@ TEXT ·castagnoliUpdateCLMUL(SB), NOSPLIT, $0-44
 
 	// Byte-align to a 16-byte boundary: (-X6)&15 is both the alignment check
 	// (0 when already aligned) and the number of bytes to consume.
-	SUB	X6, X0, X24		// X24 = -X6
+	NEG	X6, X24			// X24 = -X6
 	ANDI	$15, X24, X24		// X24 = bytes until next 16-byte boundary
 	BEQ	X24, ZERO, cast_aligned
 
