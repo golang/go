@@ -7083,16 +7083,15 @@ func rewriteValue_OpLOONG64SLLV(v *ssa.Value) bool {
 func rewriteValue_OpLOONG64SLLVconst(v *ssa.Value) bool {
 	v_0 := v.Args[0]
 	// match: (SLLVconst <t> [c] (ADDV x x))
-	// cond: c < t.Size() * 8 - 1
+	// cond: c < 63
 	// result: (SLLVconst [c+1] x)
 	for {
-		t := v.Type
 		c := ssa.AuxIntToInt64(v.AuxInt)
 		if v_0.Op != ssaop.OpLOONG64ADDV {
 			break
 		}
 		x := v_0.Args[1]
-		if x != v_0.Args[0] || !(c < t.Size()*8-1) {
+		if x != v_0.Args[0] || !(c < 63) {
 			break
 		}
 		v.Reset(ssaop.OpLOONG64SLLVconst)
@@ -7101,16 +7100,15 @@ func rewriteValue_OpLOONG64SLLVconst(v *ssa.Value) bool {
 		return true
 	}
 	// match: (SLLVconst <t> [c] (ADDV x x))
-	// cond: c >= t.Size() * 8 - 1
+	// cond: c == 63
 	// result: (MOVVconst [0])
 	for {
-		t := v.Type
 		c := ssa.AuxIntToInt64(v.AuxInt)
 		if v_0.Op != ssaop.OpLOONG64ADDV {
 			break
 		}
 		x := v_0.Args[1]
-		if x != v_0.Args[0] || !(c >= t.Size()*8-1) {
+		if x != v_0.Args[0] || !(c == 63) {
 			break
 		}
 		v.Reset(ssaop.OpLOONG64MOVVconst)
@@ -7134,16 +7132,15 @@ func rewriteValue_OpLOONG64SLLVconst(v *ssa.Value) bool {
 func rewriteValue_OpLOONG64SLLconst(v *ssa.Value) bool {
 	v_0 := v.Args[0]
 	// match: (SLLconst <t> [c] (ADDV x x))
-	// cond: c < t.Size() * 8 - 1
+	// cond: c < 31
 	// result: (SLLconst [c+1] x)
 	for {
-		t := v.Type
 		c := ssa.AuxIntToInt64(v.AuxInt)
 		if v_0.Op != ssaop.OpLOONG64ADDV {
 			break
 		}
 		x := v_0.Args[1]
-		if x != v_0.Args[0] || !(c < t.Size()*8-1) {
+		if x != v_0.Args[0] || !(c < 31) {
 			break
 		}
 		v.Reset(ssaop.OpLOONG64SLLconst)
@@ -7152,16 +7149,15 @@ func rewriteValue_OpLOONG64SLLconst(v *ssa.Value) bool {
 		return true
 	}
 	// match: (SLLconst <t> [c] (ADDV x x))
-	// cond: c >= t.Size() * 8 - 1
+	// cond: c == 31
 	// result: (MOVVconst [0])
 	for {
-		t := v.Type
 		c := ssa.AuxIntToInt64(v.AuxInt)
 		if v_0.Op != ssaop.OpLOONG64ADDV {
 			break
 		}
 		x := v_0.Args[1]
-		if x != v_0.Args[0] || !(c >= t.Size()*8-1) {
+		if x != v_0.Args[0] || !(c == 31) {
 			break
 		}
 		v.Reset(ssaop.OpLOONG64MOVVconst)
