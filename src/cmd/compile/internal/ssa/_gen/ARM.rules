@@ -527,14 +527,13 @@
 (CMP x y) && ssa.CanonLessThan(x,y) => (InvertFlags (CMP y x))
 
 // don't extend after proper load
-// MOVWreg instruction is not emitted if src and dst registers are same, but it ensures the type.
-(MOVBreg x:(MOVBload _ _)) => (MOVWreg x)
-(MOVBUreg x:(MOVBUload _ _)) => (MOVWreg x)
-(MOVHreg x:(MOVBload _ _)) => (MOVWreg x)
-(MOVHreg x:(MOVBUload _ _)) => (MOVWreg x)
-(MOVHreg x:(MOVHload _ _)) => (MOVWreg x)
-(MOVHUreg x:(MOVBUload _ _)) => (MOVWreg x)
-(MOVHUreg x:(MOVHUload _ _)) => (MOVWreg x)
+(MOVBreg  x:(MOVBload  _ _)) && ssa.WidenType(x, v.Type) => x
+(MOVBUreg x:(MOVBUload _ _)) && ssa.WidenType(x, v.Type) => x
+(MOVHreg  x:(MOVBload  _ _)) && ssa.WidenType(x, v.Type) => x
+(MOVHreg  x:(MOVBUload _ _)) && ssa.WidenType(x, v.Type) => x
+(MOVHreg  x:(MOVHload  _ _)) && ssa.WidenType(x, v.Type) => x
+(MOVHUreg x:(MOVBUload _ _)) && ssa.WidenType(x, v.Type) => x
+(MOVHUreg x:(MOVHUload _ _)) && ssa.WidenType(x, v.Type) => x
 
 // fold extensions and ANDs together
 (MOVBUreg (ANDconst [c] x)) => (ANDconst [c&0xff] x)
@@ -543,13 +542,13 @@
 (MOVHreg (ANDconst [c] x)) && c & 0x8000 == 0 => (ANDconst [c&0x7fff] x)
 
 // fold double extensions
-(MOVBreg x:(MOVBreg _)) => (MOVWreg x)
-(MOVBUreg x:(MOVBUreg _)) => (MOVWreg x)
-(MOVHreg x:(MOVBreg _)) => (MOVWreg x)
-(MOVHreg x:(MOVBUreg _)) => (MOVWreg x)
-(MOVHreg x:(MOVHreg _)) => (MOVWreg x)
-(MOVHUreg x:(MOVBUreg _)) => (MOVWreg x)
-(MOVHUreg x:(MOVHUreg _)) => (MOVWreg x)
+(MOVBreg  x:(MOVBreg  _)) && ssa.WidenType(x, v.Type) => x
+(MOVBUreg x:(MOVBUreg _)) && ssa.WidenType(x, v.Type) => x
+(MOVHreg  x:(MOVBreg  _)) && ssa.WidenType(x, v.Type) => x
+(MOVHreg  x:(MOVBUreg _)) && ssa.WidenType(x, v.Type) => x
+(MOVHreg  x:(MOVHreg  _)) && ssa.WidenType(x, v.Type) => x
+(MOVHUreg x:(MOVBUreg _)) && ssa.WidenType(x, v.Type) => x
+(MOVHUreg x:(MOVHUreg _)) && ssa.WidenType(x, v.Type) => x
 
 // don't extend before store
 (MOVBstore [off] {sym} ptr (MOVBreg x) mem) => (MOVBstore [off] {sym} ptr x mem)
@@ -558,14 +557,6 @@
 (MOVBstore [off] {sym} ptr (MOVHUreg x) mem) => (MOVBstore [off] {sym} ptr x mem)
 (MOVHstore [off] {sym} ptr (MOVHreg x) mem) => (MOVHstore [off] {sym} ptr x mem)
 (MOVHstore [off] {sym} ptr (MOVHUreg x) mem) => (MOVHstore [off] {sym} ptr x mem)
-
-// if a register move has only 1 use, just use the same register without emitting instruction
-// MOVWnop doesn't emit instruction, only for ensuring the type.
-(MOVWreg x) && x.Uses == 1 => (MOVWnop x)
-
-// TODO: we should be able to get rid of MOVWnop all together.
-// But for now, this is enough to get rid of lots of them.
-(MOVWnop (MOVWconst [c])) => (MOVWconst [c])
 
 // mul by constant
 (MUL x (MOVWconst [c])) && int32(c) == -1 => (RSBconst [0] x)
@@ -792,7 +783,6 @@
 (MOVBUreg (MOVWconst [c])) => (MOVWconst [int32(uint8(c))])
 (MOVHreg (MOVWconst [c])) => (MOVWconst [int32(int16(c))])
 (MOVHUreg (MOVWconst [c])) => (MOVWconst [int32(uint16(c))])
-(MOVWreg (MOVWconst [c])) => (MOVWconst [c])
 // BFX: Width = c >> 8, LSB = c & 0xff, result = d << (32 - Width - LSB) >> (32 - Width)
 (BFX [c] (MOVWconst [d])) => (MOVWconst [d<<(32-uint32(c&0xff)-uint32(c>>8))>>(32-uint32(c>>8))])
 (BFXU [c] (MOVWconst [d])) => (MOVWconst [int32(uint32(d)<<(32-uint32(c&0xff)-uint32(c>>8))>>(32-uint32(c>>8)))])

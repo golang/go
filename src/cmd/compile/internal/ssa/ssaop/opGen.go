@@ -4378,8 +4378,6 @@ const (
 	OpARMMOVBUreg
 	OpARMMOVHreg
 	OpARMMOVHUreg
-	OpARMMOVWreg
-	OpARMMOVWnop
 	OpARMMOVWF
 	OpARMMOVWD
 	OpARMMOVWUF
@@ -80300,34 +80298,6 @@ var OpcodeTable = [...]OpInfo{
 		Reg: RegInfo{
 			Inputs: []InputInfo{
 				{0, RegMask{V1: 22527, V2: 0}}, // R0 R1 R2 R3 R4 R5 R6 R7 R8 R9 g R12 R14
-			},
-			Outputs: []OutputInfo{
-				{0, RegMask{V1: 21503, V2: 0}}, // R0 R1 R2 R3 R4 R5 R6 R7 R8 R9 R12 R14
-			},
-		},
-	},
-	{
-		Name:    "MOVWreg",
-		ArgLen:  1,
-		EarlyOk: true,
-		asm:     arm.AMOVW,
-		Reg: RegInfo{
-			Inputs: []InputInfo{
-				{0, RegMask{V1: 22527, V2: 0}}, // R0 R1 R2 R3 R4 R5 R6 R7 R8 R9 g R12 R14
-			},
-			Outputs: []OutputInfo{
-				{0, RegMask{V1: 21503, V2: 0}}, // R0 R1 R2 R3 R4 R5 R6 R7 R8 R9 R12 R14
-			},
-		},
-	},
-	{
-		Name:         "MOVWnop",
-		ArgLen:       1,
-		ResultInArg0: true,
-		EarlyOk:      true,
-		Reg: RegInfo{
-			Inputs: []InputInfo{
-				{0, RegMask{V1: 21503, V2: 0}}, // R0 R1 R2 R3 R4 R5 R6 R7 R8 R9 R12 R14
 			},
 			Outputs: []OutputInfo{
 				{0, RegMask{V1: 21503, V2: 0}}, // R0 R1 R2 R3 R4 R5 R6 R7 R8 R9 R12 R14
