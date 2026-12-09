@@ -135,6 +135,8 @@ func (x *xRegs) inUse() uint32 {
 func (dst *xRegs) copyFrom(src *xRegs) {
 	if !useXSAVEC {
 		memmove(unsafe.Pointer(&dst.buf), unsafe.Pointer(&src.buf), unsafe.Sizeof(xRegsNoXSAVEC{}))
+		regs := (*xRegsNoXSAVEC)(unsafe.Pointer(&dst.buf))
+		regs.upperNonzero = regs.upperBitsNonzero()
 		return
 	}
 	// Copy the legacy region and the XSAVE header, and each extended
@@ -165,4 +167,34 @@ func (x *xRegs) scanRanges(yield func(base, size uintptr)) {
 			yield(b+uintptr(xsaveOff[i]), uintptr(xsaveSize[i]))
 		}
 	}
+}
+
+// upperBitsNonzero reports whether any of the bits above the low 128 of
+// Y0-Y15 or Z0-Z15 that asyncPreempt saved in regs are non-zero. This must
+// match which registers asyncPreempt saves.
+func (regs *xRegsNoXSAVEC) upperBitsNonzero() bool {
+	if !goexperiment.SIMDStable {
+		// Only X0-X15 were saved.
+		return false
+	}
+	var size int // Bytes of each saved register
+	switch {
+	case cpu.X86.HasAVX512:
+		size = 64
+	case cpu.X86.HasAVX:
+		size = 32
+	default:
+		return false
+	}
+	for _, z := range [...]*[64]byte{
+		&regs.Z0, &regs.Z1, &regs.Z2, &regs.Z3, &regs.Z4, &regs.Z5, &regs.Z6, &regs.Z7,
+		&regs.Z8, &regs.Z9, &regs.Z10, &regs.Z11, &regs.Z12, &regs.Z13, &regs.Z14, &regs.Z15,
+	} {
+		for _, b := range z[16:size] {
+			if b != 0 {
+				return true
+			}
+		}
+	}
+	return false
 }
