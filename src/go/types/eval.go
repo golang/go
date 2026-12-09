@@ -50,7 +50,9 @@ func Eval(fset *token.FileSet, pkg *Package, pos token.Pos, expr string) (_ Type
 //
 // CheckExpr does not modify the scope tree of pkg: expr is checked in a
 // copy of the scope containing pos, and the scopes recorded in info for
-// function literals in expr descend from that copy.
+// function literals in expr descend from that copy. Consequently, this
+// operation may give rise to scopes for which the usual correspondence
+// between [Scope.Parent] and [Scope.Children] does not hold.
 //
 // Note: [Eval] and CheckExpr should not be used instead of running Check
 // to compute types and values, but in addition to Check, as these
@@ -115,6 +117,7 @@ func CheckExpr(fset *token.FileSet, pkg *Package, pos token.Pos, expr ast.Expr, 
 //
 // TODO: this function should eventually live in scope.go
 func copyScope(s *Scope, pos token.Pos) *Scope {
+	// Beware: c ∉ c.Parent().Children()
 	c := &Scope{parent: s.parent, pos: s.pos, end: s.end, comment: s.comment, isFunc: s.isFunc}
 	for name, obj := range s.objects {
 		// Lazy objects only appear in imported scopes, never in the
