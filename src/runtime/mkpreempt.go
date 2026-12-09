@@ -517,30 +517,9 @@ type xRegs struct {
 	MOVL ·xsaveMask(SB), AX
 	XORL DX, DX
 	XSAVEC64 (DI)
-	// Return the saved components to their initial state so the runtime and
-	// other goroutines on this M don't run with dirty upper state.
 	MOVL const_xsaveXSTATE_BV(DI), BX
-	TESTL $(const_xcr0_AX_YMM|const_xcr0_AX_ZMM_Hi256), BX
-	JZ skipLo16
-	VZEROUPPER
-skipLo16:
-	TESTL $const_xcr0_AX_Hi16_ZMM, BX
-	JZ skipHi16
-	// Using 128-bit EVEX self-XOR (VPXORQ Xn, Xn, Xn) zeroes all 512 bits of Zn,
-	// is recognized by hardware as a zeroing idiom, avoids touching Z0-Z15,
-	// and avoids requesting a 512-bit execution license.
+	JMP clearState
 `)
-	for i := numXRegs; i < numZRegs; i++ {
-		p("VPXORQ X%d, X%d, X%d", i, i, i)
-	}
-	label("skipHi16:")
-	p("TESTL $const_xcr0_AX_OpMask, BX")
-	p("JZ preempt")
-	p("// VZEROUPPER does not clear opmask state.")
-	for i := range numKRegs {
-		p("KXORQ K%d, K%d, K%d", i, i, i)
-	}
-	p("JMP preempt")
 
 	label("saveNoXSAVEC:")
 	p("LEAQ (p_xRegs+xRegPerP_scratch+xRegs_buf)(%s), %s", xReg, xReg)
@@ -568,6 +547,31 @@ skipLo16:
 	label("saveAVX512:")
 	lZRegs.save(g)
 	p("JMP preempt")
+
+	raw(`
+clearState:
+	// Return the saved components in BX to their initial state so the runtime
+	// and other goroutines on this M don't run with dirty upper state.
+	TESTL $(const_xcr0_AX_YMM|const_xcr0_AX_ZMM_Hi256), BX
+	JZ skipLo16
+	VZEROUPPER
+skipLo16:
+	TESTL $const_xcr0_AX_Hi16_ZMM, BX
+	JZ skipHi16
+	// Using 128-bit EVEX self-XOR (VPXORQ Xn, Xn, Xn) zeroes all 512 bits of Zn,
+	// is recognized by hardware as a zeroing idiom, avoids touching Z0-Z15,
+	// and avoids requesting a 512-bit execution license.
+`)
+	for i := numXRegs; i < numZRegs; i++ {
+		p("VPXORQ X%d, X%d, X%d", i, i, i)
+	}
+	label("skipHi16:")
+	p("TESTL $const_xcr0_AX_OpMask, BX")
+	p("JZ preempt")
+	p("// VZEROUPPER does not clear opmask state.")
+	for i := range numKRegs {
+		p("KXORQ K%d, K%d, K%d", i, i, i)
+	}
 
 	label("preempt:")
 	p("CALL ·asyncPreempt2(SB)")
