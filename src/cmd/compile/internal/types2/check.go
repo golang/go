@@ -141,7 +141,6 @@ type Checker struct {
 	versions      map[*syntax.PosBase]string // maps files to version strings (each file has an entry); shared with Info.FileVersions if present; may be unaltered Config.GoVersion
 	imports       []*PkgName                 // list of imported packages
 	dotImportMap  map[dotImportKey]*PkgName  // maps dot-imported objects to the package they were dot-imported through
-	brokenAliases map[*TypeName]bool         // set of aliases with broken (not yet determined) types
 	unionTypeSets map[*Union]*_TypeSet       // computed type sets for union types
 	usedVars      map[*Var]bool              // set of used variables
 	usedPkgNames  map[*PkgName]bool          // set of used package names
@@ -472,7 +471,6 @@ func (check *Checker) checkFiles(files []*syntax.File) {
 	check.dotImportMap = nil
 	check.pkgPathMap = nil
 	check.seenPkgMap = nil
-	check.brokenAliases = nil
 	check.unionTypeSets = nil
 	check.usedVars = nil
 	check.usedPkgNames = nil

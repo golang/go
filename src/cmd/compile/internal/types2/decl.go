@@ -275,14 +275,8 @@ func (check *Checker) cycleError(cycle []Object, firstInSrc bool) {
 		}
 	}
 
-	// If obj is a type alias, mark it as valid (not broken) in order to avoid follow-on errors.
 	obj := cycle[start]
 	tname, _ := obj.(*TypeName)
-	if tname != nil {
-		if a, ok := tname.Type().(*Alias); ok {
-			a.fromRHS = Typ[Invalid]
-		}
-	}
 
 	// report a more concise error for self references
 	if len(cycle) == 1 {
