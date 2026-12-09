@@ -355,6 +355,14 @@ func (check *Checker) compositeLit(T *target, x *operand, e *syntax.CompositeLit
 // the literal length if known (length >= 0). It returns the length of the
 // literal (maximum index value + 1).
 func (check *Checker) indexedElts(elts []syntax.Expr, typ Type, length int64) int64 {
+	// If the length is not known, indices must still be less than the
+	// maximum int value so that the literal length is representable as
+	// an int.
+	bound := length
+	if bound < 0 {
+		s := uint(check.conf.sizeof(Typ[Int])) * 8
+		bound = int64(1)<<(s-1) - 1
+	}
 	visited := make(map[int64]bool, len(elts))
 	var index, max int64
 	for _, e := range elts {
@@ -362,7 +370,7 @@ func (check *Checker) indexedElts(elts []syntax.Expr, typ Type, length int64) in
 		validIndex := false
 		eval := e
 		if kv, _ := e.(*syntax.KeyValueExpr); kv != nil {
-			if typ, i := check.index(kv.Key, length); isValid(typ) {
+			if typ, i := check.index(kv.Key, bound); isValid(typ) {
 				if i >= 0 {
 					index = i
 					validIndex = true
@@ -371,8 +379,8 @@ func (check *Checker) indexedElts(elts []syntax.Expr, typ Type, length int64) in
 				}
 			}
 			eval = kv.Value
-		} else if length >= 0 && index >= length {
-			check.errorf(e, OversizeArrayLit, "index %d is out of bounds (>= %d)", index, length)
+		} else if index >= bound {
+			check.errorf(e, OversizeArrayLit, "index %d is out of bounds (>= %d)", index, bound)
 		} else {
 			validIndex = true
 		}
