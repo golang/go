@@ -371,7 +371,7 @@ var profileDescriptions = map[string]string{
 	"goroutine":     "Stack traces of all current goroutines. Use debug=2 as a query parameter to export in the same format as an unrecovered panic.",
 	"heap":          "A sampling of memory allocations of live objects. You can specify the gc GET parameter to run GC before taking the heap sample.",
 	"mutex":         "Stack traces of holders of contended mutexes",
-	"procmem":       "A breakdown of sampled process memory usage at the most recently completed garbage collection. You can specify the gc GET parameter to run GC before taking the procmem sample.",
+	"procmem":       "A breakdown of sampled process memory usage at the most recently completed garbage collection. You can specify the gc GET parameter to run GC before taking the procmem sample. After you get the profile file, use the go tool pprof command to investigate the profile.",
 	"profile":       "CPU profile. You can specify the duration in the seconds GET parameter. After you get the profile file, use the go tool pprof command to investigate the profile.",
 	"symbol":        "Maps given program counters to function names. Counters can be specified in a GET raw query or POST body, multiple counters are separated by '+'.",
 	"threadcreate":  "Stack traces that led to the creation of new OS threads",
@@ -453,6 +453,10 @@ Types of profiles available:
 
 	for _, profile := range profiles {
 		link := &url.URL{Path: profile.Href, RawQuery: "debug=1"}
+		if profile.Name == "procmem" {
+			// debug=1 returns an error for procmem
+			link.RawQuery = ""
+		}
 		fmt.Fprintf(&b, "<tr><td>%d</td><td><a href='%s'>%s</a></td></tr>\n", profile.Count, link, html.EscapeString(profile.Name))
 	}
 
