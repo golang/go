@@ -604,3 +604,8 @@ func TestWasmEndToEnd(t *testing.T) {
 
 	testEndToEnd(t, "wasm", "wasm")
 }
+
+func TestWasmErrors(t *testing.T) {
+	testErrors(t, "wasm", "wasmerror")
+	testErrors(t, "wasm32", "wasmerror")
+}
