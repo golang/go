@@ -25,7 +25,7 @@ import (
 const (
 	parseErrorIssue = ""
 	panicIssue      = ""
-	crashIssue      = ""
+	crashIssue      = "https://go.dev/issue/83896"
 	hangIssue       = "https://go.dev/issue/83845"
 	invariantIssue  = ""
 )
