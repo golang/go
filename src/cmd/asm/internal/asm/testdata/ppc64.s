@@ -480,7 +480,9 @@ TEXT asmtest(SB),DUPOK|NOSPLIT,$0
 	RLDCCC R3, $8, $32, R4          // 78644029
 	RLDCCC $0, R4, $15, R6          // 78860729
 	RLDCL $0, R4, $7, R6            // 78860770
-	RLDCLCC $0, R4, $15, R6         // 78860721
+	RLDCLCC $0, R4, $15, R6         // 78860731
+	RLDCL R3, R4, $7, R6            // 78861f70
+	RLDCLCC R3, R4, $7, R6          // 78861f71
 	RLDCR $0, R4, $-16, R6          // 788606f2
 	RLDCRCC $0, R4, $-16, R6        // 788606f3
 	RLDICL $0, R4, $15, R6          // 788603c0
