@@ -6094,6 +6094,61 @@ func TestTransportCONNECTContentLengthZeroResponse(t *testing.T) {
 	})
 }
 
+// A 204 response cannot contain a message body, so anything following its
+// header section is the start of a later response. The transport must not
+// reuse the connection and hand those bytes to the next request.
+func TestTransportNoReuseAfter204DeclaringBody(t *testing.T) {
+	for _, header := range []string{"Content-Length: 44", "Transfer-Encoding: chunked"} {
+		synctest.Subtest(t, header, func(t *testing.T) {
+			tt := newHTTP1TransportTest(t)
+			req, _ := NewRequest("GET", "http://example.tld/first", nil)
+			rt := tt.roundTrip(req)
+			conn := tt.wantDial("tcp", "example.tld:80").connect()
+			conn.readRequest()
+			conn.writeMessage("HTTP/1.1 204 No Content", header, "")
+			rt.wantStatus(204)
+			rt.wantBody(nil)
+			conn.wantClosed()
+
+			// The next request dials a new connection rather than picking up
+			// the declared but unsent body as its response.
+			req, _ = NewRequest("GET", "http://example.tld/second", nil)
+			rt = tt.roundTrip(req)
+			conn = tt.wantDial("tcp", "example.tld:80").connect()
+			if got := conn.readRequest().URL.Path; got != "/second" {
+				t.Fatalf("request path = %q, want /second", got)
+			}
+			conn.writeMessage("HTTP/1.1 200 OK", "Content-Length: 0", "")
+			rt.wantStatus(200)
+		})
+	}
+}
+
+// A 304 may report the Content-Length or Transfer-Encoding of the content it
+// stands in for, so the connection stays reusable.
+func TestTransportReuseAfter304DeclaringBody(t *testing.T) {
+	for _, header := range []string{"Content-Length: 44", "Transfer-Encoding: chunked"} {
+		synctest.Subtest(t, header, func(t *testing.T) {
+			tt := newHTTP1TransportTest(t)
+			req, _ := NewRequest("GET", "http://example.tld/first", nil)
+			rt := tt.roundTrip(req)
+			conn := tt.wantDial("tcp", "example.tld:80").connect()
+			conn.readRequest()
+			conn.writeMessage("HTTP/1.1 304 Not Modified", header, "")
+			rt.wantStatus(304)
+			rt.wantBody(nil)
+
+			req, _ = NewRequest("GET", "http://example.tld/second", nil)
+			rt = tt.roundTrip(req)
+			if got := conn.readRequest().URL.Path; got != "/second" {
+				t.Fatalf("request path = %q, want /second", got)
+			}
+			conn.writeMessage("HTTP/1.1 200 OK", "Content-Length: 0", "")
+			rt.wantStatus(200)
+		})
+	}
+}
+
 func TestTransportRequestReplayable(t *testing.T) {
 	someBody := io.NopCloser(strings.NewReader(""))
 	tests := []struct {
