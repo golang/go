@@ -683,6 +683,9 @@ var depsRules = `
 
 	go/types !< internal/analysis/gotestchecker/protocol;
 
+	FMT, encoding/binary
+	< internal/analysis/gotestchecker/fob;
+
 	# go/importer
 	DEBUG, crypto/sha256, go/build, go/types, text/scanner
 	< internal/exportdata, internal/pkgbits;
