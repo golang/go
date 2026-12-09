@@ -4958,14 +4958,14 @@ func testTransportResponseHeaderLength(t *testing.T, mode testMode) {
 func TestTransportEventTrace(t *testing.T) {
 	runNoSynctest(t, func(t *testing.T, mode testMode) {
 		testTransportEventTrace(t, mode, false)
-	}, testNotParallel, http3SkippedMode)
+	}, testNotParallel)
 }
 
 // test a non-nil httptrace.ClientTrace but with all hooks set to zero.
 func TestTransportEventTrace_NoHooks(t *testing.T) {
 	runNoSynctest(t, func(t *testing.T, mode testMode) {
 		testTransportEventTrace(t, mode, true)
-	}, testNotParallel, http3SkippedMode)
+	}, testNotParallel)
 }
 
 func testTransportEventTrace(t *testing.T, mode testMode, noHooks bool) {
@@ -5019,6 +5019,10 @@ func testTransportEventTrace(t *testing.T, mode testMode, noHooks bool) {
 	body := "some body"
 	req, _ := NewRequest("POST", cst.scheme()+"://dns-is-faked.golang:"+port, strings.NewReader(body))
 	req.Header["X-Foo-Multiple-Vals"] = []string{"bar", "baz"}
+	wantNetwork := "tcp"
+	if mode == http3Mode {
+		wantNetwork = "udp"
+	}
 	trace := &httptrace.ClientTrace{
 		GetConn:              func(hostPort string) { logf("Getting conn for %v ...", hostPort) },
 		GotConn:              func(ci httptrace.GotConnInfo) { logf("got conn: %+v", ci) },
@@ -5026,10 +5030,18 @@ func testTransportEventTrace(t *testing.T, mode testMode, noHooks bool) {
 		PutIdleConn:          func(err error) { logf("PutIdleConn = %v", err) },
 		DNSStart:             func(e httptrace.DNSStartInfo) { logf("DNS start: %+v", e) },
 		DNSDone:              func(e httptrace.DNSDoneInfo) { logf("DNS done: %+v", e) },
-		ConnectStart:         func(network, addr string) { logf("ConnectStart: Connecting to %s %s ...", network, addr) },
+		ConnectStart: func(network, addr string) {
+			if network != wantNetwork || addr != addrStr {
+				t.Errorf("ConnectStart: unexpected connection to %s %s; want %s %s", network, addr, wantNetwork, addrStr)
+			}
+			logf("ConnectStart: Connecting to %s %s ...", network, addr)
+		},
 		ConnectDone: func(network, addr string, err error) {
 			if err != nil {
 				t.Errorf("ConnectDone: %v", err)
+			}
+			if network != wantNetwork || addr != addrStr {
+				t.Errorf("ConnectDone: unexpected connection to %s %s; want %s %s", network, addr, wantNetwork, addrStr)
 			}
 			logf("ConnectDone: connected to %s %s = %v", network, addr, err)
 		},
@@ -5046,7 +5058,7 @@ func testTransportEventTrace(t *testing.T, mode testMode, noHooks bool) {
 			gotWroteReqEvent <- struct{}{}
 		},
 	}
-	if mode == http2Mode {
+	if mode == http2Mode || mode == http3Mode {
 		trace.TLSHandshakeStart = func() { logf("tls handshake start") }
 		trace.TLSHandshakeDone = func(s tls.ConnectionState, err error) {
 			logf("tls handshake done. ConnectionState = %v \n err = %v", s, err)
@@ -5099,11 +5111,11 @@ func testTransportEventTrace(t *testing.T, mode testMode, noHooks bool) {
 	wantOnce("DNS start: {Host:dns-is-faked.golang}")
 	wantOnce("DNS done: {Addrs:[{IP:" + ip + " Zone:}] Err:<nil> Coalesced:false}")
 	wantOnce("got conn: {")
-	wantOnceOrMore("Connecting to tcp " + addrStr)
-	wantOnceOrMore("connected to tcp " + addrStr + " = <nil>")
+	wantOnceOrMore("Connecting to " + wantNetwork + " " + addrStr)
+	wantOnceOrMore("connected to " + wantNetwork + " " + addrStr + " = <nil>")
 	wantOnce("Reused:false WasIdle:false IdleTime:0s")
 	wantOnce("first response byte")
-	if mode == http2Mode {
+	if mode == http2Mode || mode == http3Mode {
 		wantOnce("tls handshake start")
 		wantOnce("tls handshake done")
 	} else {
@@ -5120,9 +5132,6 @@ func testTransportEventTrace(t *testing.T, mode testMode, noHooks bool) {
 	wantOnce("Wait100Continue")
 	wantOnce("Got100Continue")
 	wantOnce("WroteRequest: {Err:<nil>}")
-	if strings.Contains(got, " to udp ") {
-		t.Errorf("should not see UDP (DNS) connections")
-	}
 	if t.Failed() {
 		t.Errorf("Output:\n%s", got)
 	}
@@ -5151,7 +5160,7 @@ func testTransportEventTrace(t *testing.T, mode testMode, noHooks bool) {
 }
 
 func TestTransportEventTraceTLSVerify(t *testing.T) {
-	runNoSynctest(t, testTransportEventTraceTLSVerify, []testMode{https1Mode, http2Mode})
+	runNoSynctest(t, testTransportEventTraceTLSVerify, []testMode{https1Mode, http2Mode, http3Mode})
 }
 func testTransportEventTraceTLSVerify(t *testing.T, mode testMode) {
 	var mu sync.Mutex
@@ -5163,24 +5172,16 @@ func testTransportEventTraceTLSVerify(t *testing.T, mode testMode) {
 		buf.WriteByte('\n')
 	}
 
-	ts := newClientServerTest(t, mode, HandlerFunc(func(w ResponseWriter, r *Request) {
+	cst := newClientServerTest(t, mode, HandlerFunc(func(w ResponseWriter, r *Request) {
 		t.Error("Unexpected request")
 	}), func(ts *httptest.Server) {
 		ts.Config.ErrorLog = log.New(funcWriter(func(p []byte) (int, error) {
 			logf("%s", p)
 			return len(p), nil
 		}), "", 0)
-	}, optRealNet).ts
-
-	certpool := x509.NewCertPool()
-	certpool.AddCert(ts.Certificate())
-
-	c := &Client{Transport: &Transport{
-		TLSClientConfig: &tls.Config{
-			ServerName: "dns-is-faked.golang",
-			RootCAs:    certpool,
-		},
-	}}
+	}, func(tr *Transport) {
+		tr.TLSClientConfig.ServerName = "dns-is-faked.golang"
+	}, optRealNet)
 
 	trace := &httptrace.ClientTrace{
 		TLSHandshakeStart: func() { logf("TLSHandshakeStart") },
@@ -5189,9 +5190,9 @@ func testTransportEventTraceTLSVerify(t *testing.T, mode testMode) {
 		},
 	}
 
-	req, _ := NewRequest("GET", ts.URL, nil)
+	req, _ := NewRequest("GET", cst.ts.URL, nil)
 	req = req.WithContext(httptrace.WithClientTrace(context.Background(), trace))
-	_, err := c.Do(req)
+	_, err := cst.c.Do(req)
 	if err == nil {
 		t.Error("Expected request to fail TLS verification")
 	}

@@ -16,6 +16,8 @@ import (
 	"math"
 	"net"
 	"net/http"
+	"net/http/httptrace"
+	"net/netip"
 	"reflect"
 	"slices"
 	"strconv"
@@ -184,6 +186,107 @@ func TestTransportDialResolveCanceled(t *testing.T) {
 			t.Fatalf("dial() err = %v, want %v", err, context.Canceled)
 		}
 	})
+}
+
+func TestTransportDialTrace(t *testing.T) {
+	const unreachableIP = "192.0.2.1"
+	for _, tt := range []struct {
+		name       string
+		fn         func(ctx context.Context, tr *transport, srvAddr netip.AddrPort) (*clientConn, error)
+		wantErr    bool
+		wantEvents []string
+	}{{
+		name: "success",
+		fn: func(ctx context.Context, tr *transport, srvAddr netip.AddrPort) (*clientConn, error) {
+			return tr.dial(ctx, srvAddr.String(), testTLSConfig, nil)
+		},
+		wantEvents: []string{
+			"ConnectStart(udp,server)",
+			"TLSHandshakeStart",
+			"TLSHandshakeDone(complete=true,err=false)",
+			"ConnectDone(udp,server,err=false)",
+		},
+	}, {
+		name: "failure",
+		fn: func(ctx context.Context, tr *transport, srvAddr netip.AddrPort) (*clientConn, error) {
+			addr := net.JoinHostPort(unreachableIP, strconv.Itoa(int(srvAddr.Port())))
+			return tr.dial(ctx, addr, testTLSConfig, nil)
+		},
+		wantErr: true,
+		wantEvents: []string{
+			"ConnectStart(udp,unreachable)",
+			"TLSHandshakeStart",
+			"TLSHandshakeDone(complete=false,err=true)",
+			"ConnectDone(udp,unreachable,err=true)",
+		},
+	}, {
+		name: "multi-address fallback",
+		fn: func(ctx context.Context, tr *transport, srvAddr netip.AddrPort) (*clientConn, error) {
+			ctx = context.WithValue(ctx, nettrace.LookupIPAltResolverKey{}, func(ctx context.Context, network, host string) ([]net.IPAddr, error) {
+				return []net.IPAddr{
+					{IP: net.ParseIP(unreachableIP)},
+					{IP: net.IP(srvAddr.Addr().AsSlice())},
+				}, nil
+			})
+			target := net.JoinHostPort("example.tld", strconv.Itoa(int(srvAddr.Port())))
+			return tr.dial(ctx, target, testTLSConfig, nil)
+		},
+		wantEvents: []string{
+			"ConnectStart(udp,unreachable)",
+			"TLSHandshakeStart",
+			"TLSHandshakeDone(complete=false,err=true)",
+			"ConnectDone(udp,unreachable,err=true)",
+			"ConnectStart(udp,server)",
+			"TLSHandshakeStart",
+			"TLSHandshakeDone(complete=true,err=false)",
+			"ConnectDone(udp,server,err=false)",
+		},
+	}} {
+		synctest.Subtest(t, tt.name, func(t *testing.T) {
+			tr, e2 := newTestTransport(t)
+			srvAddr := e2.LocalAddr()
+			unreachableAddr := net.JoinHostPort(unreachableIP, strconv.Itoa(int(srvAddr.Port())))
+			formatAddr := func(addr string) string {
+				switch addr {
+				case srvAddr.String():
+					return "server"
+				case unreachableAddr:
+					return "unreachable"
+				default:
+					return addr
+				}
+			}
+			var events []string
+			trace := &httptrace.ClientTrace{
+				ConnectStart: func(network, addr string) {
+					events = append(events, fmt.Sprintf("ConnectStart(%s,%s)", network, formatAddr(addr)))
+				},
+				ConnectDone: func(network, addr string, err error) {
+					events = append(events, fmt.Sprintf("ConnectDone(%s,%s,err=%v)", network, formatAddr(addr), err != nil))
+				},
+				TLSHandshakeStart: func() {
+					events = append(events, "TLSHandshakeStart")
+				},
+				TLSHandshakeDone: func(state tls.ConnectionState, err error) {
+					events = append(events, fmt.Sprintf("TLSHandshakeDone(complete=%v,err=%v)", state.HandshakeComplete, err != nil))
+				},
+			}
+			ctx := httptrace.WithClientTrace(t.Context(), trace)
+			cc, err := tt.fn(ctx, tr, srvAddr)
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("dial() err = %v, wantErr = %v", err, tt.wantErr)
+			}
+			if err == nil {
+				defer cc.Close()
+				if _, err := e2.Accept(t.Context()); err != nil {
+					t.Fatalf("Accept() = %v", err)
+				}
+			}
+			if !slices.Equal(events, tt.wantEvents) {
+				t.Errorf("events = %v, want %v", events, tt.wantEvents)
+			}
+		})
+	}
 }
 
 func TestTransportServerCreatesBidirectionalStream(t *testing.T) {

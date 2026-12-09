@@ -12,6 +12,7 @@ import (
 	"math"
 	"net"
 	"net/http"
+	"net/http/httptrace"
 	"net/url"
 	"sync"
 	"time"
@@ -225,14 +226,36 @@ func (tr *transport) dial(ctx context.Context, target string, tlsConfig *tls.Con
 		quicConfig.TLSConfig = quicConfig.TLSConfig.Clone()
 		quicConfig.TLSConfig.ServerName = host
 	}
+	trace := httptrace.ContextClientTrace(ctx)
 	var firstErr error
 	for i, ip := range addrs {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
 		dialCtx, cancel := partialDeadlineContext(ctx, len(addrs)-i)
-		qconn, err := endpoint.Dial(dialCtx, "udp", net.JoinHostPort(ip.String(), port), quicConfig)
+		addr := net.JoinHostPort(ip.String(), port)
+		if trace != nil {
+			if trace.ConnectStart != nil {
+				trace.ConnectStart("udp", addr)
+			}
+			if trace.TLSHandshakeStart != nil {
+				trace.TLSHandshakeStart()
+			}
+		}
+		qconn, err := endpoint.Dial(dialCtx, "udp", addr, quicConfig)
 		cancel()
+		if trace != nil {
+			if trace.TLSHandshakeDone != nil {
+				var state tls.ConnectionState
+				if err == nil {
+					state = qconn.ConnectionState()
+				}
+				trace.TLSHandshakeDone(state, err)
+			}
+			if trace.ConnectDone != nil {
+				trace.ConnectDone("udp", addr, err)
+			}
+		}
 		if err == nil {
 			return tr.newClientConn(ctx, qconn, stateHook)
 		}

@@ -35,7 +35,10 @@ type roundTripState struct {
 	// Response.Body, provided to the caller.
 	respBody io.ReadCloser
 
-	trace       *httptrace.ClientTrace
+	trace                      *httptrace.ClientTrace
+	wroteRequestCalled         bool
+	gotFirstResponseByteCalled bool
+
 	headerSize  int64
 	trailerSize int64
 
@@ -159,7 +162,6 @@ func (rt *roundTripState) stopRespHeaderTimerLocked() {
 	}
 }
 
-// TODO: Set up the rest of the hooks that might be in rt.trace.
 func (rt *roundTripState) maybeCallGot1xxResponse(status int, h http.Header) error {
 	if rt.trace == nil || rt.trace.Got1xxResponse == nil {
 		return nil
@@ -179,6 +181,29 @@ func (rt *roundTripState) maybeCallWait100Continue() {
 		return
 	}
 	rt.trace.Wait100Continue()
+}
+
+func (rt *roundTripState) maybeCallWroteHeaders() {
+	if rt.trace == nil || rt.trace.WroteHeaders == nil {
+		return
+	}
+	rt.trace.WroteHeaders()
+}
+
+func (rt *roundTripState) maybeCallWroteRequest(err error) {
+	if rt.trace == nil || rt.trace.WroteRequest == nil || rt.wroteRequestCalled {
+		return
+	}
+	rt.wroteRequestCalled = true
+	rt.trace.WroteRequest(httptrace.WroteRequestInfo{Err: err})
+}
+
+func (rt *roundTripState) maybeCallGotFirstResponseByte() {
+	if rt.trace == nil || rt.trace.GotFirstResponseByte == nil || rt.gotFirstResponseByteCalled {
+		return
+	}
+	rt.gotFirstResponseByteCalled = true
+	rt.trace.GotFirstResponseByte()
 }
 
 var (
@@ -249,6 +274,7 @@ func (cc *clientConn) RoundTrip(req *http.Request) (_ *http.Response, err error)
 			// see golang/go#60041.
 			rt.closeReqBody()
 			wg.Wait()
+			rt.maybeCallWroteRequest(err)
 		}
 	}()
 
@@ -282,23 +308,29 @@ func (cc *clientConn) RoundTrip(req *http.Request) (_ *http.Response, err error)
 	// Write the HEADERS frame.
 	st.writeVarint(int64(frameTypeHeaders))
 	st.writeVarint(int64(len(headers)))
-	st.Write(headers)
+	if _, err := st.Write(headers); err != nil {
+		return nil, err
+	}
 
 	is100ContinueReq := httpguts.HeaderValuesContainsToken(req.Header["Expect"], "100-continue")
 	switch {
 	case rt.reqBody == http.NoBody && len(req.Trailer) == 0:
 		st.CloseWrite()
+		rt.maybeCallWroteHeaders()
+		rt.maybeCallWroteRequest(nil)
 		rt.finish(roundTripWriteDone)
 	case is100ContinueReq:
 		if err := st.Flush(); err != nil {
 			return nil, err
 		}
+		rt.maybeCallWroteHeaders()
 		rt.hasUnsent100Body = true
 		rt.maybeCallWait100Continue()
 	default:
 		if err := st.Flush(); err != nil {
 			return nil, err
 		}
+		rt.maybeCallWroteHeaders()
 		wg.Go(func() { cc.writeBodyAndTrailer(rt, req) })
 	}
 
@@ -310,6 +342,7 @@ func (cc *clientConn) RoundTrip(req *http.Request) (_ *http.Response, err error)
 		}
 		switch ftype {
 		case frameTypeHeaders:
+			rt.maybeCallGotFirstResponseByte()
 			statusCode, h, err := rt.handleHeaders()
 			if err != nil {
 				return nil, err
@@ -335,6 +368,7 @@ func (cc *clientConn) RoundTrip(req *http.Request) (_ *http.Response, err error)
 			if rt.hasUnsent100Body {
 				// We're never going to send the body.
 				rt.closeReqBody()
+				rt.maybeCallWroteRequest(nil)
 				rt.finish(roundTripWriteDone)
 			}
 
@@ -424,8 +458,12 @@ func reqBodyIgnored(err error) bool {
 // writeBodyAndTrailer handles writing the body and trailer for a given
 // request, if any. This function will close the write direction of the stream.
 func (cc *clientConn) writeBodyAndTrailer(rt *roundTripState, req *http.Request) {
-	defer rt.finish(roundTripWriteDone)
-	defer rt.closeReqBody()
+	var err error
+	defer func() {
+		rt.closeReqBody()
+		rt.maybeCallWroteRequest(err)
+		rt.finish(roundTripWriteDone)
+	}()
 
 	declaredTrailer := req.Trailer.Clone()
 
@@ -436,7 +474,7 @@ func (cc *clientConn) writeBodyAndTrailer(rt *roundTripState, req *http.Request)
 	rt.reqBodyWriter.trailer = req.Trailer
 	rt.reqBodyWriter.enc = &cc.enc
 
-	if _, err := io.Copy(&rt.reqBodyWriter, rt.reqBody); err != nil {
+	if _, err = io.Copy(&rt.reqBodyWriter, rt.reqBody); err != nil {
 		if reqBodyIgnored(err) {
 			return
 		}
@@ -451,7 +489,7 @@ func (cc *clientConn) writeBodyAndTrailer(rt *roundTripState, req *http.Request)
 			delete(req.Trailer, name)
 		}
 	}
-	if err := rt.reqBodyWriter.Close(); err != nil {
+	if err = rt.reqBodyWriter.Close(); err != nil {
 		rt.abort(err)
 	}
 }
