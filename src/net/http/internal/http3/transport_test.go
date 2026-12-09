@@ -10,6 +10,7 @@ import (
 	"crypto/tls"
 	"errors"
 	"fmt"
+	"internal/nettrace"
 	"io"
 	"maps"
 	"math"
@@ -17,6 +18,7 @@ import (
 	"net/http"
 	"reflect"
 	"slices"
+	"strconv"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -75,6 +77,113 @@ func TestTransportInitEndpointError(t *testing.T) {
 	if _, err := tr.dial(ctx, "127.0.0.1:443", &tls.Config{}, nil); err == nil {
 		t.Fatal("dial() = nil error, want error")
 	}
+}
+
+func TestTransportDialFallback(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		tr, e2 := newTestTransport(t)
+		srvAddr := e2.LocalAddr()
+		// Dialing without a context deadline falls back to subsequent resolved
+		// IPs when the first IP drops packets and reaches QUIC's timeout.
+		ctx := context.WithValue(t.Context(), nettrace.LookupIPAltResolverKey{}, func(ctx context.Context, network, host string) ([]net.IPAddr, error) {
+			unreachableIP := net.ParseIP("192.0.2.1")
+			srvIP := net.IP(srvAddr.Addr().AsSlice())
+			return []net.IPAddr{{IP: unreachableIP}, {IP: srvIP}}, nil
+		})
+		target := net.JoinHostPort("example.tld", strconv.Itoa(int(srvAddr.Port())))
+		cc, err := tr.dial(ctx, target, testTLSConfig, nil)
+		if err != nil {
+			t.Fatalf("dial() = %v", err)
+		}
+		defer cc.Close()
+		if _, err := e2.Accept(t.Context()); err != nil {
+			t.Fatalf("Accept() = %v", err)
+		}
+	})
+}
+
+func TestTransportDialPartialDeadline(t *testing.T) {
+	for _, tt := range []struct {
+		name        string
+		timeout     time.Duration
+		wantErr     error
+		wantElapsed time.Duration
+	}{{
+		// Equal split: 6s across 2 addresses gives the first 3s before falling back.
+		name:        "equal split",
+		timeout:     6 * time.Second,
+		wantElapsed: 3 * time.Second,
+	}, {
+		// Floor at 2s minimum: 3s across 2 addresses gives the first 2s and leaves 1s.
+		name:        "minimum floor",
+		timeout:     3 * time.Second,
+		wantElapsed: 2 * time.Second,
+	}, {
+		// Budget below 2s minimum: the first address gets the full 1.5s budget.
+		name:        "below minimum",
+		timeout:     1500 * time.Millisecond,
+		wantErr:     context.DeadlineExceeded,
+		wantElapsed: 1500 * time.Millisecond,
+	}} {
+		synctest.Subtest(t, tt.name, func(t *testing.T) {
+			tr, e2 := newTestTransport(t)
+			srvAddr := e2.LocalAddr()
+
+			ctx, cancel := context.WithTimeout(t.Context(), tt.timeout)
+			defer cancel()
+			ctx = context.WithValue(ctx, nettrace.LookupIPAltResolverKey{}, func(ctx context.Context, network, host string) ([]net.IPAddr, error) {
+				unreachableIP := net.ParseIP("192.0.2.1")
+				srvIP := net.IP(srvAddr.Addr().AsSlice())
+				return []net.IPAddr{{IP: unreachableIP}, {IP: srvIP}}, nil
+			})
+			target := net.JoinHostPort("example.tld", strconv.Itoa(int(srvAddr.Port())))
+			start := time.Now()
+			cc, err := tr.dial(ctx, target, testTLSConfig, nil)
+			elapsed := time.Since(start)
+			if !errors.Is(err, tt.wantErr) {
+				t.Fatalf("dial() err = %v, want %v", err, tt.wantErr)
+			}
+			if elapsed != tt.wantElapsed {
+				t.Errorf("dial() elapsed = %v, want %v", elapsed, tt.wantElapsed)
+			}
+			if tt.wantErr != nil {
+				return
+			}
+			defer cc.Close()
+			if _, err := e2.Accept(t.Context()); err != nil {
+				t.Fatalf("Accept() = %v", err)
+			}
+		})
+	}
+}
+
+func TestTransportDialResolveEmpty(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		tr, _ := newTestTransport(t)
+		ctx := context.WithValue(t.Context(), nettrace.LookupIPAltResolverKey{}, func(ctx context.Context, network, host string) ([]net.IPAddr, error) {
+			return nil, nil
+		})
+		if _, err := tr.dial(ctx, "example.tld:443", testTLSConfig, nil); err == nil {
+			t.Fatal("dial() = nil error, want error")
+		}
+	})
+}
+
+func TestTransportDialResolveCanceled(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		tr, _ := newTestTransport(t)
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+
+		ctx = context.WithValue(ctx, nettrace.LookupIPAltResolverKey{}, func(ctx context.Context, network, host string) ([]net.IPAddr, error) {
+			cancel()
+			<-ctx.Done()
+			return nil, ctx.Err()
+		})
+		if _, err := tr.dial(ctx, "example.tld:443", testTLSConfig, nil); !errors.Is(err, context.Canceled) {
+			t.Fatalf("dial() err = %v, want %v", err, context.Canceled)
+		}
+	})
 }
 
 func TestTransportServerCreatesBidirectionalStream(t *testing.T) {
@@ -748,13 +857,18 @@ type testClientConn struct {
 	control *testQUICStream
 }
 
-func newTestClientConnWithHook(t testing.TB, stateHook func() error) *testClientConn {
+func newTestTransport(t testing.TB) (*transport, *quic.Endpoint) {
 	e1, e2 := newQUICEndpointPair(t)
 	tr := &transport{
 		lazyEndpoint: e1,
 		tr1:          new(http.Transport),
 		activeConns:  make(map[*clientConn]struct{}),
 	}
+	return tr, e2
+}
+
+func newTestClientConnWithHook(t testing.TB, stateHook func() error) *testClientConn {
+	tr, e2 := newTestTransport(t)
 
 	cc, err := tr.dial(t.Context(), e2.LocalAddr().String(), testTLSConfig, stateHook)
 	if err != nil {

@@ -176,10 +176,7 @@ func (t *clientServerTest) getURL(u string) string {
 }
 
 func (t *clientServerTest) scheme() string {
-	if t.h2 {
-		return "https"
-	}
-	return "http"
+	return t.mode.Scheme()
 }
 
 var optQuietLog = func(ts *httptest.Server) {

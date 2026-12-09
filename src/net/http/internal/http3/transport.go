@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"net/url"
 	"sync"
+	"time"
 
 	"golang.org/x/net/quic"
 )
@@ -173,20 +174,73 @@ func (tr *transport) endpoint() (_ *quic.Endpoint, err error) {
 	return tr.lazyEndpoint, err
 }
 
+func resolveTarget(ctx context.Context, target string) (host, port string, addrs []net.IPAddr, err error) {
+	host, port, err = net.SplitHostPort(target)
+	if err != nil {
+		return "", "", nil, err
+	}
+	addrs, err = net.DefaultResolver.LookupIPAddr(ctx, host)
+	if err != nil {
+		return "", "", nil, err
+	}
+	if len(addrs) == 0 {
+		return "", "", nil, &net.AddrError{Err: "no suitable address found", Addr: target}
+	}
+	return host, port, addrs, nil
+}
+
+// partialDeadlineContext returns a context whose deadline is the portion of
+// ctx's remaining deadline allocated to one of addrsRemaining pending dials,
+// mirroring net.partialDeadline.
+func partialDeadlineContext(ctx context.Context, addrsRemaining int) (context.Context, context.CancelFunc) {
+	deadline, ok := ctx.Deadline()
+	if !ok || addrsRemaining <= 1 {
+		return ctx, func() {}
+	}
+	const saneMinimum = 2 * time.Second
+	now := time.Now()
+	remaining := deadline.Sub(now)
+	if remaining <= saneMinimum {
+		return ctx, func() {}
+	}
+	timeout := max(remaining/time.Duration(addrsRemaining), saneMinimum)
+	return context.WithDeadline(ctx, now.Add(timeout))
+}
+
 // dial creates a new HTTP/3 client connection.
 func (tr *transport) dial(ctx context.Context, target string, tlsConfig *tls.Config, stateHook func() error) (*clientConn, error) {
 	tr.incInFlightDials()
 	defer tr.decInFlightDials()
 
+	host, port, addrs, err := resolveTarget(ctx, target)
+	if err != nil {
+		return nil, err
+	}
 	endpoint, err := tr.endpoint()
 	if err != nil {
 		return nil, err
 	}
-	qconn, err := endpoint.Dial(ctx, "udp", target, newQUICConfig(tr.opts.QUICConfig, tlsConfig))
-	if err != nil {
-		return nil, err
+	quicConfig := newQUICConfig(tr.opts.QUICConfig, tlsConfig)
+	if quicConfig.TLSConfig.ServerName == "" {
+		quicConfig.TLSConfig = quicConfig.TLSConfig.Clone()
+		quicConfig.TLSConfig.ServerName = host
 	}
-	return tr.newClientConn(ctx, qconn, stateHook)
+	var firstErr error
+	for i, ip := range addrs {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		dialCtx, cancel := partialDeadlineContext(ctx, len(addrs)-i)
+		qconn, err := endpoint.Dial(dialCtx, "udp", net.JoinHostPort(ip.String(), port), quicConfig)
+		cancel()
+		if err == nil {
+			return tr.newClientConn(ctx, qconn, stateHook)
+		}
+		if firstErr == nil {
+			firstErr = err
+		}
+	}
+	return nil, firstErr
 }
 
 // CloseIdleConnections is called by net/http.Transport.CloseIdleConnections
