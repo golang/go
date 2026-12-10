@@ -1337,30 +1337,14 @@ func isTypeName(x ast.Expr) bool {
 	return false
 }
 
+// stripParensCompLit strips all parentheses around x unless
+// x contains composite literals that require parentheses.
 func stripParensCompLit(x ast.Expr) ast.Expr {
-	if px, strip := x.(*ast.ParenExpr); strip {
-		// parentheses must not be stripped if there are any
-		// unparenthesized composite literals starting with
-		// a type name
-		ast.Inspect(px.X, func(node ast.Node) bool {
-			switch x := node.(type) {
-			case *ast.ParenExpr:
-				// parentheses protect enclosed composite literals
-				return false
-			case *ast.CompositeLit:
-				if isTypeName(x.Type) {
-					strip = false // do not strip parentheses
-				}
-				return false
-			}
-			// in all other cases, keep inspecting
-			return true
-		})
-		if strip {
-			return stripParensCompLit(px.X)
-		}
+	px, nx := stripParens1(x)
+	if px != nil && needsParens(nx) {
+		return px
 	}
-	return x
+	return nx
 }
 
 // stripParens1 strips all parentheses (if any) around x
@@ -1386,6 +1370,73 @@ func stripParens1(x ast.Expr) (*ast.ParenExpr, ast.Expr) {
 func stripParens(x ast.Expr) ast.Expr {
 	_, x = stripParens1(x)
 	return x
+}
+
+// needsParens reports whether x may need parentheses to protect
+// composite literals within x from ambiguity if x is followed by a
+// block.
+func needsParens(x ast.Expr) bool {
+	need := false
+
+	var visit func(node ast.Node) bool
+	visit = func(node ast.Node) bool {
+		if need {
+			// no need to iterate further
+			return false
+		}
+		switch x := node.(type) {
+		case *ast.FuncLit:
+			// no need to look inside signature or body
+			// (parentheses protect composite literals and a single
+			// unparenthesized result cannot be a composite literal)
+			return false
+		case *ast.CompositeLit:
+			need = isTypeName(x.Type)
+			return false
+		case *ast.ParenExpr:
+			// parentheses protect composite literals
+			return false
+		case *ast.SelectorExpr:
+			// no need to look at selector, it's just an identifier
+			ast.Inspect(x.X, visit)
+			return false
+		case *ast.IndexExpr:
+			// no need to look at index
+			// (brackets protect composite literals in index)
+			ast.Inspect(x.X, visit)
+			return false
+		case *ast.IndexListExpr:
+			// no need to look at indices
+			// (brackets protect composite literals in indices)
+			ast.Inspect(x.X, visit)
+			return false
+		case *ast.SliceExpr:
+			// no need to look at indices
+			// (brackets protect composite literals in indices)
+			ast.Inspect(x.X, visit)
+			return false
+		case *ast.CallExpr:
+			// no need to look at arguments
+			// (parentheses protect composite literals in arguments)
+			ast.Inspect(x.Fun, visit)
+			return false
+		case *ast.BinaryExpr:
+			// If there are (unprotected) composite literals on the
+			// LHS of a binary expression, parentheses are required.
+			// No need to look at the RHS.
+			ast.Inspect(x.X, visit)
+			if need {
+				return false
+			}
+			ast.Inspect(x.Y, visit)
+			return false
+		}
+		// in all other cases, keep inspecting
+		return true
+	}
+
+	ast.Inspect(x, visit)
+	return need
 }
 
 func (p *printer) controlClause(isForStmt bool, init ast.Stmt, expr ast.Expr, post ast.Stmt) {
