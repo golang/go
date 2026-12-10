@@ -1363,10 +1363,28 @@ func stripParensCompLit(x ast.Expr) ast.Expr {
 	return x
 }
 
-func stripParens(x ast.Expr) ast.Expr {
-	if x, ok := x.(*ast.ParenExpr); ok {
-		return stripParens(x.X)
+// stripParens1 strips all parentheses (if any) around x
+// and returns the innermost parenthesized form of x (if
+// any) and the naked x:
+//
+//	nil	-> nil, nil
+//	x	-> nil, x
+//	(x)	-> (x), x
+//	(((x)))	-> (x), x
+func stripParens1(x ast.Expr) (*ast.ParenExpr, ast.Expr) {
+	var prev *ast.ParenExpr
+	px, ok := x.(*ast.ParenExpr)
+	for ok {
+		prev, x = px, px.X
+		px, ok = x.(*ast.ParenExpr)
 	}
+	return prev, x
+}
+
+// stripParens strips all parentheses (if any) around x
+// and returns the naked x.
+func stripParens(x ast.Expr) ast.Expr {
+	_, x = stripParens1(x)
 	return x
 }
 
