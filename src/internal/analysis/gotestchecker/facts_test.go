@@ -7,6 +7,7 @@ package gotestchecker_test
 import (
 	"encoding/gob"
 	"fmt"
+	"go/analysis"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -43,9 +44,8 @@ type ifaceValue struct{ N int }
 // TODO(adonovan): make a more systematic coverage of fact behavior
 // through the go script test mechanism, when we can.
 func TestFactsTwoHops(t *testing.T) {
-	gotestchecker.RegisterFactType(new(testFact))
-	gotestchecker.RegisterFactType(new(ifaceFact))
 	gob.Register(ifaceValue{})
+	factTypes := []analysis.Fact{new(testFact), new(ifaceFact)}
 
 	// Type-check the packages from source.
 	fset := token.NewFileSet()
@@ -81,10 +81,7 @@ func TestFactsTwoHops(t *testing.T) {
 	// sets of its imports.
 	decode := func(pkg *types.Package, imports map[string][]byte) *gotestchecker.FactSet {
 		t.Helper()
-		getPackage := func(path string) *types.Package { return pkgs[path] }
-		set, err := gotestchecker.DecodeFacts(pkg, getPackage, func(path string) ([]byte, error) {
-			return imports[path], nil
-		})
+		set, err := gotestchecker.DecodeFacts(pkg, pkgs, factTypes, imports)
 		if err != nil {
 			t.Fatal(err)
 		}

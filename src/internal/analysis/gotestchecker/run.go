@@ -222,53 +222,47 @@ func analyze(areq *protocol.AnalyzeRequest, vars []Var, prof *profiler) error {
 	// (Analyzers that use no facts get an empty set.)
 	// If the analyzer failed or was skipped on a direct import, it
 	// is skipped here.
+	//
+	// TODO(adonovan): opt: consider decoding each analyzer's facts
+	// concurrently with the execution of the other analyzers.
 	var (
-		getPackage = func(path string) *types.Package { return imports[path] }
-		decoder    = newFactDecoder(pkg, getPackage)
 		sets       = make(map[*analysis.Analyzer]*factSet)
 		depSkipped = make(map[*analysis.Analyzer]bool)
 	)
-	// (Each analyzer is charged for decoding its facts.)
 	for _, a := range g.analyzers {
 		if !requires[a] {
 			continue
 		}
+		// (Each analyzer is charged for decoding its facts.)
 		if err := prof.doErr(phaseFacts, g.index[a], func() error {
-			files := areq.Facts[g.index[a]] // (only for analyzers that use facts)
-			// Read each pass file once. A pass file with a
-			// failure, or of a skipped pass, has no facts.
+			// Read the pass file of each direct import.
+			// A pass file with a failure, or of a skipped
+			// pass, has no facts.
 			//
 			// TODO(adonovan): opt: parallelize reads of pass files.
-			passes := make(map[string]*protocol.Pass)
-			for path, file := range files {
+			var (
+				encodings = make(map[string][]byte) // maps package path -> facts section of pass file
+				nbytes    int
+			)
+			for path, file := range areq.Facts[g.index[a]] { // (only for analyzers that use facts)
 				pf, err := protocol.ReadPass(file)
 				if err != nil {
 					return err
 				}
-				passes[path] = pf
 				prof.factPassFile(g.index[a], len(pf.Facts) == 0 && pf.Failure == nil && !pf.Skipped)
 				if pf.Failure != nil || pf.Skipped {
 					depSkipped[a] = true
+					return nil
 				}
+				encodings[path] = pf.Facts
+				nbytes += len(pf.Facts)
 			}
-			if depSkipped[a] {
-				return nil
-			}
-			for _, f := range a.FactTypes {
-				registerFactType(f)
-			}
-			set, decoded, discarded, err := decoder.Decode(func(pkgPath string) ([]byte, error) {
-				var data []byte // nil for e.g. unsafe
-				if pf := passes[pkgPath]; pf != nil {
-					data = pf.Facts
-				}
-				prof.factsIn(g.index[a], len(data))
-				return data, nil
-			})
+			prof.factsIn(g.index[a], nbytes)
+			set, err := newFactSet(pkg, a.FactTypes, imports, encodings)
 			if err != nil {
 				return err
 			}
-			prof.factsDecoded(g.index[a], decoded, discarded)
+			prof.factsDecoded(g.index[a], set.records, set.discarded)
 			sets[a] = set
 			return nil
 		}); err != nil {
@@ -341,11 +335,8 @@ func analyze(areq *protocol.AnalyzeRequest, vars []Var, prof *profiler) error {
 				mu.Unlock()
 			},
 			// TODO(adonovan): make Export*Fact panic (and thus fail
-			// the pass) if the fact's type is not among a.FactTypes,
-			// or if called after Run returns, as x/tools' checker does
-			// for the latter. Today an undeclared fact type is
-			// encoded but cannot be decoded, causing the analysis of
-			// importers to fail.
+			// the pass) if called after Run returns, as x/tools'
+			// checker does.
 			ImportObjectFact:  set.ImportObjectFact,
 			ExportObjectFact:  set.ExportObjectFact,
 			AllObjectFacts:    func() []analysis.ObjectFact { return set.AllObjectFacts(factFilter) },

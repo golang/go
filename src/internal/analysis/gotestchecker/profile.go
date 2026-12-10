@@ -144,8 +144,8 @@ func (p *profiler) factsOut(analyzer int, own, deps, bytes int) {
 	p.addFacts(analyzer, protocol.FactStats{Facts: own, DepFacts: deps, FactBytesOut: protocol.Bytes(bytes)})
 }
 
-// factsIn records the size of the facts of a direct import decoded
-// for an analyzer.
+// factsIn records the total size of the facts of the direct imports
+// decoded for an analyzer.
 func (p *profiler) factsIn(analyzer int, bytes int) {
 	p.addFacts(analyzer, protocol.FactStats{FactBytesIn: protocol.Bytes(bytes)})
 }
@@ -161,10 +161,10 @@ func (p *profiler) factPassFile(analyzer int, empty bool) {
 	p.addFacts(analyzer, stats)
 }
 
-// factsDecoded records the number of facts decoded for an analyzer,
-// and the number of those discarded.
-func (p *profiler) factsDecoded(analyzer int, decoded, discarded int) {
-	p.addFacts(analyzer, protocol.FactStats{FactsIn: decoded, FactsDropped: discarded})
+// factsDecoded records the number of fact records read for an
+// analyzer, and the number of those discarded.
+func (p *profiler) factsDecoded(analyzer int, records, discarded int) {
+	p.addFacts(analyzer, protocol.FactStats{FactsIn: records, FactsDropped: discarded})
 }
 
 // doErr is like do, but returns the error result of f.
