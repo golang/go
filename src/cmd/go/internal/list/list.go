@@ -549,7 +549,7 @@ func runList(ctx context.Context, cmd *base.Command, args []string) {
 			base.Fatalf("go: list -m cannot be used with GO111MODULE=off")
 		}
 
-		modload.LoadModFile(moduleLoader, ctx) // Sets cfg.BuildMod as a side-effect.
+		modload.LoadModFileForQuery(moduleLoader, ctx, args, *listVersions && !*listU) // also sets cfg.BuildMod
 		if cfg.BuildMod == "vendor" {
 			const actionDisabledFormat = "go: can't %s using the vendor directory\n\t(Use -mod=mod or -mod=readonly to bypass.)"
 
