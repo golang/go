@@ -863,7 +863,7 @@ func rewriteValue_OpAdd16(v *ssa.Value) bool {
 		break
 	}
 	// match: (Add16 (Lsh16x64 x z:(Const64 <t> [c])) (Rsh16Ux64 x (Const64 [d])))
-	// cond: c < 16 && d == 16-c && canRotate(config, 16)
+	// cond: uint64(c) < 16 && d == 16-c && canRotate(config, 16)
 	// result: (RotateLeft16 x z)
 	for {
 		for _i0 := 0; _i0 <= 1; _i0, v_0, v_1 = _i0+1, v_1, v_0 {
@@ -889,7 +889,7 @@ func rewriteValue_OpAdd16(v *ssa.Value) bool {
 				continue
 			}
 			d := ssa.AuxIntToInt64(v_1_1.AuxInt)
-			if !(c < 16 && d == 16-c && canRotate(config, 16)) {
+			if !(uint64(c) < 16 && d == 16-c && canRotate(config, 16)) {
 				continue
 			}
 			v.Reset(ssaop.OpRotateLeft16)
@@ -1521,7 +1521,7 @@ func rewriteValue_OpAdd32(v *ssa.Value) bool {
 		break
 	}
 	// match: (Add32 (Lsh32x64 x z:(Const64 <t> [c])) (Rsh32Ux64 x (Const64 [d])))
-	// cond: c < 32 && d == 32-c && canRotate(config, 32)
+	// cond: uint64(c) < 32 && d == 32-c && canRotate(config, 32)
 	// result: (RotateLeft32 x z)
 	for {
 		for _i0 := 0; _i0 <= 1; _i0, v_0, v_1 = _i0+1, v_1, v_0 {
@@ -1547,7 +1547,7 @@ func rewriteValue_OpAdd32(v *ssa.Value) bool {
 				continue
 			}
 			d := ssa.AuxIntToInt64(v_1_1.AuxInt)
-			if !(c < 32 && d == 32-c && canRotate(config, 32)) {
+			if !(uint64(c) < 32 && d == 32-c && canRotate(config, 32)) {
 				continue
 			}
 			v.Reset(ssaop.OpRotateLeft32)
@@ -2206,7 +2206,7 @@ func rewriteValue_OpAdd64(v *ssa.Value) bool {
 		break
 	}
 	// match: (Add64 (Lsh64x64 x z:(Const64 <t> [c])) (Rsh64Ux64 x (Const64 [d])))
-	// cond: c < 64 && d == 64-c && canRotate(config, 64)
+	// cond: uint64(c) < 64 && d == 64-c && canRotate(config, 64)
 	// result: (RotateLeft64 x z)
 	for {
 		for _i0 := 0; _i0 <= 1; _i0, v_0, v_1 = _i0+1, v_1, v_0 {
@@ -2232,7 +2232,7 @@ func rewriteValue_OpAdd64(v *ssa.Value) bool {
 				continue
 			}
 			d := ssa.AuxIntToInt64(v_1_1.AuxInt)
-			if !(c < 64 && d == 64-c && canRotate(config, 64)) {
+			if !(uint64(c) < 64 && d == 64-c && canRotate(config, 64)) {
 				continue
 			}
 			v.Reset(ssaop.OpRotateLeft64)
@@ -2929,7 +2929,7 @@ func rewriteValue_OpAdd8(v *ssa.Value) bool {
 		break
 	}
 	// match: (Add8 (Lsh8x64 x z:(Const64 <t> [c])) (Rsh8Ux64 x (Const64 [d])))
-	// cond: c < 8 && d == 8-c && canRotate(config, 8)
+	// cond: uint64(c) < 8 && d == 8-c && canRotate(config, 8)
 	// result: (RotateLeft8 x z)
 	for {
 		for _i0 := 0; _i0 <= 1; _i0, v_0, v_1 = _i0+1, v_1, v_0 {
@@ -2955,7 +2955,7 @@ func rewriteValue_OpAdd8(v *ssa.Value) bool {
 				continue
 			}
 			d := ssa.AuxIntToInt64(v_1_1.AuxInt)
-			if !(c < 8 && d == 8-c && canRotate(config, 8)) {
+			if !(uint64(c) < 8 && d == 8-c && canRotate(config, 8)) {
 				continue
 			}
 			v.Reset(ssaop.OpRotateLeft8)
@@ -24910,7 +24910,7 @@ func rewriteValue_OpOr16(v *ssa.Value) bool {
 		break
 	}
 	// match: (Or16 (Lsh16x64 x z:(Const64 <t> [c])) (Rsh16Ux64 x (Const64 [d])))
-	// cond: c < 16 && d == 16-c && canRotate(config, 16)
+	// cond: uint64(c) < 16 && d == 16-c && canRotate(config, 16)
 	// result: (RotateLeft16 x z)
 	for {
 		for _i0 := 0; _i0 <= 1; _i0, v_0, v_1 = _i0+1, v_1, v_0 {
@@ -24936,7 +24936,7 @@ func rewriteValue_OpOr16(v *ssa.Value) bool {
 				continue
 			}
 			d := ssa.AuxIntToInt64(v_1_1.AuxInt)
-			if !(c < 16 && d == 16-c && canRotate(config, 16)) {
+			if !(uint64(c) < 16 && d == 16-c && canRotate(config, 16)) {
 				continue
 			}
 			v.Reset(ssaop.OpRotateLeft16)
@@ -25468,7 +25468,7 @@ func rewriteValue_OpOr32(v *ssa.Value) bool {
 		break
 	}
 	// match: (Or32 (Lsh32x64 x z:(Const64 <t> [c])) (Rsh32Ux64 x (Const64 [d])))
-	// cond: c < 32 && d == 32-c && canRotate(config, 32)
+	// cond: uint64(c) < 32 && d == 32-c && canRotate(config, 32)
 	// result: (RotateLeft32 x z)
 	for {
 		for _i0 := 0; _i0 <= 1; _i0, v_0, v_1 = _i0+1, v_1, v_0 {
@@ -25494,7 +25494,7 @@ func rewriteValue_OpOr32(v *ssa.Value) bool {
 				continue
 			}
 			d := ssa.AuxIntToInt64(v_1_1.AuxInt)
-			if !(c < 32 && d == 32-c && canRotate(config, 32)) {
+			if !(uint64(c) < 32 && d == 32-c && canRotate(config, 32)) {
 				continue
 			}
 			v.Reset(ssaop.OpRotateLeft32)
@@ -26026,7 +26026,7 @@ func rewriteValue_OpOr64(v *ssa.Value) bool {
 		break
 	}
 	// match: (Or64 (Lsh64x64 x z:(Const64 <t> [c])) (Rsh64Ux64 x (Const64 [d])))
-	// cond: c < 64 && d == 64-c && canRotate(config, 64)
+	// cond: uint64(c) < 64 && d == 64-c && canRotate(config, 64)
 	// result: (RotateLeft64 x z)
 	for {
 		for _i0 := 0; _i0 <= 1; _i0, v_0, v_1 = _i0+1, v_1, v_0 {
@@ -26052,7 +26052,7 @@ func rewriteValue_OpOr64(v *ssa.Value) bool {
 				continue
 			}
 			d := ssa.AuxIntToInt64(v_1_1.AuxInt)
-			if !(c < 64 && d == 64-c && canRotate(config, 64)) {
+			if !(uint64(c) < 64 && d == 64-c && canRotate(config, 64)) {
 				continue
 			}
 			v.Reset(ssaop.OpRotateLeft64)
@@ -26584,7 +26584,7 @@ func rewriteValue_OpOr8(v *ssa.Value) bool {
 		break
 	}
 	// match: (Or8 (Lsh8x64 x z:(Const64 <t> [c])) (Rsh8Ux64 x (Const64 [d])))
-	// cond: c < 8 && d == 8-c && canRotate(config, 8)
+	// cond: uint64(c) < 8 && d == 8-c && canRotate(config, 8)
 	// result: (RotateLeft8 x z)
 	for {
 		for _i0 := 0; _i0 <= 1; _i0, v_0, v_1 = _i0+1, v_1, v_0 {
@@ -26610,7 +26610,7 @@ func rewriteValue_OpOr8(v *ssa.Value) bool {
 				continue
 			}
 			d := ssa.AuxIntToInt64(v_1_1.AuxInt)
-			if !(c < 8 && d == 8-c && canRotate(config, 8)) {
+			if !(uint64(c) < 8 && d == 8-c && canRotate(config, 8)) {
 				continue
 			}
 			v.Reset(ssaop.OpRotateLeft8)
@@ -40244,7 +40244,7 @@ func rewriteValue_OpXor16(v *ssa.Value) bool {
 		break
 	}
 	// match: (Xor16 (Lsh16x64 x z:(Const64 <t> [c])) (Rsh16Ux64 x (Const64 [d])))
-	// cond: c < 16 && d == 16-c && canRotate(config, 16)
+	// cond: uint64(c) < 16 && d == 16-c && canRotate(config, 16)
 	// result: (RotateLeft16 x z)
 	for {
 		for _i0 := 0; _i0 <= 1; _i0, v_0, v_1 = _i0+1, v_1, v_0 {
@@ -40270,7 +40270,7 @@ func rewriteValue_OpXor16(v *ssa.Value) bool {
 				continue
 			}
 			d := ssa.AuxIntToInt64(v_1_1.AuxInt)
-			if !(c < 16 && d == 16-c && canRotate(config, 16)) {
+			if !(uint64(c) < 16 && d == 16-c && canRotate(config, 16)) {
 				continue
 			}
 			v.Reset(ssaop.OpRotateLeft16)
@@ -40789,7 +40789,7 @@ func rewriteValue_OpXor32(v *ssa.Value) bool {
 		break
 	}
 	// match: (Xor32 (Lsh32x64 x z:(Const64 <t> [c])) (Rsh32Ux64 x (Const64 [d])))
-	// cond: c < 32 && d == 32-c && canRotate(config, 32)
+	// cond: uint64(c) < 32 && d == 32-c && canRotate(config, 32)
 	// result: (RotateLeft32 x z)
 	for {
 		for _i0 := 0; _i0 <= 1; _i0, v_0, v_1 = _i0+1, v_1, v_0 {
@@ -40815,7 +40815,7 @@ func rewriteValue_OpXor32(v *ssa.Value) bool {
 				continue
 			}
 			d := ssa.AuxIntToInt64(v_1_1.AuxInt)
-			if !(c < 32 && d == 32-c && canRotate(config, 32)) {
+			if !(uint64(c) < 32 && d == 32-c && canRotate(config, 32)) {
 				continue
 			}
 			v.Reset(ssaop.OpRotateLeft32)
@@ -41334,7 +41334,7 @@ func rewriteValue_OpXor64(v *ssa.Value) bool {
 		break
 	}
 	// match: (Xor64 (Lsh64x64 x z:(Const64 <t> [c])) (Rsh64Ux64 x (Const64 [d])))
-	// cond: c < 64 && d == 64-c && canRotate(config, 64)
+	// cond: uint64(c) < 64 && d == 64-c && canRotate(config, 64)
 	// result: (RotateLeft64 x z)
 	for {
 		for _i0 := 0; _i0 <= 1; _i0, v_0, v_1 = _i0+1, v_1, v_0 {
@@ -41360,7 +41360,7 @@ func rewriteValue_OpXor64(v *ssa.Value) bool {
 				continue
 			}
 			d := ssa.AuxIntToInt64(v_1_1.AuxInt)
-			if !(c < 64 && d == 64-c && canRotate(config, 64)) {
+			if !(uint64(c) < 64 && d == 64-c && canRotate(config, 64)) {
 				continue
 			}
 			v.Reset(ssaop.OpRotateLeft64)
@@ -41878,7 +41878,7 @@ func rewriteValue_OpXor8(v *ssa.Value) bool {
 		break
 	}
 	// match: (Xor8 (Lsh8x64 x z:(Const64 <t> [c])) (Rsh8Ux64 x (Const64 [d])))
-	// cond: c < 8 && d == 8-c && canRotate(config, 8)
+	// cond: uint64(c) < 8 && d == 8-c && canRotate(config, 8)
 	// result: (RotateLeft8 x z)
 	for {
 		for _i0 := 0; _i0 <= 1; _i0, v_0, v_1 = _i0+1, v_1, v_0 {
@@ -41904,7 +41904,7 @@ func rewriteValue_OpXor8(v *ssa.Value) bool {
 				continue
 			}
 			d := ssa.AuxIntToInt64(v_1_1.AuxInt)
-			if !(c < 8 && d == 8-c && canRotate(config, 8)) {
+			if !(uint64(c) < 8 && d == 8-c && canRotate(config, 8)) {
 				continue
 			}
 			v.Reset(ssaop.OpRotateLeft8)
