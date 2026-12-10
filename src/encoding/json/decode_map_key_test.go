@@ -4,7 +4,10 @@
 
 package json
 
-import "testing"
+import (
+	"errors"
+	"testing"
+)
 
 type jsonKey string
 
@@ -20,6 +23,12 @@ func (k *textAndJSONKey) UnmarshalText(b []byte) error {
 	return nil
 }
 
+type failingJSONKey struct{ textAndJSONKey }
+
+var errMapKey = errors.New("invalid map key")
+
+func (*failingJSONKey) UnmarshalJSON([]byte) error { return errMapKey }
+
 func TestMapKeyUnmarshalJSON(t *testing.T) {
 	const input = `{"\u0071":1}`
 	var both map[textAndJSONKey]int
@@ -29,5 +38,9 @@ func TestMapKeyUnmarshalJSON(t *testing.T) {
 	var onlyJSON map[jsonKey]int
 	if err := Unmarshal([]byte(input), &onlyJSON); err != nil || onlyJSON["q"] != 1 {
 		t.Errorf("key implementing only UnmarshalJSON: got %v, %v", onlyJSON, err)
+	}
+	var failing map[failingJSONKey]int
+	if err := Unmarshal([]byte(input), &failing); err != errMapKey {
+		t.Errorf("key returning an error from UnmarshalJSON: got %v, want %v", err, errMapKey)
 	}
 }
