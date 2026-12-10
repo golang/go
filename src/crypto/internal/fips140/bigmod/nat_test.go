@@ -733,7 +733,8 @@ func makeTestValue(nbits int) []uint {
 func TestAddMulVVWSized(t *testing.T) {
 	// Sized addMulVVW have architecture-specific implementations on
 	// a number of architectures. Test that they match the generic
-	// implementation.
+	// implementation across max-carry, single-limb, carry-ripple,
+	// and random inputs so transposed indices or lane bugs are caught.
 	tests := []struct {
 		n int
 		f func(z, x *uint, y uint) uint
@@ -744,15 +745,74 @@ func TestAddMulVVWSized(t *testing.T) {
 	}
 	for _, test := range tests {
 		t.Run(fmt.Sprint(test.n), func(t *testing.T) {
-			x := makeTestValue(test.n)
-			z := makeTestValue(test.n)
-			z2 := slices.Clone(z)
-			var y uint
-			y--
-			c := addMulVVW(z, x, y)
-			c2 := test.f(&z2[0], &x[0], y)
-			if !slices.Equal(z, z2) || c != c2 {
-				t.Errorf("%016X, %016X != %016X, %016X", z, c, z2, c2)
+			nLimbs := test.n / _W
+			check := func(label string, x, z []uint, y uint) {
+				t.Helper()
+				z1 := slices.Clone(z)
+				z2 := slices.Clone(z)
+				c1 := addMulVVW(z1, x, y)
+				c2 := test.f(&z2[0], &x[0], y)
+				if !slices.Equal(z1, z2) || c1 != c2 {
+					t.Fatalf("%s: got %016X, %016X; want %016X, %016X", label, z2, c2, z1, c1)
+				}
+			}
+
+			// All-max inputs (maximum carry propagation).
+			maxX := makeTestValue(test.n)
+			maxZ := makeTestValue(test.n)
+			check("max", maxX, maxZ, ^uint(0))
+
+			// Distinct per-limb values with edge multipliers.
+			distX := make([]uint, nLimbs)
+			distZ := make([]uint, nLimbs)
+			for i := range nLimbs {
+				distX[i] = uint(i+1)*0x01010101 ^ (^uint(0) >> (uint(i) % _W))
+				distZ[i] = uint(nLimbs-i)*0x02030507 ^ (1 << (uint(i) % _W))
+			}
+			for _, y := range []uint{0, 1, 2, 1<<(_W-1) | 1, ^uint(0)} {
+				check(fmt.Sprintf("distinct/y=%#x", y), distX, distZ, y)
+			}
+
+			// Single non-zero limb at each position catches any transposed
+			// read/write index in unrolled or vectorized loops.
+			zero := make([]uint, nLimbs)
+			oneX := make([]uint, nLimbs)
+			oneZ := make([]uint, nLimbs)
+			const testY = ^uint(0) - 0x12345678
+			for k := range nLimbs {
+				oneX[k] = uint(0x9e3779b9) + uint(k)
+				check(fmt.Sprintf("single_x/%d", k), oneX, zero, testY)
+				oneX[k] = 0
+
+				oneZ[k] = uint(0x85ebca6b) + uint(k)
+				check(fmt.Sprintf("single_z/%d", k), zero, oneZ, ^uint(0))
+				oneZ[k] = 0
+			}
+
+			// Carry ripple starting at each limb k through all higher limbs.
+			rippleX := make([]uint, nLimbs)
+			rippleZ := make([]uint, nLimbs)
+			for k := range nLimbs {
+				clear(rippleX)
+				clear(rippleZ)
+				rippleX[k] = ^uint(0)
+				for i := k + 1; i < nLimbs; i++ {
+					rippleZ[i] = ^uint(0)
+				}
+				check(fmt.Sprintf("carry_ripple/%d", k), rippleX, rippleZ, 2)
+			}
+
+			// Random inputs across multiple iterations.
+			rng := rand.New(rand.NewSource(1))
+			randX := make([]uint, nLimbs)
+			randZ := make([]uint, nLimbs)
+			for iter := range 32 {
+				for i := range nLimbs {
+					randX[i] = uint(rng.Uint64())
+					randZ[i] = uint(rng.Uint64())
+				}
+				y := uint(rng.Uint64())
+				check(fmt.Sprintf("random/%d", iter), randX, randZ, y)
 			}
 		})
 	}
