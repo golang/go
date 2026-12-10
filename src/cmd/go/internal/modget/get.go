@@ -29,6 +29,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"runtime"
 	"sort"
@@ -409,7 +410,7 @@ func runGet(ctx context.Context, cmd *base.Command, args []string) {
 
 	// If a workspace applies, checkPackageProblems will switch to the workspace
 	// using modload.EnterWorkspace when doing the final load, and then switch back.
-	r.checkPackageProblems(moduleLoader, ctx, pkgPatterns)
+	opts.SaveSums = r.checkPackageProblems(moduleLoader, ctx, pkgPatterns)
 
 	// Everything succeeded. Update go.mod.
 	oldReqs := reqsFromGoMod(modload.ModFile(moduleLoader))
@@ -1626,13 +1627,16 @@ func (r *resolver) chooseArbitrarily(cs pathSet) (isPackage bool, m module.Versi
 // missing and ambiguous package errors. It also reports retractions and
 // deprecations for resolved modules and modules needed to build named packages.
 // It also adds a sum for each updated module in the build list if we had one
-// before and didn't get one while loading packages.
+// before and didn't get one while loading packages, and returns the set of
+// modules whose checksums should be saved by WriteGoMod.
 //
 // We skip missing-package errors earlier in the process, since we want to
 // resolve pathSets ourselves, but at that point, we don't have enough context
 // to log the package-import chains leading to each error.
-func (r *resolver) checkPackageProblems(ld *modload.Loader, ctx context.Context, pkgPatterns []string) {
+func (r *resolver) checkPackageProblems(ld *modload.Loader, ctx context.Context, pkgPatterns []string) []module.Version {
 	defer base.ExitIfErrors()
+
+	origLD := ld
 
 	// Enter workspace mode, if the current main module would belong to it, when
 	// doing the workspace load. We want to check that the workspace loads properly
@@ -1666,6 +1670,7 @@ func (r *resolver) checkPackageProblems(ld *modload.Loader, ctx context.Context,
 		direct                        // provides a direct dependency of the main module or workspace modules
 	)
 	relevantMods := make(map[module.Version]modFlags)
+	var loadedPkgs []string
 	for path, reason := range r.resolvedVersion {
 		m := module.Version{Path: path, Version: reason.version}
 		relevantMods[m] |= resolved
@@ -1683,6 +1688,7 @@ func (r *resolver) checkPackageProblems(ld *modload.Loader, ctx context.Context,
 			SilenceNoGoErrors:        true,
 		}
 		matches, pkgs := modload.LoadPackages(ld, ctx, pkgOpts, pkgPatterns...)
+		loadedPkgs = pkgs
 		for _, m := range matches {
 			if len(m.Errs) > 0 {
 				base.SetExitStatus(1)
@@ -1774,6 +1780,37 @@ func (r *resolver) checkPackageProblems(ld *modload.Loader, ctx context.Context,
 		})
 	}
 
+	// Save checksums for modules explicitly requested, needed to build named
+	// packages, or updated with a prior checksum in go.sum.
+	seenSave := make(map[module.Version]bool, len(relevantMods))
+	var saveSums []module.Version
+	addSaveSum := func(m module.Version) {
+		if m.Path == "" || m.Version == "" || m.Version == "none" || gover.IsToolchain(m.Path) || seenSave[m] {
+			return
+		}
+		seenSave[m] = true
+		saveSums = append(saveSums, m)
+	}
+	for m := range relevantMods {
+		addSaveSum(m)
+	}
+	if ld != origLD && len(loadedPkgs) > 0 {
+		// Preserve checksums for single-module build list prefixes of loaded
+		// packages so ambiguous-import verification remains reproducible when
+		// WriteGoMod runs on origLD.
+		buildListByPath := make(map[string]module.Version, len(r.buildList))
+		for _, bm := range r.buildList {
+			buildListByPath[bm.Path] = bm
+		}
+		for _, pkg := range loadedPkgs {
+			for prefix := pkg; prefix != "."; prefix = path.Dir(prefix) {
+				if bm, ok := buildListByPath[prefix]; ok {
+					addSaveSum(bm)
+				}
+			}
+		}
+	}
+
 	// Load sums for updated modules that had sums before. When we update a
 	// module, we may update another module in the build list that provides a
 	// package in 'all' that wasn't loaded as part of this 'go get' command.
@@ -1786,7 +1823,7 @@ func (r *resolver) checkPackageProblems(ld *modload.Loader, ctx context.Context,
 		i := i
 		m := r.buildList[i]
 		mActual := m
-		if mRepl := modload.Replacement(ld, m); mRepl.Path != "" {
+		if mRepl := modload.Replacement(origLD, m); mRepl.Path != "" {
 			mActual = mRepl
 		}
 		old := module.Version{Path: m.Path, Version: r.initialVersion[m.Path]}
@@ -1794,14 +1831,15 @@ func (r *resolver) checkPackageProblems(ld *modload.Loader, ctx context.Context,
 			continue
 		}
 		oldActual := old
-		if oldRepl := modload.Replacement(ld, old); oldRepl.Path != "" {
+		if oldRepl := modload.Replacement(origLD, old); oldRepl.Path != "" {
 			oldActual = oldRepl
 		}
-		if mActual == oldActual || mActual.Version == "" || !modfetch.HaveSum(ld.Fetcher(), oldActual) {
+		if mActual == oldActual || mActual.Version == "" || !modfetch.HaveSum(origLD.Fetcher(), oldActual) {
 			continue
 		}
+		addSaveSum(m)
 		r.work.Add(func() {
-			if _, err := ld.Fetcher().DownloadZip(ctx, mActual); err != nil {
+			if _, err := origLD.Fetcher().DownloadZip(ctx, mActual); err != nil {
 				verb := "upgraded"
 				if gover.ModCompare(m.Path, m.Version, old.Version) < 0 {
 					verb = "downgraded"
@@ -1844,6 +1882,7 @@ func (r *resolver) checkPackageProblems(ld *modload.Loader, ctx context.Context,
 			base.Error(err)
 		}
 	}
+	return saveSums
 }
 
 // reportChanges logs version changes to os.Stderr.

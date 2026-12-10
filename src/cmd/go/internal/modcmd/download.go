@@ -106,6 +106,8 @@ type ModuleJSON struct {
 
 	Origin *codehost.Origin `json:",omitempty"`
 	Reuse  bool             `json:",omitempty"`
+
+	orig module.Version // unreplaced module version for SaveSums
 }
 
 func runDownload(ctx context.Context, cmd *base.Command, args []string) {
@@ -239,6 +241,7 @@ func runDownload(ctx context.Context, cmd *base.Command, args []string) {
 
 	var downloadErrs sync.Map
 	for _, info := range infos {
+		orig := module.Version{Path: info.Path, Version: info.Version}
 		if info.Replace != nil {
 			info = info.Replace
 		}
@@ -253,6 +256,7 @@ func runDownload(ctx context.Context, cmd *base.Command, args []string) {
 			Query:   info.Query,
 			Reuse:   info.Reuse,
 			Origin:  info.Origin,
+			orig:    orig,
 		}
 		mods = append(mods, m)
 		if info.Error != nil {
@@ -349,7 +353,13 @@ func runDownload(ctx context.Context, cmd *base.Command, args []string) {
 	// Don't save sums for 'go mod download' without arguments unless we're in
 	// workspace mode; see comment above.
 	if haveExplicitArgs || modload.WorkFilePath(moduleLoader) != "" {
-		if err := modload.WriteGoMod(moduleLoader, ctx, modload.WriteOpts{}); err != nil {
+		var saveSums []module.Version
+		for _, m := range mods {
+			if m.Error == "" {
+				saveSums = append(saveSums, m.orig)
+			}
+		}
+		if err := modload.WriteGoMod(moduleLoader, ctx, modload.WriteOpts{SaveSums: saveSums}); err != nil {
 			base.Error(err)
 		}
 	}
