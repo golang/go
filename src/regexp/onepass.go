@@ -75,6 +75,9 @@ func onePassPrefix(p *syntax.Prog) (prefix string, complete bool, pc uint32) {
 func onePassNext(i *onePassInst, r rune) uint32 {
 	next := i.MatchRunePos(r)
 	if next >= 0 {
+		if len(i.Next) == 1 {
+			return i.Next[0]
+		}
 		return i.Next[next]
 	}
 	if i.Op == syntax.InstAltMatch {
@@ -145,7 +148,8 @@ func newQueue(size int) (q *queueOnePass) {
 
 // mergeRuneSets merges two non-intersecting runesets, and returns the merged result,
 // and a NextIp array. The idea is that if a rune matches the OnePassRunes at index
-// i, NextIp[i/2] is the target. If the input sets intersect, an empty runeset and a
+// i, NextIp[i/2] is the target (or NextIp[0] when len(NextIp) == 1, meaning all
+// ranges share the same target). If the input sets intersect, an empty runeset and a
 // NextIp array with the single element mergeFailed is returned.
 // The code assumes that both inputs contain ordered and non-intersecting rune pairs.
 const mergeFailed = uint32(0xffffffff)
@@ -160,6 +164,21 @@ func mergeRuneSets(leftRunes, rightRunes *[]rune, leftPC, rightPC uint32) ([]run
 	rightLen := len(*rightRunes)
 	if leftLen&0x1 != 0 || rightLen&0x1 != 0 {
 		panic("mergeRuneSets odd length []rune")
+	}
+	if leftLen == 0 || rightLen == 0 {
+		runes, pc := *leftRunes, leftPC
+		if leftLen == 0 {
+			runes, pc = *rightRunes, rightPC
+		}
+		if len(runes) == 0 {
+			return noRune, nil
+		}
+		for i := 2; i < len(runes); i += 2 {
+			if runes[i] <= runes[i-1] {
+				return noRune, noNext
+			}
+		}
+		return runes, []uint32{pc}
 	}
 	var (
 		lx, rx int
@@ -211,6 +230,7 @@ func cleanupOnePass(prog *onePassProg, original *syntax.Prog) {
 		case syntax.InstAlt, syntax.InstAltMatch, syntax.InstRune:
 		case syntax.InstCapture, syntax.InstEmptyWidth, syntax.InstNop, syntax.InstMatch, syntax.InstFail:
 			prog.Inst[ix].Next = nil
+			prog.Inst[ix].Rune = nil
 		case syntax.InstRune1, syntax.InstRuneAny, syntax.InstRuneAnyNotNL:
 			prog.Inst[ix].Next = nil
 			prog.Inst[ix] = onePassInst{Inst: instOriginal}
@@ -339,96 +359,71 @@ func makeOnePass(p *onePassProg) *onePassProg {
 				ok = false
 				break
 			}
-		case syntax.InstCapture, syntax.InstNop:
+		case syntax.InstCapture, syntax.InstNop, syntax.InstEmptyWidth:
 			ok = check(inst.Out, m)
 			m[pc] = m[inst.Out]
 			// pass matching runes back through these no-ops.
-			onePassRunes[pc] = append([]rune{}, onePassRunes[inst.Out]...)
-			inst.Next = make([]uint32, len(onePassRunes[pc])/2+1)
-			for i := range inst.Next {
-				inst.Next[i] = inst.Out
-			}
-		case syntax.InstEmptyWidth:
-			ok = check(inst.Out, m)
-			m[pc] = m[inst.Out]
-			onePassRunes[pc] = append([]rune{}, onePassRunes[inst.Out]...)
-			inst.Next = make([]uint32, len(onePassRunes[pc])/2+1)
-			for i := range inst.Next {
-				inst.Next[i] = inst.Out
-			}
+			onePassRunes[pc] = onePassRunes[inst.Out]
 		case syntax.InstMatch, syntax.InstFail:
 			m[pc] = inst.Op == syntax.InstMatch
 		case syntax.InstRune:
 			m[pc] = false
-			if len(inst.Next) > 0 {
+			if onePassRunes[pc] != nil {
 				break
 			}
 			instQueue.insert(inst.Out)
 			if len(inst.Rune) == 0 {
-				onePassRunes[pc] = []rune{}
-				inst.Next = []uint32{inst.Out}
+				onePassRunes[pc] = noRune
 				break
 			}
-			runes := make([]rune, 0)
 			if len(inst.Rune) == 1 && syntax.Flags(inst.Arg)&syntax.FoldCase != 0 {
 				r0 := inst.Rune[0]
+				runes := make([]rune, 0, 4)
 				runes = append(runes, r0, r0)
 				for r1 := unicode.SimpleFold(r0); r1 != r0; r1 = unicode.SimpleFold(r1) {
 					runes = append(runes, r1, r1)
 				}
 				slices.Sort(runes)
+				onePassRunes[pc] = runes
 			} else {
-				runes = append(runes, inst.Rune...)
+				onePassRunes[pc] = inst.Rune
 			}
-			onePassRunes[pc] = runes
-			inst.Next = make([]uint32, len(onePassRunes[pc])/2+1)
-			for i := range inst.Next {
-				inst.Next[i] = inst.Out
-			}
-			inst.Op = syntax.InstRune
 		case syntax.InstRune1:
 			m[pc] = false
-			if len(inst.Next) > 0 {
+			if onePassRunes[pc] != nil {
 				break
 			}
 			instQueue.insert(inst.Out)
-			runes := []rune{}
+			var runes []rune
 			// expand case-folded runes
 			if syntax.Flags(inst.Arg)&syntax.FoldCase != 0 {
 				r0 := inst.Rune[0]
+				runes = make([]rune, 0, 4)
 				runes = append(runes, r0, r0)
 				for r1 := unicode.SimpleFold(r0); r1 != r0; r1 = unicode.SimpleFold(r1) {
 					runes = append(runes, r1, r1)
 				}
 				slices.Sort(runes)
+			} else if len(inst.Rune) == 2 && inst.Rune[0] == inst.Rune[1] {
+				runes = inst.Rune
 			} else {
-				runes = append(runes, inst.Rune[0], inst.Rune[0])
+				runes = []rune{inst.Rune[0], inst.Rune[0]}
 			}
 			onePassRunes[pc] = runes
-			inst.Next = make([]uint32, len(onePassRunes[pc])/2+1)
-			for i := range inst.Next {
-				inst.Next[i] = inst.Out
-			}
-			inst.Op = syntax.InstRune
 		case syntax.InstRuneAny:
 			m[pc] = false
-			if len(inst.Next) > 0 {
+			if onePassRunes[pc] != nil {
 				break
 			}
 			instQueue.insert(inst.Out)
-			onePassRunes[pc] = append([]rune{}, anyRune...)
-			inst.Next = []uint32{inst.Out}
+			onePassRunes[pc] = anyRune
 		case syntax.InstRuneAnyNotNL:
 			m[pc] = false
-			if len(inst.Next) > 0 {
+			if onePassRunes[pc] != nil {
 				break
 			}
 			instQueue.insert(inst.Out)
-			onePassRunes[pc] = append([]rune{}, anyRuneNotNL...)
-			inst.Next = make([]uint32, len(onePassRunes[pc])/2+1)
-			for i := range inst.Next {
-				inst.Next[i] = inst.Out
-			}
+			onePassRunes[pc] = anyRuneNotNL
 		}
 		return
 	}

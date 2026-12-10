@@ -16,6 +16,11 @@ var runeMergeTests = []struct {
 	next                []uint32
 	leftPC, rightPC     uint32
 }{
+	// empty lhs or rhs: a single target, out-of-order ranges rejected
+	{[]rune{}, []rune{}, []rune{}, []uint32{}, 1, 2},
+	{[]rune{}, []rune{60, 62, 70, 72}, []rune{60, 62, 70, 72}, []uint32{2}, 1, 2},
+	{[]rune{60, 62, 70, 72}, []rune{}, []rune{60, 62, 70, 72}, []uint32{1}, 1, 2},
+	{[]rune{}, []rune{69, 74, 60, 65}, []rune{}, []uint32{mergeFailed}, 1, 2},
 	{
 		// empty rhs
 		[]rune{69, 69},
@@ -222,6 +227,34 @@ func TestRunOnePass(t *testing.T) {
 		}
 		if !re.MatchString(test.match) {
 			t.Errorf("onepass %q did not match %q", test.re, test.match)
+		}
+	}
+}
+
+// Issue 83884: makeOnePass should share the original Rune slices instead
+// of copying them, and only Alt instructions should carry a Next table.
+func TestOnePassReuseRunes(t *testing.T) {
+	for _, pat := range []string{`^\pL{900}`, `^(\pL){300}`, `^(?:[^\s\S])$`, `^\pL{0,450}$`} {
+		re := MustCompile(pat)
+		if re.onepass == nil {
+			t.Fatalf("%q: not one-pass", pat)
+		}
+		for pc, inst := range re.onepass.Inst {
+			switch inst.Op {
+			case syntax.InstRune:
+				orig := re.prog.Inst[pc].Rune
+				if inst.Next != nil || len(orig) > 0 && &inst.Rune[0] != &orig[0] {
+					t.Errorf("%q: InstRune %d: Rune copied or Next not nil", pat, pc)
+				}
+			case syntax.InstAltMatch:
+				if len(inst.Next) != 1 || &inst.Rune[0] != &re.prog.Inst[inst.Next[0]].Rune[0] {
+					t.Errorf("%q: InstAltMatch %d: Rune copied or len(Next) = %d, want 1", pat, pc, len(inst.Next))
+				}
+			case syntax.InstCapture, syntax.InstEmptyWidth, syntax.InstNop, syntax.InstMatch, syntax.InstFail:
+				if inst.Next != nil || inst.Rune != nil {
+					t.Errorf("%q: %v %d: Next or Rune not nil", pat, inst.Op, pc)
+				}
+			}
 		}
 	}
 }
