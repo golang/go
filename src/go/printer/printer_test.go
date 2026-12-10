@@ -904,15 +904,15 @@ func TestCompositeLitInControlClause(t *testing.T) { // issue 43598
 		{"&T{} == x", "(&T{} == x)"},
 		{"T{}.m()", "(T{}.m())"},
 		{"T{1, 2}[i]", "(T{1, 2}[i])"},
-		// {"{} == x", "({} == x)"}, // disabled: not yet supported
+		{"{} == x", "({} == x)"},
 
 		// parentheses required, at least one level of enclosing parentheses left in place
 		{"x == (T{})", "x == (T{})"},
 		{"x == (((T{})))", "x == (T{})"},
 		{"(x == T{})", "(x == T{})"},
 		{"(((x == T{})))", "(x == T{})"},
-		// {"(x == {})", "(x == {})"},     // disabled: not yet supported
-		// {"(((x == {})))", "(x == {})"}, // disabled: not yet supported
+		{"(x == {})", "(x == {})"},
+		{"(((x == {})))", "(x == {})"},
 
 		// parentheses required: the parser accepts these invalid
 		// composite literal types and so must the printer
@@ -937,9 +937,9 @@ func TestCompositeLitInControlClause(t *testing.T) { // issue 43598
 		// technically no parentheses required, but retained or introduced for consistency
 		// (makes it easier to transition from untyped to typed composite literals)
 		// (related: go.dev/issue/83887)
-		// {"(x == {})", "(x == {})"},     // disabled: not yet supported
-		// {"(((x == {})))", "(x == {})"}, // disabled: not yet supported
-		// {"x == {}", "(x == {})"},       // disabled: not yet supported
+		{"(x == {})", "(x == {})"},
+		{"(((x == {})))", "(x == {})"},
+		{"x == {}", "(x == {})"},
 	} {
 		for _, s := range stmts {
 			fset := token.NewFileSet()

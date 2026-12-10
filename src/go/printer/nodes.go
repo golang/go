@@ -1390,6 +1390,10 @@ func stripParens(x ast.Expr) ast.Expr {
 // needsParens reports whether x may need parentheses to protect
 // composite literals within x from ambiguity if x is followed by a
 // block.
+// For consistency, and to simplify (source) changes from untyped to
+// typed composite literals, needsParens reports true if an untyped
+// composite literal is found even for cases where no parentheses
+// are required (e.g., in "if x == {} {}").
 func needsParens(x ast.Expr) bool {
 	need := false
 
@@ -1406,7 +1410,7 @@ func needsParens(x ast.Expr) bool {
 			// unparenthesized result cannot be a composite literal)
 			return false
 		case *ast.CompositeLit:
-			need = isTypeName(x.Type)
+			need = x.Type == nil || isTypeName(x.Type)
 			return false
 		case *ast.ParenExpr:
 			// parentheses protect composite literals

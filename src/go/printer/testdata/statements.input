@@ -328,8 +328,6 @@ func _() {
 	for _ = range ([]T{}) {}
 	for _ = range ((([]T{T{42}}))) {}
 
-	// disabled: not yet supported
-	/*
 	// introduce parentheses even though untyped trailing composite literals don't need them
 	// (makes it easier to transition from untyped to typed composite literal)
 	if x == {} {}
@@ -358,7 +356,6 @@ func _() {
 
 	for _ = range ({}) {}
 	for _ = range ((({}))) {}
-	*/
 
 	// leave parentheses - composite literals start with a type name
 	if (T{}) {}
@@ -413,8 +410,6 @@ func _() {
 	for (((x == T{}))); c; (((x == T{}))) {}
 	for x <- (T{}); c; x <- (T{}) {}
 
-	// disabled: not yet supported
-	/*
 	// leave parentheses - required for leading untyped composite literals
 	// (but see go.dev/issue/83887 for if-statements)
 	if ({} == x) {}
@@ -434,7 +429,6 @@ func _() {
 	switch ; ((({} == x))) {}
 	switch x = {}; ((({} == x))) {}
 	switch x = (T{}); ((({} == x))) {}
-	*/
 
 	// leave parentheses - invalid composite literals accepted by the parser
 	if (f().T{}) {}

@@ -409,37 +409,52 @@ func _() {
 	for _ = range []T{T{42}} {
 	}
 
-	// disabled: not yet supported
-	/*
-		// introduce parentheses even though untyped trailing composite literals don't need them
-		// (makes it easier to transition from untyped to typed composite literal)
-		if x == {} {}
-		if ; x == {} {}
+	// introduce parentheses even though untyped trailing composite literals don't need them
+	// (makes it easier to transition from untyped to typed composite literal)
+	if (x == {}) {
+	}
+	if (x == {}) {
+	}
 
-		for x == {} {}
-		for ; x == {}; {}
+	for (x == {}) {
+	}
+	for (x == {}) {
+	}
 
-		switch x == {} {}
-		switch ; x == {} {}
+	switch (x == {}) {
+	}
+	switch (x == {}) {
+	}
 
-		for _ = range {} {}
+	for _ = range ({}) {
+	}
 
-		// leave parentheses even though technically ok without
-		if (x == {}) {}
-		if (((x == {}))) {}
-		if ; (((x == {}))) {}
+	// leave parentheses even though technically ok without
+	if (x == {}) {
+	}
+	if (x == {}) {
+	}
+	if (x == {}) {
+	}
 
-		for (x == {}) {}
-		for (((x == {}))) {}
-		for ; (((x == {}))) ; {}
+	for (x == {}) {
+	}
+	for (x == {}) {
+	}
+	for (x == {}) {
+	}
 
-		switch (x == {}) {}
-		switch (((x == {}))) {}
-		switch ; (((x == {}))) {}
+	switch (x == {}) {
+	}
+	switch (x == {}) {
+	}
+	switch (x == {}) {
+	}
 
-		for _ = range ({}) {}
-		for _ = range ((({}))) {}
-	*/
+	for _ = range ({}) {
+	}
+	for _ = range ({}) {
+	}
 
 	// leave parentheses - composite literals start with a type name
 	if (T{}) {
@@ -534,28 +549,40 @@ func _() {
 	for x <- (T{}); c; x <- (T{}) {
 	}
 
-	// disabled: not yet supported
-	/*
-		// leave parentheses - required for leading untyped composite literals
-		// (but see go.dev/issue/83887 for if-statements)
-		if ({} == x) {}
-		if ((({} == x))) {}
-		if ; ((({} == x))) {}
-		if x = {}; ({} == x) {}
-		if x = (T{}); ({} == x) {}
+	// leave parentheses - required for leading untyped composite literals
+	// (but see go.dev/issue/83887 for if-statements)
+	if ({} == x) {
+	}
+	if ({} == x) {
+	}
+	if ({} == x) {
+	}
+	if x = {}; ({} == x) {
+	}
+	if x = (T{}); ({} == x) {
+	}
 
-		for ({} == x) {}
-		for ((({} == x))) {}
-		for ; ((({} == x))) ; {}
-		for x = {}; ((({} == x))) ; {}
-		for x = (T{}); ((({} == x))) ; {}
+	for ({} == x) {
+	}
+	for ({} == x) {
+	}
+	for ({} == x) {
+	}
+	for x = {}; ({} == x); {
+	}
+	for x = (T{}); ({} == x); {
+	}
 
-		switch ({} == x) {}
-		switch ((({} == x))) {}
-		switch ; ((({} == x))) {}
-		switch x = {}; ((({} == x))) {}
-		switch x = (T{}); ((({} == x))) {}
-	*/
+	switch ({} == x) {
+	}
+	switch ({} == x) {
+	}
+	switch ({} == x) {
+	}
+	switch x = {}; ({} == x) {
+	}
+	switch x = (T{}); ({} == x) {
+	}
 
 	// leave parentheses - invalid composite literals accepted by the parser
 	if (f().T{}) {
