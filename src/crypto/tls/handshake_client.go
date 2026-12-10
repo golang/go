@@ -478,6 +478,11 @@ func (c *Conn) loadSession(hello *clientHelloMsg) (
 			c.config.ClientSessionCache.Put(cacheKey, nil)
 			return nil, nil, nil, nil
 		}
+		if err := c.config.checkMustStaple(session.verifiedChains, session.ocspResponse); err != nil {
+			// A full handshake lets the server send a current OCSP response.
+			c.config.ClientSessionCache.Put(cacheKey, nil)
+			return nil, nil, nil, nil
+		}
 		// Check revocation before offering resumption. If the cached
 		// certificate is now revoked, delete the entry and perform a full
 		// handshake so the server has an opportunity to present a
@@ -1270,6 +1275,10 @@ func (c *Conn) verifyServerCertificate(certificates [][]byte) error {
 	}
 
 	c.peerCertificates = certs
+	if err := c.config.checkMustStaple(c.verifiedChains, c.ocspResponse); err != nil {
+		c.sendAlert(alertBadCertificateStatusResponse)
+		return &CertificateVerificationError{UnverifiedCertificates: certs, Err: err}
+	}
 	if err := c.verifyUPKIRevocation(); err != nil {
 		return err
 	}
