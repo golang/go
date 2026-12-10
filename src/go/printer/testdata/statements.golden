@@ -475,6 +475,65 @@ func _() {
 	for _ = range (T[int]{}) {
 	}
 
+	// leave parentheses in init/post statements even if not required
+	// (in contrast to condition expressions where parentheses are
+	// always stripped if not required)
+	if x = (T); c {
+	}
+	if x == (T); c {
+	}
+	if (x == T); c {
+	}
+	if (x == T); c {
+	}
+	if x <- (T); c {
+	}
+	if (T.x)++; c {
+	}
+	if (T).x--; c {
+	}
+
+	if x = (T{}); c {
+	}
+	if x == (T{}); c {
+	}
+	if (x == T{}); c {
+	}
+	if (x == T{}); c {
+	}
+	if x <- (T{}); c {
+	}
+	if (T{}.x)++; c {
+	}
+	if (T{}).x--; c {
+	}
+
+	for x = (T); c; x = (T) {
+	}
+	for x == (T); c; x == (T) {
+	}
+	for (x == T); c; (x == T) {
+	}
+	for (x == T); c; (x == T) {
+	}
+	for x <- (T); c; x <- (T) {
+	}
+	for (x)++; c; x <- (T) {
+	}
+	for (x)++; c; x <- (T) {
+	}
+
+	for x = (T{}); c; x = (T{}) {
+	}
+	for x == (T{}); c; x == (T{}) {
+	}
+	for (x == T{}); c; (x == T{}) {
+	}
+	for (x == T{}); c; (x == T{}) {
+	}
+	for x <- (T{}); c; x <- (T{}) {
+	}
+
 	// disabled: not yet supported
 	/*
 		// leave parentheses - required for leading untyped composite literals

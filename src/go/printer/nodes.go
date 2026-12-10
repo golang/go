@@ -279,7 +279,7 @@ func (p *printer) exprList(prev0 token.Pos, list []ast.Expr, depth int, mode exp
 			p.print(token.COLON, vtab)
 			p.expr(pair.Value)
 		} else {
-			p.expr0(x, depth)
+			p.expr0cc(x, depth, false)
 		}
 
 		if size > 0 {
@@ -1029,17 +1029,7 @@ func (p *printer) expr1(expr ast.Expr, prec1, depth int) {
 		}
 
 	case *ast.CompositeLit:
-		// In a control clause, the opening brace of a composite literal
-		// that starts with a type name is taken for the start of the
-		// statement body. Such a literal must be parenthesized. The parser
-		// requires the parentheses, so they are only missing here if the
-		// AST was created or modified in a different way.
-		paren := p.exprLev < 0 && isTypeName(x.Type)
-		if paren {
-			p.print(token.LPAREN)
-			p.exprLev++
-		}
-		// composite literal elements that are composite literals themselves may have the type omitted
+		// untyped composite literals have no type
 		if x.Type != nil {
 			p.expr1(x.Type, token.HighestPrec, depth)
 		}
@@ -1064,10 +1054,6 @@ func (p *printer) expr1(expr ast.Expr, prec1, depth int) {
 		p.setPos(x.Rbrace)
 		p.print(token.RBRACE, mode)
 		p.level--
-		if paren {
-			p.exprLev--
-			p.print(token.RPAREN)
-		}
 
 	case *ast.Ellipsis:
 		p.print(token.ELLIPSIS)
@@ -1266,6 +1252,45 @@ func (p *printer) expr0(x ast.Expr, depth int) {
 	p.expr1(x, token.LowestPrec, depth)
 }
 
+// expr0cc is like expr0 but with special handling if x is in a control clause
+// (header of if, for, or switch statement):
+// - If x is not parenthesized and contains composite literals that require
+// parentheses for disambiguation, x is parenthesized.
+// - If parentheses are not needed and x is not part of a condition (cond not set)
+// existing parentheses are stripped except for the innermost layer (that is the
+// author's intent is preserved).
+// - If parentheses are not needed and x is part of a condition (cond set), all
+// existing parentheses are stripped.
+func (p *printer) expr0cc(x ast.Expr, depth int, cond bool) {
+	if p.exprLev < 0 {
+		// in a control clause
+		px, nx := stripParens1(x)
+		if needsParens(nx) {
+			if px != nil {
+				// parentheses exist, use them
+				p.expr1(px, token.LowestPrec, depth)
+			} else {
+				// no parentheses, introduce them
+				p.print(token.LPAREN)
+				p.exprLev++
+				p.expr1(nx, token.LowestPrec, depth)
+				p.exprLev--
+				p.print(token.RPAREN)
+			}
+			return
+		}
+		// no parentheses needed - strip them if in a condition
+		if cond {
+			p.expr1(nx, token.LowestPrec, depth)
+			return
+		}
+		// otherwise handle as usual (fall through)
+	}
+
+	// not in a control clause - no special handling
+	p.expr1(x, token.LowestPrec, depth)
+}
+
 func (p *printer) expr(x ast.Expr) {
 	const depth = 1
 	p.expr1(x, token.LowestPrec, depth)
@@ -1335,16 +1360,6 @@ func isTypeName(x ast.Expr) bool {
 		return true
 	}
 	return false
-}
-
-// stripParensCompLit strips all parentheses around x unless
-// x contains composite literals that require parentheses.
-func stripParensCompLit(x ast.Expr) ast.Expr {
-	px, nx := stripParens1(x)
-	if px != nil && needsParens(nx) {
-		return px
-	}
-	return nx
 }
 
 // stripParens1 strips all parentheses (if any) around x
@@ -1448,7 +1463,7 @@ func (p *printer) controlClause(isForStmt bool, init ast.Stmt, expr ast.Expr, po
 	if init == nil && post == nil {
 		// no semicolons required
 		if expr != nil {
-			p.expr(stripParensCompLit(expr))
+			p.expr0cc(expr, 1, true)
 			needsBlank = true
 		}
 	} else {
@@ -1459,7 +1474,7 @@ func (p *printer) controlClause(isForStmt bool, init ast.Stmt, expr ast.Expr, po
 		}
 		p.print(token.SEMICOLON, blank)
 		if expr != nil {
-			p.expr(stripParensCompLit(expr))
+			p.expr0cc(expr, 1, true)
 			needsBlank = true
 		}
 		if isForStmt {
@@ -1563,19 +1578,19 @@ func (p *printer) stmt(stmt ast.Stmt, nextIsRBrace bool) {
 
 	case *ast.ExprStmt:
 		const depth = 1
-		p.expr0(s.X, depth)
+		p.expr0cc(s.X, depth, false)
 
 	case *ast.SendStmt:
 		const depth = 1
-		p.expr0(parenIfContinued(s.Chan, token.ARROW), depth)
+		p.expr0cc(parenIfContinued(s.Chan, token.ARROW), depth, false)
 		p.print(blank)
 		p.setPos(s.Arrow)
 		p.print(token.ARROW, blank)
-		p.expr0(s.Value, depth)
+		p.expr0cc(s.Value, depth, false)
 
 	case *ast.IncDecStmt:
 		const depth = 1
-		p.expr0(s.X, depth+1)
+		p.expr0cc(s.X, depth+1, false)
 		p.setPos(s.TokPos)
 		p.print(s.Tok)
 
@@ -1725,7 +1740,7 @@ func (p *printer) stmt(stmt ast.Stmt, nextIsRBrace bool) {
 			p.print(s.Tok, blank)
 		}
 		p.print(token.RANGE, blank)
-		p.expr(stripParensCompLit(s.X))
+		p.expr0cc(s.X, 1, true)
 		p.exprLev = lev
 		p.print(blank)
 		p.block(s.Body, 1)
