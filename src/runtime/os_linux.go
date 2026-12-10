@@ -218,13 +218,14 @@ func newosproc0(stacksize uintptr, fn unsafe.Pointer) {
 }
 
 const (
-	_AT_NULL     = 0  // End of vector
-	_AT_PAGESZ   = 6  // System physical page size
-	_AT_PLATFORM = 15 // string identifying platform
-	_AT_HWCAP    = 16 // hardware capability bit vector
-	_AT_SECURE   = 23 // secure mode boolean
-	_AT_RANDOM   = 25 // introduced in 2.6.29
-	_AT_HWCAP2   = 26 // hardware capability bit vector 2
+	_AT_NULL         = 0  // End of vector
+	_AT_PAGESZ       = 6  // System physical page size
+	_AT_PLATFORM     = 15 // string identifying platform
+	_AT_HWCAP        = 16 // hardware capability bit vector
+	_AT_SECURE       = 23 // secure mode boolean
+	_AT_RANDOM       = 25 // introduced in 2.6.29
+	_AT_HWCAP2       = 26 // hardware capability bit vector 2
+	_AT_SYSINFO_EHDR = 33 // vDSO ELF header
 )
 
 var procAuxv = []byte("/proc/self/auxv\x00")
@@ -296,6 +297,9 @@ func sysargs(argc int32, argv **byte) {
 // secureMode holds the value of AT_SECURE passed in the auxiliary vector.
 var secureMode bool
 
+// hasVDSO reports whether the kernel provided a vDSO (AT_SYSINFO_EHDR != 0).
+var hasVDSO bool
+
 func sysauxv(auxv []uintptr) (pairs int) {
 	// Process the auxiliary vector entries provided by the kernel when the
 	// program is executed. See getauxval(3).
@@ -317,6 +321,11 @@ func sysauxv(auxv []uintptr) (pairs int) {
 
 		case _AT_SECURE:
 			secureMode = val == 1
+
+		case _AT_SYSINFO_EHDR:
+			if val != 0 {
+				hasVDSO = true
+			}
 		}
 
 		archauxv(tag, val)
@@ -373,6 +382,37 @@ func goenvs() {
 	goenvs_unix()
 }
 
+// initHasVDSO checks /proc/self/auxv for AT_SYSINFO_EHDR during libpreinit
+// before sysargs runs. On 386, setsig needs to know whether a vDSO is mapped
+// before initsig initializes signal handlers. This is only needed on 386.
+//
+//go:nosplit
+//go:nowritebarrierrec
+func initHasVDSO() {
+	fd := open(&procAuxv[0], 0 /* O_RDONLY */, 0)
+	if fd < 0 {
+		// Default to assuming vDSO is present if /proc is unavailable.
+		hasVDSO = true
+		return
+	}
+	n := read(fd, noescape(unsafe.Pointer(&auxvreadbuf[0])), int32(unsafe.Sizeof(auxvreadbuf)))
+	closefd(fd)
+	if n < 0 {
+		hasVDSO = true
+		return
+	}
+	count := min(int(n)/int(goarch.PtrSize), len(auxvreadbuf))
+	for i := 0; i+1 < count; i += 2 {
+		if auxvreadbuf[i] == _AT_NULL {
+			break
+		}
+		if auxvreadbuf[i] == _AT_SYSINFO_EHDR && auxvreadbuf[i+1] != 0 {
+			hasVDSO = true
+			break
+		}
+	}
+}
+
 // Called to do synchronous initialization of Go code built with
 // -buildmode=c-archive or -buildmode=c-shared.
 // None of the Go runtime is initialized.
@@ -380,6 +420,9 @@ func goenvs() {
 //go:nosplit
 //go:nowritebarrierrec
 func libpreinit() {
+	if GOARCH == "386" {
+		initHasVDSO()
+	}
 	initsig(true)
 }
 
@@ -478,14 +521,18 @@ const (
 //go:nowritebarrierrec
 func setsig(i uint32, fn uintptr) {
 	var sa sigactiont
-	sa.sa_flags = _SA_SIGINFO | _SA_ONSTACK | _SA_RESTORER | _SA_RESTART
+	sa.sa_flags = _SA_SIGINFO | _SA_ONSTACK | _SA_RESTART
 	sigfillset(&sa.sa_mask)
 	// Although Linux manpage says "sa_restorer element is obsolete and
-	// should not be used". x86_64 kernel requires it. Only use it on
-	// x86. Note that on 386 this is cleared when using the C sigaction
-	// function via cgo; see fixSigactionForCgo.
-	if GOARCH == "386" || GOARCH == "amd64" {
-		sa.sa_restorer = abi.FuncPCABI0(sigreturn__sigaction)
+	// should not be used", x86_64 kernel requires it. On 386, omit
+	// SA_RESTORER when the vDSO is mapped so the kernel uses the vDSO
+	// restorer, matching glibc (see issue #75253 and SET_SA_RESTORER in
+	// https://sourceware.org/git/?p=glibc.git;a=blob;f=sysdeps/unix/sysv/linux/i386/libc_sigaction.c;h=0665b41bbcd0986f0b33bf19a7ecbcedf9961d0a).
+	if GOARCH == "386" || GOARCH == "amd64" { // keep const check so deadcode drops FuncPCABI0 on other arches
+		if GOARCH == "amd64" || !hasVDSO {
+			sa.sa_flags |= _SA_RESTORER
+			sa.sa_restorer = abi.FuncPCABI0(sigreturn__sigaction)
+		}
 	}
 	if fn == abi.FuncPCABIInternal(sighandler) { // abi.FuncPCABIInternal(sighandler) matches the callers in signal_unix.go
 		if iscgo && (!goexperiment.RuntimeCgoPurego || _cgo_callers != nil) {
@@ -558,21 +605,6 @@ func sysSigaction(sig uint32, new, old *sigactiont) {
 //
 //go:noescape
 func rt_sigaction(sig uintptr, new, old *sigactiont, size uintptr) int32
-
-// fixSigactionForCgo is called when we are using cgo to call the
-// C sigaction function. On 386 the C function does not expect the
-// SA_RESTORER flag to be set, and in some cases will fail if it is set:
-// it will pass the SA_RESTORER flag to the kernel without passing
-// the sa_restorer field. Since the C function will handle SA_RESTORER
-// for us, we need not pass it. See issue #75253.
-//
-//go:nosplit
-func fixSigactionForCgo(new *sigactiont) {
-	if GOARCH == "386" && new != nil {
-		new.sa_flags &^= _SA_RESTORER
-		new.sa_restorer = 0
-	}
-}
 
 func getpid() int
 func tgkill(tgid, tid, sig int)
