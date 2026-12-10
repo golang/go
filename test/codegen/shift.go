@@ -754,3 +754,11 @@ func signedModShift(i int) int64 {
 	// arm64:-"CMP" -"CSEL"
 	return 1 << (i % 64)
 }
+
+// SLW zero-extends its result, but EXTSWSLI does not, so a 32-bit
+// shift whose zero extension to 64 bits was removed must not become EXTSWSLI.
+func shiftWordZeroExt(x int64) uint64 {
+	y := int32(x)
+	// ppc64x/power9:-"EXTSWSLI"
+	return uint64(uint32(y*2) << 3)
+}

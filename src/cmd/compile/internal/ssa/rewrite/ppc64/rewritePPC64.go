@@ -13233,7 +13233,7 @@ func rewriteValue_OpPPC64SLWconst(v *ssa.Value) bool {
 		return true
 	}
 	// match: (SLWconst [c] z:(MOVWreg x))
-	// cond: c < 32 && buildcfg.GOPPC64 >= 9
+	// cond: c < 32 && v.Type.Size() <= 4 && buildcfg.GOPPC64 >= 9
 	// result: (EXTSWSLconst [c] x)
 	for {
 		c := ssa.AuxIntToInt64(v.AuxInt)
@@ -13242,7 +13242,7 @@ func rewriteValue_OpPPC64SLWconst(v *ssa.Value) bool {
 			break
 		}
 		x := z.Args[0]
-		if !(c < 32 && buildcfg.GOPPC64 >= 9) {
+		if !(c < 32 && v.Type.Size() <= 4 && buildcfg.GOPPC64 >= 9) {
 			break
 		}
 		v.Reset(ssaop.OpPPC64EXTSWSLconst)
