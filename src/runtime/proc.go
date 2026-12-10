@@ -1687,6 +1687,30 @@ func stopTheWorldWithSema(reason stwReason) worldStop {
 	sched.stopwait--
 
 	// Try to retake all P's in syscalls.
+	//
+	// Note that we have _not_ fully synchronized with reentersyscall.
+	//
+	// Here, we:
+	// 1. Set sched.gcwaiting
+	// 2. Call setBlockOnExitSyscall to capture P's with a G in _Gsyscall.
+	//
+	// In reentersyscall, we:
+	// 1. Check sched.gcwaiting and bail if set.
+	// 2. CAS from _Grunning to _Gsyscall.
+	//
+	// reentersyscall does _not_ check sched.gcwaiting after switching to
+	// _Gsyscall [1]. Thus setBlockOnExitSyscall here may skip a racing P
+	// that observed sched.gcwaiting == false but is still in _Grunning.
+	//
+	// It is our responsibility to take the P even if reentersyscall missed
+	// the initial check, so we must recheck for P's in syscalls below. We
+	// are guaranteed that racing syscalls will either eventually be in
+	// _Gsyscall, where we can take from them, or they'll stop in
+	// exitsyscall on sched.gcwaiting.
+	//
+	// [1] Because it can no longer touch its P, so bailing out would
+	// be complex. Instead, it is our responsibility to take the P even if
+	// reentersyscall missed the initial check.
 	for _, pp := range allp {
 		if thread, ok := setBlockOnExitSyscall(pp); ok {
 			thread.gcstopP()
@@ -1709,16 +1733,33 @@ func stopTheWorldWithSema(reason stwReason) worldStop {
 	unlock(&sched.lock) // available to preempted threads
 
 	// Wait for remaining Ps to stop voluntarily.
-	if wait {
+	for wait {
+		// Preempt standard running goroutines.
 		preemptall()
-		stealRunnextWake() // preemptall skips Ms/Ps in the scheduler (without a G)
-		for {
-			// wait for 100us, then try to re-preempt in case of any races
-			if notetsleep(&sched.stopnote, 100*1000) {
-				noteclear(&sched.stopnote)
-				break
+		// Preempt Ms/Ps in the scheduler (without a G).
+		stealRunnextWake()
+		// Retake from P's in syscalls that we missed above.
+		for _, pp := range allp {
+			if thread, ok := setBlockOnExitSyscall(pp); ok {
+				// Though this case should be safe, lockrank
+				// disallows taking sched.lock after gscan, so
+				// do thread.gcstopP, but with the stopwait
+				// update deferred until we release the scan
+				// bit.
+				thread.releaseP(_Pgcstop)
+				thread.pp.gcStopTime = nanotime()
+				thread.resume()
+				lock(&sched.lock)
+				sched.stopwait--
+				wait = sched.stopwait > 0
+				unlock(&sched.lock)
 			}
-			preemptall()
+		}
+
+		// wait for 100us, then try to re-preempt in case of any races
+		if wait && notetsleep(&sched.stopnote, 100*1000) {
+			noteclear(&sched.stopnote)
+			break
 		}
 	}
 
@@ -2220,23 +2261,35 @@ func forEachPInternal(fn func(*p)) {
 	// Run fn for the current P.
 	fn(pp)
 
-	// Force Ps currently in a system call into _Pidle and hand them
-	// off to induce safe point function execution.
-	for _, p2 := range allp {
-		if atomic.Load(&p2.runSafePointFn) != 1 {
-			// Already ran it.
-			continue
-		}
-		if thread, ok := setBlockOnExitSyscall(p2); ok {
-			thread.takeP()
-			thread.resume()
-			handoffp(p2)
-		}
-	}
-
 	// Wait for remaining Ps to run fn.
 	if wait {
 		for {
+			// Force Ps currently in a system call into _Pidle and
+			// hand them off to induce safe point function
+			// execution.
+			//
+			// Note that we have _not_ fully synchronized with
+			// reentersyscall. See the comment in
+			// stopTheWorldWithSema. The same race applies to
+			// sched.safePointFn. We may miss a P as it enters a
+			// syscall. Without a retry we'd have to wait until the
+			// syscall returns or retake happens to steal the P.
+			for _, p2 := range allp {
+				if atomic.Load(&p2.runSafePointFn) != 1 {
+					// Already ran it.
+					continue
+				}
+				if thread, ok := setBlockOnExitSyscall(p2); ok {
+					thread.takeP()
+					thread.resume()
+					handoffp(p2)
+					// N.B. If handoffp runs safePointFn on
+					// the last P, it will wake
+					// safePointNote, making the sleep
+					// below return immediately.
+				}
+			}
+
 			// Wait for 100us, then try to re-preempt in
 			// case of any races.
 			//

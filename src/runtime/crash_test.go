@@ -108,13 +108,18 @@ func runBuiltTestProgErr(t *testing.T, exe, name string, env ...string) (string,
 		t.Skip("-quick")
 	}
 
-	start := time.Now()
-
 	cmd := testenv.CleanCmdEnv(testenv.Command(t, exe, name))
 	cmd.Env = append(cmd.Env, env...)
 	if testing.Short() {
 		cmd.Env = append(cmd.Env, "RUNTIME_TEST_SHORT=1")
 	}
+	return runTestProgCmd(t, cmd)
+}
+
+func runTestProgCmd(t *testing.T, cmd *exec.Cmd) (string, error) {
+	t.Helper()
+
+	start := time.Now()
 	out, err := cmd.CombinedOutput()
 	if err == nil {
 		t.Logf("%v (%v): ok", cmd, time.Since(start))
