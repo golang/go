@@ -95,28 +95,6 @@ func tsanReleaseNoG() {
 	runtime_asmcgocall_no_g(tsanReleaseFn, unsafe.Pointer(cgoSyncPtr))
 }
 
-//go:nosplit
-//go:norace
-//go:nocheckptr
-func tsanAcquireMode(noG bool) {
-	if noG {
-		runtime_asmcgocall_no_g(tsanAcquireFn, unsafe.Pointer(cgoSyncPtr))
-		return
-	}
-	runtime_asmcgocall(tsanAcquireFn, unsafe.Pointer(cgoSyncPtr))
-}
-
-//go:nosplit
-//go:norace
-//go:nocheckptr
-func tsanReleaseMode(noG bool) {
-	if noG {
-		runtime_asmcgocall_no_g(tsanReleaseFn, unsafe.Pointer(cgoSyncPtr))
-		return
-	}
-	runtime_asmcgocall(tsanReleaseFn, unsafe.Pointer(cgoSyncPtr))
-}
-
 // tsanAcquireLock pins the goroutine to its OS thread before calling
 // tsanAcquire so the matching tsanReleaseUnlock runs on the same thread.
 //

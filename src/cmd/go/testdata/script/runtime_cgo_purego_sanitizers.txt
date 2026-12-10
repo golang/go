@@ -19,8 +19,9 @@ stdout '^\[\] .*cgo_notsan\.go'
 # CGO_CFLAGS=-fsanitize=thread enables tsan tag and selects cgo_tsan.go.
 env CGO_CFLAGS='-O2 -fsanitize=undefined,thread'
 go list -f '{{.CFiles}} {{.GoFiles}}' runtime/cgo
-stdout '^\[\] .*cgo_tsan\.go'
+stdout 'cgo_tsan\.go'
 ! stdout 'cgo_notsan\.go'
+! stdout 'gcc_libinit_unix\.c'
 
 # Later -fno-sanitize=thread disables tsan tag.
 env CGO_CFLAGS='-fsanitize=thread -fno-sanitize=thread'
@@ -68,7 +69,8 @@ env CGO_CFLAGS=
 
 # -msan still uses pure-Go runtime/cgo (and includes cgo_msan.go).
 go list -msan -f '{{.CFiles}} {{.GoFiles}}' runtime/cgo
-stdout '^\[\] .*cgo_msan\.go'
+stdout 'cgo_msan\.go'
+! stdout 'gcc_libinit_unix\.c'
 
 # GOEXPERIMENT=noruntimecgopurego uses C runtime/cgo files.
 env GOEXPERIMENT=noruntimecgopurego
@@ -76,7 +78,9 @@ go list -f '{{.CFiles}}' runtime/cgo
 stdout 'gcc_libinit_unix.c'
 
 # Pure-Go runtime/cgo with tsan emits preferlinkext.
+# Use darwin where runtime/cgo remains pure Go under tsan (no C sigaction).
 env GOEXPERIMENT=runtimecgopurego
+env GOOS=darwin
 env GOCACHE=$WORK/gocache
 mkdir $GOCACHE
 

@@ -2,9 +2,17 @@
 // Use of this source code is governed by a BSD-style
 // license that can be found in the LICENSE file.
 
-//go:build !goexperiment.runtimecgopurego && ((linux && (386 || amd64 || arm64 || loong64 || ppc64 || ppc64le || riscv64)) || (freebsd && amd64))
+//go:build (!goexperiment.runtimecgopurego || msan || asan || tsan) && ((linux && (386 || amd64 || arm64 || loong64 || ppc64 || ppc64le || riscv64)) || (freebsd && amd64))
 
 package cgo
+
+/*
+// Use -fno-stack-protector to avoid problems locating the
+// proper support functions. See issues #52919, #54313, #58385.
+// Use -Wdeclaration-after-statement because some CI builds use it.
+#cgo goexperiment.runtimecgopurego CFLAGS: -Wall -Werror -fno-stack-protector -Wdeclaration-after-statement -std=gnu90
+*/
+import "C"
 
 // Import "unsafe" because we use go:linkname.
 import _ "unsafe"

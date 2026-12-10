@@ -22,14 +22,6 @@ func tsanAcquireNoG() {}
 //go:norace
 func tsanReleaseNoG() {}
 
-//go:nosplit
-//go:norace
-func tsanAcquireMode(noG bool) {}
-
-//go:nosplit
-//go:norace
-func tsanReleaseMode(noG bool) {}
-
 //go:norace
 func tsanAcquireLock() {}
 

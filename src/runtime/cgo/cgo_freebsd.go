@@ -6,16 +6,25 @@
 
 package cgo
 
+import "unsafe"
+
 const (
 	_SIG_SETMASK             = 3
 	_EAGAIN                  = 35
 	_PTHREAD_CREATE_DETACHED = 1
 )
 
+//go:linkname _cgo_libc_errno_location _cgo_libc_errno_location
+var _cgo_libc_errno_location byte
+var libc_errno_location = unsafe.Pointer(&_cgo_libc_errno_location)
+
 //go:cgo_ldflag "-lpthread"
 
 //go:cgo_import_dynamic _ _ "libc.so.7"
 //go:cgo_import_dynamic _ _ "libthr.so.3"
+//go:cgo_import_dynamic _cgo_libc_mmap mmap "libc.so.7"
+//go:cgo_import_dynamic _cgo_libc_munmap munmap "libc.so.7"
+//go:cgo_import_dynamic _cgo_libc_errno_location __error "libc.so.7"
 //go:cgo_import_dynamic _cgo_libc_setenv setenv "libc.so.7"
 //go:cgo_import_dynamic _cgo_libc_unsetenv unsetenv "libc.so.7"
 //go:cgo_import_dynamic _cgo_libc_sigfillset sigfillset "libc.so.7"

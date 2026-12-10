@@ -2,11 +2,19 @@
 // Use of this source code is governed by a BSD-style
 // license that can be found in the LICENSE file.
 
-//go:build goexperiment.runtimecgopurego && linux && (386 || amd64 || arm64 || loong64 || ppc64 || ppc64le || riscv64)
+//go:build goexperiment.runtimecgopurego && android && (386 || amd64 || arm64) && !(msan || asan || tsan)
 
 package cgo
 
 import "unsafe"
+
+// goSigaction matches runtime.sigactiont on android/{386,amd64,arm64}.
+type goSigaction struct {
+	handler  uintptr
+	flags    uintptr
+	restorer uintptr
+	mask     uint64
+}
 
 //go:linkname _cgo_libc_sigaction _cgo_libc_sigaction
 var _cgo_libc_sigaction byte
@@ -37,36 +45,13 @@ func sigactionCall(noG bool, fn, a0, a1, a2 uintptr) uintptr {
 	return f.r1
 }
 
-// restrictMask restricts act.mask, which must have been filled by
-// sigfillset, to the signals in gomask. Starting from sigfillset rather
-// than sigemptyset keeps the signals reserved by libc (such as glibc's
-// SIGCANCEL and SIGSETXID), which sigfillset leaves out and sigaddset in
-// gcc_sigaction.c refuses to add, out of the mask.
-//
-//go:nosplit
-//go:norace
-func (act *cSigaction) restrictMask(gomask uint64) {
-	act.mask[0] &= uintptr(gomask)
-	n := 1
-	if unsafe.Sizeof(uintptr(0)) == 4 && len(act.mask) > 1 {
-		act.mask[:][1] &= uintptr(gomask >> 32)
-		n = 2
-	}
-	for i := n; i < len(act.mask); i++ {
-		act.mask[i] = 0
-	}
-}
-
 //go:nosplit
 //go:norace
 //go:nocheckptr
 func cgoSigaction(signum uintptr, goact, oldgoact *goSigaction, noG bool) int32 {
-	// SA_RESTORER is part of the kernel interface.
-	// This is Linux i386/amd64 specific.
-	// See the comment on fixSigactionForCgo.
+	// SA_RESTORER is Linux 386/amd64 specific. Clear it so Bionic installs
+	// its own restorer instead of passing our zero act.restorer.
 	const _SA_RESTORER = 0x4000000
-
-	tsanAcquireMode(noG)
 
 	var oldact cSigaction
 	var actPtr, oldactPtr uintptr
@@ -74,10 +59,10 @@ func cgoSigaction(signum uintptr, goact, oldgoact *goSigaction, noG bool) int32 
 	if goact != nil {
 		var act cSigaction
 		act.handler = goact.handler
+		// Start from sigfillset so signals reserved by libc stay out of the mask.
 		sigactionCall(noG, uintptr(libc_sigfillset), uintptr(unsafe.Pointer(&act.mask)), 0, 0)
-		act.restrictMask(goact.mask)
+		act.mask[0] &= uintptr(goact.mask)
 		act.flags = int32(goact.flags &^ _SA_RESTORER)
-		msanUnpoisonMode(noG, unsafe.Pointer(&act), unsafe.Sizeof(act))
 		actPtr = uintptr(unsafe.Pointer(&act))
 	}
 	if oldgoact != nil {
@@ -88,21 +73,14 @@ func cgoSigaction(signum uintptr, goact, oldgoact *goSigaction, noG bool) int32 
 	if ret == -1 {
 		// runtime.rt_sigaction expects _cgo_sigaction to return errno on error.
 		errnoPtr := sigactionCall(noG, uintptr(libc_errno_location), 0, 0, 0)
-		errno := *(*int32)(unsafe.Pointer(errnoPtr))
-		tsanReleaseMode(noG)
-		return errno
+		return *(*int32)(unsafe.Pointer(errnoPtr))
 	}
 
 	if oldgoact != nil {
 		oldgoact.handler = oldact.handler
 		oldgoact.mask = uint64(oldact.mask[0])
-		if unsafe.Sizeof(uintptr(0)) == 4 && len(oldact.mask) > 1 {
-			oldgoact.mask |= uint64(oldact.mask[:][1]) << 32
-		}
 		oldgoact.flags = uintptr(uint32(oldact.flags))
-		msanUnpoisonMode(noG, unsafe.Pointer(oldgoact), unsafe.Sizeof(*oldgoact))
 	}
 
-	tsanReleaseMode(noG)
 	return ret
 }

@@ -22,20 +22,3 @@ var msanUnpoisonFn = unsafe.Pointer(&_msan_write_go)
 //go:linkname msanUnpoison runtime.msanwrite
 //go:noescape
 func msanUnpoison(addr unsafe.Pointer, size uintptr)
-
-// msanUnpoisonMode unpoisons [addr, addr+size). When noG is true it calls
-// __msan_write_go on the current stack without touching g or g0.
-//
-//go:noinline
-//go:nosplit
-//go:norace
-//go:nocheckptr
-func msanUnpoisonMode(noG bool, addr unsafe.Pointer, size uintptr) {
-	if noG {
-		var f cgoCallFrame
-		f.fn, f.a0, f.a1 = uintptr(msanUnpoisonFn), uintptr(addr), size
-		runtime_asmcgocall_no_g(cgoCallTrampolinePC(), unsafe.Pointer(&f))
-		return
-	}
-	msanUnpoison(addr, size)
-}
