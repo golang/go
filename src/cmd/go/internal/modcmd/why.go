@@ -23,7 +23,8 @@ var cmdWhy = &base.Command{
 Why shows a shortest path in the import graph from the main module to
 each of the listed packages. If the -m flag is given, why treats the
 arguments as a list of modules and finds a path to any package in each
-of the modules.
+of the modules. Without -m, if a literal path does not name a needed package
+but does name a module containing one, why shows the path to that package.
 
 By default, why queries the graph of packages matched by "go list all",
 which includes tests for reachable packages. The -vendor flag causes why
@@ -82,6 +83,28 @@ func runWhy(ctx context.Context, cmd *base.Command, args []string) {
 		UseVendorAll:             *whyVendor,
 	}
 
+	var all []string
+	var byModule map[string][]string
+	whyModule := func(path string) string {
+		if byModule == nil {
+			byModule = make(map[string][]string)
+			for _, pkg := range all {
+				m := moduleLoader.PackageModule(pkg)
+				if m.Path != "" {
+					byModule[m.Path] = append(byModule[m.Path], pkg)
+				}
+			}
+		}
+		best := ""
+		bestDepth := 0
+		for _, pkg := range byModule[path] {
+			if d := moduleLoader.WhyDepth(pkg); d > 0 && (bestDepth == 0 || d < bestDepth) {
+				best, bestDepth = pkg, d
+			}
+		}
+		return moduleLoader.Why(best)
+	}
+
 	if *whyM {
 		for _, arg := range args {
 			if strings.Contains(arg, "@") {
@@ -98,26 +121,10 @@ func runWhy(ctx context.Context, cmd *base.Command, args []string) {
 			base.Fatal(err)
 		}
 
-		byModule := make(map[string][]string)
-		_, pkgs := modload.LoadPackages(moduleLoader, ctx, loadOpts, "all")
-		for _, path := range pkgs {
-			m := moduleLoader.PackageModule(path)
-			if m.Path != "" {
-				byModule[m.Path] = append(byModule[m.Path], path)
-			}
-		}
+		_, all = modload.LoadPackages(moduleLoader, ctx, loadOpts, "all")
 		sep := ""
 		for _, m := range mods {
-			best := ""
-			bestDepth := 1000000000
-			for _, path := range byModule[m.Path] {
-				d := moduleLoader.WhyDepth(path)
-				if d > 0 && d < bestDepth {
-					best = path
-					bestDepth = d
-				}
-			}
-			why := moduleLoader.Why(best)
+			why := whyModule(m.Path)
 			if why == "" {
 				vendoring := ""
 				if *whyVendor {
@@ -133,12 +140,15 @@ func runWhy(ctx context.Context, cmd *base.Command, args []string) {
 		// Resolve to packages.
 		matches, _ := modload.LoadPackages(moduleLoader, ctx, loadOpts, args...)
 
-		modload.LoadPackages(moduleLoader, ctx, loadOpts, "all") // rebuild graph, from main module (not from named packages)
+		_, all = modload.LoadPackages(moduleLoader, ctx, loadOpts, "all") // rebuild graph, from main module (not from named packages)
 
 		sep := ""
 		for _, m := range matches {
 			for _, path := range m.Pkgs {
 				why := moduleLoader.Why(path)
+				if why == "" && path == m.Pattern() && m.IsLiteral() {
+					why = whyModule(path)
+				}
 				if why == "" {
 					vendoring := ""
 					if *whyVendor {
