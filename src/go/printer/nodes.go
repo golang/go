@@ -370,7 +370,7 @@ func (p *printer) parameters(fields *ast.FieldList, mode paramMode) {
 				p.print(blank)
 			}
 			// parameter type
-			p.expr(stripParensAlways(par.Type))
+			p.expr(stripParens(par.Type))
 			prevLine = parLineEnd
 		}
 
@@ -379,7 +379,7 @@ func (p *printer) parameters(fields *ast.FieldList, mode paramMode) {
 		if closing := p.lineFor(fields.Closing); 0 < prevLine && prevLine < closing {
 			p.print(token.COMMA)
 			p.linebreak(closing, 0, ignore, true)
-		} else if mode == typeTParam && fields.NumFields() == 1 && combinesWithName(stripParensAlways(fields.List[0].Type)) {
+		} else if mode == typeTParam && fields.NumFields() == 1 && combinesWithName(stripParens(fields.List[0].Type)) {
 			// A type parameter list [P T] where the name P and the type expression T syntactically
 			// combine to another valid (value) expression requires a trailing comma, as in [P *T,]
 			// (or an enclosing interface as in [P interface(*T)]), so that the type parameter list
@@ -447,7 +447,7 @@ func (p *printer) signature(sig *ast.FuncType) {
 		p.print(blank)
 		if n == 1 && res.List[0].Names == nil {
 			// single anonymous res; no ()'s
-			p.expr(stripParensAlways(res.List[0].Type))
+			p.expr(stripParens(res.List[0].Type))
 			return
 		}
 		p.parameters(res, funcParam)
@@ -1250,7 +1250,7 @@ func continuesResult(x ast.Expr, tok token.Token) bool {
 				// The parser accepts these, but most are not valid Go.
 				return tok == token.LBRACK || tok == token.LPAREN || tok == token.MUL || tok == token.ARROW
 			case n == 1 && res.List[0].Names == nil:
-				x = stripParensAlways(res.List[0].Type)
+				x = stripParens(res.List[0].Type)
 				inResult = true
 			default:
 				// More than one result or a named result; parentheses are always printed.
@@ -1337,7 +1337,7 @@ func isTypeName(x ast.Expr) bool {
 	return false
 }
 
-func stripParens(x ast.Expr) ast.Expr {
+func stripParensCompLit(x ast.Expr) ast.Expr {
 	if px, strip := x.(*ast.ParenExpr); strip {
 		// parentheses must not be stripped if there are any
 		// unparenthesized composite literals starting with
@@ -1357,15 +1357,15 @@ func stripParens(x ast.Expr) ast.Expr {
 			return true
 		})
 		if strip {
-			return stripParens(px.X)
+			return stripParensCompLit(px.X)
 		}
 	}
 	return x
 }
 
-func stripParensAlways(x ast.Expr) ast.Expr {
+func stripParens(x ast.Expr) ast.Expr {
 	if x, ok := x.(*ast.ParenExpr); ok {
-		return stripParensAlways(x.X)
+		return stripParens(x.X)
 	}
 	return x
 }
@@ -1379,7 +1379,7 @@ func (p *printer) controlClause(isForStmt bool, init ast.Stmt, expr ast.Expr, po
 	if init == nil && post == nil {
 		// no semicolons required
 		if expr != nil {
-			p.expr(stripParens(expr))
+			p.expr(stripParensCompLit(expr))
 			needsBlank = true
 		}
 	} else {
@@ -1390,7 +1390,7 @@ func (p *printer) controlClause(isForStmt bool, init ast.Stmt, expr ast.Expr, po
 		}
 		p.print(token.SEMICOLON, blank)
 		if expr != nil {
-			p.expr(stripParens(expr))
+			p.expr(stripParensCompLit(expr))
 			needsBlank = true
 		}
 		if isForStmt {
@@ -1410,11 +1410,11 @@ func (p *printer) controlClause(isForStmt bool, init ast.Stmt, expr ast.Expr, po
 // isCompositeLitLike reports whether x is a composite literal or an expression
 // whose core is a composite literal (e.g. &T{...}), ignoring parentheses.
 func isCompositeLitLike(x ast.Expr) bool {
-	switch x := stripParensAlways(x).(type) {
+	switch x := stripParens(x).(type) {
 	case *ast.CompositeLit:
 		return true
 	case *ast.UnaryExpr:
-		_, ok := stripParensAlways(x.X).(*ast.CompositeLit)
+		_, ok := stripParens(x.X).(*ast.CompositeLit)
 		return x.Op == token.AND && ok
 	}
 	return false
@@ -1656,7 +1656,7 @@ func (p *printer) stmt(stmt ast.Stmt, nextIsRBrace bool) {
 			p.print(s.Tok, blank)
 		}
 		p.print(token.RANGE, blank)
-		p.expr(stripParens(s.X))
+		p.expr(stripParensCompLit(s.X))
 		p.exprLev = lev
 		p.print(blank)
 		p.block(s.Body, 1)
