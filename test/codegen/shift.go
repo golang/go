@@ -206,6 +206,7 @@ func rshConst32Uto32U(v uint32, a []int8) {
 
 func rshConst32Uto16U(v uint32, a []int8) {
 	// riscv64:"SRLIW " "MOVHU" -"SLLI"
+	// ppc64x:"MOVHZ"
 	a[1] = a[uint16(v>>15)]
 	// riscv64:"SRLIW " -"MOVHU" -"SLLI"
 	a[2] = a[uint16(v>>16)]
