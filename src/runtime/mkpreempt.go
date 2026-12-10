@@ -478,7 +478,15 @@ type xRegs struct {
 
 // xRegsNoXSAVEC is the extended register state that asyncPreempt saves on
 // CPUs without XSAVEC.
-`+xRegsStruct("xRegsNoXSAVEC", &lZRegs))
+`+strings.TrimSuffix(xRegsStruct("xRegsNoXSAVEC", &lZRegs), "}\n")+`
+	// upperNonzero is set by copyFrom (not asyncPreempt) if any of the saved
+	// bits above the low 128 of Y0-Y15 or Z0-Z15 are non-zero. If it's false,
+	// asyncPreempt restores only X0-X15 and clears the upper bits with
+	// VZEROUPPER, rather than leaving them in use. There's no equivalent in
+	// the XSAVEC path, since XRSTOR does this using XSTATE_BV.
+	upperNonzero bool
+}
+`)
 
 	p("PUSHQ BP")
 	p("MOVQ SP, BP")
@@ -612,13 +620,42 @@ skipLo16:
 	lXRegs.restore(g)
 	p("JMP restoreGPs")
 
+	// Without XSAVEC, the obvious restore would load every Y or Z register
+	// in full, leaving the upper bits of the vector registers in use
+	// (dirty), even if they are all zero, and most preempted goroutines
+	// don't use wide vectors at all. Instead, if copyFrom found that the
+	// saved upper bits of Y0-Y15 or Z0-Z15 are all zero, restore only
+	// X0-X15, using VEX.128 moves, and clear the upper bits with
+	// VZEROUPPER, which returns them to their initial state. This produces
+	// the same register values as a full restore.
+	lXVRegs := lXRegs
+	lXVRegs.regs = append([]regSeq(nil), lXRegs.regs...)
+	for i := range lXVRegs.regs {
+		lXVRegs.regs[i].restoreOp = "VMOVDQU"
+	}
+
 	label("restoreAVX:")
+	p("CMPB xRegsNoXSAVEC_upperNonzero(%s), $0", xReg)
+	p("JEQ restoreAVXOnlyX")
 	lYRegs.restore(g)
 	p("JMP restoreGPs")
 
 	label("restoreAVX512:")
-	lZRegs.restore(g)
+	// Restore K0-K7 and Z16-Z31 in full. They aren't affected by
+	// VZEROUPPER, and legacy SSE instructions can't access them.
+	lZRegsHi := layout{sp: lZRegs.sp, regs: lZRegs.regs[numXRegs:]}
+	lZRegsLo := layout{sp: lZRegs.sp, regs: lZRegs.regs[:numXRegs]}
+	lZRegsHi.restore(g)
+	p("CMPB xRegsNoXSAVEC_upperNonzero(%s), $0", xReg)
+	p("JEQ restoreAVXOnlyX")
+	lZRegsLo.restore(g)
 	p("JMP restoreGPs")
+
+	// Shared by restoreAVX and restoreAVX512 when the upper bits are zero.
+	label("restoreAVXOnlyX:")
+	lXVRegs.restore(g)
+	p("VZEROUPPER")
+	// Fall through to restoreGPs.
 
 	label("restoreGPs:")
 	p("// Restore GPs")
