@@ -485,6 +485,7 @@ func netmarshalOld() bool {
 // is the same format as [netip.Addr.String].
 // With 'GODEBUG=netmarshal=0', default in Go 1.28, the output
 // is the base64 encoding of the underlying bytes.
+// When len(m) is zero, it returns an empty slice.
 // Invalid IPMask values are always encoded as base64 strings with no error.
 func (m IPMask) MarshalText() ([]byte, error) {
 	// For backward compatibility, marshal as plain []byte.
