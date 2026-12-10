@@ -56,6 +56,13 @@ body:
     validations:
       required: true
   - type: textarea
+    id: discovery
+    attributes:
+      label: "How did you discover this issue?"
+      description: For example, did this issue occur while running gopls in your codebase? Alternatively, did you find this issue via inspection or fuzzing of the source code?
+    validations:
+      required: true
+  - type: textarea
     id: editor-and-settings
     attributes:
       label: "Editor and settings"
