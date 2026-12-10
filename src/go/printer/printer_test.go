@@ -863,8 +863,11 @@ func TestCompositeLitInControlClause(t *testing.T) { // issue 43598
 		expr string // expression in a context that doesn't require parentheses
 		want string // expression as printed in a control clause
 	}{
-		// parentheses required
+		// parentheses required and introduced in control clause
+		// (this can only happen for incorrectly constructed ASTs)
 		{"T{}", "(T{})"},
+		{"-T{}", "-(T{})"},
+		{"*T{}", "*(T{})"},
 		{"x == T{}", "x == (T{})"},
 		{"x == p.T{}", "x == (p.T{})"},
 		{"x == T[int]{}", "x == (T[int]{})"},
@@ -872,18 +875,28 @@ func TestCompositeLitInControlClause(t *testing.T) { // issue 43598
 		{"&T{} == x", "&(T{}) == x"},
 		{"T{}.m()", "(T{}).m()"},
 		{"T{1, 2}[i]", "(T{1, 2})[i]"},
+		// {"{} == x", "({} == x)"}, // disabled: not yet supported
+
+		// parentheses required, at least one level of enclosing parentheses left in place
+		{"x == (T{})", "x == (T{})"},
+		{"x == (((T{})))", "x == (T{})"},
+		{"(x == T{})", "(x == T{})"},
+		{"(((x == T{})))", "(x == T{})"},
+		// {"(x == {})", "(x == {})"},     // disabled: not yet supported
+		// {"(((x == {})))", "(x == {})"}, // disabled: not yet supported
 
 		// parentheses required: the parser accepts these invalid
 		// composite literal types and so must the printer
 		{"f().T{}", "(f().T{})"},
 		{"x == f().T{}", "x == (f().T{})"},
+		{"(((x == f().T{})))", "(x == f().T{})"},
 		{"x == a[i].T[int]{}", "x == (a[i].T[int]{})"},
+		{"(((x == a[i].T[int]{})))", "(x == a[i].T[int]{})"},
 		{"T{}.U{}", "(T{}.U{})"},
 		{"T{}.U[V{}]{}", "(T{}.U[V{}]{})"},
+		{"(((T{}.U[V{}]{})))", "(T{}.U[V{}]{})"},
 
 		// no parentheses required
-		{"(T{})", "(T{})"},
-		{"(x == T{})", "(x == T{})"},
 		{"x == []T{T{}}", "x == []T{T{}}"},
 		{"x == struct{}{}", "x == struct{}{}"},
 		{"x == map[T]T{T{}: T{}}[T{}]", "x == map[T]T{T{}: T{}}[T{}]"},
@@ -891,6 +904,13 @@ func TestCompositeLitInControlClause(t *testing.T) { // issue 43598
 		{"a[T{}.i:]", "a[T{}.i:]"},
 		{"x == [len(T{})]int{}", "x == [len(T{})]int{}"},
 		{"func() bool { return x == T{} }()", "func() bool { return x == T{} }()"},
+
+		// technically no parentheses required, but retained or introduced for consistency
+		// (makes it easier to transition from untyped to typed composite literals)
+		// (related: go.dev/issue/83887)
+		// {"(x == {})", "(x == {})"},     // disabled: not yet supported
+		// {"(((x == {})))", "(x == {})"}, // disabled: not yet supported
+		// {"x == {}", "(x == {})"},       // disabled: not yet supported
 	} {
 		for _, s := range stmts {
 			fset := token.NewFileSet()
