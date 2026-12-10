@@ -769,6 +769,7 @@ var depsRules = `
 	golang.org/x/tools/..., golang.org/x/tools/go/types/objectpath,
 	go/types/exportdata, runtime/debug, runtime/pprof,
 	internal/profile,
+	internal/analysis/gotestchecker/fob,
 	internal/analysis/gotestchecker/protocol
 	< internal/analysis/gotestchecker;
 

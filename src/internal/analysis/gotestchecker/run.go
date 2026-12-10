@@ -7,7 +7,6 @@ package gotestchecker
 // This file defines the analysis of a single package.
 
 import (
-	"encoding/gob"
 	"encoding/json"
 	"fmt"
 	"go/analysis"
@@ -488,31 +487,6 @@ func trimStack(stack []byte, recoverer any) string {
 	}
 	return strings.Join(lines[start:end], "\n")
 }
-
-// registerFactType registers the concrete type of a fact with gob,
-// under a name that includes the full package path of its type, so
-// that fact types of the same name in different packages do not
-// conflict. (For a pointer type, which every fact type is,
-// gob.Register would use only the package name: see the NOTE in its
-// implementation.)
-func registerFactType(f analysis.Fact) {
-	t := reflect.TypeOf(f)
-	name := t.String()
-	if t.Kind() == reflect.Pointer && t.Elem().Name() != "" {
-		name = "*" + t.Elem().PkgPath() + "." + t.Elem().Name()
-	}
-	registeredMu.Lock()
-	defer registeredMu.Unlock()
-	if !registered[t] {
-		registered[t] = true
-		gob.RegisterName(name, f)
-	}
-}
-
-var (
-	registeredMu sync.Mutex
-	registered   = make(map[reflect.Type]bool)
-)
 
 func init() {
 	// Keep analysisModule in sync with the Module types.

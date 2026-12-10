@@ -9,6 +9,7 @@ package gotestchecker
 import (
 	"go/analysis"
 	"go/types"
+	"reflect"
 )
 
 // Analyzers returns the valid analyzers reachable from vars, in the
@@ -25,4 +26,11 @@ type FactSet = factSet
 // by package path. See newFactSet.
 func DecodeFacts(pkg *types.Package, imports map[string]*types.Package, factTypes []analysis.Fact, encodings map[string][]byte) (*FactSet, error) {
 	return newFactSet(pkg, factTypes, imports, encodings)
+}
+
+// Decoded reports whether the set holds a fact about obj of the same
+// type as fact, and whether that fact has been decoded.
+func (s *FactSet) Decoded(obj types.Object, fact analysis.Fact) (present, decoded bool) {
+	v := s.m[factKey{pkg: obj.Pkg(), obj: obj, t: reflect.TypeOf(fact)}]
+	return v != nil, v != nil && v.fact != nil
 }
