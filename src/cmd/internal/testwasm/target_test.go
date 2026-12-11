@@ -6,6 +6,7 @@ package testwasm
 
 import (
 	"flag"
+	"internal/buildcfg"
 	"testing"
 )
 
@@ -30,4 +31,12 @@ func targetGOOSes(t *testing.T) []string {
 	}
 	t.Skipf("no Wasm module tests for -target=%s", *target)
 	return nil
+}
+
+// requireGOWASMStackSwitch skips t unless GOWASM=stackswitch is set.
+func requireGOWASMStackSwitch(t *testing.T) {
+	t.Helper()
+	if !buildcfg.GOWASM.StackSwitch {
+		t.Skip("GOWASM=stackswitch not set")
+	}
 }

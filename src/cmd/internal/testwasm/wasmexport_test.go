@@ -56,11 +56,12 @@ func panicky() { panic("panicky") }
 
 // TestWasmExportStackSwitchWasmtime builds a wasip1 library with
 // GOWASM=stackswitch and calls //go:wasmexport functions from wasmtime, if
-// a version supporting stack switching is in $PATH. add switches
-// goroutines, runs the GC, and grows its stack, which it can do only in a
-// continuation (wasm_export_call). recov recovers a panic before returning
-// to the export wrapper.
+// GOWASM=stackswitch is set and a version supporting stack switching is in
+// $PATH. add switches goroutines, runs the GC, and grows its stack, which
+// it can do only in a continuation (wasm_export_call). recov recovers a
+// panic before returning to the export wrapper.
 func TestWasmExportStackSwitchWasmtime(t *testing.T) {
+	requireGOWASMStackSwitch(t)
 	testenv.MustHaveGoBuild(t)
 	if !slices.Contains(targetGOOSes(t), "wasip1") {
 		t.Skip("wasip1 not among the targets")

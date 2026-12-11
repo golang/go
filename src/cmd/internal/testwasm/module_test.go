@@ -622,7 +622,8 @@ func nodeMajorVersion(path string) int {
 // GOWASM=stackswitch, validators enable stack switching and its
 // prerequisite proposals (exception handling, typed function references,
 // and GC). Without it, those proposals are disabled where possible to
-// verify that the module does not use them.
+// verify that the module does not use them. The stackswitch cases run
+// only when GOWASM=stackswitch is set.
 func TestValidateLinked(t *testing.T) {
 	for _, v := range validators {
 		t.Run(v.name, func(t *testing.T) {
@@ -633,6 +634,9 @@ func TestValidateLinked(t *testing.T) {
 			for _, goos := range targetGOOSes(t) {
 				for _, gowasm := range []string{"", "stackswitch"} {
 					t.Run(goos+"/GOWASM="+gowasm, func(t *testing.T) {
+						if gowasm == "stackswitch" {
+							requireGOWASMStackSwitch(t)
+						}
 						file := linkHello(t, goos, gowasm)
 						args := v.args(t, path, file, gowasm)
 						if args == nil {
