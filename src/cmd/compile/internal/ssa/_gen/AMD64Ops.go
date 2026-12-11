@@ -571,6 +571,11 @@ func init() {
 		{name: "SHLL", argLength: 2, reg: gp21shift, asm: "SHLL", resultInArg0: true, clobberFlags: true, earlyOk: true, zeroUpperBits: 32},
 		{name: "SHLQconst", argLength: 1, reg: gp11, asm: "SHLQ", aux: "Int8", resultInArg0: true, clobberFlags: true, earlyOk: true},
 		{name: "SHLLconst", argLength: 1, reg: gp11, asm: "SHLL", aux: "Int8", resultInArg0: true, clobberFlags: true, earlyOk: true, zeroUpperBits: 32},
+		// Shift with non-zero constant count, producing (result, flags).
+		// Note: auxint must be non-zero (0 does not affect flags on x86), and
+		// CF/OF differ from TEST; only EQ/NE (ZF) may consume these flags.
+		{name: "SHLQconstflags", argLength: 1, reg: gp11flags, asm: "SHLQ", aux: "Int8", resultInArg0: true},
+		{name: "SHLLconstflags", argLength: 1, reg: gp11flags, asm: "SHLL", aux: "Int8", resultInArg0: true, zeroUpperBits: 32},
 
 		{name: "SHRQ", argLength: 2, reg: gp21shift, asm: "SHRQ", resultInArg0: true, clobberFlags: true, earlyOk: true},
 		{name: "SHRL", argLength: 2, reg: gp21shift, asm: "SHRL", resultInArg0: true, clobberFlags: true, earlyOk: true, zeroUpperBits: 32},
@@ -580,6 +585,8 @@ func init() {
 		{name: "SHRLconst", argLength: 1, reg: gp11, asm: "SHRL", aux: "Int8", resultInArg0: true, clobberFlags: true, earlyOk: true, zeroUpperBits: 32},
 		{name: "SHRWconst", argLength: 1, reg: gp11, asm: "SHRW", aux: "Int8", resultInArg0: true, clobberFlags: true, earlyOk: true},
 		{name: "SHRBconst", argLength: 1, reg: gp11, asm: "SHRB", aux: "Int8", resultInArg0: true, clobberFlags: true, earlyOk: true},
+		{name: "SHRQconstflags", argLength: 1, reg: gp11flags, asm: "SHRQ", aux: "Int8", resultInArg0: true},
+		{name: "SHRLconstflags", argLength: 1, reg: gp11flags, asm: "SHRL", aux: "Int8", resultInArg0: true, zeroUpperBits: 32},
 
 		{name: "SARQ", argLength: 2, reg: gp21shift, asm: "SARQ", resultInArg0: true, clobberFlags: true, earlyOk: true},
 		{name: "SARL", argLength: 2, reg: gp21shift, asm: "SARL", resultInArg0: true, clobberFlags: true, earlyOk: true, zeroUpperBits: 32},
@@ -589,6 +596,8 @@ func init() {
 		{name: "SARLconst", argLength: 1, reg: gp11, asm: "SARL", aux: "Int8", resultInArg0: true, clobberFlags: true, earlyOk: true, zeroUpperBits: 32},
 		{name: "SARWconst", argLength: 1, reg: gp11, asm: "SARW", aux: "Int8", resultInArg0: true, clobberFlags: true, earlyOk: true},
 		{name: "SARBconst", argLength: 1, reg: gp11, asm: "SARB", aux: "Int8", resultInArg0: true, clobberFlags: true, earlyOk: true},
+		{name: "SARQconstflags", argLength: 1, reg: gp11flags, asm: "SARQ", aux: "Int8", resultInArg0: true},
+		{name: "SARLconstflags", argLength: 1, reg: gp11flags, asm: "SARL", aux: "Int8", resultInArg0: true, zeroUpperBits: 32},
 
 		// RO{L,R}x: rotate instructions
 		// computes arg0 rotate (L=left,R=right) arg1 bits.

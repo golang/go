@@ -429,6 +429,8 @@ const (
 	OpAMD64SHLL
 	OpAMD64SHLQconst
 	OpAMD64SHLLconst
+	OpAMD64SHLQconstflags
+	OpAMD64SHLLconstflags
 	OpAMD64SHRQ
 	OpAMD64SHRL
 	OpAMD64SHRW
@@ -437,6 +439,8 @@ const (
 	OpAMD64SHRLconst
 	OpAMD64SHRWconst
 	OpAMD64SHRBconst
+	OpAMD64SHRQconstflags
+	OpAMD64SHRLconstflags
 	OpAMD64SARQ
 	OpAMD64SARL
 	OpAMD64SARW
@@ -445,6 +449,8 @@ const (
 	OpAMD64SARLconst
 	OpAMD64SARWconst
 	OpAMD64SARBconst
+	OpAMD64SARQconstflags
+	OpAMD64SARLconstflags
 	OpAMD64ROLQ
 	OpAMD64ROLL
 	OpAMD64ROLW
@@ -15943,6 +15949,39 @@ var OpcodeTable = [...]OpInfo{
 		},
 	},
 	{
+		Name:         "SHLQconstflags",
+		AuxType:      AuxTypeInt8,
+		ArgLen:       1,
+		ResultInArg0: true,
+		asm:          x86.ASHLQ,
+		Reg: RegInfo{
+			Inputs: []InputInfo{
+				{0, RegMask{V1: 49135, V2: 0}}, // AX CX DX BX BP SI DI R8 R9 R10 R11 R12 R13 R15
+			},
+			Outputs: []OutputInfo{
+				{1, RegMask{V1: 0, V2: 0}},
+				{0, RegMask{V1: 49135, V2: 0}}, // AX CX DX BX BP SI DI R8 R9 R10 R11 R12 R13 R15
+			},
+		},
+	},
+	{
+		Name:          "SHLLconstflags",
+		AuxType:       AuxTypeInt8,
+		ArgLen:        1,
+		ResultInArg0:  true,
+		asm:           x86.ASHLL,
+		ZeroUpperBits: 32,
+		Reg: RegInfo{
+			Inputs: []InputInfo{
+				{0, RegMask{V1: 49135, V2: 0}}, // AX CX DX BX BP SI DI R8 R9 R10 R11 R12 R13 R15
+			},
+			Outputs: []OutputInfo{
+				{1, RegMask{V1: 0, V2: 0}},
+				{0, RegMask{V1: 49135, V2: 0}}, // AX CX DX BX BP SI DI R8 R9 R10 R11 R12 R13 R15
+			},
+		},
+	},
+	{
 		Name:         "SHRQ",
 		ArgLen:       2,
 		ResultInArg0: true,
@@ -16081,6 +16120,39 @@ var OpcodeTable = [...]OpInfo{
 		},
 	},
 	{
+		Name:         "SHRQconstflags",
+		AuxType:      AuxTypeInt8,
+		ArgLen:       1,
+		ResultInArg0: true,
+		asm:          x86.ASHRQ,
+		Reg: RegInfo{
+			Inputs: []InputInfo{
+				{0, RegMask{V1: 49135, V2: 0}}, // AX CX DX BX BP SI DI R8 R9 R10 R11 R12 R13 R15
+			},
+			Outputs: []OutputInfo{
+				{1, RegMask{V1: 0, V2: 0}},
+				{0, RegMask{V1: 49135, V2: 0}}, // AX CX DX BX BP SI DI R8 R9 R10 R11 R12 R13 R15
+			},
+		},
+	},
+	{
+		Name:          "SHRLconstflags",
+		AuxType:       AuxTypeInt8,
+		ArgLen:        1,
+		ResultInArg0:  true,
+		asm:           x86.ASHRL,
+		ZeroUpperBits: 32,
+		Reg: RegInfo{
+			Inputs: []InputInfo{
+				{0, RegMask{V1: 49135, V2: 0}}, // AX CX DX BX BP SI DI R8 R9 R10 R11 R12 R13 R15
+			},
+			Outputs: []OutputInfo{
+				{1, RegMask{V1: 0, V2: 0}},
+				{0, RegMask{V1: 49135, V2: 0}}, // AX CX DX BX BP SI DI R8 R9 R10 R11 R12 R13 R15
+			},
+		},
+	},
+	{
 		Name:         "SARQ",
 		ArgLen:       2,
 		ResultInArg0: true,
@@ -16214,6 +16286,39 @@ var OpcodeTable = [...]OpInfo{
 				{0, RegMask{V1: 49135, V2: 0}}, // AX CX DX BX BP SI DI R8 R9 R10 R11 R12 R13 R15
 			},
 			Outputs: []OutputInfo{
+				{0, RegMask{V1: 49135, V2: 0}}, // AX CX DX BX BP SI DI R8 R9 R10 R11 R12 R13 R15
+			},
+		},
+	},
+	{
+		Name:         "SARQconstflags",
+		AuxType:      AuxTypeInt8,
+		ArgLen:       1,
+		ResultInArg0: true,
+		asm:          x86.ASARQ,
+		Reg: RegInfo{
+			Inputs: []InputInfo{
+				{0, RegMask{V1: 49135, V2: 0}}, // AX CX DX BX BP SI DI R8 R9 R10 R11 R12 R13 R15
+			},
+			Outputs: []OutputInfo{
+				{1, RegMask{V1: 0, V2: 0}},
+				{0, RegMask{V1: 49135, V2: 0}}, // AX CX DX BX BP SI DI R8 R9 R10 R11 R12 R13 R15
+			},
+		},
+	},
+	{
+		Name:          "SARLconstflags",
+		AuxType:       AuxTypeInt8,
+		ArgLen:        1,
+		ResultInArg0:  true,
+		asm:           x86.ASARL,
+		ZeroUpperBits: 32,
+		Reg: RegInfo{
+			Inputs: []InputInfo{
+				{0, RegMask{V1: 49135, V2: 0}}, // AX CX DX BX BP SI DI R8 R9 R10 R11 R12 R13 R15
+			},
+			Outputs: []OutputInfo{
+				{1, RegMask{V1: 0, V2: 0}},
 				{0, RegMask{V1: 49135, V2: 0}}, // AX CX DX BX BP SI DI R8 R9 R10 R11 R12 R13 R15
 			},
 		},

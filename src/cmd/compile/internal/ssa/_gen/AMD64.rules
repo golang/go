@@ -1753,15 +1753,25 @@
 // Convert atomic logical operations to easier ones if we don't use the result.
 (Select1 a:(LoweredAtomic(And64|And32|Or64|Or32) ptr val mem)) && a.Uses == 1 && ssa.Clobber(a) => ((ANDQ|ANDL|ORQ|ORL)lock ptr val mem)
 
-// If we are checking the results of an add, use the flags directly from the add.
-// Note that this only works for EQ/NE. ADD sets the CF/OF flags differently
-// than TEST sets them.
+// If we are checking the results of an add or non-zero constant shift,
+// use the flags directly from the op.
+// Note that this only works for EQ/NE. ADD and shifts set the CF/OF flags
+// differently than TEST sets them, and a 0 shift does not affect flags.
 // Note also that a.Args[0] here refers to the post-flagify'd value.
 ((EQ|NE) t:(TESTQ a:(ADDQconst [c] x) a)) && t.Uses == 1 && flagify(a) => ((EQ|NE) (Select1 <types.TypeFlags> a.Args[0]))
 ((EQ|NE) t:(TESTL a:(ADDLconst [c] x) a)) && t.Uses == 1 && flagify(a) => ((EQ|NE) (Select1 <types.TypeFlags> a.Args[0]))
+((EQ|NE) t:(TESTQ a:(SHRQconst [c] x) a)) && c > 0 && t.Uses == 1 && flagify(a) => ((EQ|NE) (Select1 <types.TypeFlags> a.Args[0]))
+((EQ|NE) t:(TESTL a:(SHRLconst [c] x) a)) && c > 0 && t.Uses == 1 && flagify(a) => ((EQ|NE) (Select1 <types.TypeFlags> a.Args[0]))
+((EQ|NE) t:(TESTQ a:(SHLQconst [c] x) a)) && c > 0 && t.Uses == 1 && flagify(a) => ((EQ|NE) (Select1 <types.TypeFlags> a.Args[0]))
+((EQ|NE) t:(TESTL a:(SHLLconst [c] x) a)) && c > 0 && t.Uses == 1 && flagify(a) => ((EQ|NE) (Select1 <types.TypeFlags> a.Args[0]))
+((EQ|NE) t:(TESTQ a:(SARQconst [c] x) a)) && c > 0 && t.Uses == 1 && flagify(a) => ((EQ|NE) (Select1 <types.TypeFlags> a.Args[0]))
+((EQ|NE) t:(TESTL a:(SARLconst [c] x) a)) && c > 0 && t.Uses == 1 && flagify(a) => ((EQ|NE) (Select1 <types.TypeFlags> a.Args[0]))
 
 // If we don't use the flags any more, just use the standard op.
 (Select0 a:(ADD(Q|L)constflags [c] x)) && a.Uses == 1 => (ADD(Q|L)const [c] x)
+(Select0 a:(SHR(Q|L)constflags [c] x)) && a.Uses == 1 => (SHR(Q|L)const [c] x)
+(Select0 a:(SHL(Q|L)constflags [c] x)) && a.Uses == 1 => (SHL(Q|L)const [c] x)
+(Select0 a:(SAR(Q|L)constflags [c] x)) && a.Uses == 1 => (SAR(Q|L)const [c] x)
 
 // SIMD lowering rules
 

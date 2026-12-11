@@ -112688,6 +112688,114 @@ func rewriteValue_OpSelect0(v *ssa.Value) bool {
 		v.AddArg(x)
 		return true
 	}
+	// match: (Select0 a:(SHRQconstflags [c] x))
+	// cond: a.Uses == 1
+	// result: (SHRQconst [c] x)
+	for {
+		a := v_0
+		if a.Op != ssaop.OpAMD64SHRQconstflags {
+			break
+		}
+		c := ssa.AuxIntToInt8(a.AuxInt)
+		x := a.Args[0]
+		if !(a.Uses == 1) {
+			break
+		}
+		v.Reset(ssaop.OpAMD64SHRQconst)
+		v.AuxInt = ssa.Int8ToAuxInt(c)
+		v.AddArg(x)
+		return true
+	}
+	// match: (Select0 a:(SHRLconstflags [c] x))
+	// cond: a.Uses == 1
+	// result: (SHRLconst [c] x)
+	for {
+		a := v_0
+		if a.Op != ssaop.OpAMD64SHRLconstflags {
+			break
+		}
+		c := ssa.AuxIntToInt8(a.AuxInt)
+		x := a.Args[0]
+		if !(a.Uses == 1) {
+			break
+		}
+		v.Reset(ssaop.OpAMD64SHRLconst)
+		v.AuxInt = ssa.Int8ToAuxInt(c)
+		v.AddArg(x)
+		return true
+	}
+	// match: (Select0 a:(SHLQconstflags [c] x))
+	// cond: a.Uses == 1
+	// result: (SHLQconst [c] x)
+	for {
+		a := v_0
+		if a.Op != ssaop.OpAMD64SHLQconstflags {
+			break
+		}
+		c := ssa.AuxIntToInt8(a.AuxInt)
+		x := a.Args[0]
+		if !(a.Uses == 1) {
+			break
+		}
+		v.Reset(ssaop.OpAMD64SHLQconst)
+		v.AuxInt = ssa.Int8ToAuxInt(c)
+		v.AddArg(x)
+		return true
+	}
+	// match: (Select0 a:(SHLLconstflags [c] x))
+	// cond: a.Uses == 1
+	// result: (SHLLconst [c] x)
+	for {
+		a := v_0
+		if a.Op != ssaop.OpAMD64SHLLconstflags {
+			break
+		}
+		c := ssa.AuxIntToInt8(a.AuxInt)
+		x := a.Args[0]
+		if !(a.Uses == 1) {
+			break
+		}
+		v.Reset(ssaop.OpAMD64SHLLconst)
+		v.AuxInt = ssa.Int8ToAuxInt(c)
+		v.AddArg(x)
+		return true
+	}
+	// match: (Select0 a:(SARQconstflags [c] x))
+	// cond: a.Uses == 1
+	// result: (SARQconst [c] x)
+	for {
+		a := v_0
+		if a.Op != ssaop.OpAMD64SARQconstflags {
+			break
+		}
+		c := ssa.AuxIntToInt8(a.AuxInt)
+		x := a.Args[0]
+		if !(a.Uses == 1) {
+			break
+		}
+		v.Reset(ssaop.OpAMD64SARQconst)
+		v.AuxInt = ssa.Int8ToAuxInt(c)
+		v.AddArg(x)
+		return true
+	}
+	// match: (Select0 a:(SARLconstflags [c] x))
+	// cond: a.Uses == 1
+	// result: (SARLconst [c] x)
+	for {
+		a := v_0
+		if a.Op != ssaop.OpAMD64SARLconstflags {
+			break
+		}
+		c := ssa.AuxIntToInt8(a.AuxInt)
+		x := a.Args[0]
+		if !(a.Uses == 1) {
+			break
+		}
+		v.Reset(ssaop.OpAMD64SARLconst)
+		v.AuxInt = ssa.Int8ToAuxInt(c)
+		v.AddArg(x)
+		return true
+	}
 	return false
 }
 func rewriteValue_OpSelect1(v *ssa.Value) bool {
@@ -115942,6 +116050,150 @@ func RewriteBlock(b *ssa.Block) bool {
 			}
 			break
 		}
+		// match: (EQ t:(TESTQ a:(SHRQconst [c] x) a))
+		// cond: c > 0 && t.Uses == 1 && flagify(a)
+		// result: (EQ (Select1 <types.TypeFlags> a.Args[0]))
+		for b.Controls[0].Op == ssaop.OpAMD64TESTQ {
+			t := b.Controls[0]
+			_ = t.Args[1]
+			t_0 := t.Args[0]
+			t_1 := t.Args[1]
+			for _i0 := 0; _i0 <= 1; _i0, t_0, t_1 = _i0+1, t_1, t_0 {
+				a := t_0
+				if a.Op != ssaop.OpAMD64SHRQconst {
+					continue
+				}
+				c := ssa.AuxIntToInt8(a.AuxInt)
+				if a != t_1 || !(c > 0 && t.Uses == 1 && flagify(a)) {
+					continue
+				}
+				v0 := b.NewValue0(t.Pos, ssaop.OpSelect1, types.TypeFlags)
+				v0.AddArg(a.Args[0])
+				b.ResetWithControl(block.BlockAMD64EQ, v0)
+				return true
+			}
+			break
+		}
+		// match: (EQ t:(TESTL a:(SHRLconst [c] x) a))
+		// cond: c > 0 && t.Uses == 1 && flagify(a)
+		// result: (EQ (Select1 <types.TypeFlags> a.Args[0]))
+		for b.Controls[0].Op == ssaop.OpAMD64TESTL {
+			t := b.Controls[0]
+			_ = t.Args[1]
+			t_0 := t.Args[0]
+			t_1 := t.Args[1]
+			for _i0 := 0; _i0 <= 1; _i0, t_0, t_1 = _i0+1, t_1, t_0 {
+				a := t_0
+				if a.Op != ssaop.OpAMD64SHRLconst {
+					continue
+				}
+				c := ssa.AuxIntToInt8(a.AuxInt)
+				if a != t_1 || !(c > 0 && t.Uses == 1 && flagify(a)) {
+					continue
+				}
+				v0 := b.NewValue0(t.Pos, ssaop.OpSelect1, types.TypeFlags)
+				v0.AddArg(a.Args[0])
+				b.ResetWithControl(block.BlockAMD64EQ, v0)
+				return true
+			}
+			break
+		}
+		// match: (EQ t:(TESTQ a:(SHLQconst [c] x) a))
+		// cond: c > 0 && t.Uses == 1 && flagify(a)
+		// result: (EQ (Select1 <types.TypeFlags> a.Args[0]))
+		for b.Controls[0].Op == ssaop.OpAMD64TESTQ {
+			t := b.Controls[0]
+			_ = t.Args[1]
+			t_0 := t.Args[0]
+			t_1 := t.Args[1]
+			for _i0 := 0; _i0 <= 1; _i0, t_0, t_1 = _i0+1, t_1, t_0 {
+				a := t_0
+				if a.Op != ssaop.OpAMD64SHLQconst {
+					continue
+				}
+				c := ssa.AuxIntToInt8(a.AuxInt)
+				if a != t_1 || !(c > 0 && t.Uses == 1 && flagify(a)) {
+					continue
+				}
+				v0 := b.NewValue0(t.Pos, ssaop.OpSelect1, types.TypeFlags)
+				v0.AddArg(a.Args[0])
+				b.ResetWithControl(block.BlockAMD64EQ, v0)
+				return true
+			}
+			break
+		}
+		// match: (EQ t:(TESTL a:(SHLLconst [c] x) a))
+		// cond: c > 0 && t.Uses == 1 && flagify(a)
+		// result: (EQ (Select1 <types.TypeFlags> a.Args[0]))
+		for b.Controls[0].Op == ssaop.OpAMD64TESTL {
+			t := b.Controls[0]
+			_ = t.Args[1]
+			t_0 := t.Args[0]
+			t_1 := t.Args[1]
+			for _i0 := 0; _i0 <= 1; _i0, t_0, t_1 = _i0+1, t_1, t_0 {
+				a := t_0
+				if a.Op != ssaop.OpAMD64SHLLconst {
+					continue
+				}
+				c := ssa.AuxIntToInt8(a.AuxInt)
+				if a != t_1 || !(c > 0 && t.Uses == 1 && flagify(a)) {
+					continue
+				}
+				v0 := b.NewValue0(t.Pos, ssaop.OpSelect1, types.TypeFlags)
+				v0.AddArg(a.Args[0])
+				b.ResetWithControl(block.BlockAMD64EQ, v0)
+				return true
+			}
+			break
+		}
+		// match: (EQ t:(TESTQ a:(SARQconst [c] x) a))
+		// cond: c > 0 && t.Uses == 1 && flagify(a)
+		// result: (EQ (Select1 <types.TypeFlags> a.Args[0]))
+		for b.Controls[0].Op == ssaop.OpAMD64TESTQ {
+			t := b.Controls[0]
+			_ = t.Args[1]
+			t_0 := t.Args[0]
+			t_1 := t.Args[1]
+			for _i0 := 0; _i0 <= 1; _i0, t_0, t_1 = _i0+1, t_1, t_0 {
+				a := t_0
+				if a.Op != ssaop.OpAMD64SARQconst {
+					continue
+				}
+				c := ssa.AuxIntToInt8(a.AuxInt)
+				if a != t_1 || !(c > 0 && t.Uses == 1 && flagify(a)) {
+					continue
+				}
+				v0 := b.NewValue0(t.Pos, ssaop.OpSelect1, types.TypeFlags)
+				v0.AddArg(a.Args[0])
+				b.ResetWithControl(block.BlockAMD64EQ, v0)
+				return true
+			}
+			break
+		}
+		// match: (EQ t:(TESTL a:(SARLconst [c] x) a))
+		// cond: c > 0 && t.Uses == 1 && flagify(a)
+		// result: (EQ (Select1 <types.TypeFlags> a.Args[0]))
+		for b.Controls[0].Op == ssaop.OpAMD64TESTL {
+			t := b.Controls[0]
+			_ = t.Args[1]
+			t_0 := t.Args[0]
+			t_1 := t.Args[1]
+			for _i0 := 0; _i0 <= 1; _i0, t_0, t_1 = _i0+1, t_1, t_0 {
+				a := t_0
+				if a.Op != ssaop.OpAMD64SARLconst {
+					continue
+				}
+				c := ssa.AuxIntToInt8(a.AuxInt)
+				if a != t_1 || !(c > 0 && t.Uses == 1 && flagify(a)) {
+					continue
+				}
+				v0 := b.NewValue0(t.Pos, ssaop.OpSelect1, types.TypeFlags)
+				v0.AddArg(a.Args[0])
+				b.ResetWithControl(block.BlockAMD64EQ, v0)
+				return true
+			}
+			break
+		}
 		// match: (EQ (VPTEST x:(VPAND128 j k) y) yes no)
 		// cond: x == y && x.Uses == 2
 		// result: (EQ (VPTEST j k) yes no)
@@ -118162,6 +118414,150 @@ func RewriteBlock(b *ssa.Block) bool {
 					continue
 				}
 				if a != t_1 || !(t.Uses == 1 && flagify(a)) {
+					continue
+				}
+				v0 := b.NewValue0(t.Pos, ssaop.OpSelect1, types.TypeFlags)
+				v0.AddArg(a.Args[0])
+				b.ResetWithControl(block.BlockAMD64NE, v0)
+				return true
+			}
+			break
+		}
+		// match: (NE t:(TESTQ a:(SHRQconst [c] x) a))
+		// cond: c > 0 && t.Uses == 1 && flagify(a)
+		// result: (NE (Select1 <types.TypeFlags> a.Args[0]))
+		for b.Controls[0].Op == ssaop.OpAMD64TESTQ {
+			t := b.Controls[0]
+			_ = t.Args[1]
+			t_0 := t.Args[0]
+			t_1 := t.Args[1]
+			for _i0 := 0; _i0 <= 1; _i0, t_0, t_1 = _i0+1, t_1, t_0 {
+				a := t_0
+				if a.Op != ssaop.OpAMD64SHRQconst {
+					continue
+				}
+				c := ssa.AuxIntToInt8(a.AuxInt)
+				if a != t_1 || !(c > 0 && t.Uses == 1 && flagify(a)) {
+					continue
+				}
+				v0 := b.NewValue0(t.Pos, ssaop.OpSelect1, types.TypeFlags)
+				v0.AddArg(a.Args[0])
+				b.ResetWithControl(block.BlockAMD64NE, v0)
+				return true
+			}
+			break
+		}
+		// match: (NE t:(TESTL a:(SHRLconst [c] x) a))
+		// cond: c > 0 && t.Uses == 1 && flagify(a)
+		// result: (NE (Select1 <types.TypeFlags> a.Args[0]))
+		for b.Controls[0].Op == ssaop.OpAMD64TESTL {
+			t := b.Controls[0]
+			_ = t.Args[1]
+			t_0 := t.Args[0]
+			t_1 := t.Args[1]
+			for _i0 := 0; _i0 <= 1; _i0, t_0, t_1 = _i0+1, t_1, t_0 {
+				a := t_0
+				if a.Op != ssaop.OpAMD64SHRLconst {
+					continue
+				}
+				c := ssa.AuxIntToInt8(a.AuxInt)
+				if a != t_1 || !(c > 0 && t.Uses == 1 && flagify(a)) {
+					continue
+				}
+				v0 := b.NewValue0(t.Pos, ssaop.OpSelect1, types.TypeFlags)
+				v0.AddArg(a.Args[0])
+				b.ResetWithControl(block.BlockAMD64NE, v0)
+				return true
+			}
+			break
+		}
+		// match: (NE t:(TESTQ a:(SHLQconst [c] x) a))
+		// cond: c > 0 && t.Uses == 1 && flagify(a)
+		// result: (NE (Select1 <types.TypeFlags> a.Args[0]))
+		for b.Controls[0].Op == ssaop.OpAMD64TESTQ {
+			t := b.Controls[0]
+			_ = t.Args[1]
+			t_0 := t.Args[0]
+			t_1 := t.Args[1]
+			for _i0 := 0; _i0 <= 1; _i0, t_0, t_1 = _i0+1, t_1, t_0 {
+				a := t_0
+				if a.Op != ssaop.OpAMD64SHLQconst {
+					continue
+				}
+				c := ssa.AuxIntToInt8(a.AuxInt)
+				if a != t_1 || !(c > 0 && t.Uses == 1 && flagify(a)) {
+					continue
+				}
+				v0 := b.NewValue0(t.Pos, ssaop.OpSelect1, types.TypeFlags)
+				v0.AddArg(a.Args[0])
+				b.ResetWithControl(block.BlockAMD64NE, v0)
+				return true
+			}
+			break
+		}
+		// match: (NE t:(TESTL a:(SHLLconst [c] x) a))
+		// cond: c > 0 && t.Uses == 1 && flagify(a)
+		// result: (NE (Select1 <types.TypeFlags> a.Args[0]))
+		for b.Controls[0].Op == ssaop.OpAMD64TESTL {
+			t := b.Controls[0]
+			_ = t.Args[1]
+			t_0 := t.Args[0]
+			t_1 := t.Args[1]
+			for _i0 := 0; _i0 <= 1; _i0, t_0, t_1 = _i0+1, t_1, t_0 {
+				a := t_0
+				if a.Op != ssaop.OpAMD64SHLLconst {
+					continue
+				}
+				c := ssa.AuxIntToInt8(a.AuxInt)
+				if a != t_1 || !(c > 0 && t.Uses == 1 && flagify(a)) {
+					continue
+				}
+				v0 := b.NewValue0(t.Pos, ssaop.OpSelect1, types.TypeFlags)
+				v0.AddArg(a.Args[0])
+				b.ResetWithControl(block.BlockAMD64NE, v0)
+				return true
+			}
+			break
+		}
+		// match: (NE t:(TESTQ a:(SARQconst [c] x) a))
+		// cond: c > 0 && t.Uses == 1 && flagify(a)
+		// result: (NE (Select1 <types.TypeFlags> a.Args[0]))
+		for b.Controls[0].Op == ssaop.OpAMD64TESTQ {
+			t := b.Controls[0]
+			_ = t.Args[1]
+			t_0 := t.Args[0]
+			t_1 := t.Args[1]
+			for _i0 := 0; _i0 <= 1; _i0, t_0, t_1 = _i0+1, t_1, t_0 {
+				a := t_0
+				if a.Op != ssaop.OpAMD64SARQconst {
+					continue
+				}
+				c := ssa.AuxIntToInt8(a.AuxInt)
+				if a != t_1 || !(c > 0 && t.Uses == 1 && flagify(a)) {
+					continue
+				}
+				v0 := b.NewValue0(t.Pos, ssaop.OpSelect1, types.TypeFlags)
+				v0.AddArg(a.Args[0])
+				b.ResetWithControl(block.BlockAMD64NE, v0)
+				return true
+			}
+			break
+		}
+		// match: (NE t:(TESTL a:(SARLconst [c] x) a))
+		// cond: c > 0 && t.Uses == 1 && flagify(a)
+		// result: (NE (Select1 <types.TypeFlags> a.Args[0]))
+		for b.Controls[0].Op == ssaop.OpAMD64TESTL {
+			t := b.Controls[0]
+			_ = t.Args[1]
+			t_0 := t.Args[0]
+			t_1 := t.Args[1]
+			for _i0 := 0; _i0 <= 1; _i0, t_0, t_1 = _i0+1, t_1, t_0 {
+				a := t_0
+				if a.Op != ssaop.OpAMD64SARLconst {
+					continue
+				}
+				c := ssa.AuxIntToInt8(a.AuxInt)
+				if a != t_1 || !(c > 0 && t.Uses == 1 && flagify(a)) {
 					continue
 				}
 				v0 := b.NewValue0(t.Pos, ssaop.OpSelect1, types.TypeFlags)

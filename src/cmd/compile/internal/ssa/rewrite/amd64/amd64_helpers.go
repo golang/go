@@ -33,6 +33,18 @@ func flagify(v *ssa.Value) bool {
 		flagVersion = ssaop.OpAMD64ADDQconstflags
 	case ssaop.OpAMD64ADDLconst:
 		flagVersion = ssaop.OpAMD64ADDLconstflags
+	case ssaop.OpAMD64SHLQconst:
+		flagVersion = ssaop.OpAMD64SHLQconstflags
+	case ssaop.OpAMD64SHLLconst:
+		flagVersion = ssaop.OpAMD64SHLLconstflags
+	case ssaop.OpAMD64SHRQconst:
+		flagVersion = ssaop.OpAMD64SHRQconstflags
+	case ssaop.OpAMD64SHRLconst:
+		flagVersion = ssaop.OpAMD64SHRLconstflags
+	case ssaop.OpAMD64SARQconst:
+		flagVersion = ssaop.OpAMD64SARQconstflags
+	case ssaop.OpAMD64SARLconst:
+		flagVersion = ssaop.OpAMD64SARLconstflags
 	default:
 		base.Fatalf("can't flagify op %s", v.Op)
 	}
