@@ -27,7 +27,14 @@ import (
 // testmain code when "go test -cover" is in effect. It is not
 // intended to be used other than internally by the Go command's
 // generated code.
-func ProcessCoverTestDir(dir string, cfile string, cm string, cpkg string, w io.Writer, selpkgs []string) error {
+//
+// If metafiles is not empty, it names a file with the list of
+// meta-data files of the packages selected for coverage (see
+// coverage.MetaFileCollection). Selected packages which the test
+// binary does not include are then reported as not covered, and
+// their meta-data files are copied into dir, so that dir has
+// meta-data for all selected packages.
+func ProcessCoverTestDir(dir string, cfile string, cm string, cpkg string, w io.Writer, selpkgs []string, metafiles string) error {
 	cmode := coverage.ParseCounterMode(cm)
 	if cmode == coverage.CtrModeInvalid {
 		return fmt.Errorf("invalid counter mode %q", cm)
@@ -95,9 +102,8 @@ func ProcessCoverTestDir(dir string, cfile string, cm string, cpkg string, w io.
 		}
 	}
 
-	metafilespath := filepath.Join(dir, coverage.MetaFilesFileName)
-	if _, err := os.Stat(metafilespath); err == nil {
-		if err := ts.readAuxMetaFiles(metafilespath, importpaths); err != nil {
+	if metafiles != "" {
+		if err := ts.readAuxMetaFiles(metafiles, importpaths, dir); err != nil {
 			return err
 		}
 	}
@@ -241,7 +247,7 @@ type pkfunc struct {
 	pk, fcn uint32
 }
 
-func (ts *tstate) readAuxMetaFiles(metafiles string, importpaths map[string]struct{}) error {
+func (ts *tstate) readAuxMetaFiles(metafiles string, importpaths map[string]struct{}, dir string) error {
 	// Unmarshal the information on available aux metafiles into
 	// a MetaFileCollection struct.
 	var mfc coverage.MetaFileCollection
@@ -268,8 +274,63 @@ func (ts *tstate) readAuxMetaFiles(metafiles string, importpaths map[string]stru
 		if err := ts.processPod(pod, importpaths); err != nil {
 			return err
 		}
+		// Tools which read dir later, like "go tool covdata", find
+		// the package there only if its meta-data file is there.
+		if err := copyMetaFile(pod.MetaFile, dir); err != nil {
+			return err
+		}
 	}
 	return nil
+}
+
+// copyMetaFile copies the meta-data file src into directory dir under
+// the same name. It replaces an existing file of that name atomically,
+// so test binaries which share dir and run in parallel never read a
+// partially written file.
+func copyMetaFile(src, dir string) error {
+	data, err := os.ReadFile(src)
+	if err != nil {
+		return fmt.Errorf("reading meta-data file %s: %v", src, err)
+	}
+	name := filepath.Base(src)
+	dst := filepath.Join(dir, name)
+	// The name of a meta-data file depends only on the import path of
+	// its package, so test binaries which share dir copy the same file.
+	// Copy it only if its content differs.
+	if sameContent(dst, data) {
+		return nil
+	}
+	// Temporary files have a name which coverage tools do not read.
+	f, err := os.CreateTemp(dir, "tmp."+name+".*")
+	if err != nil {
+		return fmt.Errorf("writing meta-data file %s: %v", dst, err)
+	}
+	tmp := f.Name()
+	_, err = f.Write(data)
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil {
+		err = os.Rename(tmp, dst)
+	}
+	if err != nil {
+		os.Remove(tmp)
+		// On some systems, like Windows, replacing a file fails while
+		// another test binary is replacing it, which is fine if that
+		// test binary wrote the same content.
+		if sameContent(dst, data) {
+			return nil
+		}
+		return fmt.Errorf("writing meta-data file %s: %v", dst, err)
+	}
+	return nil
+}
+
+// sameContent reports whether the file at path exists and has content
+// data.
+func sameContent(path string, data []byte) bool {
+	existing, err := os.ReadFile(path)
+	return err == nil && string(existing) == string(data)
 }
 
 // Snapshot returns a snapshot of coverage percentage at a moment of
