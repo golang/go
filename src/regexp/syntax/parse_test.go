@@ -6,6 +6,7 @@ package syntax
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 	"testing"
 	"unicode"
@@ -179,6 +180,17 @@ var parseTests = []parseTest{
 	{`[Aa][Bb]cd`, `cat{strfold{AB}str{cd}}`},
 
 	// Factoring.
+	{`..x|..y`, `cat{dot{}dot{}cc{0x78-0x79}}`},
+	{`..ax|..ay`, `cat{dot{}dot{}lit{a}cc{0x78-0x79}}`},
+	{`.abx|.aby`, `cat{dot{}str{ab}cc{0x78-0x79}}`},
+	{`.a.x|.a.y`, `cat{dot{}lit{a}dot{}cc{0x78-0x79}}`},
+	{`.ab.x|.ab.y`, `cat{dot{}str{ab}dot{}cc{0x78-0x79}}`},
+	{`(?:..x|..y).a|(?:..x|..y).b`, `cat{dot{}dot{}cc{0x78-0x79}dot{}cc{0x61-0x62}}`},
+	{`..|..`, `cat{dot{}dot{}emp{}}`},
+	{`.a{2}x|.a{2}y`, `cat{dot{}rep{2,2 lit{a}}cc{0x78-0x79}}`},
+	{`..*?c|..*?b`, `cat{dot{}alt{cat{nstar{dot{}}lit{c}}cat{nstar{dot{}}lit{b}}}}`},
+	{`.a{2,3}x|.a{2,3}y`, `cat{dot{}alt{cat{rep{2,3 lit{a}}lit{x}}cat{rep{2,3 lit{a}}lit{y}}}}`},
+	{`.(?:a+){2}x|.(?:a+){2}y`, `cat{dot{}alt{cat{rep{2,2 plus{lit{a}}}lit{x}}cat{rep{2,2 plus{lit{a}}}lit{y}}}}`},
 	{`abc|abd|aef|bcx|bcy`, `alt{cat{lit{a}alt{cat{lit{b}cc{0x63-0x64}}str{ef}}}cat{str{bc}cc{0x78-0x79}}}`},
 	{`ax+y|ax+z|ay+w`, `cat{lit{a}alt{cat{plus{lit{x}}lit{y}}cat{plus{lit{x}}lit{z}}cat{plus{lit{y}}lit{w}}}}`},
 
@@ -635,5 +647,211 @@ func TestString(t *testing.T) {
 		if out != tt.out {
 			t.Errorf("Parse(%#q).String() = %#q, want %#q", tt.re, out, tt.out)
 		}
+	}
+}
+
+func TestParseFactor(t *testing.T) {
+	for _, prefix := range []string{
+		strings.Repeat(".", 1000),
+		strings.Repeat(".", 1001),
+		strings.Repeat(".", 2000),
+		strings.Repeat(".", 5000),
+		strings.Repeat(".", 10000),
+		strings.Repeat(".", 20000),
+		strings.Repeat("a.", 500),
+		strings.Repeat("a.", 500) + ".",
+	} {
+		for _, flags := range []Flags{Perl, testFlags} {
+			re, err := Parse(prefix+"x|"+prefix+"y", flags)
+			if err != nil {
+				t.Errorf("Parse with %d-byte flat prefix: %v", len(prefix), err.(*Error).Code)
+				continue
+			}
+			if _, err := Compile(re.Simplify()); err != nil {
+				t.Errorf("Compile with %d-byte flat prefix: %v", len(prefix), err)
+			}
+			// Literal-prefix factoring is unchanged. Check flatness and
+			// round trips for the dot-prefix cases only.
+			if prefix[0] == '.' {
+				var check func(*Regexp)
+				check = func(re *Regexp) {
+					for _, sub := range re.Sub {
+						if re.Op == OpConcat && sub.Op == OpConcat {
+							t.Errorf("Parse with %d-byte flat prefix: concat contains concat", len(prefix))
+						}
+						check(sub)
+					}
+				}
+				check(re)
+				re2, err := Parse(re.String(), flags)
+				if err != nil || !re.Equal(re2) {
+					t.Errorf("Parse with %d-byte flat prefix: String round trip differs", len(prefix))
+				}
+			}
+		}
+	}
+}
+
+func TestParseFactorRetain(t *testing.T) {
+	for _, n := range []int{1, 2} {
+		var p parser
+		concat := func(c rune) *Regexp {
+			re := p.newRegexp(OpConcat)
+			re.Sub = re.Sub0[:0]
+			for range n {
+				re.Sub = append(re.Sub, p.newRegexp(OpAnyCharNotNL))
+			}
+			lit := p.newRegexp(OpLiteral)
+			lit.Rune = append(lit.Rune, c)
+			re.Sub = append(re.Sub, lit, p.newRegexp(OpAnyCharNotNL))
+			return re
+		}
+		a, b := concat('x'), concat('y')
+		asub, bsub := a.Sub, b.Sub
+		prefix := append([]*Regexp(nil), asub[:n]...)
+		re := p.collapse([]*Regexp{a, b}, OpAlternate)
+		for i := range n {
+			if asub[i] != nil || bsub[i] != nil {
+				t.Errorf("%d-element prefix: stripped slot %d was not cleared", n, i)
+			}
+			if re.Op != OpConcat || len(re.Sub) <= i || re.Sub[i] != prefix[i] {
+				t.Errorf("%d-element prefix: prefix element %d was not kept", n, i)
+			}
+		}
+		if a.Sub0[0] != nil || b.Sub0[0] != nil {
+			t.Errorf("%d-element prefix: stripped inline slot was not cleared", n)
+		}
+		pat := strings.Repeat(".", n)
+		want, err := Parse(pat+"x.|"+pat+"y.", Perl)
+		if err != nil || !re.Equal(want) {
+			t.Errorf("%d-element prefix: factored result differs from Parse", n)
+		}
+	}
+}
+
+func TestParseFactorSize(t *testing.T) {
+	const repeat = 1000
+	prefix := strings.Repeat("a{1000}", maxHeight) + "."
+	n := (maxSize/repeat - maxHeight) / 2
+	// The prefix dot, first padding token, y, and alternation contribute four.
+	padding := maxSize - (maxHeight+2*n)*repeat - 4
+	for extra := 0; extra <= 1; extra++ {
+		s := prefix + strings.Repeat("b{1000}", n) + strings.Repeat(".", padding+extra+1) +
+			"|" + prefix + strings.Repeat("c{1000}", n) + "y"
+		_, err := Parse(s, Perl)
+		var code ErrorCode
+		if err != nil {
+			code = err.(*Error).Code
+		}
+		var want ErrorCode
+		if extra != 0 {
+			want = ErrLarge
+		}
+		if code != want {
+			t.Errorf("Parse at size limit + %d: error %q, want %q", extra, code, want)
+		}
+	}
+}
+
+func TestParseFactorReuse(t *testing.T) {
+	const repeat = 1000
+	n := maxSize/(2*repeat) + 1
+	b := strings.Repeat("b{1000}", n)
+	c := strings.Repeat("c{1000}", n)
+	x17 := "(" + strings.Repeat("b{1000}", 1700) + ")"
+	prefix := strings.Repeat("a{1000}", maxHeight/2)
+	group := "(?:" + prefix + "x+|" + prefix + "y+)"
+	for _, tt := range []struct {
+		regexp string
+		want   ErrorCode
+	}{
+		// A shortened concat must not retain the old, larger estimate.
+		{strings.Repeat(group, 4), ""},
+		// Recycled nodes must not carry larger estimates onto smaller factored nodes.
+		{"(?:.axb+z|.ayb+z|." + x17 + "|.de+z)", ""},
+		{"(?:.axb+z|.ayb+z|.(?:" + strings.Repeat("b{1000}", 1200) + ")(?:" + strings.Repeat("c{1000}", 1200) + "))", ""},
+		{"(?:..axb+z|..ayb+z|.." + x17 + "|..d)", ""},
+		// A shortened literal inside a concat must not retain its old length.
+		{".." + strings.Repeat("z", 800) + "x" + strings.Repeat("b{1000}", n-1) +
+			"|.." + strings.Repeat("z", 800) + "y" + strings.Repeat("c{1000}", n-1), ""},
+		// Recycled nodes must not lend smaller size estimates to later uses.
+		{".." + b + "x|.." + c + "y|q", ErrLarge},
+		{"a.zz" + b + "x|a.zw" + c + "y", ErrLarge},
+	} {
+		_, err := Parse(tt.regexp, Perl)
+		var code ErrorCode
+		if err != nil {
+			code = err.(*Error).Code
+		}
+		if code != tt.want {
+			t.Errorf("Parse(%d-byte expression): error %q, want %q", len(tt.regexp), code, tt.want)
+		}
+	}
+}
+
+func TestParseFactorSizeConsistency(t *testing.T) {
+	body := func(s string) string {
+		for range 100 {
+			s = "(?:" + s + ")*"
+		}
+		return strings.Repeat("(?:"+s+"){1000}", 9)
+	}
+	b, c := body("b"), body("c")
+	// Factoring must not hide an oversized body behind a stale cached size.
+	for _, prefix := range []string{"", ".."} {
+		_, err := Parse(prefix+b+"x|"+prefix+c+"y", Perl)
+		if err == nil || err.(*Error).Code != ErrLarge {
+			t.Errorf("Parse with %q prefix: error %v, want %q", prefix, err, ErrLarge)
+		}
+	}
+}
+
+func TestParseFactorLinear(t *testing.T) {
+	for _, n := range []int{100, 500, 1000, 20000} {
+		prefix := strings.Repeat(".", n)
+		s := prefix + "a|" + prefix + "b"
+		allocs := testing.AllocsPerRun(1, func() {
+			if _, err := Parse(s, Perl); err != nil {
+				t.Fatal(err.(*Error).Code)
+			}
+		})
+		// Building the input trees needs two nodes per prefix element.
+		// Factoring the whole run must not allocate two more per element.
+		if allocs > float64(3*n+200) {
+			t.Errorf("Parse with %d-element prefix: %g allocations, want <= %d", n, allocs, 3*n+200)
+		}
+	}
+}
+
+func BenchmarkParseFactorShort(b *testing.B) {
+	for _, tt := range []struct {
+		name, regexp string
+	}{
+		{"Dot", `.c|.d`},
+		{"Class", `[ab]c|[ab]d`},
+		{"Repeat", `x{2}|x{2}[0-9]`},
+		{"RepeatSuffix", `x{2}y|x{2}[0-9]y`},
+	} {
+		b.Run(tt.name, func(b *testing.B) {
+			for b.Loop() {
+				if _, err := Parse(tt.regexp, Perl); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
+}
+
+func BenchmarkParseFactor(b *testing.B) {
+	for _, n := range []int{900, 1000, 2000, 5000, 10000, 20000} {
+		b.Run(strconv.Itoa(n), func(b *testing.B) {
+			prefix := strings.Repeat(".", n)
+			s := prefix + "a|" + prefix + "b"
+			for b.Loop() {
+				if _, err := Parse(s, Perl); err != nil {
+					b.Fatal(err.(*Error).Code)
+				}
+			}
+		})
 	}
 }
