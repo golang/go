@@ -1986,3 +1986,255 @@ func BenchmarkReaderManyShallowFiles(b *testing.B) {
 		zr.Open("does-not-exist")
 	}
 }
+
+func TestFSIndexEdgeCases(t *testing.T) {
+	t.Parallel()
+
+	newZip := func(t *testing.T, headers []FileHeader) *Reader {
+		t.Helper()
+		var buf bytes.Buffer
+		zw := NewWriter(&buf)
+		for i := range headers {
+			h := headers[i]
+			h.Method = Store
+			w, err := zw.CreateHeader(&h)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.HasSuffix(h.Name, "/") {
+				if _, err := w.Write([]byte("data")); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		if err := zw.Close(); err != nil {
+			t.Fatal(err)
+		}
+		zr, err := NewReader(bytes.NewReader(buf.Bytes()), int64(buf.Len()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return zr
+	}
+
+	t.Run("empty", func(t *testing.T) {
+		zr := newZip(t, nil)
+		ents, err := fs.ReadDir(zr, ".")
+		if err != nil || len(ents) != 0 {
+			t.Fatalf("ReadDir(.) = (%v, %v), want empty, nil", ents, err)
+		}
+		if _, err := zr.Open("missing"); !errors.Is(err, fs.ErrNotExist) {
+			t.Fatalf("Open(missing) err = %v, want ErrNotExist", err)
+		}
+	})
+
+	t.Run("empty_explicit_dir_and_case_sensitivity", func(t *testing.T) {
+		mod := time.Date(2025, 2, 3, 4, 5, 6, 0, time.UTC)
+		zr := newZip(t, []FileHeader{
+			{Name: "empty/", Modified: mod},
+			{Name: "a/f"},
+			{Name: "A/f"},
+			// >4 siblings in one directory to exercise map-indexed directory lookup & sorting.
+			{Name: "many/z"}, {Name: "many/b"}, {Name: "many/m"},
+			{Name: "many/a"}, {Name: "many/e"}, {Name: "many/c"},
+		})
+		if err := fstest.TestFS(zr, "empty", "a/f", "A/f", "many/a", "many/b", "many/c", "many/e", "many/m", "many/z"); err != nil {
+			t.Fatal(err)
+		}
+		fi, err := fs.Stat(zr, "empty")
+		if err != nil || !fi.IsDir() || !fi.ModTime().Equal(mod) {
+			t.Fatalf("Stat(empty) = (%v, %v), want dir with modtime %v", fi, err, mod)
+		}
+		if _, err := zr.Open("empty/missing"); !errors.Is(err, fs.ErrNotExist) {
+			t.Fatalf("Open(empty/missing) err = %v, want ErrNotExist", err)
+		}
+		ents, err := fs.ReadDir(zr, "many")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var names []string
+		for _, e := range ents {
+			names = append(names, e.Name())
+		}
+		want := []string{"a", "b", "c", "e", "m", "z"}
+		if !slices.Equal(names, want) {
+			t.Fatalf("ReadDir(many) = %v, want %v", names, want)
+		}
+	})
+
+	t.Run("flat_fast_path_and_duplicates", func(t *testing.T) {
+		zr := newZip(t, []FileHeader{{Name: "z"}, {Name: "a"}, {Name: "m"}})
+		if err := fstest.TestFS(zr, "a", "m", "z"); err != nil {
+			t.Fatal(err)
+		}
+
+		zrDup := newZip(t, []FileHeader{{Name: "dup"}, {Name: "dup"}})
+		if _, err := fs.ReadDir(zrDup, "."); err == nil || !strings.Contains(err.Error(), "duplicate entries") {
+			t.Fatalf("ReadDir(.) on flat dup err = %v, want duplicate error", err)
+		}
+	})
+
+	t.Run("duplicate_orders", func(t *testing.T) {
+		mod := time.Date(2025, 6, 7, 8, 9, 10, 0, time.UTC)
+
+		// D1: explicit file "a" before child "a/b"
+		// D2: child "a/b" before explicit file "a"
+		for _, tc := range []struct {
+			name    string
+			headers []FileHeader
+		}{
+			{"file_before_child", []FileHeader{{Name: "a"}, {Name: "a/b"}}},
+			{"child_before_file", []FileHeader{{Name: "a/b"}, {Name: "a"}}},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				zr := newZip(t, tc.headers)
+				if _, err := fs.ReadDir(zr, "."); err == nil || !strings.Contains(err.Error(), "a: duplicate entries") {
+					t.Fatalf("ReadDir(.) err = %v, want duplicate error for a", err)
+				}
+				// Opening the child beneath the conflicting name still succeeds.
+				f, err := zr.Open("a/b")
+				if err != nil {
+					t.Fatalf("Open(a/b) err = %v, want nil", err)
+				}
+				f.Close()
+			})
+		}
+
+		// D3: child "a/b" before explicit dir "a/" is valid and preserves ModTime.
+		zrD3 := newZip(t, []FileHeader{{Name: "a/b"}, {Name: "a/", Modified: mod}})
+		if err := fstest.TestFS(zrD3, "a/b"); err != nil {
+			t.Fatal(err)
+		}
+		fi, err := fs.Stat(zrD3, "a")
+		if err != nil || !fi.IsDir() || !fi.ModTime().Equal(mod) {
+			t.Fatalf("Stat(a) = (%v, %v), want dir modtime %v", fi, err, mod)
+		}
+
+		// Duplicate explicit dirs.
+		zrDirDup := newZip(t, []FileHeader{{Name: "a/"}, {Name: "a/"}})
+		if _, err := fs.Stat(zrDirDup, "a"); err == nil || !strings.Contains(err.Error(), "a: duplicate entries") {
+			t.Fatalf("Stat(a) on dup dir err = %v, want duplicate error", err)
+		}
+
+		// Explicit dir followed by explicit file of same name.
+		zrDirFile := newZip(t, []FileHeader{{Name: "a/"}, {Name: "a"}})
+		if _, err := fs.Stat(zrDirFile, "a"); err == nil || !strings.Contains(err.Error(), "a: duplicate entries") {
+			t.Fatalf("Stat(a) on dir+file err = %v, want duplicate error", err)
+		}
+	})
+
+	t.Run("deep_chain_and_reversed_prefixes", func(t *testing.T) {
+		const depth = 1000
+		deepPath := strings.Repeat("a/", depth) + "leaf"
+		zr := newZip(t, []FileHeader{{Name: deepPath}})
+		if fi, err := fs.Stat(zr, deepPath); err != nil || fi.Name() != "leaf" {
+			t.Fatalf("Stat(deep) = (%v, %v)", fi, err)
+		}
+		if _, err := fs.Stat(zr, strings.Repeat("a/", depth)+"missing"); !errors.Is(err, fs.ErrNotExist) {
+			t.Fatalf("Stat(deep/missing) err = %v, want ErrNotExist", err)
+		}
+
+		// Shared prefixes in descending order (reverse of BenchmarkReaderOneDeepDir).
+		var hdrs []FileHeader
+		for i := 64; i >= 0; i-- {
+			hdrs = append(hdrs, FileHeader{Name: strings.Repeat("a/", i) + "data"})
+		}
+		zrRev := newZip(t, hdrs)
+		if err := fstest.TestFS(zrRev, "data", "a/data", strings.Repeat("a/", 64)+"data"); err != nil {
+			t.Fatal(err)
+		}
+	})
+}
+
+func BenchmarkReaderDeepChains(b *testing.B) {
+	cases := []struct {
+		name   string
+		chains int
+		depth  int
+	}{
+		{"1x4K", 1, 4096},
+		{"1x8K", 1, 8192},
+		{"1x16K", 1, 16384},
+		{"1x32K", 1, 32760},
+		{"16x8K", 16, 8192},
+		{"16x16K", 16, 16384},
+		{"16x32K", 16, 32760},
+	}
+	for _, tc := range cases {
+		b.Run(tc.name, func(b *testing.B) {
+			var buf bytes.Buffer
+			zw := NewWriter(&buf)
+			for c := range tc.chains {
+				var sb strings.Builder
+				seg := byte('a' + c)
+				sb.Grow(2*tc.depth + 1)
+				for range tc.depth {
+					sb.WriteByte(seg)
+					sb.WriteByte('/')
+				}
+				sb.WriteByte('f')
+				if _, err := zw.CreateHeader(&FileHeader{
+					Name:   sb.String(),
+					Method: Store,
+				}); err != nil {
+					b.Fatal(err)
+				}
+			}
+			if err := zw.Close(); err != nil {
+				b.Fatal(err)
+			}
+			data := buf.Bytes()
+
+			for b.Loop() {
+				zr, err := NewReader(bytes.NewReader(data), int64(len(data)))
+				if err != nil {
+					b.Fatal(err)
+				}
+				zr.Open("does-not-exist")
+			}
+		})
+	}
+}
+
+func BenchmarkReaderNormal1000(b *testing.B) {
+	var buf bytes.Buffer
+	zw := NewWriter(&buf)
+	for i := range 1000 {
+		name := fmt.Sprintf("pkg%02d/sub%02d/file%04d.txt", i/100, (i/10)%10, i)
+		if _, err := zw.CreateHeader(&FileHeader{
+			Name:   name,
+			Method: Store,
+		}); err != nil {
+			b.Fatal(err)
+		}
+	}
+	if err := zw.Close(); err != nil {
+		b.Fatal(err)
+	}
+	data := buf.Bytes()
+
+	b.Run("Open", func(b *testing.B) {
+		for b.Loop() {
+			zr, err := NewReader(bytes.NewReader(data), int64(len(data)))
+			if err != nil {
+				b.Fatal(err)
+			}
+			if _, err := fs.Stat(zr, "pkg05/sub05/file0555.txt"); err != nil {
+				b.Fatal(err)
+			}
+		}
+	})
+	b.Run("WalkDir", func(b *testing.B) {
+		for b.Loop() {
+			zr, err := NewReader(bytes.NewReader(data), int64(len(data)))
+			if err != nil {
+				b.Fatal(err)
+			}
+			if err := fs.WalkDir(zr, ".", func(p string, d fs.DirEntry, err error) error {
+				return err
+			}); err != nil {
+				b.Fatal(err)
+			}
+		}
+	})
+}

@@ -14,6 +14,7 @@ import (
 	"internal/godebug"
 	"io"
 	"io/fs"
+	"math"
 	"os"
 	"path"
 	"path/filepath"
@@ -43,10 +44,12 @@ type Reader struct {
 	// The baseOffset field is the start of the zip file proper.
 	baseOffset int64
 
-	// fileList is a list of files sorted by ename,
-	// for use by the Open method.
+	// fileList holds archive entries grouped by parent directory
+	// and sorted by base name within each directory, for use by Open.
 	fileListOnce sync.Once
 	fileList     []fileListEntry
+	dirRanges    []dirRange
+	rootChildren int
 }
 
 // A ReadCloser is a [Reader] that must be closed when no longer needed.
@@ -731,10 +734,16 @@ func (b *readBuf) sub(n int) readBuf {
 // A fileListEntry is a File and its ename.
 // If file == nil, the fileListEntry describes a directory without metadata.
 type fileListEntry struct {
-	name  string
-	file  *File
-	isDir bool
-	isDup bool
+	name   string
+	file   *File
+	dirIdx int32 // 1-based index into Reader.dirRanges; 0 if no children
+	isDir  bool
+	isDup  bool
+}
+
+type dirRange struct {
+	start int32
+	end   int32
 }
 
 type fileInfoDirEntry interface {
@@ -753,7 +762,7 @@ func (f *fileListEntry) stat() (fileInfoDirEntry, error) {
 }
 
 // Only used for directories.
-func (f *fileListEntry) Name() string      { _, elem, _ := split(f.name); return elem }
+func (f *fileListEntry) Name() string      { return baseName(strings.TrimSuffix(f.name, "/")) }
 func (f *fileListEntry) Size() int64       { return 0 }
 func (f *fileListEntry) Mode() fs.FileMode { return fs.ModeDir | 0555 }
 func (f *fileListEntry) Type() fs.FileMode { return fs.ModeDir }
@@ -787,20 +796,174 @@ func toValidName(name string) string {
 	return p
 }
 
+const (
+	fileTreeBlockShift    = 8 // 256 nodes/block (~8.4 KB)
+	fileTreeBlockSize     = 1 << fileTreeBlockShift
+	fileTreeBlockMask     = fileTreeBlockSize - 1
+	fileTreeMaxLinearKids = 4
+
+	nodeFlagIsDir    uint8 = 1 << 0
+	nodeFlagIsDup    uint8 = 1 << 1
+	nodeFlagExplicit uint8 = 1 << 2
+	// Bits 4..6 store inline child count 0..4, or 5 when indexed in children map.
+	nodeChildCountShift = 4
+	nodeChildCountMask  = 7 << nodeChildCountShift
+	nodeChildrenInMap   = 5
+)
+
+type fileTreeNode struct {
+	name        string
+	file        *File
+	firstChild  int32
+	nextSibling int32
+}
+
+type fileTreeBlock struct {
+	nodes [fileTreeBlockSize]fileTreeNode
+	flags [fileTreeBlockSize]uint8
+}
+
+type fileTreeKey struct {
+	parent int32
+	elem   string
+}
+
+func baseName(name string) string {
+	if i := strings.LastIndexByte(name, '/'); i >= 0 {
+		return name[i+1:]
+	}
+	return name
+}
+
 func (r *Reader) initFileList() {
 	r.fileListOnce.Do(func() {
-		// Preallocate the minimum size of the index.
-		// We may also synthesize additional directory entries.
-		r.fileList = make([]fileListEntry, 0, len(r.File))
-		// files and knownDirs map from a file/directory name
-		// to an index into the r.fileList entry that we are
-		// building. They are used to mark duplicate entries.
-		files := make(map[string]int)
-		knownDirs := make(map[string]int)
+		if len(r.File) == 0 {
+			return
+		}
 
-		// dirs[name] is true if name is known to be a directory,
-		// because it appears as a prefix in a path.
-		dirs := make(map[string]bool)
+		// Fast path for flat archives with no path separators:
+		// every entry is a direct child of the root directory.
+		hasSep := false
+		for _, file := range r.File {
+			if strings.IndexByte(file.Name, '/') >= 0 || strings.IndexByte(file.Name, '\\') >= 0 {
+				hasSep = true
+				break
+			}
+		}
+		if !hasSep && len(r.File) < math.MaxInt32 {
+			r.fileList = make([]fileListEntry, 0, len(r.File))
+			seen := make(map[string]int32, len(r.File))
+			for _, file := range r.File {
+				name := toValidName(file.Name)
+				if name == "" {
+					continue
+				}
+				if idx, ok := seen[name]; ok {
+					r.fileList[idx].isDup = true
+					continue
+				}
+				seen[name] = int32(len(r.fileList))
+				r.fileList = append(r.fileList, fileListEntry{
+					name: name,
+					file: file,
+				})
+			}
+			slices.SortFunc(r.fileList, func(a, b fileListEntry) int {
+				return strings.Compare(a.name, b.name)
+			})
+			r.rootChildren = len(r.fileList)
+			return
+		}
+
+		// Build a parent-indexed directory tree in O(total path bytes).
+		// Node 0 is the synthetic root directory; nodes 1..numNodes-1 are
+		// archive entries and synthesized ancestor directories.
+		blocks := []*fileTreeBlock{new(fileTreeBlock)}
+		blocks[0].nodes[0].firstChild = -1
+		blocks[0].nodes[0].nextSibling = -1
+		numNodes := int32(1)
+		numParents := 0
+
+		// children is populated lazily only for directories with > fileTreeMaxLinearKids
+		// children, avoiding map allocations and hashing along deep chains and small dirs.
+		var children map[fileTreeKey]int32
+
+		nodeAt := func(id int32) (*fileTreeNode, *uint8) {
+			b := blocks[id>>fileTreeBlockShift]
+			off := id & fileTreeBlockMask
+			return &b.nodes[off], &b.flags[off]
+		}
+
+		addChild := func(parent int32, name, elem string, flags uint8, file *File) int32 {
+			if numNodes == math.MaxInt32 {
+				panic("archive/zip: too many directory entries")
+			}
+			id := numNodes
+			numNodes++
+			bi := int(id >> fileTreeBlockShift)
+			if bi == len(blocks) {
+				blocks = append(blocks, new(fileTreeBlock))
+			}
+			b := blocks[bi]
+			off := id & fileTreeBlockMask
+
+			pn, pf := nodeAt(parent)
+			oldFirst := pn.firstChild
+			b.nodes[off] = fileTreeNode{
+				name:        name,
+				file:        file,
+				firstChild:  -1,
+				nextSibling: oldFirst,
+			}
+			b.flags[off] = flags
+			pn.firstChild = id
+
+			cnt := (*pf & nodeChildCountMask) >> nodeChildCountShift
+			if cnt == 0 {
+				if parent != 0 {
+					numParents++
+				}
+				*pf = (*pf &^ nodeChildCountMask) | (1 << nodeChildCountShift)
+			} else if cnt < fileTreeMaxLinearKids {
+				*pf = (*pf &^ nodeChildCountMask) | ((cnt + 1) << nodeChildCountShift)
+			} else if cnt == fileTreeMaxLinearKids {
+				*pf = (*pf &^ nodeChildCountMask) | (nodeChildrenInMap << nodeChildCountShift)
+				if children == nil {
+					children = make(map[fileTreeKey]int32, min(len(r.File), 4096))
+				}
+				for c := id; c >= 0; {
+					cn, _ := nodeAt(c)
+					children[fileTreeKey{parent, baseName(cn.name)}] = c
+					c = cn.nextSibling
+				}
+			} else {
+				children[fileTreeKey{parent, elem}] = id
+			}
+			return id
+		}
+
+		lookupChild := func(parent int32, elem string) (int32, bool) {
+			pn, pf := nodeAt(parent)
+			cnt := (*pf & nodeChildCountMask) >> nodeChildCountShift
+			if cnt == 0 {
+				return -1, false
+			}
+			if cnt <= fileTreeMaxLinearKids {
+				for c := pn.firstChild; c >= 0; {
+					cn, _ := nodeAt(c)
+					if baseName(cn.name) == elem {
+						return c, true
+					}
+					c = cn.nextSibling
+				}
+				return -1, false
+			}
+			id, ok := children[fileTreeKey{parent, elem}]
+			return id, ok
+		}
+
+		var lastDir string
+		var lastParent int32
 
 		for _, file := range r.File {
 			isDir := len(file.Name) > 0 && file.Name[len(file.Name)-1] == '/'
@@ -809,69 +972,118 @@ func (r *Reader) initFileList() {
 				continue
 			}
 
-			if idx, ok := files[name]; ok {
-				r.fileList[idx].isDup = true
-				continue
-			}
-			if idx, ok := knownDirs[name]; ok {
-				r.fileList[idx].isDup = true
-				continue
+			parent := int32(0)
+			pos := 0
+			lastSlash := strings.LastIndexByte(name, '/')
+			if lastSlash >= 0 && lastDir != "" {
+				dir := name[:lastSlash]
+				if dir == lastDir {
+					parent = lastParent
+					pos = lastSlash + 1
+				} else if len(dir) > len(lastDir) && dir[len(lastDir)] == '/' && dir[:len(lastDir)] == lastDir {
+					parent = lastParent
+					pos = len(lastDir) + 1
+				}
 			}
 
-			dir := name
 			for {
-				if idx := strings.LastIndex(dir, "/"); idx < 0 {
-					break
-				} else {
-					dir = dir[:idx]
-				}
-				if dirs[dir] {
-					break
-				}
-				dirs[dir] = true
-			}
-
-			idx := len(r.fileList)
-			entry := fileListEntry{
-				name:  name,
-				file:  file,
-				isDir: isDir,
-			}
-			r.fileList = append(r.fileList, entry)
-			if isDir {
-				knownDirs[name] = idx
-			} else {
-				files[name] = idx
-			}
-		}
-		for dir := range dirs {
-			if _, ok := knownDirs[dir]; !ok {
-				if idx, ok := files[dir]; ok {
-					r.fileList[idx].isDup = true
-				} else {
-					entry := fileListEntry{
-						name:  dir,
-						file:  nil,
-						isDir: true,
+				slash := strings.IndexByte(name[pos:], '/')
+				if slash < 0 {
+					elem := name[pos:]
+					if id, ok := lookupChild(parent, elem); ok {
+						n, f := nodeAt(id)
+						if *f&nodeFlagExplicit != 0 {
+							*f |= nodeFlagIsDup
+						} else {
+							// Previously synthesized as an implied ancestor directory.
+							*f |= nodeFlagExplicit
+							n.file = file
+							if !isDir {
+								*f &^= nodeFlagIsDir
+								*f |= nodeFlagIsDup
+							}
+						}
+					} else {
+						fl := nodeFlagExplicit
+						if isDir {
+							fl |= nodeFlagIsDir
+						}
+						addChild(parent, name, elem, fl, file)
 					}
-					r.fileList = append(r.fileList, entry)
+					break
 				}
+
+				end := pos + slash
+				elem := name[pos:end]
+				if id, ok := lookupChild(parent, elem); ok {
+					_, f := nodeAt(id)
+					if *f&nodeFlagExplicit != 0 && *f&nodeFlagIsDir == 0 {
+						*f |= nodeFlagIsDup
+					}
+					parent = id
+				} else {
+					parent = addChild(parent, name[:end], elem, nodeFlagIsDir, nil)
+				}
+				pos = end + 1
+			}
+
+			if lastSlash >= 0 {
+				lastDir = name[:lastSlash]
+				lastParent = parent
 			}
 		}
 
-		slices.SortFunc(r.fileList, func(a, b fileListEntry) int {
-			return fileEntryCompare(a.name, b.name)
-		})
-	})
-}
+		// Pack all entries into r.fileList in BFS order so every directory's
+		// direct children occupy a contiguous slice sorted by base name.
+		// During BFS, fileListEntry.dirIdx temporarily holds the entry's build
+		// node ID until its children are placed, requiring zero auxiliary slices.
+		total := int(numNodes - 1)
+		if total == 0 {
+			return
+		}
+		r.fileList = make([]fileListEntry, total)
+		if numParents > 0 {
+			r.dirRanges = make([]dirRange, 0, numParents)
+		}
 
-func fileEntryCompare(x, y string) int {
-	xdir, xelem, _ := split(x)
-	ydir, yelem, _ := split(y)
-	if xdir != ydir {
-		return strings.Compare(xdir, ydir)
-	}
-	return strings.Compare(xelem, yelem)
+		placeChildren := func(parentID, writePos int32) int32 {
+			start := writePos
+			pn, _ := nodeAt(parentID)
+			for c := pn.firstChild; c >= 0; {
+				cn, cf := nodeAt(c)
+				r.fileList[writePos] = fileListEntry{
+					name:   cn.name,
+					file:   cn.file,
+					dirIdx: c, // temporary build node ID
+					isDir:  *cf&nodeFlagIsDir != 0,
+					isDup:  *cf&nodeFlagIsDup != 0,
+				}
+				writePos++
+				c = cn.nextSibling
+			}
+			if writePos-start > 1 {
+				slices.SortFunc(r.fileList[start:writePos], func(a, b fileListEntry) int {
+					return strings.Compare(baseName(a.name), baseName(b.name))
+				})
+			}
+			return writePos
+		}
+
+		writePos := placeChildren(0, 0)
+		r.rootChildren = int(writePos)
+		for readPos := int32(0); readPos < writePos; readPos++ {
+			buildID := r.fileList[readPos].dirIdx
+			bn, _ := nodeAt(buildID)
+			if bn.firstChild < 0 {
+				r.fileList[readPos].dirIdx = 0
+				continue
+			}
+			childStart := writePos
+			writePos = placeChildren(buildID, writePos)
+			r.dirRanges = append(r.dirRanges, dirRange{start: childStart, end: writePos})
+			r.fileList[readPos].dirIdx = int32(len(r.dirRanges))
+		}
+	})
 }
 
 // Open opens the named file in the ZIP archive,
@@ -889,22 +1101,13 @@ func (r *Reader) Open(name string) (fs.File, error) {
 		return nil, &fs.PathError{Op: "open", Path: name, Err: fs.ErrNotExist}
 	}
 	if e.isDir {
-		return &openDir{e, r.openReadDir(name), 0}, nil
+		return &openDir{e, r.openReadDir(e), 0}, nil
 	}
 	rc, err := e.file.Open()
 	if err != nil {
 		return nil, err
 	}
 	return rc.(fs.File), nil
-}
-
-func split(name string) (dir, elem string, isDir bool) {
-	name, isDir = strings.CutSuffix(name, "/")
-	i := strings.LastIndexByte(name, '/')
-	if i < 0 {
-		return ".", name, isDir
-	}
-	return name[:i], name[i+1:], isDir
 }
 
 var dotFile = &fileListEntry{name: "./", isDir: true}
@@ -914,43 +1117,46 @@ func (r *Reader) openLookup(name string) *fileListEntry {
 		return dotFile
 	}
 
-	dir, elem, _ := split(name)
-	files := r.fileList
-	i, _ := slices.BinarySearchFunc(files, dir, func(a fileListEntry, dir string) (ret int) {
-		idir, ielem, _ := split(a.name)
-		if dir != idir {
-			return strings.Compare(idir, dir)
+	children := r.fileList[:r.rootChildren]
+	for {
+		elem, rest, hasSlash := strings.Cut(name, "/")
+		var e *fileListEntry
+		if len(children) == 1 {
+			if baseName(children[0].name) == elem {
+				e = &children[0]
+			}
+		} else if len(children) > 1 {
+			i, ok := slices.BinarySearchFunc(children, elem, func(a fileListEntry, target string) int {
+				return strings.Compare(baseName(a.name), target)
+			})
+			if ok {
+				e = &children[i]
+			}
 		}
-		return strings.Compare(ielem, elem)
-	})
-	if i < len(files) {
-		fname := files[i].name
-		if fname == name || len(fname) == len(name)+1 && fname[len(name)] == '/' && fname[:len(name)] == name {
-			return &files[i]
+		if e == nil {
+			return nil
 		}
+		if !hasSlash {
+			return e
+		}
+		if e.dirIdx == 0 {
+			return nil
+		}
+		dr := r.dirRanges[e.dirIdx-1]
+		children = r.fileList[dr.start:dr.end]
+		name = rest
 	}
-	return nil
 }
 
-func (r *Reader) openReadDir(dir string) []fileListEntry {
-	files := r.fileList
-	i, _ := slices.BinarySearchFunc(files, dir, func(a fileListEntry, dir string) int {
-		idir, _, _ := split(a.name)
-		if dir != idir {
-			return strings.Compare(idir, dir)
-		}
-		// find the first entry with dir
-		return +1
-	})
-	j, _ := slices.BinarySearchFunc(files, dir, func(a fileListEntry, dir string) int {
-		jdir, _, _ := split(a.name)
-		if dir != jdir {
-			return strings.Compare(jdir, dir)
-		}
-		// find the last entry with dir
-		return -1
-	})
-	return files[i:j]
+func (r *Reader) openReadDir(e *fileListEntry) []fileListEntry {
+	if e == dotFile {
+		return r.fileList[:r.rootChildren]
+	}
+	if e.dirIdx == 0 {
+		return nil
+	}
+	dr := r.dirRanges[e.dirIdx-1]
+	return r.fileList[dr.start:dr.end]
 }
 
 type openDir struct {
