@@ -22,6 +22,7 @@ env GOSUMDB=$sumdb
 env GOPROXY=direct
 ! go get rsc.io/fortune@v1.0.0
 stderr 'verifying module: rsc.io/fortune@v1.0.0: .*: no such host localhost.localdev'
+stderr '^The module could not be verified using the checksum database localhost\.localdev/sumdb\.$'
 rm $GOPATH/pkg/mod/cache/download/sumdb
 rm go.sum
 
