@@ -500,7 +500,8 @@ func differencePath(p1, p2 *pattern) string {
 				writeSegment(&b, s1)
 			} else {
 				b.WriteByte('/')
-				b.WriteString(s2.s + "x")
+				b.WriteString(s2.s)
+				b.WriteString("x")
 			}
 		} else if !s1.wild && s2.wild {
 			writeSegment(&b, s1)
