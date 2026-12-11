@@ -1042,6 +1042,24 @@ func TestRename(t *testing.T) {
 	}
 }
 
+func TestRenameSameFile(t *testing.T) {
+	t.Chdir(t.TempDir())
+	const name = "renamesame"
+	if err := WriteFile(name, []byte("data"), 0666); err != nil {
+		t.Fatal(err)
+	}
+	if err := Rename(name, name); err != nil {
+		t.Fatalf("Rename(%q, %q) = %v", name, name, err)
+	}
+	got, err := ReadFile(name)
+	if err != nil {
+		t.Fatalf("file missing after rename onto itself: %v", err)
+	}
+	if string(got) != "data" {
+		t.Fatalf("content = %q, want data", got)
+	}
+}
+
 func TestRenameOverwriteDest(t *testing.T) {
 	t.Chdir(t.TempDir())
 	from, to := "renamefrom", "renameto"
