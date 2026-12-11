@@ -174,6 +174,25 @@ var scanTests = []ScanTest{
 	{"2.3p+66\n", &float64Val, 2.3 * (1 << 66)},
 	{"2.3p-66\n", &float64Val, 2.3 / (1 << 66)},
 	{"0x2.3p-66\n", &float64Val, float64(0x23) / (1 << 70)},
+	{"4.2418528896839p-1026\n", &float64Val, 4.2418528896839 * 0x1p-1026},
+	{"4926590943298463p-179\n", &float32Val, float32(4926590943298463.0 / (1 << 179))},
+	{"1.000976562500000000001p-140\n", &float32Val, float32(1.000976562500000000001 / (1 << 140))},
+	{"0.0000000000000000000000000000000000000000000001p200\n", &float32Val, float32(1e-46 * (1 << 200))},
+	{"0.0000000000000000000000000000000000000000000001p99999999\n", &float32Val, float32(math.Inf(1))},
+	{"-0.0000000000000000000000000000000000000000000001p99999999\n", &float32Val, float32(math.Inf(-1))},
+	{"-4926590943298463p-179\n", &float32Val, float32(-4926590943298463.0 / (1 << 179))},
+	{"0.99999999999999999999p-1022\n", &float64Val, 0x1p-1022},
+	{"0.000000000000000000000000000000000000011754943p126\n", &float32Val, float32(0x1.fffffep-1)},
+	{"0.000000000000000000000000000000000000011754943p254\n", &float32Val, float32(math.MaxFloat32)},
+	{"0." + strings.Repeat("0", 307) + "22250738585072012p1022\n", &float64Val, float64(0x1.fffffffffffffp-1)},
+	{"1.9999999999999997p-1023\n", &float64Val, 0x0.fffffffffffffp-1022},
+	{"-1.9999999999999997p-1023\n", &float64Val, -0x0.fffffffffffffp-1022},
+	{"9007199254740992p-1075\n", &float64Val, 0x1p-1022},
+	{"9007199254740997p-1077\n", &float64Val, 0x0.4000000000001p-1022},
+	{"1." + strings.Repeat("0", 805) + "p1\n", &float64Val, 2.0},
+	{"1_0.0_0p-140\n", &float32Val, float32(10.0 / (1 << 140))},
+	{"1p-99999999\n", &float64Val, 0.0},
+	{"3p-1075\n", &float64Val, 0x1p-1073},
 	{"2_3.4_5\n", &float64Val, 23.45},
 	{"2.35\n", &stringVal, "2.35"},
 	{"2345678\n", &bytesVal, []byte("2345678")},
@@ -185,6 +204,8 @@ var scanTests = []ScanTest{
 	{"-0x1p1-0x1p2i\n", &complex128Val, complex128(-2 - 4i)},
 	{"-0x1ep-1-0x1p2i\n", &complex128Val, complex128(-15 - 4i)},
 	{"-0x1_Ep-1-0x1p0_2i\n", &complex128Val, complex128(-15 - 4i)},
+	{"4926590943298463p-179+1i\n", &complex64Val, complex64(4926590943298463.0/(1<<179) + 1i)},
+	{"4.2418528896839p-1026+1i\n", &complex128Val, complex128(4.2418528896839*0x1p-1026 + 1i)},
 	{"hello\n", &stringVal, "hello"},
 
 	// Carriage-return followed by newline. (We treat \r\n as \n always.)
@@ -1330,5 +1351,48 @@ func TestHexByte(t *testing.T) {
 	}
 	if h[0] != 0x01 || h[1] != 0x23 {
 		t.Fatalf("expected 0123 got %x", h)
+	}
+}
+
+func TestScanFloatPExponentSign(t *testing.T) {
+	tests := []string{
+		"-0p-1000",
+		"-0.0p10",
+		"-1p-99999999",
+		"-0.1p-99999999",
+	}
+	for _, text := range tests {
+		var f32 float32
+		if n, err := Sscan(text, &f32); n != 1 || err != nil {
+			t.Errorf("Sscan(%q, &float32) = %d, %v; want 1, nil", text, n, err)
+		} else if got, want := math.Float32bits(f32), math.Float32bits(float32(math.Copysign(0, -1))); got != want {
+			t.Errorf("Sscan(%q, &float32) bits = %#x, want %#x", text, got, want)
+		}
+		var f64 float64
+		if n, err := Sscan(text, &f64); n != 1 || err != nil {
+			t.Errorf("Sscan(%q, &float64) = %d, %v; want 1, nil", text, n, err)
+		} else if got, want := math.Float64bits(f64), math.Float64bits(math.Copysign(0, -1)); got != want {
+			t.Errorf("Sscan(%q, &float64) bits = %#x, want %#x", text, got, want)
+		}
+	}
+}
+
+func TestConvertFloat32Precision(t *testing.T) {
+	tests := []struct {
+		text string
+		want float64
+	}{
+		{"4926590943298463p-179", float64(float32(4926590943298463.0 / (1 << 179)))},
+		{"-4926590943298463p-179", float64(float32(-4926590943298463.0 / (1 << 179)))},
+		{"2.3p150", math.Inf(1)},
+		{"-2.3p150", math.Inf(-1)},
+		{"2.3p-20", float64(float32(2.3) / (1 << 20))},
+		{"1.000976562500000000001p-140", float64(float32(1.000976562500000000001 / (1 << 140)))},
+	}
+	for _, tc := range tests {
+		got := ConvertFloat(tc.text, 32)
+		if math.Float64bits(got) != math.Float64bits(tc.want) {
+			t.Errorf("ConvertFloat(%q, 32) = %g (%#x), want %g (%#x)", tc.text, got, math.Float64bits(got), tc.want, math.Float64bits(tc.want))
+		}
 	}
 }
