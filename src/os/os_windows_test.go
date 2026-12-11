@@ -2514,6 +2514,15 @@ func TestSplitPath(t *testing.T) {
 		{`a/b/c`, `a/b`, `c`},
 		{`a/b/c/`, `a/b`, `c`},
 		{`\\?\c:\a`, `\\?\c:\`, `a`},
+		{`\\?\c:\a\b`, `\\?\c:\a`, `b`},
+		{`\\?\Volume{01234567-89ab-cdef-0123-456789abcdef}\a`, `\\?\Volume{01234567-89ab-cdef-0123-456789abcdef}\`, `a`},
+		{`\\?\Volume{01234567-89ab-cdef-0123-456789abcdef}\a\`, `\\?\Volume{01234567-89ab-cdef-0123-456789abcdef}\`, `a`},
+		{`\\?\Volume{01234567-89ab-cdef-0123-456789abcdef}\a\b`, `\\?\Volume{01234567-89ab-cdef-0123-456789abcdef}\a`, `b`},
+		{`\\?\Volume{01234567-89ab-cdef-0123-456789abcdef}\`, `\\?\Volume{01234567-89ab-cdef-0123-456789abcdef}\`, `.`},
+		{`\\.\Volume{01234567-89ab-cdef-0123-456789abcdef}\a`, `\\.\Volume{01234567-89ab-cdef-0123-456789abcdef}\`, `a`},
+		{`\??\Volume{01234567-89ab-cdef-0123-456789abcdef}\a`, `\??\Volume{01234567-89ab-cdef-0123-456789abcdef}\`, `a`},
+		{`\\?\UNC\a\b\c`, `\\?\UNC\a\b\`, `c`},
+		{`\\a\b\c\d`, `\\a\b\c`, `d`},
 	} {
 		if dir, base := os.SplitPath(tt.path); dir != tt.wantDir || base != tt.wantBase {
 			t.Errorf("splitPath(%q) = %q, %q, want %q, %q", tt.path, dir, base, tt.wantDir, tt.wantBase)
