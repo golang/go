@@ -1497,7 +1497,8 @@
 // Why shows a shortest path in the import graph from the main module to
 // each of the listed packages. If the -m flag is given, why treats the
 // arguments as a list of modules and finds a path to any package in each
-// of the modules.
+// of the modules. Without -m, if a literal path does not name a needed package
+// but does name a module containing one, why shows the path to that package.
 //
 // By default, why queries the graph of packages matched by "go list all",
 // which includes tests for reachable packages. The -vendor flag causes why
