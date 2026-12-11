@@ -1,0 +1,42 @@
+env GOWORK=off
+
+# Standalone module queries can still run with a malformed main go.mod.
+cp go.mod go.mod.orig
+go list -m -versions rsc.io/quote
+stdout '^rsc.io/quote .*v1\.5\.2'
+go mod download -json rsc.io/quote@v1.5.2
+stdout '"Version": "v1.5.2"'
+cmp go.mod go.mod.orig
+! exists go.sum
+
+# Queries that need the selected version still report the parse error.
+! go list -m -versions all
+stderr 'unknown directive: broken'
+! go mod download rsc.io/quote@patch
+stderr 'unknown directive: broken'
+! go mod download rsc.io/quote@v1.5.2 rsc.io/sampler
+stderr 'unknown directive: broken'
+
+# Report errors in an explicitly selected modfile or workspace module.
+cp go.mod other.mod
+! go list -modfile=other.mod -m -versions rsc.io/quote
+stderr 'unknown directive: broken'
+env GOWORK=$PWD/go.work
+! go list -m -versions rsc.io/quote
+stderr 'unknown directive: broken'
+env GOWORK=off
+
+# An existing go.sum still authenticates the download.
+cp bad.sum go.sum
+! go mod download rsc.io/quote@v1.5.2
+stderr 'checksum mismatch'
+cmp go.sum bad.sum
+
+-- go.mod --
+module example.com/m
+broken
+-- go.work --
+go 1.25
+use .
+-- bad.sum --
+rsc.io/quote v1.5.2 h1:wrong
