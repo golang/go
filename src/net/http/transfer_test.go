@@ -284,6 +284,49 @@ func TestTransferWriterWriteBodyReaderTypes(t *testing.T) {
 	}
 }
 
+// A 1xx or 204 response may not declare a message body. ReadResponse reports
+// such a response as connection-closing, because anything following its header
+// section is the start of a later response rather than this one's body.
+// A 304 may declare the framing of the content it stands in for, so it stays
+// reusable, as does a response to HEAD.
+func TestReadResponseBodylessFramingClosesConn(t *testing.T) {
+	for _, test := range []struct {
+		method    string
+		status    string
+		header    string
+		wantClose bool
+		wantLen   int64
+	}{
+		{"GET", "204 No Content", "Content-Length: 5", true, 0},
+		{"GET", "204 No Content", "Transfer-Encoding: chunked", true, 0},
+		{"GET", "100 Continue", "Content-Length: 5", true, 0},
+		{"GET", "204 No Content", "Content-Length: 0", false, 0},
+		{"GET", "204 No Content", "", false, 0},
+		{"GET", "304 Not Modified", "Content-Length: 5", false, 0},
+		{"GET", "304 Not Modified", "Transfer-Encoding: chunked", false, 0},
+		{"HEAD", "200 OK", "Content-Length: 5", false, 5},
+	} {
+		name := test.method + " " + test.status + " " + test.header
+		t.Run(name, func(t *testing.T) {
+			raw := "HTTP/1.1 " + test.status + "\r\n"
+			if test.header != "" {
+				raw += test.header + "\r\n"
+			}
+			raw += "\r\n"
+			res, err := ReadResponse(bufio.NewReader(strings.NewReader(raw)), &Request{Method: test.method})
+			if err != nil {
+				t.Fatalf("ReadResponse: %v", err)
+			}
+			if res.Close != test.wantClose {
+				t.Errorf("Response.Close = %v, want %v", res.Close, test.wantClose)
+			}
+			if res.ContentLength != test.wantLen {
+				t.Errorf("Response.ContentLength = %v, want %v", res.ContentLength, test.wantLen)
+			}
+		})
+	}
+}
+
 // issue 39017 - disallow Content-Length values such as "+3"
 func TestParseContentLength(t *testing.T) {
 	tests := []struct {
