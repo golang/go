@@ -356,8 +356,10 @@ func (f boolFuncValue) IsBoolFlag() bool { return true }
 // rather than using the next command-line argument.
 //
 // Set is called once, in command line order, for each flag present.
-// The flag package may call the [String] method with a zero-valued receiver,
-// such as a nil pointer.
+// The flag package may call the [String] method on a zero value of the
+// Value's type to decide whether to print a default value in
+// [PrintDefaults]. If the type is a pointer type, the receiver is a
+// non-nil pointer to a zero value of the pointed-to type, not a nil pointer.
 type Value interface {
 	String() string
 	Set(string) error
