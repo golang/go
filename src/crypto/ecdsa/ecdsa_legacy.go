@@ -6,7 +6,9 @@ package ecdsa
 
 import (
 	"crypto/elliptic"
+	"crypto/internal/fips140/bigmod"
 	"crypto/internal/fips140only"
+	"crypto/sha512"
 	"errors"
 	"io"
 	"math/big"
@@ -92,24 +94,55 @@ func signLegacy(priv *PrivateKey, csprng io.Reader, hash []byte) (sig []byte, er
 
 	c := priv.Curve
 
-	// A cheap version of hedged signatures, for the deprecated path.
-	var seed [32]byte
-	if _, err := io.ReadFull(csprng, seed[:]); err != nil {
-		return nil, err
-	}
-	for i, b := range priv.D.Bytes() {
-		seed[i%32] ^= b
-	}
-	for i, b := range hash {
-		seed[i%32] ^= b
-	}
-	csprng = rand.NewChaCha8(seed)
-
 	// SEC 1, Version 2.0, Section 4.1.3
 	N := c.Params().N
 	if N.Sign() == 0 {
 		return nil, errZeroParam
 	}
+	orderBytes := (N.BitLen() + 7) / 8
+
+	// Derive a domain-separated hedged seed from CSPRNG entropy, private key,
+	// and message hash using SHA-512 instead of modulo-32 XOR folding.
+	var randEntropy [32]byte
+	if _, err := io.ReadFull(csprng, randEntropy[:]); err != nil {
+		return nil, err
+	}
+	h := sha512.New()
+	h.Write([]byte("go-ecdsa-legacy-hedge-v1"))
+	h.Write(randEntropy[:])
+	if priv.D.Sign() >= 0 && priv.D.BitLen() <= orderBytes*8 {
+		privBytes := make([]byte, orderBytes)
+		priv.D.FillBytes(privBytes)
+		h.Write(privBytes)
+		clear(privBytes)
+	} else {
+		h.Write(priv.D.Bytes())
+	}
+	h.Write(hash)
+	digest := h.Sum(nil)
+	var seed [32]byte
+	copy(seed[:], digest[:32])
+	clear(digest)
+	clear(randEntropy[:])
+	csprng = rand.NewChaCha8(seed)
+	clear(seed[:])
+
+	// Precompute constant-time Fermat exponent N-2 for odd prime group orders
+	// to avoid variable-time math/big.Int.ModInverse on the secret nonce k.
+	var modN *bigmod.Modulus
+	var nMinus2 []byte
+	if N.BitLen() > 2 && N.Bit(0) == 1 && N.ProbablyPrime(20) {
+		if m, err := bigmod.NewModulus(N.Bytes()); err == nil {
+			if two, err := bigmod.NewNat().SetBytes([]byte{2}, m); err == nil {
+				modN = m
+				nMinus2 = bigmod.NewNat().ExpandFor(m).Sub(two, m).Bytes(m)
+			}
+		}
+	}
+
+	kBuf := make([]byte, orderBytes)
+	defer clear(kBuf)
+
 	var k, kInv, r, s *big.Int
 	for {
 		for {
@@ -117,10 +150,35 @@ func signLegacy(priv *PrivateKey, csprng io.Reader, hash []byte) (sig []byte, er
 			if err != nil {
 				return nil, err
 			}
+			k.FillBytes(kBuf)
 
-			kInv = new(big.Int).ModInverse(k, N)
+			if modN != nil {
+				kNat, err := bigmod.NewNat().SetBytes(kBuf, modN)
+				if err != nil {
+					return nil, err
+				}
+				kInvNat := bigmod.NewNat().Exp(kNat, nMinus2, modN)
+				kInv = new(big.Int).SetBytes(kInvNat.Bytes(modN))
+			} else {
+				// Fallback for non-prime/even test curves: multiplicatively blind k
+				// before calling variable-time ModInverse.
+				b, err := randFieldElement(c, csprng)
+				if err != nil {
+					return nil, err
+				}
+				bk := new(big.Int).Mul(k, b)
+				bk.Mod(bk, N)
+				bkInv := new(big.Int).ModInverse(bk, N)
+				if bkInv == nil {
+					continue
+				}
+				kInv = bkInv.Mul(bkInv, b)
+				kInv.Mod(kInv, N)
+			}
 
-			r, _ = c.ScalarBaseMult(k.Bytes())
+			// Pass fixed-length zero-padded scalar bytes to avoid Minerva-style
+			// leading-zero length leaks in custom curve ScalarBaseMult routines.
+			r, _ = c.ScalarBaseMult(kBuf)
 			r.Mod(r, N)
 			if r.Sign() != 0 {
 				break

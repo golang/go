@@ -338,6 +338,61 @@ func testNonceSafety(t *testing.T, c elliptic.Curve) {
 	}
 }
 
+// scalarLenCheckingCurve wraps a generic curve and verifies that ScalarBaseMult
+// always receives fixed-length, zero-padded scalars of length (N.BitLen()+7)/8.
+type scalarLenCheckingCurve struct {
+	*elliptic.CurveParams
+	wantLen       int
+	seenShortLead bool
+	t             *testing.T
+}
+
+func (c *scalarLenCheckingCurve) ScalarBaseMult(k []byte) (*big.Int, *big.Int) {
+	if len(k) != c.wantLen {
+		c.t.Errorf("ScalarBaseMult received scalar length %d, want %d", len(k), c.wantLen)
+	}
+	if len(k) > 0 && k[0] == 0 {
+		c.seenShortLead = true
+	}
+	return c.CurveParams.ScalarBaseMult(k)
+}
+
+func TestSignLegacyFixedLengthScalarAndHedge(t *testing.T) {
+	base := genericParamsForCurve(elliptic.P256())
+	curve := &scalarLenCheckingCurve{
+		CurveParams: base,
+		wantLen:     (base.N.BitLen() + 7) / 8,
+		t:           t,
+	}
+	d := big.NewInt(1)
+	x, y := base.ScalarBaseMult(d.Bytes())
+	priv := &PrivateKey{
+		PublicKey: PublicKey{Curve: curve, X: x, Y: y},
+		D:         d,
+	}
+
+	// Deterministic private key + zeroReader makes this loop 100% deterministic
+	// while guaranteeing we exercise at least one nonce with a leading zero byte
+	// and verify that ScalarBaseMult always receives a full order-byte slice and
+	// that all signatures verify under the constant-time Fermat inverse path.
+	for i := 0; i < 4096; i++ {
+		msg := sha256.Sum256([]byte(fmt.Sprintf("legacy-hardening-%d", i)))
+		sig, err := SignASN1(zeroReader, priv, msg[:])
+		if err != nil {
+			t.Fatalf("SignASN1(%d): %v", i, err)
+		}
+		if !VerifyASN1(&priv.PublicKey, msg[:], sig) {
+			t.Fatalf("VerifyASN1(%d) failed", i)
+		}
+		if curve.seenShortLead && i >= 32 {
+			break
+		}
+	}
+	if !curve.seenShortLead {
+		t.Fatalf("expected at least one leading-zero-byte nonce during test")
+	}
+}
+
 type readerFunc func([]byte) (int, error)
 
 func (f readerFunc) Read(b []byte) (int, error) { return f(b) }
