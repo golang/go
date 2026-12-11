@@ -14,6 +14,7 @@
 #define CLOCK_REALTIME		0
 #define CLOCK_MONOTONIC		4
 #define AMD64_SET_FSBASE	129
+#define AMD64_SET_TLSBASE	136
 
 #define SYS_exit		1
 #define SYS_read		3
@@ -494,12 +495,26 @@ TEXT runtime·usleep(SB),NOSPLIT,$16
 TEXT runtime·settls(SB),NOSPLIT,$8
 	ADDQ	$8, DI	// adjust for ELF: wants to use -8(FS) for g and m
 	MOVQ	DI, 0(SP)
+	// Use AMD64_SET_TLSBASE when supported (FreeBSD 14.4+ / 15.0+,
+	// __FreeBSD_version 1403503 / 1500044) so that both pcb_tlsbase and
+	// %fsbase are updated. Otherwise, if rtld set PCB_TLSBASE on m0
+	// (e.g. in internally-linked PIEs with CGO_ENABLED=0), signal
+	// delivery reloads %fsbase from rtld's stale pcb_tlsbase.
+	MOVQ	SP, SI
+	MOVQ	$AMD64_SET_TLSBASE, DI
+	MOVQ	$SYS_sysarch, AX
+	SYSCALL
+	JCC	ok
+	// Fall back to AMD64_SET_FSBASE on older FreeBSD kernels
+	// (prior to 14.4 / 15.0). This fallback can be removed once
+	// Go requires FreeBSD 14.4+ / 15.0+.
 	MOVQ	SP, SI
 	MOVQ	$AMD64_SET_FSBASE, DI
 	MOVQ	$SYS_sysarch, AX
 	SYSCALL
-	JCC	2(PC)
+	JCC	ok
 	MOVL	$0xf1, 0xf1  // crash
+ok:
 	RET
 
 TEXT runtime·sysctl(SB),NOSPLIT,$0
