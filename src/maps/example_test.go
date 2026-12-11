@@ -77,6 +77,27 @@ func ExampleCopy() {
 	// m4 is: map[one:[100 2 3] two:[4 5 6]]
 }
 
+func ExampleGrow() {
+	m := map[string]int{
+		"one": 1,
+		"two": 2,
+	}
+	batch := []string{"three", "four", "five"}
+
+	maps.Grow(m, len(batch))
+	fmt.Println(len(m))
+
+	for i, k := range batch {
+		m[k] = i + 3
+	}
+	fmt.Println(len(m))
+	fmt.Println(m)
+	// Output:
+	// 2
+	// 5
+	// map[five:5 four:4 one:1 three:3 two:2]
+}
+
 func ExampleDeleteFunc() {
 	m := map[string]int{
 		"one":   1,
