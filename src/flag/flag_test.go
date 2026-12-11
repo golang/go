@@ -900,3 +900,49 @@ func TestDefineAfterSet(t *testing.T) {
 		_ = flags.String("myFlag", "default", "usage")
 	})
 }
+
+type zeroPointerReceiver struct {
+	s string
+}
+
+func (z *zeroPointerReceiver) String() string {
+	if z == nil {
+		panic("nil receiver")
+	}
+	return z.s
+}
+
+func (z *zeroPointerReceiver) Set(s string) error { z.s = s; return nil }
+
+type zeroMapReceiver map[string]string
+
+func (z zeroMapReceiver) String() string {
+	return fmt.Sprint(len(z))
+}
+
+func (z zeroMapReceiver) Set(string) error { return nil }
+
+func TestPrintDefaultsZeroReceiver(t *testing.T) {
+	tests := []struct {
+		name string
+		v    Value
+	}{
+		{"pointer", &zeroPointerReceiver{}},
+		{"non-pointer", zeroMapReceiver(nil)},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var buf strings.Builder
+			fs := NewFlagSet("test", ContinueOnError)
+			fs.SetOutput(&buf)
+			fs.Var(tt.v, "x", "usage")
+			fs.PrintDefaults()
+			if strings.Contains(buf.String(), "panic") {
+				t.Errorf("String panicked on zero value: %q", buf.String())
+			}
+			if strings.Contains(buf.String(), "default") {
+				t.Errorf("default printed for zero value: %q", buf.String())
+			}
+		})
+	}
+}
