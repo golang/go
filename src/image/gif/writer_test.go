@@ -657,6 +657,43 @@ func TestEncodeWrappedImage(t *testing.T) {
 	}
 }
 
+// failingWriter implements writer. Its nth write fails.
+type failingWriter struct {
+	n, writes int
+}
+
+func (w *failingWriter) Write(p []byte) (int, error) {
+	w.writes++
+	if w.writes == w.n {
+		return 0, io.ErrShortWrite
+	}
+	return len(p), nil
+}
+
+func (w *failingWriter) WriteByte(c byte) error {
+	_, err := w.Write([]byte{c})
+	return err
+}
+
+func (w *failingWriter) Flush() error { return nil }
+
+func TestEncodeAllWriteError(t *testing.T) {
+	m := image.NewPaletted(image.Rect(0, 0, 1, 1), color.Palette{color.Black, color.White})
+	g := &GIF{Image: []*image.Paletted{m, m}, Delay: []int{0, 0}}
+	ok := new(failingWriter)
+	if err := EncodeAll(ok, g); err != nil {
+		t.Fatal(err)
+	}
+	for n := 1; n <= ok.writes; n++ {
+		w := &failingWriter{n: n}
+		err := EncodeAll(w, g)
+		if w.writes != n || err != io.ErrShortWrite {
+			t.Errorf("write %d failing: got %d writes and error %v, want %d writes and %v",
+				n, w.writes, err, n, io.ErrShortWrite)
+		}
+	}
+}
+
 func BenchmarkEncodeRandomPaletted(b *testing.B) {
 	paletted := image.NewPaletted(image.Rect(0, 0, 640, 480), palette.Plan9)
 	rnd := rand.New(rand.NewSource(123))
