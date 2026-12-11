@@ -1008,6 +1008,41 @@ func TestG0StackOverflow(t *testing.T) {
 	runtime.G0StackOverflow()
 }
 
+// Test that the traceback of a //go:systemstack function called on a user
+// stack includes its callers. See issue 65730.
+func TestSystemstackOnUserStack(t *testing.T) {
+	switch runtime.GOARCH {
+	case "386", "amd64", "arm64":
+	default:
+		t.Skipf("traceback through morestackc not implemented on %s", runtime.GOARCH)
+	}
+
+	if os.Getenv("TEST_SYSTEMSTACK_ON_USER_STACK") != "1" {
+		cmd := testenv.CleanCmdEnv(testenv.Command(t, testenv.Executable(t), "-test.run=^TestSystemstackOnUserStack$"))
+		cmd.Env = append(cmd.Env, "TEST_SYSTEMSTACK_ON_USER_STACK=1")
+		out, err := cmd.CombinedOutput()
+		t.Logf("output:\n%s", out)
+		if err == nil {
+			t.Fatal("child process did not fail")
+		}
+		for _, want := range []string{
+			"fatal error: attempt to execute system stack code on user stack",
+			"runtime.SystemstackOnUserStack()",
+			"runtime_test.TestSystemstackOnUserStack(",
+		} {
+			if !strings.Contains(string(out), want) {
+				t.Errorf("output does not contain %q", want)
+			}
+		}
+		if strings.Contains(string(out), "unexpected return pc") {
+			t.Error("traceback failed to unwind")
+		}
+		return
+	}
+
+	runtime.SystemstackOnUserStack()
+}
+
 // For TestCrashWhileTracing: test a panic without involving the testing
 // harness, as we rely on stdout only containing trace output.
 func init() {
