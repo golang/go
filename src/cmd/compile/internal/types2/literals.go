@@ -356,37 +356,40 @@ func (check *Checker) compositeLit(T *target, x *operand, e *syntax.CompositeLit
 // literal (maximum index value + 1).
 func (check *Checker) indexedElts(elts []syntax.Expr, typ Type, length int64) int64 {
 	visited := make(map[int64]bool, len(elts))
-	var index, max int64
+	var index, max int64 // implicit index of next element and its max value; valid if >= 0
 	for _, e := range elts {
 		// determine and check index
-		validIndex := false
 		eval := e
+		i := index // index of current element; valid if >= 0
 		if kv, _ := e.(*syntax.KeyValueExpr); kv != nil {
-			if typ, i := check.index(kv.Key, length); isValid(typ) {
-				if i >= 0 {
-					index = i
-					validIndex = true
-				} else {
-					check.errorf(e, InvalidLitIndex, "index %s must be integer constant", kv.Key)
-				}
+			var t Type
+			if t, i = check.index(kv.Key, length); isValid(t) && i < 0 {
+				check.errorf(e, InvalidLitIndex, "index %s must be integer constant", kv.Key)
 			}
 			eval = kv.Value
-		} else if length >= 0 && index >= length {
-			check.errorf(e, OversizeArrayLit, "index %d is out of bounds (>= %d)", index, length)
-		} else {
-			validIndex = true
+		} else if length >= 0 && i >= length {
+			check.errorf(e, OversizeArrayLit, "index %d is out of bounds (>= %d)", i, length)
+			i = -1
 		}
 
-		// if we have a valid index, check for duplicate entries
-		if validIndex {
-			if visited[index] {
-				check.errorf(e, DuplicateLitKey, "duplicate index %d in array or slice literal", index)
+		// check for duplicate entries and advance index
+		if index >= 0 {
+			// if we have a valid explicit index, update index
+			if i >= 0 {
+				index = i
+				if visited[index] {
+					check.errorf(e, DuplicateLitKey, "duplicate index %d in array or slice literal", index)
+				}
+				visited[index] = true
 			}
-			visited[index] = true
-		}
-		index++
-		if index > max {
-			max = index
+			index++
+			if index < 0 {
+				// index overflow
+				// TODO(gri) define a dedicated error code
+				check.error(e, TypeTooLarge, "array or slice too large")
+			} else if index > max {
+				max = index
+			}
 		}
 
 		// check element against composite literal element type
