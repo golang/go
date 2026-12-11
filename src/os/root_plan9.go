@@ -15,7 +15,7 @@ func checkPathEscapes(r *Root, name string) error {
 		return ErrClosed
 	}
 	if !filepathlite.IsLocal(name) {
-		return errPathEscapes
+		return ErrPathEscapes
 	}
 	return nil
 }

@@ -153,12 +153,12 @@ func rootMkdir(r *Root, name string, perm FileMode) error {
 }
 
 func rootMkdirAll(r *Root, name string, perm FileMode) error {
-	// We only check for errPathEscapes here.
+	// We only check for ErrPathEscapes here.
 	// For errors such as ENOTDIR (a non-directory file appeared somewhere along the path),
 	// we let MkdirAll generate the error.
 	// MkdirAll will return a PathError referencing the exact location of the error,
 	// and we want to preserve that property.
-	if err := checkPathEscapes(r, name); err == errPathEscapes {
+	if err := checkPathEscapes(r, name); err == ErrPathEscapes {
 		return &PathError{Op: "mkdirat", Path: name, Err: err}
 	}
 	if name == "" {
@@ -183,7 +183,7 @@ func rootRemove(r *Root, name string) error {
 	if endsWithDot(name) {
 		// We don't want to permit removing the root itself, so check for that.
 		if filepathlite.Clean(name) == "." {
-			return &PathError{Op: "removeat", Path: name, Err: errPathEscapes}
+			return &PathError{Op: "removeat", Path: name, Err: ErrPathEscapes}
 		}
 	}
 	if err := Remove(joinPath(r.root.name, name)); err != nil {
