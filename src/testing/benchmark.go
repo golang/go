@@ -68,6 +68,8 @@ func (f *durationOrCountFlag) Set(s string) error {
 // Global lock to ensure only one benchmark runs at a time.
 var benchmarkLock sync.Mutex
 
+var goTestBenchmarksRunning atomic.Bool
+
 // Used for every benchmark for measuring memory.
 var memStats runtime.MemStats
 
@@ -732,6 +734,8 @@ func runBenchmarks(importPath string, matchString func(pat, str string) (bool, e
 	if Verbose() {
 		main.chatty = newChattyPrinter(main.w)
 	}
+	goTestBenchmarksRunning.Store(true)
+	defer goTestBenchmarksRunning.Store(false)
 	main.runN(1)
 	return !main.failed
 }
@@ -1011,6 +1015,9 @@ func (b *B) SetParallelism(p int) {
 // If f calls Run, the result will be an estimate of running all its
 // subbenchmarks that don't call Run in sequence in a single benchmark.
 func Benchmark(f func(b *B)) BenchmarkResult {
+	if goTestBenchmarksRunning.Load() {
+		panic("testing: Benchmark called during a go test benchmark run; use B.Run instead")
+	}
 	b := &B{
 		common: common{
 			signal: make(chan bool),
