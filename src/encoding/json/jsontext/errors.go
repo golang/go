@@ -99,6 +99,9 @@ func wrapSyntacticError(state interface {
 		}
 		err = jsonwire.NewInvalidCharacterError(d.buf[pos:], where)
 	}
+	if d, ok := state.(*decoderState); ok {
+		err = d.fetchTruncatedCharacter(err)
+	}
 	if state.options().Flags.Get(jsonflags.ReportErrorsWithLegacySemantics) && err != io.ErrUnexpectedEOF {
 		// The v1 error offset more consistently reported
 		// the number of bytes read that lead to the error.
