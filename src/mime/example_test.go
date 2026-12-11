@@ -121,3 +121,22 @@ func ExampleParseMediaType() {
 	// type: text/html
 	// charset: utf-8
 }
+
+func ExampleAddExtensionType() {
+	if err := mime.AddExtensionType(".xyzdoc", "text/x-xyzdoc"); err != nil {
+		fmt.Println(err)
+	}
+	fmt.Println(mime.TypeByExtension(".xyzdoc"))
+	fmt.Println(mime.TypeByExtension(".XYZDOC"))
+
+	exts, _ := mime.ExtensionsByType("text/x-xyzdoc")
+	fmt.Println(exts)
+
+	fmt.Println(mime.AddExtensionType("xyzdoc", "text/x-xyzdoc"))
+
+	// Output:
+	// text/x-xyzdoc; charset=utf-8
+	// text/x-xyzdoc; charset=utf-8
+	// [.xyzdoc]
+	// mime: extension "xyzdoc" missing leading dot
+}
