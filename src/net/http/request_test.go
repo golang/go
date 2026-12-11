@@ -158,6 +158,41 @@ func TestParseFormInitializeOnError(t *testing.T) {
 	}
 }
 
+func TestParseFormReparsesQueryParameters(t *testing.T) {
+	// Users sometimes set req.Form to force reparsing of query parameters.
+	// Verify this still works.
+	req, _ := NewRequest("POST", "http://example.tld?q=1", nil)
+	if got, want := req.FormValue("q"), "1"; got != want {
+		t.Errorf(`req.FormValue("q") = %q, want %q`, got, want)
+	}
+	req.URL.RawQuery = "q=2"
+	req.Form = nil // clear req.Form to force a reparse
+	if got, want := req.FormValue("q"), "2"; got != want {
+		t.Errorf(`req.FormValue("q") = %q, want %q`, got, want)
+	}
+}
+
+func TestParseFormUsesPriorQueryLimits(t *testing.T) {
+	// Counterpoint to TestParseFormReparsesQueryParameters:
+	// If the user parsed query parameters with a limit,
+	// a subsequent call to ParseForm shouldn't undo that limit.
+	req, _ := NewRequest("POST", "http://example.tld?a=1&b=2&c=3", nil)
+	if err := req.ParseQueryWithLimits({MaxValueCount: 1}); err == nil {
+		t.Errorf("req.ParseQueryWithLimits: success, want error")
+	}
+	if len(req.Query) != 0 {
+		t.Errorf("req.Query = %q, want empty", req.Query)
+	}
+	// ParseForm shouldn't reparse the query.
+	req.ParseForm()
+	if len(req.Query) != 0 {
+		t.Errorf("req.Query = %q, want empty", req.Query)
+	}
+	if len(req.Form) != 0 {
+		t.Errorf("req.Form = %q, want empty", req.Form)
+	}
+}
+
 func TestParsePostFormWithLimits(t *testing.T) {
 	long := strings.Repeat("x", (10<<20)+10)
 	rep := func(n int) string {

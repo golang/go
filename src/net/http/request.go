@@ -427,6 +427,8 @@ type Request struct {
 		multipartFormLimits() multipart.FormLimits
 		disableImplicitMultipartForm() bool
 	}
+
+	formParsed bool // have we set req.Form?
 }
 
 // Context returns the request's context. To change the context, use
@@ -1465,10 +1467,21 @@ func (r *Request) ParseForm() error {
 		}
 	}
 	if r.Form == nil {
+		// If the user previously called ParseForm and set r.Form = nil to
+		// trigger a reparse, r.Query may still be set. Clear it so we reparse
+		// query parameters.
+		//
+		// We only do this if r.formParsed is set, so if the user calls
+		// ParseQueryWithLimits followed by ParseForm, the form will use the
+		// previous limits.
+		if r.formParsed {
+			r.Query = nil
+		}
 		if queryErr := r.ParseQuery(); err == nil {
 			err = queryErr
 		}
 		r.Form = make(url.Values)
+		r.formParsed = true
 		copyValues(r.Form, r.PostForm)
 		copyValues(r.Form, r.Query)
 	}
