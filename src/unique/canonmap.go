@@ -214,11 +214,10 @@ func (m *canonMap[T]) cleanup(hash uintptr, wp weak.Pointer[T]) {
 		i.mu.Lock()
 		n = slot.Load()
 		if n != nil && n.isEntry {
-			// Prune the entry node without thinking too hard. If we do
-			// somebody else's work, such as someone trying to insert an
-			// entry with the same hash (probably the same value) then
-			// great, they'll back out without taking the lock.
-			newEntry := n.entry().prune()
+			// Remove only wp. Calling Value on the other entries, as
+			// prune does, would shade them during a GC and keep dead
+			// ones alive for another cycle.
+			newEntry := n.entry().remove(wp)
 			if newEntry == nil {
 				slot.Store(nil)
 			} else {
@@ -346,6 +345,27 @@ func (e *entry[T]) hasWeakPointer(wp weak.Pointer[T]) bool {
 		e = e.overflow.Load()
 	}
 	return false
+}
+
+// remove removes the entry for wp from the overflow chain, if present.
+//
+// The caller must hold the lock on e's parent node.
+func (e *entry[T]) remove(wp weak.Pointer[T]) *entry[T] {
+	if e.key == wp {
+		return e.overflow.Load()
+	}
+	for i := &e.overflow; ; {
+		n := i.Load()
+		if n == nil {
+			break
+		}
+		if n.key == wp {
+			i.Store(n.overflow.Load())
+			break
+		}
+		i = &n.overflow
+	}
+	return e
 }
 
 // prune removes all entries in the overflow chain whose keys are nil.
