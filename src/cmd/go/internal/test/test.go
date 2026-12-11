@@ -231,6 +231,9 @@ control the execution of any test:
 	    code before compilation, compilation and test failures with
 	    coverage enabled may report line numbers that don't correspond
 	    to the original sources.
+	    If the GOCOVERDIR environment variable is set, the coverage
+	    data files of the tests are also copied into that directory,
+	    for use with 'go tool covdata'. See 'go help environment'.
 
 	-covermode set,count,atomic
 	    Set the mode for coverage analysis for the package[s]
@@ -827,6 +830,7 @@ func runTest(ctx context.Context, cmd *base.Command, args []string) {
 	}
 
 	initCoverProfile()
+	initCoverDir()
 	defer closeCoverProfile()
 
 	// If a test timeout is finite, set our kill timeout
@@ -1608,6 +1612,14 @@ func (r *runTestActor) Act(b *work.Builder, ctx context.Context, a *work.Action)
 				if err := work.WriteCoveragePercent(b, a, mf, stdout); err != nil {
 					return err
 				}
+				// No test binary writes coverage data for this package,
+				// so its meta-data file is the only way for it to reach
+				// GOCOVERDIR.
+				if testCoverDir != "" {
+					if err := copyCoverFile(sh, mf); err != nil {
+						return err
+					}
+				}
 				// If -coverprofile is in effect, then generate a
 				// coverage profile fragment for this package and
 				// merge it with the final -coverprofile output file.
@@ -1663,8 +1675,9 @@ func (r *runTestActor) Act(b *work.Builder, ctx context.Context, a *work.Action)
 	}
 	coverdirArg := []string{}
 	addToEnv := ""
+	gcd := ""
 	if cfg.BuildCover {
-		gcd := filepath.Join(a.Objdir, "gocoverdir")
+		gcd = filepath.Join(a.Objdir, "gocoverdir")
 		if err := sh.Mkdir(gcd); err != nil {
 			// If we can't create a temp dir, terminate immediately
 			// with an error as opposed to returning an error to the
@@ -1780,6 +1793,11 @@ func (r *runTestActor) Act(b *work.Builder, ctx context.Context, a *work.Action)
 	t := fmt.Sprintf("%.3fs", time.Since(t0).Seconds())
 
 	mergeCoverProfile(coverProfTempFile(a))
+	if testCoverDir != "" && gcd != "" {
+		if err := copyCoverData(sh, gcd); err != nil {
+			base.Errorf("copying coverage data into GOCOVERDIR: %v", err)
+		}
+	}
 
 	if err == nil {
 		norun := ""
@@ -1856,6 +1874,17 @@ func (c *runCache) tryCache(b *work.Builder, a *work.Action, linkAction *work.Ac
 }
 
 func (c *runCache) tryCacheWithID(b *work.Builder, a *work.Action, id string) bool {
+	if testCoverDir != "" {
+		// A cached test result does not have the coverage data files
+		// which the test writes, so the test has to run to copy them
+		// into GOCOVERDIR.
+		if cache.DebugTest {
+			fmt.Fprintf(os.Stderr, "testcache: caching disabled with -cover when GOCOVERDIR is set\n")
+		}
+		c.disableCache = true
+		return false
+	}
+
 	if len(pkgArgs) == 0 {
 		// Caching does not apply to "go test",
 		// only to "go test foo" (including "go test .").
