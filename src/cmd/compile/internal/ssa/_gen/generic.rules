@@ -929,37 +929,37 @@
 (Load <t1> (OffPtr [o] p1) (Zero [n] p2 _))
 	&& t1.IsBoolean()
 	&& ssa.IsSamePtr(p1, p2)
-	&& n >= o + 1
+	&& o >= 0 && n >= o + 1
 	=> (ConstBool [false])
 (Load <t1> (OffPtr [o] p1) (Zero [n] p2 _))
 	&& ssa.Is8BitInt(t1)
 	&& ssa.IsSamePtr(p1, p2)
-	&& n >= o + 1
+	&& o >= 0 && n >= o + 1
 	=> (Const8 [0])
 (Load <t1> (OffPtr [o] p1) (Zero [n] p2 _))
 	&& ssa.Is16BitInt(t1)
 	&& ssa.IsSamePtr(p1, p2)
-	&& n >= o + 2
+	&& o >= 0 && n >= o + 2
 	=> (Const16 [0])
 (Load <t1> (OffPtr [o] p1) (Zero [n] p2 _))
 	&& ssa.Is32BitInt(t1)
 	&& ssa.IsSamePtr(p1, p2)
-	&& n >= o + 4
+	&& o >= 0 && n >= o + 4
 	=> (Const32 [0])
 (Load <t1> (OffPtr [o] p1) (Zero [n] p2 _))
 	&& ssa.Is64BitInt(t1)
 	&& ssa.IsSamePtr(p1, p2)
-	&& n >= o + 8
+	&& o >= 0 && n >= o + 8
 	=> (Const64 [0])
 (Load <t1> (OffPtr [o] p1) (Zero [n] p2 _))
 	&& ssa.Is32BitFloat(t1)
 	&& ssa.IsSamePtr(p1, p2)
-	&& n >= o + 4
+	&& o >= 0 && n >= o + 4
 	=> (Const32F [0])
 (Load <t1> (OffPtr [o] p1) (Zero [n] p2 _))
 	&& ssa.Is64BitFloat(t1)
 	&& ssa.IsSamePtr(p1, p2)
-	&& n >= o + 8
+	&& o >= 0 && n >= o + 8
 	=> (Const64F [0])
 
 // Eliminate stores of values that have just been loaded from the same location.
@@ -1807,12 +1807,12 @@
 // Don't Store to variables that are about to be overwritten by Move/Zero.
 (Zero {t1} [n] p1 store:(Store {t2} (OffPtr [o2] p2) _ mem))
 	&& ssa.IsSamePtr(p1, p2) && store.Uses == 1
-	&& n >= o2 + t2.Size()
+	&& o2 >= 0 && n >= o2 + t2.Size()
 	&& ssa.Clobber(store)
 	=> (Zero {t1} [n] p1 mem)
 (Move {t1} [n] dst1 src1 store:(Store {t2} op1:(OffPtr [o2] dst2) _ mem))
 	&& ssa.IsSamePtr(dst1, dst2) && store.Uses == 1
-	&& n >= o2 + t2.Size()
+	&& o2 >= 0 && n >= o2 + t2.Size()
 	&& ssa.Disjoint1(src1, n, op1, t2.Size())
 	&& ssa.Clobber(store)
 	=> (Move {t1} [n] dst1 src1 mem)
@@ -2036,7 +2036,7 @@
 	&& t2.Alignment() <= t1.Alignment()
 	&& t3.Alignment() <= t1.Alignment()
 	&& registerizable(b, t2)
-	&& n >= o2 + t2.Size()
+	&& o2 >= 0 && n >= o2 + t2.Size()
 	=> (Store {t2} (OffPtr <tt2> [o2] dst) d1
 		(Zero {t1} [n] dst mem))
 (Move {t1} [n] dst p1
@@ -2049,8 +2049,8 @@
 	&& t4.Alignment() <= t1.Alignment()
 	&& registerizable(b, t2)
 	&& registerizable(b, t3)
-	&& n >= o2 + t2.Size()
-	&& n >= o3 + t3.Size()
+	&& o2 >= 0 && n >= o2 + t2.Size()
+	&& o3 >= 0 && n >= o3 + t3.Size()
 	=> (Store {t2} (OffPtr <tt2> [o2] dst) d1
 		(Store {t3} (OffPtr <tt3> [o3] dst) d2
 			(Zero {t1} [n] dst mem)))
@@ -2067,9 +2067,9 @@
 	&& registerizable(b, t2)
 	&& registerizable(b, t3)
 	&& registerizable(b, t4)
-	&& n >= o2 + t2.Size()
-	&& n >= o3 + t3.Size()
-	&& n >= o4 + t4.Size()
+	&& o2 >= 0 && n >= o2 + t2.Size()
+	&& o3 >= 0 && n >= o3 + t3.Size()
+	&& o4 >= 0 && n >= o4 + t4.Size()
 	=> (Store {t2} (OffPtr <tt2> [o2] dst) d1
 		(Store {t3} (OffPtr <tt3> [o3] dst) d2
 			(Store {t4} (OffPtr <tt4> [o4] dst) d3
@@ -2090,10 +2090,10 @@
 	&& registerizable(b, t3)
 	&& registerizable(b, t4)
 	&& registerizable(b, t5)
-	&& n >= o2 + t2.Size()
-	&& n >= o3 + t3.Size()
-	&& n >= o4 + t4.Size()
-	&& n >= o5 + t5.Size()
+	&& o2 >= 0 && n >= o2 + t2.Size()
+	&& o3 >= 0 && n >= o3 + t3.Size()
+	&& o4 >= 0 && n >= o4 + t4.Size()
+	&& o5 >= 0 && n >= o5 + t5.Size()
 	=> (Store {t2} (OffPtr <tt2> [o2] dst) d1
 		(Store {t3} (OffPtr <tt3> [o3] dst) d2
 			(Store {t4} (OffPtr <tt4> [o4] dst) d3
@@ -2107,7 +2107,7 @@
 	&& t2.Alignment() <= t1.Alignment()
 	&& t3.Alignment() <= t1.Alignment()
 	&& registerizable(b, t2)
-	&& n >= o2 + t2.Size()
+	&& o2 >= 0 && n >= o2 + t2.Size()
 	=> (Store {t2} (OffPtr <tt2> [o2] dst) d1
 		(Zero {t1} [n] dst mem))
 (Move {t1} [n] dst p1
@@ -2121,8 +2121,8 @@
 	&& t4.Alignment() <= t1.Alignment()
 	&& registerizable(b, t2)
 	&& registerizable(b, t3)
-	&& n >= o2 + t2.Size()
-	&& n >= o3 + t3.Size()
+	&& o2 >= 0 && n >= o2 + t2.Size()
+	&& o3 >= 0 && n >= o3 + t3.Size()
 	=> (Store {t2} (OffPtr <tt2> [o2] dst) d1
 		(Store {t3} (OffPtr <tt3> [o3] dst) d2
 			(Zero {t1} [n] dst mem)))
@@ -2140,9 +2140,9 @@
 	&& registerizable(b, t2)
 	&& registerizable(b, t3)
 	&& registerizable(b, t4)
-	&& n >= o2 + t2.Size()
-	&& n >= o3 + t3.Size()
-	&& n >= o4 + t4.Size()
+	&& o2 >= 0 && n >= o2 + t2.Size()
+	&& o3 >= 0 && n >= o3 + t3.Size()
+	&& o4 >= 0 && n >= o4 + t4.Size()
 	=> (Store {t2} (OffPtr <tt2> [o2] dst) d1
 		(Store {t3} (OffPtr <tt3> [o3] dst) d2
 			(Store {t4} (OffPtr <tt4> [o4] dst) d3
@@ -2164,10 +2164,10 @@
 	&& registerizable(b, t3)
 	&& registerizable(b, t4)
 	&& registerizable(b, t5)
-	&& n >= o2 + t2.Size()
-	&& n >= o3 + t3.Size()
-	&& n >= o4 + t4.Size()
-	&& n >= o5 + t5.Size()
+	&& o2 >= 0 && n >= o2 + t2.Size()
+	&& o3 >= 0 && n >= o3 + t3.Size()
+	&& o4 >= 0 && n >= o4 + t4.Size()
+	&& o5 >= 0 && n >= o5 + t5.Size()
 	=> (Store {t2} (OffPtr <tt2> [o2] dst) d1
 		(Store {t3} (OffPtr <tt3> [o3] dst) d2
 			(Store {t4} (OffPtr <tt4> [o4] dst) d3

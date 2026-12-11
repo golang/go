@@ -15371,7 +15371,7 @@ func rewriteValue_OpLoad(v *ssa.Value) bool {
 		return true
 	}
 	// match: (Load <t1> (OffPtr [o] p1) (Zero [n] p2 _))
-	// cond: t1.IsBoolean() && ssa.IsSamePtr(p1, p2) && n >= o + 1
+	// cond: t1.IsBoolean() && ssa.IsSamePtr(p1, p2) && o >= 0 && n >= o + 1
 	// result: (ConstBool [false])
 	for {
 		t1 := v.Type
@@ -15385,7 +15385,7 @@ func rewriteValue_OpLoad(v *ssa.Value) bool {
 		}
 		n := ssa.AuxIntToInt64(v_1.AuxInt)
 		p2 := v_1.Args[0]
-		if !(t1.IsBoolean() && ssa.IsSamePtr(p1, p2) && n >= o+1) {
+		if !(t1.IsBoolean() && ssa.IsSamePtr(p1, p2) && o >= 0 && n >= o+1) {
 			break
 		}
 		v.Reset(ssaop.OpConstBool)
@@ -15393,7 +15393,7 @@ func rewriteValue_OpLoad(v *ssa.Value) bool {
 		return true
 	}
 	// match: (Load <t1> (OffPtr [o] p1) (Zero [n] p2 _))
-	// cond: ssa.Is8BitInt(t1) && ssa.IsSamePtr(p1, p2) && n >= o + 1
+	// cond: ssa.Is8BitInt(t1) && ssa.IsSamePtr(p1, p2) && o >= 0 && n >= o + 1
 	// result: (Const8 [0])
 	for {
 		t1 := v.Type
@@ -15407,7 +15407,7 @@ func rewriteValue_OpLoad(v *ssa.Value) bool {
 		}
 		n := ssa.AuxIntToInt64(v_1.AuxInt)
 		p2 := v_1.Args[0]
-		if !(ssa.Is8BitInt(t1) && ssa.IsSamePtr(p1, p2) && n >= o+1) {
+		if !(ssa.Is8BitInt(t1) && ssa.IsSamePtr(p1, p2) && o >= 0 && n >= o+1) {
 			break
 		}
 		v.Reset(ssaop.OpConst8)
@@ -15415,7 +15415,7 @@ func rewriteValue_OpLoad(v *ssa.Value) bool {
 		return true
 	}
 	// match: (Load <t1> (OffPtr [o] p1) (Zero [n] p2 _))
-	// cond: ssa.Is16BitInt(t1) && ssa.IsSamePtr(p1, p2) && n >= o + 2
+	// cond: ssa.Is16BitInt(t1) && ssa.IsSamePtr(p1, p2) && o >= 0 && n >= o + 2
 	// result: (Const16 [0])
 	for {
 		t1 := v.Type
@@ -15429,7 +15429,7 @@ func rewriteValue_OpLoad(v *ssa.Value) bool {
 		}
 		n := ssa.AuxIntToInt64(v_1.AuxInt)
 		p2 := v_1.Args[0]
-		if !(ssa.Is16BitInt(t1) && ssa.IsSamePtr(p1, p2) && n >= o+2) {
+		if !(ssa.Is16BitInt(t1) && ssa.IsSamePtr(p1, p2) && o >= 0 && n >= o+2) {
 			break
 		}
 		v.Reset(ssaop.OpConst16)
@@ -15437,7 +15437,7 @@ func rewriteValue_OpLoad(v *ssa.Value) bool {
 		return true
 	}
 	// match: (Load <t1> (OffPtr [o] p1) (Zero [n] p2 _))
-	// cond: ssa.Is32BitInt(t1) && ssa.IsSamePtr(p1, p2) && n >= o + 4
+	// cond: ssa.Is32BitInt(t1) && ssa.IsSamePtr(p1, p2) && o >= 0 && n >= o + 4
 	// result: (Const32 [0])
 	for {
 		t1 := v.Type
@@ -15451,7 +15451,7 @@ func rewriteValue_OpLoad(v *ssa.Value) bool {
 		}
 		n := ssa.AuxIntToInt64(v_1.AuxInt)
 		p2 := v_1.Args[0]
-		if !(ssa.Is32BitInt(t1) && ssa.IsSamePtr(p1, p2) && n >= o+4) {
+		if !(ssa.Is32BitInt(t1) && ssa.IsSamePtr(p1, p2) && o >= 0 && n >= o+4) {
 			break
 		}
 		v.Reset(ssaop.OpConst32)
@@ -15459,7 +15459,7 @@ func rewriteValue_OpLoad(v *ssa.Value) bool {
 		return true
 	}
 	// match: (Load <t1> (OffPtr [o] p1) (Zero [n] p2 _))
-	// cond: ssa.Is64BitInt(t1) && ssa.IsSamePtr(p1, p2) && n >= o + 8
+	// cond: ssa.Is64BitInt(t1) && ssa.IsSamePtr(p1, p2) && o >= 0 && n >= o + 8
 	// result: (Const64 [0])
 	for {
 		t1 := v.Type
@@ -15473,7 +15473,7 @@ func rewriteValue_OpLoad(v *ssa.Value) bool {
 		}
 		n := ssa.AuxIntToInt64(v_1.AuxInt)
 		p2 := v_1.Args[0]
-		if !(ssa.Is64BitInt(t1) && ssa.IsSamePtr(p1, p2) && n >= o+8) {
+		if !(ssa.Is64BitInt(t1) && ssa.IsSamePtr(p1, p2) && o >= 0 && n >= o+8) {
 			break
 		}
 		v.Reset(ssaop.OpConst64)
@@ -15481,7 +15481,7 @@ func rewriteValue_OpLoad(v *ssa.Value) bool {
 		return true
 	}
 	// match: (Load <t1> (OffPtr [o] p1) (Zero [n] p2 _))
-	// cond: ssa.Is32BitFloat(t1) && ssa.IsSamePtr(p1, p2) && n >= o + 4
+	// cond: ssa.Is32BitFloat(t1) && ssa.IsSamePtr(p1, p2) && o >= 0 && n >= o + 4
 	// result: (Const32F [0])
 	for {
 		t1 := v.Type
@@ -15495,7 +15495,7 @@ func rewriteValue_OpLoad(v *ssa.Value) bool {
 		}
 		n := ssa.AuxIntToInt64(v_1.AuxInt)
 		p2 := v_1.Args[0]
-		if !(ssa.Is32BitFloat(t1) && ssa.IsSamePtr(p1, p2) && n >= o+4) {
+		if !(ssa.Is32BitFloat(t1) && ssa.IsSamePtr(p1, p2) && o >= 0 && n >= o+4) {
 			break
 		}
 		v.Reset(ssaop.OpConst32F)
@@ -15503,7 +15503,7 @@ func rewriteValue_OpLoad(v *ssa.Value) bool {
 		return true
 	}
 	// match: (Load <t1> (OffPtr [o] p1) (Zero [n] p2 _))
-	// cond: ssa.Is64BitFloat(t1) && ssa.IsSamePtr(p1, p2) && n >= o + 8
+	// cond: ssa.Is64BitFloat(t1) && ssa.IsSamePtr(p1, p2) && o >= 0 && n >= o + 8
 	// result: (Const64F [0])
 	for {
 		t1 := v.Type
@@ -15517,7 +15517,7 @@ func rewriteValue_OpLoad(v *ssa.Value) bool {
 		}
 		n := ssa.AuxIntToInt64(v_1.AuxInt)
 		p2 := v_1.Args[0]
-		if !(ssa.Is64BitFloat(t1) && ssa.IsSamePtr(p1, p2) && n >= o+8) {
+		if !(ssa.Is64BitFloat(t1) && ssa.IsSamePtr(p1, p2) && o >= 0 && n >= o+8) {
 			break
 		}
 		v.Reset(ssaop.OpConst64F)
@@ -19009,7 +19009,7 @@ func rewriteValue_OpMove(v *ssa.Value) bool {
 		return true
 	}
 	// match: (Move {t1} [n] dst1 src1 store:(Store {t2} op1:(OffPtr [o2] dst2) _ mem))
-	// cond: ssa.IsSamePtr(dst1, dst2) && store.Uses == 1 && n >= o2 + t2.Size() && ssa.Disjoint1(src1, n, op1, t2.Size()) && ssa.Clobber(store)
+	// cond: ssa.IsSamePtr(dst1, dst2) && store.Uses == 1 && o2 >= 0 && n >= o2 + t2.Size() && ssa.Disjoint1(src1, n, op1, t2.Size()) && ssa.Clobber(store)
 	// result: (Move {t1} [n] dst1 src1 mem)
 	for {
 		n := ssa.AuxIntToInt64(v.AuxInt)
@@ -19028,7 +19028,7 @@ func rewriteValue_OpMove(v *ssa.Value) bool {
 		}
 		o2 := ssa.AuxIntToInt64(op1.AuxInt)
 		dst2 := op1.Args[0]
-		if !(ssa.IsSamePtr(dst1, dst2) && store.Uses == 1 && n >= o2+t2.Size() && ssa.Disjoint1(src1, n, op1, t2.Size()) && ssa.Clobber(store)) {
+		if !(ssa.IsSamePtr(dst1, dst2) && store.Uses == 1 && o2 >= 0 && n >= o2+t2.Size() && ssa.Disjoint1(src1, n, op1, t2.Size()) && ssa.Clobber(store)) {
 			break
 		}
 		v.Reset(ssaop.OpMove)
@@ -19602,7 +19602,7 @@ func rewriteValue_OpMove(v *ssa.Value) bool {
 		return true
 	}
 	// match: (Move {t1} [n] dst p1 mem:(Store {t2} op2:(OffPtr <tt2> [o2] p2) d1 (Zero {t3} [n] p3 _)))
-	// cond: ssa.IsSamePtr(p1, p2) && ssa.IsSamePtr(p2, p3) && t2.Alignment() <= t1.Alignment() && t3.Alignment() <= t1.Alignment() && registerizable(b, t2) && n >= o2 + t2.Size()
+	// cond: ssa.IsSamePtr(p1, p2) && ssa.IsSamePtr(p2, p3) && t2.Alignment() <= t1.Alignment() && t3.Alignment() <= t1.Alignment() && registerizable(b, t2) && o2 >= 0 && n >= o2 + t2.Size()
 	// result: (Store {t2} (OffPtr <tt2> [o2] dst) d1 (Zero {t1} [n] dst mem))
 	for {
 		n := ssa.AuxIntToInt64(v.AuxInt)
@@ -19629,7 +19629,7 @@ func rewriteValue_OpMove(v *ssa.Value) bool {
 		}
 		t3 := ssa.AuxToType(mem_2.Aux)
 		p3 := mem_2.Args[0]
-		if !(ssa.IsSamePtr(p1, p2) && ssa.IsSamePtr(p2, p3) && t2.Alignment() <= t1.Alignment() && t3.Alignment() <= t1.Alignment() && registerizable(b, t2) && n >= o2+t2.Size()) {
+		if !(ssa.IsSamePtr(p1, p2) && ssa.IsSamePtr(p2, p3) && t2.Alignment() <= t1.Alignment() && t3.Alignment() <= t1.Alignment() && registerizable(b, t2) && o2 >= 0 && n >= o2+t2.Size()) {
 			break
 		}
 		v.Reset(ssaop.OpStore)
@@ -19645,7 +19645,7 @@ func rewriteValue_OpMove(v *ssa.Value) bool {
 		return true
 	}
 	// match: (Move {t1} [n] dst p1 mem:(Store {t2} (OffPtr <tt2> [o2] p2) d1 (Store {t3} (OffPtr <tt3> [o3] p3) d2 (Zero {t4} [n] p4 _))))
-	// cond: ssa.IsSamePtr(p1, p2) && ssa.IsSamePtr(p2, p3) && ssa.IsSamePtr(p3, p4) && t2.Alignment() <= t1.Alignment() && t3.Alignment() <= t1.Alignment() && t4.Alignment() <= t1.Alignment() && registerizable(b, t2) && registerizable(b, t3) && n >= o2 + t2.Size() && n >= o3 + t3.Size()
+	// cond: ssa.IsSamePtr(p1, p2) && ssa.IsSamePtr(p2, p3) && ssa.IsSamePtr(p3, p4) && t2.Alignment() <= t1.Alignment() && t3.Alignment() <= t1.Alignment() && t4.Alignment() <= t1.Alignment() && registerizable(b, t2) && registerizable(b, t3) && o2 >= 0 && n >= o2 + t2.Size() && o3 >= 0 && n >= o3 + t3.Size()
 	// result: (Store {t2} (OffPtr <tt2> [o2] dst) d1 (Store {t3} (OffPtr <tt3> [o3] dst) d2 (Zero {t1} [n] dst mem)))
 	for {
 		n := ssa.AuxIntToInt64(v.AuxInt)
@@ -19686,7 +19686,7 @@ func rewriteValue_OpMove(v *ssa.Value) bool {
 		}
 		t4 := ssa.AuxToType(mem_2_2.Aux)
 		p4 := mem_2_2.Args[0]
-		if !(ssa.IsSamePtr(p1, p2) && ssa.IsSamePtr(p2, p3) && ssa.IsSamePtr(p3, p4) && t2.Alignment() <= t1.Alignment() && t3.Alignment() <= t1.Alignment() && t4.Alignment() <= t1.Alignment() && registerizable(b, t2) && registerizable(b, t3) && n >= o2+t2.Size() && n >= o3+t3.Size()) {
+		if !(ssa.IsSamePtr(p1, p2) && ssa.IsSamePtr(p2, p3) && ssa.IsSamePtr(p3, p4) && t2.Alignment() <= t1.Alignment() && t3.Alignment() <= t1.Alignment() && t4.Alignment() <= t1.Alignment() && registerizable(b, t2) && registerizable(b, t3) && o2 >= 0 && n >= o2+t2.Size() && o3 >= 0 && n >= o3+t3.Size()) {
 			break
 		}
 		v.Reset(ssaop.OpStore)
@@ -19708,7 +19708,7 @@ func rewriteValue_OpMove(v *ssa.Value) bool {
 		return true
 	}
 	// match: (Move {t1} [n] dst p1 mem:(Store {t2} (OffPtr <tt2> [o2] p2) d1 (Store {t3} (OffPtr <tt3> [o3] p3) d2 (Store {t4} (OffPtr <tt4> [o4] p4) d3 (Zero {t5} [n] p5 _)))))
-	// cond: ssa.IsSamePtr(p1, p2) && ssa.IsSamePtr(p2, p3) && ssa.IsSamePtr(p3, p4) && ssa.IsSamePtr(p4, p5) && t2.Alignment() <= t1.Alignment() && t3.Alignment() <= t1.Alignment() && t4.Alignment() <= t1.Alignment() && t5.Alignment() <= t1.Alignment() && registerizable(b, t2) && registerizable(b, t3) && registerizable(b, t4) && n >= o2 + t2.Size() && n >= o3 + t3.Size() && n >= o4 + t4.Size()
+	// cond: ssa.IsSamePtr(p1, p2) && ssa.IsSamePtr(p2, p3) && ssa.IsSamePtr(p3, p4) && ssa.IsSamePtr(p4, p5) && t2.Alignment() <= t1.Alignment() && t3.Alignment() <= t1.Alignment() && t4.Alignment() <= t1.Alignment() && t5.Alignment() <= t1.Alignment() && registerizable(b, t2) && registerizable(b, t3) && registerizable(b, t4) && o2 >= 0 && n >= o2 + t2.Size() && o3 >= 0 && n >= o3 + t3.Size() && o4 >= 0 && n >= o4 + t4.Size()
 	// result: (Store {t2} (OffPtr <tt2> [o2] dst) d1 (Store {t3} (OffPtr <tt3> [o3] dst) d2 (Store {t4} (OffPtr <tt4> [o4] dst) d3 (Zero {t1} [n] dst mem))))
 	for {
 		n := ssa.AuxIntToInt64(v.AuxInt)
@@ -19763,7 +19763,7 @@ func rewriteValue_OpMove(v *ssa.Value) bool {
 		}
 		t5 := ssa.AuxToType(mem_2_2_2.Aux)
 		p5 := mem_2_2_2.Args[0]
-		if !(ssa.IsSamePtr(p1, p2) && ssa.IsSamePtr(p2, p3) && ssa.IsSamePtr(p3, p4) && ssa.IsSamePtr(p4, p5) && t2.Alignment() <= t1.Alignment() && t3.Alignment() <= t1.Alignment() && t4.Alignment() <= t1.Alignment() && t5.Alignment() <= t1.Alignment() && registerizable(b, t2) && registerizable(b, t3) && registerizable(b, t4) && n >= o2+t2.Size() && n >= o3+t3.Size() && n >= o4+t4.Size()) {
+		if !(ssa.IsSamePtr(p1, p2) && ssa.IsSamePtr(p2, p3) && ssa.IsSamePtr(p3, p4) && ssa.IsSamePtr(p4, p5) && t2.Alignment() <= t1.Alignment() && t3.Alignment() <= t1.Alignment() && t4.Alignment() <= t1.Alignment() && t5.Alignment() <= t1.Alignment() && registerizable(b, t2) && registerizable(b, t3) && registerizable(b, t4) && o2 >= 0 && n >= o2+t2.Size() && o3 >= 0 && n >= o3+t3.Size() && o4 >= 0 && n >= o4+t4.Size()) {
 			break
 		}
 		v.Reset(ssaop.OpStore)
@@ -19791,7 +19791,7 @@ func rewriteValue_OpMove(v *ssa.Value) bool {
 		return true
 	}
 	// match: (Move {t1} [n] dst p1 mem:(Store {t2} (OffPtr <tt2> [o2] p2) d1 (Store {t3} (OffPtr <tt3> [o3] p3) d2 (Store {t4} (OffPtr <tt4> [o4] p4) d3 (Store {t5} (OffPtr <tt5> [o5] p5) d4 (Zero {t6} [n] p6 _))))))
-	// cond: ssa.IsSamePtr(p1, p2) && ssa.IsSamePtr(p2, p3) && ssa.IsSamePtr(p3, p4) && ssa.IsSamePtr(p4, p5) && ssa.IsSamePtr(p5, p6) && t2.Alignment() <= t1.Alignment() && t3.Alignment() <= t1.Alignment() && t4.Alignment() <= t1.Alignment() && t5.Alignment() <= t1.Alignment() && t6.Alignment() <= t1.Alignment() && registerizable(b, t2) && registerizable(b, t3) && registerizable(b, t4) && registerizable(b, t5) && n >= o2 + t2.Size() && n >= o3 + t3.Size() && n >= o4 + t4.Size() && n >= o5 + t5.Size()
+	// cond: ssa.IsSamePtr(p1, p2) && ssa.IsSamePtr(p2, p3) && ssa.IsSamePtr(p3, p4) && ssa.IsSamePtr(p4, p5) && ssa.IsSamePtr(p5, p6) && t2.Alignment() <= t1.Alignment() && t3.Alignment() <= t1.Alignment() && t4.Alignment() <= t1.Alignment() && t5.Alignment() <= t1.Alignment() && t6.Alignment() <= t1.Alignment() && registerizable(b, t2) && registerizable(b, t3) && registerizable(b, t4) && registerizable(b, t5) && o2 >= 0 && n >= o2 + t2.Size() && o3 >= 0 && n >= o3 + t3.Size() && o4 >= 0 && n >= o4 + t4.Size() && o5 >= 0 && n >= o5 + t5.Size()
 	// result: (Store {t2} (OffPtr <tt2> [o2] dst) d1 (Store {t3} (OffPtr <tt3> [o3] dst) d2 (Store {t4} (OffPtr <tt4> [o4] dst) d3 (Store {t5} (OffPtr <tt5> [o5] dst) d4 (Zero {t1} [n] dst mem)))))
 	for {
 		n := ssa.AuxIntToInt64(v.AuxInt)
@@ -19860,7 +19860,7 @@ func rewriteValue_OpMove(v *ssa.Value) bool {
 		}
 		t6 := ssa.AuxToType(mem_2_2_2_2.Aux)
 		p6 := mem_2_2_2_2.Args[0]
-		if !(ssa.IsSamePtr(p1, p2) && ssa.IsSamePtr(p2, p3) && ssa.IsSamePtr(p3, p4) && ssa.IsSamePtr(p4, p5) && ssa.IsSamePtr(p5, p6) && t2.Alignment() <= t1.Alignment() && t3.Alignment() <= t1.Alignment() && t4.Alignment() <= t1.Alignment() && t5.Alignment() <= t1.Alignment() && t6.Alignment() <= t1.Alignment() && registerizable(b, t2) && registerizable(b, t3) && registerizable(b, t4) && registerizable(b, t5) && n >= o2+t2.Size() && n >= o3+t3.Size() && n >= o4+t4.Size() && n >= o5+t5.Size()) {
+		if !(ssa.IsSamePtr(p1, p2) && ssa.IsSamePtr(p2, p3) && ssa.IsSamePtr(p3, p4) && ssa.IsSamePtr(p4, p5) && ssa.IsSamePtr(p5, p6) && t2.Alignment() <= t1.Alignment() && t3.Alignment() <= t1.Alignment() && t4.Alignment() <= t1.Alignment() && t5.Alignment() <= t1.Alignment() && t6.Alignment() <= t1.Alignment() && registerizable(b, t2) && registerizable(b, t3) && registerizable(b, t4) && registerizable(b, t5) && o2 >= 0 && n >= o2+t2.Size() && o3 >= 0 && n >= o3+t3.Size() && o4 >= 0 && n >= o4+t4.Size() && o5 >= 0 && n >= o5+t5.Size()) {
 			break
 		}
 		v.Reset(ssaop.OpStore)
@@ -19894,7 +19894,7 @@ func rewriteValue_OpMove(v *ssa.Value) bool {
 		return true
 	}
 	// match: (Move {t1} [n] dst p1 mem:(VarDef (Store {t2} op2:(OffPtr <tt2> [o2] p2) d1 (Zero {t3} [n] p3 _))))
-	// cond: ssa.IsSamePtr(p1, p2) && ssa.IsSamePtr(p2, p3) && t2.Alignment() <= t1.Alignment() && t3.Alignment() <= t1.Alignment() && registerizable(b, t2) && n >= o2 + t2.Size()
+	// cond: ssa.IsSamePtr(p1, p2) && ssa.IsSamePtr(p2, p3) && t2.Alignment() <= t1.Alignment() && t3.Alignment() <= t1.Alignment() && registerizable(b, t2) && o2 >= 0 && n >= o2 + t2.Size()
 	// result: (Store {t2} (OffPtr <tt2> [o2] dst) d1 (Zero {t1} [n] dst mem))
 	for {
 		n := ssa.AuxIntToInt64(v.AuxInt)
@@ -19925,7 +19925,7 @@ func rewriteValue_OpMove(v *ssa.Value) bool {
 		}
 		t3 := ssa.AuxToType(mem_0_2.Aux)
 		p3 := mem_0_2.Args[0]
-		if !(ssa.IsSamePtr(p1, p2) && ssa.IsSamePtr(p2, p3) && t2.Alignment() <= t1.Alignment() && t3.Alignment() <= t1.Alignment() && registerizable(b, t2) && n >= o2+t2.Size()) {
+		if !(ssa.IsSamePtr(p1, p2) && ssa.IsSamePtr(p2, p3) && t2.Alignment() <= t1.Alignment() && t3.Alignment() <= t1.Alignment() && registerizable(b, t2) && o2 >= 0 && n >= o2+t2.Size()) {
 			break
 		}
 		v.Reset(ssaop.OpStore)
@@ -19941,7 +19941,7 @@ func rewriteValue_OpMove(v *ssa.Value) bool {
 		return true
 	}
 	// match: (Move {t1} [n] dst p1 mem:(VarDef (Store {t2} (OffPtr <tt2> [o2] p2) d1 (Store {t3} (OffPtr <tt3> [o3] p3) d2 (Zero {t4} [n] p4 _)))))
-	// cond: ssa.IsSamePtr(p1, p2) && ssa.IsSamePtr(p2, p3) && ssa.IsSamePtr(p3, p4) && t2.Alignment() <= t1.Alignment() && t3.Alignment() <= t1.Alignment() && t4.Alignment() <= t1.Alignment() && registerizable(b, t2) && registerizable(b, t3) && n >= o2 + t2.Size() && n >= o3 + t3.Size()
+	// cond: ssa.IsSamePtr(p1, p2) && ssa.IsSamePtr(p2, p3) && ssa.IsSamePtr(p3, p4) && t2.Alignment() <= t1.Alignment() && t3.Alignment() <= t1.Alignment() && t4.Alignment() <= t1.Alignment() && registerizable(b, t2) && registerizable(b, t3) && o2 >= 0 && n >= o2 + t2.Size() && o3 >= 0 && n >= o3 + t3.Size()
 	// result: (Store {t2} (OffPtr <tt2> [o2] dst) d1 (Store {t3} (OffPtr <tt3> [o3] dst) d2 (Zero {t1} [n] dst mem)))
 	for {
 		n := ssa.AuxIntToInt64(v.AuxInt)
@@ -19986,7 +19986,7 @@ func rewriteValue_OpMove(v *ssa.Value) bool {
 		}
 		t4 := ssa.AuxToType(mem_0_2_2.Aux)
 		p4 := mem_0_2_2.Args[0]
-		if !(ssa.IsSamePtr(p1, p2) && ssa.IsSamePtr(p2, p3) && ssa.IsSamePtr(p3, p4) && t2.Alignment() <= t1.Alignment() && t3.Alignment() <= t1.Alignment() && t4.Alignment() <= t1.Alignment() && registerizable(b, t2) && registerizable(b, t3) && n >= o2+t2.Size() && n >= o3+t3.Size()) {
+		if !(ssa.IsSamePtr(p1, p2) && ssa.IsSamePtr(p2, p3) && ssa.IsSamePtr(p3, p4) && t2.Alignment() <= t1.Alignment() && t3.Alignment() <= t1.Alignment() && t4.Alignment() <= t1.Alignment() && registerizable(b, t2) && registerizable(b, t3) && o2 >= 0 && n >= o2+t2.Size() && o3 >= 0 && n >= o3+t3.Size()) {
 			break
 		}
 		v.Reset(ssaop.OpStore)
@@ -20008,7 +20008,7 @@ func rewriteValue_OpMove(v *ssa.Value) bool {
 		return true
 	}
 	// match: (Move {t1} [n] dst p1 mem:(VarDef (Store {t2} (OffPtr <tt2> [o2] p2) d1 (Store {t3} (OffPtr <tt3> [o3] p3) d2 (Store {t4} (OffPtr <tt4> [o4] p4) d3 (Zero {t5} [n] p5 _))))))
-	// cond: ssa.IsSamePtr(p1, p2) && ssa.IsSamePtr(p2, p3) && ssa.IsSamePtr(p3, p4) && ssa.IsSamePtr(p4, p5) && t2.Alignment() <= t1.Alignment() && t3.Alignment() <= t1.Alignment() && t4.Alignment() <= t1.Alignment() && t5.Alignment() <= t1.Alignment() && registerizable(b, t2) && registerizable(b, t3) && registerizable(b, t4) && n >= o2 + t2.Size() && n >= o3 + t3.Size() && n >= o4 + t4.Size()
+	// cond: ssa.IsSamePtr(p1, p2) && ssa.IsSamePtr(p2, p3) && ssa.IsSamePtr(p3, p4) && ssa.IsSamePtr(p4, p5) && t2.Alignment() <= t1.Alignment() && t3.Alignment() <= t1.Alignment() && t4.Alignment() <= t1.Alignment() && t5.Alignment() <= t1.Alignment() && registerizable(b, t2) && registerizable(b, t3) && registerizable(b, t4) && o2 >= 0 && n >= o2 + t2.Size() && o3 >= 0 && n >= o3 + t3.Size() && o4 >= 0 && n >= o4 + t4.Size()
 	// result: (Store {t2} (OffPtr <tt2> [o2] dst) d1 (Store {t3} (OffPtr <tt3> [o3] dst) d2 (Store {t4} (OffPtr <tt4> [o4] dst) d3 (Zero {t1} [n] dst mem))))
 	for {
 		n := ssa.AuxIntToInt64(v.AuxInt)
@@ -20067,7 +20067,7 @@ func rewriteValue_OpMove(v *ssa.Value) bool {
 		}
 		t5 := ssa.AuxToType(mem_0_2_2_2.Aux)
 		p5 := mem_0_2_2_2.Args[0]
-		if !(ssa.IsSamePtr(p1, p2) && ssa.IsSamePtr(p2, p3) && ssa.IsSamePtr(p3, p4) && ssa.IsSamePtr(p4, p5) && t2.Alignment() <= t1.Alignment() && t3.Alignment() <= t1.Alignment() && t4.Alignment() <= t1.Alignment() && t5.Alignment() <= t1.Alignment() && registerizable(b, t2) && registerizable(b, t3) && registerizable(b, t4) && n >= o2+t2.Size() && n >= o3+t3.Size() && n >= o4+t4.Size()) {
+		if !(ssa.IsSamePtr(p1, p2) && ssa.IsSamePtr(p2, p3) && ssa.IsSamePtr(p3, p4) && ssa.IsSamePtr(p4, p5) && t2.Alignment() <= t1.Alignment() && t3.Alignment() <= t1.Alignment() && t4.Alignment() <= t1.Alignment() && t5.Alignment() <= t1.Alignment() && registerizable(b, t2) && registerizable(b, t3) && registerizable(b, t4) && o2 >= 0 && n >= o2+t2.Size() && o3 >= 0 && n >= o3+t3.Size() && o4 >= 0 && n >= o4+t4.Size()) {
 			break
 		}
 		v.Reset(ssaop.OpStore)
@@ -20095,7 +20095,7 @@ func rewriteValue_OpMove(v *ssa.Value) bool {
 		return true
 	}
 	// match: (Move {t1} [n] dst p1 mem:(VarDef (Store {t2} (OffPtr <tt2> [o2] p2) d1 (Store {t3} (OffPtr <tt3> [o3] p3) d2 (Store {t4} (OffPtr <tt4> [o4] p4) d3 (Store {t5} (OffPtr <tt5> [o5] p5) d4 (Zero {t6} [n] p6 _)))))))
-	// cond: ssa.IsSamePtr(p1, p2) && ssa.IsSamePtr(p2, p3) && ssa.IsSamePtr(p3, p4) && ssa.IsSamePtr(p4, p5) && ssa.IsSamePtr(p5, p6) && t2.Alignment() <= t1.Alignment() && t3.Alignment() <= t1.Alignment() && t4.Alignment() <= t1.Alignment() && t5.Alignment() <= t1.Alignment() && t6.Alignment() <= t1.Alignment() && registerizable(b, t2) && registerizable(b, t3) && registerizable(b, t4) && registerizable(b, t5) && n >= o2 + t2.Size() && n >= o3 + t3.Size() && n >= o4 + t4.Size() && n >= o5 + t5.Size()
+	// cond: ssa.IsSamePtr(p1, p2) && ssa.IsSamePtr(p2, p3) && ssa.IsSamePtr(p3, p4) && ssa.IsSamePtr(p4, p5) && ssa.IsSamePtr(p5, p6) && t2.Alignment() <= t1.Alignment() && t3.Alignment() <= t1.Alignment() && t4.Alignment() <= t1.Alignment() && t5.Alignment() <= t1.Alignment() && t6.Alignment() <= t1.Alignment() && registerizable(b, t2) && registerizable(b, t3) && registerizable(b, t4) && registerizable(b, t5) && o2 >= 0 && n >= o2 + t2.Size() && o3 >= 0 && n >= o3 + t3.Size() && o4 >= 0 && n >= o4 + t4.Size() && o5 >= 0 && n >= o5 + t5.Size()
 	// result: (Store {t2} (OffPtr <tt2> [o2] dst) d1 (Store {t3} (OffPtr <tt3> [o3] dst) d2 (Store {t4} (OffPtr <tt4> [o4] dst) d3 (Store {t5} (OffPtr <tt5> [o5] dst) d4 (Zero {t1} [n] dst mem)))))
 	for {
 		n := ssa.AuxIntToInt64(v.AuxInt)
@@ -20168,7 +20168,7 @@ func rewriteValue_OpMove(v *ssa.Value) bool {
 		}
 		t6 := ssa.AuxToType(mem_0_2_2_2_2.Aux)
 		p6 := mem_0_2_2_2_2.Args[0]
-		if !(ssa.IsSamePtr(p1, p2) && ssa.IsSamePtr(p2, p3) && ssa.IsSamePtr(p3, p4) && ssa.IsSamePtr(p4, p5) && ssa.IsSamePtr(p5, p6) && t2.Alignment() <= t1.Alignment() && t3.Alignment() <= t1.Alignment() && t4.Alignment() <= t1.Alignment() && t5.Alignment() <= t1.Alignment() && t6.Alignment() <= t1.Alignment() && registerizable(b, t2) && registerizable(b, t3) && registerizable(b, t4) && registerizable(b, t5) && n >= o2+t2.Size() && n >= o3+t3.Size() && n >= o4+t4.Size() && n >= o5+t5.Size()) {
+		if !(ssa.IsSamePtr(p1, p2) && ssa.IsSamePtr(p2, p3) && ssa.IsSamePtr(p3, p4) && ssa.IsSamePtr(p4, p5) && ssa.IsSamePtr(p5, p6) && t2.Alignment() <= t1.Alignment() && t3.Alignment() <= t1.Alignment() && t4.Alignment() <= t1.Alignment() && t5.Alignment() <= t1.Alignment() && t6.Alignment() <= t1.Alignment() && registerizable(b, t2) && registerizable(b, t3) && registerizable(b, t4) && registerizable(b, t5) && o2 >= 0 && n >= o2+t2.Size() && o3 >= 0 && n >= o3+t3.Size() && o4 >= 0 && n >= o4+t4.Size() && o5 >= 0 && n >= o5+t5.Size()) {
 			break
 		}
 		v.Reset(ssaop.OpStore)
@@ -42266,7 +42266,7 @@ func rewriteValue_OpZero(v *ssa.Value) bool {
 		return true
 	}
 	// match: (Zero {t1} [n] p1 store:(Store {t2} (OffPtr [o2] p2) _ mem))
-	// cond: ssa.IsSamePtr(p1, p2) && store.Uses == 1 && n >= o2 + t2.Size() && ssa.Clobber(store)
+	// cond: ssa.IsSamePtr(p1, p2) && store.Uses == 1 && o2 >= 0 && n >= o2 + t2.Size() && ssa.Clobber(store)
 	// result: (Zero {t1} [n] p1 mem)
 	for {
 		n := ssa.AuxIntToInt64(v.AuxInt)
@@ -42284,7 +42284,7 @@ func rewriteValue_OpZero(v *ssa.Value) bool {
 		}
 		o2 := ssa.AuxIntToInt64(store_0.AuxInt)
 		p2 := store_0.Args[0]
-		if !(ssa.IsSamePtr(p1, p2) && store.Uses == 1 && n >= o2+t2.Size() && ssa.Clobber(store)) {
+		if !(ssa.IsSamePtr(p1, p2) && store.Uses == 1 && o2 >= 0 && n >= o2+t2.Size() && ssa.Clobber(store)) {
 			break
 		}
 		v.Reset(ssaop.OpZero)
