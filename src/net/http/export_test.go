@@ -28,6 +28,7 @@ var (
 	ExportErrRequestCanceled          = errRequestCanceled
 	ExportErrRequestCanceledConn      = errRequestCanceledConn
 	ExportErrServerClosedIdle         = errServerClosedIdle
+	ExportErrMissingFormBody          = errMissingFormBody
 	ExportServeFile                   = serveFile
 	ExportScanETag                    = scanETag
 	Export_shouldCopyHeaderOnRedirect = shouldCopyHeaderOnRedirect
