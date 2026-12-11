@@ -5,7 +5,6 @@
 package subtle
 
 import (
-	"internal/runtime/sys"
 	_ "unsafe"
 )
 
@@ -36,25 +35,8 @@ import (
 // Currently, on all other architectures WithDataIndependentTiming executes f immediately
 // with no other side-effects.
 //
-//go:noinline
-func WithDataIndependentTiming(f func()) {
-	if !sys.DITSupported {
-		f()
-		return
-	}
-
-	if setDITEnabled() {
-		f()
-		return
-	}
-
-	// setDITDisabled is called in a deferred function so that if f panics we
-	// will still disable DIT, in case the panic is recovered further up the
-	// stack.
-	defer setDITDisabled()
-
-	f()
-}
+//go:linkname WithDataIndependentTiming
+func WithDataIndependentTiming(f func())
 
 //go:linkname setDITEnabled
 func setDITEnabled() bool
