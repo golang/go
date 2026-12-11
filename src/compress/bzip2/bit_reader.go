@@ -34,6 +34,11 @@ func newBitReader(r io.Reader) bitReader {
 // least-significant part of a uint64. In the event of an error, it returns 0
 // and the error can be obtained by calling bitReader.Err().
 func (br *bitReader) ReadBits64(bits uint) (n uint64) {
+	if br.err != nil {
+		// Keep the first error. Reading on could replace it, for
+		// example with io.ErrUnexpectedEOF after a source error.
+		return 0
+	}
 	for bits > br.bits {
 		b, err := br.r.ReadByte()
 		if err == io.EOF {
