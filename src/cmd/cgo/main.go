@@ -457,37 +457,42 @@ func main() {
 		}
 
 		origDir := filepath.Dir(input)
-		q.Add(func() {
-			// Apply trimpath to the file path. The path won't be read from after this point.
-			input, _ = objabi.ApplyRewrites(input, *trimpath)
-			if strings.ContainsAny(input, "\r\n") {
-				// ParseGo, (*Package).writeOutput, and printer.Fprint in SourcePos mode
-				// all emit line directives, which don't permit newlines in the file path.
-				// Bail early if we see anything newline-like in the trimmed path.
-				fatalf("input path contains newline character: %q", input)
-			}
-			goFiles[i] = input
+		// Apply trimpath to the file path. The path won't be read from after this point.
+		input, _ = objabi.ApplyRewrites(input, *trimpath)
+		if strings.ContainsAny(input, "\r\n") {
+			// ParseGo, (*Package).writeOutput, and printer.Fprint in SourcePos mode
+			// all emit line directives, which don't permit newlines in the file path.
+			// Bail early if we see anything newline-like in the trimmed path.
+			fatalf("input path contains newline character: %q", input)
+		}
+		goFiles[i] = input
 
-			f := new(File)
-			if *genBinding && !genBindingImportsC(input, b) {
-				// A Go file of the package that does not use cgo.
-				// It may declare Go names bound by the pragmas.
-				f.useGenBindingPragmas(input, origDir, b)
-				fs[i] = f
-				return
-			}
-			f.Edit = edit.NewBuffer(b)
-			f.ParseGo(input, b)
-			if *genBinding {
-				f.useGenBindingPragmas(input, origDir, b)
-			}
-			f.ProcessCgoDirectives(p)
+		f := new(File)
+		if *genBinding && !genBindingImportsC(input, b) {
+			// A Go file of the package that does not use cgo.
+			// It may declare Go names bound by the pragmas.
+			f.useGenBindingPragmas(input, origDir, b)
+			fs[i] = f
+			continue
+		}
+		f.Edit = edit.NewBuffer(b)
+		f.ParseGo(input, b)
+		if *genBinding {
+			f.useGenBindingPragmas(input, origDir, b)
+		}
+		f.ProcessCgoDirectives(p, origDir)
+		fs[i] = f
+	}
+
+	for _, f := range fs {
+		if f.AST == nil {
+			continue
+		}
+		q.Add(func() {
 			gccIsClang := f.loadDefines(p.GccOptions)
 			once.Do(func() {
 				p.GccIsClang = gccIsClang
 			})
-
-			fs[i] = f
 
 			f.loadDebug(p)
 		})
