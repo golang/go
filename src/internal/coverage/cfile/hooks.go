@@ -31,6 +31,9 @@ func InitHook(istest bool) {
 	// (in the case where two hooks are needed).
 	exithook.Add(exithook.Hook{F: emitCounterData, RunOnFailure: true})
 	if istest {
+		// Programs which the tests run write coverage data into GOCOVERDIR,
+		// which can already have coverage data from before the tests.
+		recordGoCoverDir()
 		exithook.Add(exithook.Hook{F: emitMetaData, RunOnFailure: true})
 	} else {
 		emitMetaData()

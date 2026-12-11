@@ -231,6 +231,10 @@ control the execution of any test:
 	    code before compilation, compilation and test failures with
 	    coverage enabled may report line numbers that don't correspond
 	    to the original sources.
+	    The reported coverage also includes the coverage of packages
+	    in programs built with "go build -cover" which the tests run,
+	    if a program was built from the same source of a package as
+	    the test binary.
 
 	-covermode set,count,atomic
 	    Set the mode for coverage analysis for the package[s]
