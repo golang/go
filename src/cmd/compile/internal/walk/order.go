@@ -1417,6 +1417,9 @@ func (o *orderState) expr1(walkstate *walkState, n, lhs ir.Node) ir.Node {
 
 	case ir.OINLCALL:
 		n := n.(*ir.InlinedCallExpr)
+		if lit := o.orderInlCompLit(walkstate, n); lit != nil {
+			return lit
+		}
 		o.stmtList(walkstate, n.Body)
 		return n.SingleResult()
 
@@ -1586,6 +1589,91 @@ func (o *orderState) expr1(walkstate *walkState, n, lhs ir.Node) ir.Node {
 	}
 
 	// No return - type-assertions above. Each case must return for itself.
+}
+
+// orderInlCompLit unwraps an inlined call whose body is a single return of a
+// struct or array literal so callers (e.g. fixedlit, oaslit) can initialize
+// the destination in place instead of copying a stack temporary.
+func (o *orderState) orderInlCompLit(walkstate *walkState, n *ir.InlinedCallExpr) *ir.CompLitExpr {
+	if base.Flag.N != 0 || base.Flag.Cfg.Instrumenting || n.Reshape || len(n.ReturnVars) != 1 || len(n.Body) != 2 {
+		return nil
+	}
+	r0, ok := n.ReturnVars[0].(*ir.Name)
+	blk, ok1 := n.Body[0].(*ir.BlockStmt)
+	lbl, ok2 := n.Body[1].(*ir.LabelStmt)
+	if !ok || r0.Addrtaken() || !ok1 || !ok2 || len(blk.Init()) != 0 || len(lbl.Init()) != 0 || len(blk.List) != 3 {
+		return nil
+	}
+	dcl, ok1 := blk.List[0].(*ir.Decl)
+	as2, ok2 := blk.List[1].(*ir.AssignListStmt)
+	br, ok3 := blk.List[2].(*ir.BranchStmt)
+	if !ok1 || !ok2 || !ok3 || dcl.X != r0 || len(dcl.Init()) != 0 ||
+		as2.Op() != ir.OAS2 || len(as2.Init()) != 0 || len(as2.Lhs) != 1 || as2.Lhs[0] != r0 || len(as2.Rhs) != 1 ||
+		br.Op() != ir.OGOTO || br.Label != lbl.Label || len(br.Init()) != 0 {
+		return nil
+	}
+	lit, ok := as2.Rhs[0].(*ir.CompLitExpr)
+	if !ok || (lit.Op() != ir.OSTRUCTLIT && lit.Op() != ir.OARRAYLIT) ||
+		!types.Identical(n.Type(), lit.Type()) || len(lit.Init()) != 0 || containsName(lit, r0) {
+		return nil
+	}
+
+	var params map[*ir.Name]ir.Node
+	hasStmts := ir.Any(lit, func(x ir.Node) bool { return len(x.Init()) != 0 || x.Op() == ir.OINLCALL || x.Op() == ir.OCLOSURE })
+	if k := len(o.out); !hasStmts && k >= 2 && o.out[k-1].Op() == ir.OINLMARK {
+		if as, ok := o.out[k-2].(*ir.AssignListStmt); ok && as.Op() == ir.OAS2 {
+			params = make(map[*ir.Name]ir.Node, len(as.Lhs))
+			for i, lhs := range as.Lhs {
+				if v, ok := lhs.(*ir.Name); ok && !ir.IsBlank(v) && v.InlFormal() && !v.Addrtaken() {
+					params[v] = v
+					if i < len(as.Rhs) {
+						if r := as.Rhs[i]; (r.Op() == ir.OLITERAL || r.Op() == ir.ONIL) && len(r.Init()) == 0 && types.Identical(v.Type(), r.Type()) {
+							params[v] = r
+						}
+					}
+				}
+			}
+		}
+	}
+
+	var orderElems func(*ir.CompLitExpr)
+	orderElems = func(cl *ir.CompLitExpr) {
+		for i, elem := range cl.List {
+			vp := &cl.List[i]
+			if sk, ok := elem.(*ir.StructKeyExpr); ok {
+				vp = &sk.Value
+			} else if kv, ok := elem.(*ir.KeyExpr); ok {
+				vp = &kv.Value
+			}
+			switch v := *vp; v.Op() {
+			case ir.OSTRUCTLIT, ir.OARRAYLIT:
+				o.init(walkstate, v)
+				orderElems(v.(*ir.CompLitExpr))
+			case ir.OLITERAL, ir.ONIL:
+				o.init(walkstate, v)
+			default:
+				if nm, ok := v.(*ir.Name); ok && len(v.Init()) == 0 {
+					if r, ok := params[nm]; ok {
+						if r != nm {
+							*vp = ir.Copy(r)
+							(*vp).SetPos(v.Pos())
+						}
+						continue
+					}
+					if nm.Class == ir.PFUNC {
+						continue
+					}
+				}
+				v = o.expr(walkstate, v, nil)
+				if v.Op() != ir.OSTRUCTLIT && v.Op() != ir.OARRAYLIT && v.Op() != ir.OLITERAL && v.Op() != ir.ONIL {
+					v = o.copyExpr(walkstate, v)
+				}
+				*vp = v
+			}
+		}
+	}
+	orderElems(lit)
+	return lit
 }
 
 // as2func orders OAS2FUNC nodes. It creates temporaries to ensure left-to-right assignment.

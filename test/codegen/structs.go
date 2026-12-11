@@ -46,3 +46,36 @@ func Init1(p *I1) { // Issue #18872
 	// amd64:`MOVQ [$]1` `MOVQ [$]2` `MOVQ [$]3` `MOVQ [$]4`
 	*p = I1{1, 2, 3, 4}
 }
+
+type inlVal struct {
+	kind     uint8
+	value    string
+	domain   []string
+	excluded []string
+}
+
+func mkInlVal(k uint8, v string) inlVal {
+	return inlVal{kind: k, value: v}
+}
+
+type inlEntry struct {
+	a, b, c inlVal
+}
+
+func InitInlConst() *inlEntry { // Issue #81649
+	// amd64:-`MOVUPS X15`
+	return &inlEntry{
+		a: mkInlVal(1, "enc"),
+		b: mkInlVal(2, "interp"),
+		c: mkInlVal(1, "form"),
+	}
+}
+
+func InitInlDyn(a, b, c string) *inlEntry { // Issue #81649
+	// amd64:-`MOVUPS X15` -`runtime[.]gcWriteBarrier1`
+	return &inlEntry{
+		a: mkInlVal(1, a),
+		b: mkInlVal(2, b),
+		c: mkInlVal(1, c),
+	}
+}
