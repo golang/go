@@ -1,0 +1,135 @@
+# Regression test for https://go.dev/issue/59785:
+# 'go list -e' should tolerate errors encountered while loading
+# the module graph instead of terminating the process or printing those errors
+# to standard error.
+
+env GOPROXY=off
+
+# Unpruned module (go 1.16) requiring an unreachable module with go.sum present.
+go list -e -f '{{.ImportPath}} | {{.Error}}' all
+stdout '^example\.com/main \| <nil>$'
+stdout '^example\.com/private/pkg \| main\.go:3:8: .*GOPROXY=off$'
+! stderr 'example\.com/private@v1\.0\.0'
+
+# Listing std alongside all should succeed and emit std, main, and erroneous packages.
+go list -e -f '{{.Name}};{{.ImportPath}};{{.Dir}}' std all
+stdout '^fmt;fmt;'
+stdout '^main;example\.com/main;'
+stdout '^;example\.com/private/pkg;$'
+! stderr 'example\.com/private@v1\.0\.0'
+
+# JSON output remains valid and includes DepsErrors/Incomplete.
+go list -e -json all
+stdout '"ImportPath": "example\.com/main"'
+stdout '"Incomplete": true'
+stdout '"DepsErrors": \['
+stdout '"ImportPath": "example\.com/private/pkg"'
+! stderr 'example\.com/private@v1\.0\.0'
+
+# Command-line .go files should also tolerate module graph errors under -e.
+go list -e -f '{{.ImportPath}} | {{.Incomplete}} | {{range .DepsErrors}}{{.Err}}{{end}}' main.go
+stdout '^command-line-arguments \| true \| .*GOPROXY=off$'
+! stderr 'example\.com/private@v1\.0\.0'
+
+# Without -e, both package patterns and command-line .go files must still fail.
+! go list all
+stderr 'example\.com/private@v1\.0\.0:.*GOPROXY=off'
+
+! go list main.go
+stderr 'example\.com/private@v1\.0\.0:.*GOPROXY=off'
+
+# Missing go.sum entry for an unpruned module's go.mod should also be tolerated under -e.
+rm go.sum
+go list -e -f '{{.ImportPath}} | {{.Error}}' all
+stdout '^example\.com/main \| <nil>$'
+stdout '^example\.com/private/pkg \| main\.go:3:8: missing go\.sum entry'
+! stderr 'example\.com/private@v1\.0\.0'
+
+! go list all
+stderr 'example\.com/private@v1\.0\.0: missing go\.sum entry'
+
+# Redundant roots in go.mod (loadModFile -> updateRoots) should be tolerated under -e.
+cp go.mod.redundant go.mod
+go list -e -f '{{.ImportPath}} | {{.Error}}' all
+stdout '^example\.com/main \| <nil>$'
+stdout '^example\.com/private/pkg \| main\.go:3:8: missing go\.sum entry'
+! stderr 'example\.com/private@v1\.0\.0'
+
+go list -e -f '{{.ImportPath}} | {{.Incomplete}}' main.go
+stdout '^command-line-arguments \| true$'
+! stderr 'example\.com/private@v1\.0\.0'
+
+# Non-list callers with AllowErrors && !SilenceErrors still report to stderr.
+go mod tidy -e
+stderr 'example\.com/private@v1\.0\.0'
+
+cp go.mod.redundant go.mod
+! go list all
+stderr 'example\.com/private@v1\.0\.0: missing go\.sum entry'
+
+# Missing go directive under -mod=mod (loadModFile -> convertPruning) should be tolerated under -e.
+cp go.mod.nogo go.mod
+go list -e -mod=mod -f '{{.ImportPath}} | {{.Error}}' all
+stdout '^example\.com/main \| <nil>$'
+stdout '^example\.com/private/pkg \| main\.go:3:8: '
+! stderr 'example\.com/private@v1\.0\.0'
+grep '^go 1\.16$' go.mod
+! grep '^go 1\.28' go.mod
+
+! go list -mod=mod all
+stderr 'example\.com/private@v1\.0\.0'
+
+
+# Unreadable command-line .go file (ImportFromFiles -> imports.ScanFiles) should be tolerated under -e.
+cp go.mod.pruned go.mod
+[!root] [!GOOS:windows] [!GOOS:plan9] chmod 0000 main.go
+[!root] [!GOOS:windows] [!GOOS:plan9] go list -e -f '{{.ImportPath}} | {{.Error}}' main.go
+[!root] [!GOOS:windows] [!GOOS:plan9] stdout '^command-line-arguments \| .*permission denied'
+[!root] [!GOOS:windows] [!GOOS:plan9] ! stderr 'permission denied'
+[!root] [!GOOS:windows] [!GOOS:plan9] chmod 0644 main.go
+
+# Pruned module (go 1.22) with -test -deps should also succeed under -e.
+go list -e -test -deps -f '{{.ImportPath}} | {{.Error}}' .
+stdout '^example\.com/main \| <nil>$'
+stdout '^example\.com/private/pkg \| main\.go:3:8: '
+! stderr 'example\.com/private@v1\.0\.0'
+
+-- go.mod --
+module example.com/main
+
+go 1.16
+
+require example.com/private v1.0.0
+
+-- go.mod.redundant --
+module example.com/main
+
+go 1.16
+
+require (
+	example.com/private v1.0.0
+	example.com/private v1.1.0
+)
+
+-- go.mod.nogo --
+module example.com/main
+
+require example.com/private v1.0.0
+
+-- go.mod.pruned --
+module example.com/main
+
+go 1.22
+
+require example.com/private v1.0.0
+
+-- go.sum --
+example.com/private v1.0.0 h1:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+example.com/private v1.0.0/go.mod h1:BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB=
+
+-- main.go --
+package main
+
+import _ "example.com/private/pkg"
+
+func main() {}

@@ -199,9 +199,13 @@ type PackageOpts struct {
 	// is the default (and only) interpretation of the "all" pattern in module mode.
 	UseVendorAll bool
 
-	// AllowErrors indicates that LoadPackages should not terminate the process if
-	// an error occurs.
+	// AllowErrors indicates that LoadPackages and ImportFromFiles should not
+	// terminate the process if an error occurs while loading the module graph.
 	AllowErrors bool
+
+	// SilenceErrors indicates that when AllowErrors is true, LoadPackages and
+	// ImportFromFiles should not print tolerated errors to os.Stderr.
+	SilenceErrors bool
 
 	// SilencePackageErrors indicates that LoadPackages should not print errors
 	// that occur while matching or loading packages, and should not terminate the
@@ -548,7 +552,7 @@ func LoadPackages(ld *Loader, ctx context.Context, opts PackageOpts, patterns ..
 	}
 	sort.Strings(loadedPackages)
 
-	if !ExplicitWriteGoMod && opts.ResolveMissingImports {
+	if !ExplicitWriteGoMod && opts.ResolveMissingImports && !(opts.AllowErrors && ld.requirements.hasRedundantRoot(ld)) {
 		if err := commitRequirements(ld, ctx, WriteOpts{}); err != nil {
 			base.Fatal(err)
 		}
@@ -799,25 +803,32 @@ func pathInModuleCache(ld *Loader, ctx context.Context, dir string, rs *Requirem
 // ImportFromFiles adds modules to the build list as needed
 // to satisfy the imports in the named Go source files.
 //
+// opts.AllowErrors and opts.SilenceErrors control handling of errors
+// encountered while loading the module graph; Tags,
+// ResolveMissingImports, and SilencePackageErrors are always set by
+// ImportFromFiles.
+//
 // Errors in missing dependencies are silenced.
 //
 // TODO(bcmills): Silencing errors seems off. Take a closer look at this and
 // figure out what the error-reporting actually ought to be.
-func ImportFromFiles(ld *Loader, ctx context.Context, gofiles []string) {
-	rs := LoadModFile(ld, ctx)
-
-	tags := imports.Tags()
-	imports, testImports, err := imports.ScanFiles(gofiles, tags)
+func ImportFromFiles(ld *Loader, ctx context.Context, opts PackageOpts, gofiles []string) {
+	rs, err := loadModFile(ld, ctx, &opts)
 	if err != nil {
 		base.Fatal(err)
 	}
 
+	tags := imports.Tags()
+	imports, testImports, err := imports.ScanFiles(gofiles, tags)
+	if err != nil && !opts.AllowErrors {
+		base.Fatal(err)
+	}
+
+	opts.Tags = tags
+	opts.ResolveMissingImports = true
+	opts.SilencePackageErrors = true
 	ld.pkgLoader = loadFromRoots(ld, ctx, loaderParams{
-		PackageOpts: PackageOpts{
-			Tags:                  tags,
-			ResolveMissingImports: true,
-			SilencePackageErrors:  true,
-		},
+		PackageOpts:  opts,
 		requirements: rs,
 		listRoots: func(*Requirements) (roots []string) {
 			roots = append(roots, imports...)
@@ -827,7 +838,7 @@ func ImportFromFiles(ld *Loader, ctx context.Context, gofiles []string) {
 	})
 	ld.requirements = ld.pkgLoader.requirements
 
-	if !ExplicitWriteGoMod {
+	if !ExplicitWriteGoMod && !(opts.AllowErrors && ld.requirements.hasRedundantRoot(ld)) {
 		if err := commitRequirements(ld, ctx, WriteOpts{}); err != nil {
 			base.Fatal(err)
 		}
@@ -965,11 +976,14 @@ func (pld *packageLoader) reset() {
 	pld.pkgs = nil
 }
 
-// error reports an error via either os.Stderr or base.Error,
-// according to whether ld.AllowErrors is set.
+// error reports an error via os.Stderr, pld.Switcher.Error, or base.Error,
+// according to pld.AllowErrors, pld.SilenceErrors, and pld.Switcher,
+// or discards it when both pld.AllowErrors and pld.SilenceErrors are set.
 func (pld *packageLoader) error(err error) {
 	if pld.AllowErrors {
-		fmt.Fprintf(os.Stderr, "go: %v\n", err)
+		if !pld.SilenceErrors {
+			fmt.Fprintf(os.Stderr, "go: %v\n", err)
+		}
 	} else if pld.Switcher != nil {
 		pld.Switcher.Error(err)
 	} else {

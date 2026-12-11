@@ -1150,10 +1150,17 @@ func loadModFile(ld *Loader, ctx context.Context, opts *PackageOpts) (*Requireme
 		// If any module path appears more than once in the roots, we know that the
 		// go.mod file needs to be updated even though we have not yet loaded any
 		// transitive dependencies.
-		var err error
-		rs, err = updateRoots(ld, ctx, rs.direct, rs, nil, nil, false)
+		newRS, err := updateRoots(ld, ctx, rs.direct, rs, nil, nil, false)
 		if err != nil {
-			return nil, err
+			if opts != nil && opts.AllowErrors {
+				if !opts.SilenceErrors {
+					fmt.Fprintf(os.Stderr, "go: %v\n", err)
+				}
+			} else {
+				return nil, err
+			}
+		} else {
+			rs = newRS
 		}
 	}
 
@@ -1166,20 +1173,30 @@ func loadModFile(ld *Loader, ctx context.Context, opts *PackageOpts) (*Requireme
 			if opts != nil && opts.TidyGoVersion != "" {
 				v = opts.TidyGoVersion
 			}
-			addGoStmt(ld.MainModules.ModFile(mainModule), mainModule, v)
-			rs = overrideRoots(ld, ctx, rs, []module.Version{{Path: "go", Version: v}})
-
 			// We need to add a 'go' version to the go.mod file, but we must assume
 			// that its existing contents match something between Go 1.11 and 1.16.
 			// Go 1.11 through 1.16 do not support graph pruning, but the latest Go
 			// version uses a pruned module graph — so we need to convert the
 			// requirements to support pruning.
 			if gover.Compare(v, gover.ExplicitIndirectVersion) >= 0 {
-				var err error
-				rs, err = convertPruning(ld, ctx, rs, pruned)
+				newRS := overrideRoots(ld, ctx, rs, []module.Version{{Path: "go", Version: v}})
+				newRS, err := convertPruning(ld, ctx, newRS, pruned)
 				if err != nil {
-					return nil, err
+					if opts != nil && opts.AllowErrors {
+						if !opts.SilenceErrors {
+							fmt.Fprintf(os.Stderr, "go: %v\n", err)
+						}
+						rawGoVersion.Store(mainModule, gover.DefaultGoModVersion)
+					} else {
+						return nil, err
+					}
+				} else {
+					addGoStmt(ld.MainModules.ModFile(mainModule), mainModule, v)
+					rs = newRS
 				}
+			} else {
+				addGoStmt(ld.MainModules.ModFile(mainModule), mainModule, v)
+				rs = overrideRoots(ld, ctx, rs, []module.Version{{Path: "go", Version: v}})
 			}
 		} else {
 			rawGoVersion.Store(mainModule, gover.DefaultGoModVersion)
