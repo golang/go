@@ -7663,3 +7663,88 @@ func testTransportResponseWriteAfterEarlyClose(t *testing.T, mode testMode) {
 	}
 	res.ContentLength = 0
 }
+
+// stalledBodyServer accepts one connection, reads the request headers and
+// the first few bytes of the body, and then closes the connection if
+// closeConn is set, or holds it open otherwise.
+func stalledBodyServer(t *testing.T, closeConn bool) string {
+	ln := newLocalListener(t)
+	done := make(chan struct{})
+	t.Cleanup(func() {
+		close(done)
+		ln.Close()
+	})
+	go func() {
+		c, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		defer c.Close()
+		br := bufio.NewReader(c)
+		for {
+			line, err := br.ReadString('\n')
+			if err != nil {
+				return
+			}
+			if line == "\r\n" {
+				break
+			}
+		}
+		if _, err := io.ReadFull(br, make([]byte, 5)); err != nil {
+			return
+		}
+		if !closeConn {
+			<-done
+		}
+	}()
+	return "http://" + ln.Addr().String()
+}
+
+// stalledBodyRoundTrip sends a request whose body stops after 10 of 100
+// bytes and returns the RoundTrip error, failing the test if RoundTrip
+// does not return within a few seconds.
+func stalledBodyRoundTrip(t *testing.T, ctx context.Context, url string) error {
+	pr, pw := io.Pipe()
+	t.Cleanup(func() { pw.Close() })
+	go pw.Write([]byte("0123456789"))
+	req, err := NewRequestWithContext(ctx, "POST", url, pr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.ContentLength = 100
+	tr := &Transport{}
+	t.Cleanup(tr.CloseIdleConnections)
+	errc := make(chan error, 1)
+	go func() {
+		res, err := tr.RoundTrip(req)
+		if res != nil {
+			res.Body.Close()
+		}
+		errc <- err
+	}()
+	select {
+	case err := <-errc:
+		return err
+	case <-time.After(10 * time.Second):
+		t.Fatal("RoundTrip blocked on a stalled request body")
+		return nil
+	}
+}
+
+func TestTransportServerClosesWhileRequestBodyStalled(t *testing.T) {
+	url := stalledBodyServer(t, true)
+	if err := stalledBodyRoundTrip(t, context.Background(), url); err == nil {
+		t.Fatal("RoundTrip succeeded, want error")
+	} else if strings.Contains(err.Error(), "closed pipe") {
+		t.Errorf("RoundTrip error = %v, want the connection error, not the body error", err)
+	}
+}
+
+func TestTransportContextDoneWhileRequestBodyStalled(t *testing.T) {
+	url := stalledBodyServer(t, false)
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	if err := stalledBodyRoundTrip(t, ctx, url); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("RoundTrip error = %v, want %v", err, context.DeadlineExceeded)
+	}
+}
