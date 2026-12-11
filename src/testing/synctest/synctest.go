@@ -284,20 +284,24 @@ import (
 //   - T.Context returns a [context.Context] with a Done channel
 //     associated with the bubble.
 //   - T.Run, T.Parallel, and T.Deadline must not be called.
+//   - T.Skip, T.Skipf, and T.SkipNow also skip t.
 func Test(t *testing.T, f func(*testing.T)) {
-	var ok bool
+	var ok, skipped bool
 	synctest.Run(func() {
-		ok = testingSynctestTest(t, f)
+		ok, skipped = testingSynctestTest(t, f)
 	})
 	if !ok {
 		// Fail the test outside the bubble,
 		// so test durations get set using real time.
 		t.FailNow()
 	}
+	if skipped {
+		t.SkipNow()
+	}
 }
 
 //go:linkname testingSynctestTest testing/synctest.testingSynctestTest
-func testingSynctestTest(t *testing.T, f func(*testing.T)) bool
+func testingSynctestTest(t *testing.T, f func(*testing.T)) (ok, skipped bool)
 
 // Wait blocks until every goroutine within the current bubble,
 // other than the current goroutine, is durably blocked.
