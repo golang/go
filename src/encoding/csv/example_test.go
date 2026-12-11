@@ -10,6 +10,7 @@ import (
 	"io"
 	"log"
 	"os"
+	"strconv"
 	"strings"
 )
 
@@ -78,6 +79,38 @@ Ken,Thompson,ken
 	fmt.Print(records)
 	// Output:
 	// [[first_name last_name username] [Rob Pike rob] [Ken Thompson ken] [Robert Griesemer gri]]
+}
+
+// This example shows how to use FieldPos to report where in the input
+// a field that fails validation is located.
+func ExampleReader_FieldPos() {
+	in := `username,age
+rob,70
+ken,eighty-three
+"gri","sixty"
+`
+	r := csv.NewReader(strings.NewReader(in))
+
+	if _, err := r.Read(); err != nil {
+		log.Fatal(err)
+	}
+	for {
+		record, err := r.Read()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			log.Fatal(err)
+		}
+
+		if _, err := strconv.Atoi(record[1]); err != nil {
+			line, col := r.FieldPos(1)
+			fmt.Printf("line %d, column %d: invalid age %q\n", line, col, record[1])
+		}
+	}
+	// Output:
+	// line 3, column 5: invalid age "eighty-three"
+	// line 4, column 7: invalid age "sixty"
 }
 
 func ExampleWriter() {
