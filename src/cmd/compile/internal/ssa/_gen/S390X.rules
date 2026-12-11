@@ -589,8 +589,8 @@
 // Note: bit 3 (unordered) must not be set so we mask out s390x.Unordered.
 (BRC {c} (CMPconst   x [y]) yes no) && y == int32( int8(y)) => (CGIJ  {c&^s390x.Unordered} x [ int8(y)] yes no)
 (BRC {c} (CMPWconst  x [y]) yes no) && y == int32( int8(y)) => (CIJ   {c&^s390x.Unordered} x [ int8(y)] yes no)
-(BRC {c} (CMPUconst  x [y]) yes no) && y == int32(uint8(y)) => (CLGIJ {c&^s390x.Unordered} x [uint8(y)] yes no)
-(BRC {c} (CMPWUconst x [y]) yes no) && y == int32(uint8(y)) => (CLIJ  {c&^s390x.Unordered} x [uint8(y)] yes no)
+(BRC {c} (CMPUconst  x [y]) yes no) && y == uint32(uint8(y)) => (CLGIJ {c&^s390x.Unordered} x [uint8(y)] yes no)
+(BRC {c} (CMPWUconst x [y]) yes no) && y == uint32(uint8(y)) => (CLIJ  {c&^s390x.Unordered} x [uint8(y)] yes no)
 
 // Absorb immediate into compare-and-branch.
 (C(R|GR)J  {c} x (MOVDconst [y]) yes no) && is8Bit(y)  => (C(I|GI)J  {c} x [ int8(y)] yes no)
@@ -601,12 +601,12 @@
 // Prefer comparison with immediate to compare-and-branch.
 (CGRJ  {c} x (MOVDconst [y]) yes no) && !is8Bit(y)  && ssa.Is32Bit(y)  => (BRC {c} (CMPconst   x [int32(y)]) yes no)
 (CRJ   {c} x (MOVDconst [y]) yes no) && !is8Bit(y)  && ssa.Is32Bit(y)  => (BRC {c} (CMPWconst  x [int32(y)]) yes no)
-(CLGRJ {c} x (MOVDconst [y]) yes no) && !isU8Bit(y) && ssa.IsU32Bit(y) => (BRC {c} (CMPUconst  x [int32(y)]) yes no)
-(CLRJ  {c} x (MOVDconst [y]) yes no) && !isU8Bit(y) && ssa.IsU32Bit(y) => (BRC {c} (CMPWUconst x [int32(y)]) yes no)
+(CLGRJ {c} x (MOVDconst [y]) yes no) && !isU8Bit(y) && ssa.IsU32Bit(y) => (BRC {c} (CMPUconst  x [uint32(y)]) yes no)
+(CLRJ  {c} x (MOVDconst [y]) yes no) && !isU8Bit(y) && ssa.IsU32Bit(y) => (BRC {c} (CMPWUconst x [uint32(y)]) yes no)
 (CGRJ  {c} (MOVDconst [x]) y yes no) && !is8Bit(x)  && ssa.Is32Bit(x)  => (BRC {c.ReverseComparison()} (CMPconst   y [int32(x)]) yes no)
 (CRJ   {c} (MOVDconst [x]) y yes no) && !is8Bit(x)  && ssa.Is32Bit(x)  => (BRC {c.ReverseComparison()} (CMPWconst  y [int32(x)]) yes no)
-(CLGRJ {c} (MOVDconst [x]) y yes no) && !isU8Bit(x) && ssa.IsU32Bit(x) => (BRC {c.ReverseComparison()} (CMPUconst  y [int32(x)]) yes no)
-(CLRJ  {c} (MOVDconst [x]) y yes no) && !isU8Bit(x) && ssa.IsU32Bit(x) => (BRC {c.ReverseComparison()} (CMPWUconst y [int32(x)]) yes no)
+(CLGRJ {c} (MOVDconst [x]) y yes no) && !isU8Bit(x) && ssa.IsU32Bit(x) => (BRC {c.ReverseComparison()} (CMPUconst  y [uint32(x)]) yes no)
+(CLRJ  {c} (MOVDconst [x]) y yes no) && !isU8Bit(x) && ssa.IsU32Bit(x) => (BRC {c.ReverseComparison()} (CMPWUconst y [uint32(x)]) yes no)
 
 // Absorb sign/zero extensions into 32-bit compare-and-branch.
 (CIJ  {c} (MOV(W|WZ)reg x) [y] yes no) => (CIJ  {c} x [y] yes no)
@@ -629,8 +629,7 @@
 // Bring out-of-range immediates into range by switching signedness (only == and !=).
 (BRC {c} (CMPconst   x [y]) yes no) && y == int32(uint8(y)) && (c == s390x.Equal || c == s390x.LessOrGreater) => (CLGIJ {c} x [uint8(y)] yes no)
 (BRC {c} (CMPWconst  x [y]) yes no) && y == int32(uint8(y)) && (c == s390x.Equal || c == s390x.LessOrGreater) => (CLIJ  {c} x [uint8(y)] yes no)
-(BRC {c} (CMPUconst  x [y]) yes no) && y == int32( int8(y)) && (c == s390x.Equal || c == s390x.LessOrGreater) => (CGIJ  {c} x [ int8(y)] yes no)
-(BRC {c} (CMPWUconst x [y]) yes no) && y == int32( int8(y)) && (c == s390x.Equal || c == s390x.LessOrGreater) => (CIJ   {c} x [ int8(y)] yes no)
+(BRC {c} (CMPWUconst x [y]) yes no) && int32(y) == int32(int8(y)) && (c == s390x.Equal || c == s390x.LessOrGreater) => (CIJ {c} x [int8(y)] yes no)
 
 // Fold constants into instructions.
 (ADD x (MOVDconst <t> [c])) && ssa.Is32Bit(c) && !t.IsPtr() => (ADDconst [int32(c)] x)
@@ -698,12 +697,14 @@
 (CMP (MOVDconst [c]) x) && ssa.Is32Bit(c) => (InvertFlags (CMPconst x [int32(c)]))
 
 // Unsigned 64-bit comparison with immediate.
-(CMPU x (MOVDconst [c])) && ssa.IsU32Bit(c) => (CMPUconst x [int32(c)])
-(CMPU (MOVDconst [c]) x) && ssa.IsU32Bit(c) => (InvertFlags (CMPUconst x [int32(c)]))
+(CMPU x (MOVDconst [c])) && ssa.IsU32Bit(c) => (CMPUconst x [uint32(c)])
+(CMPU (MOVDconst [c]) x) && ssa.IsU32Bit(c) => (InvertFlags (CMPUconst x [uint32(c)]))
 
 // Signed and unsigned 32-bit comparison with immediate.
-(CMP(W|WU) x (MOVDconst [c])) => (CMP(W|WU)const x [int32(c)])
-(CMP(W|WU) (MOVDconst [c]) x) => (InvertFlags (CMP(W|WU)const x [int32(c)]))
+(CMPW  x (MOVDconst [c])) => (CMPWconst  x [int32(c)])
+(CMPWU x (MOVDconst [c])) => (CMPWUconst x [uint32(c)])
+(CMPW  (MOVDconst [c]) x) => (InvertFlags (CMPWconst  x [int32(c)]))
+(CMPWU (MOVDconst [c]) x) => (InvertFlags (CMPWUconst x [uint32(c)]))
 
 // Match (x >> c) << d to 'rotate then insert selected bits [into zero]'.
 (SLDconst (SRDconst x [c]) [d]) => (RISBGZ x {s390x.NewRotateParams(uint8(max(0, int8(c-d))), 63-d, uint8(int8(d-c)&63))})
@@ -1047,9 +1048,9 @@
 (CMPWconst (MOVDconst [x]) [y]) && int32(x)==int32(y) => (FlagEQ)
 (CMPWconst (MOVDconst [x]) [y]) && int32(x)<int32(y) => (FlagLT)
 (CMPWconst (MOVDconst [x]) [y]) && int32(x)>int32(y) => (FlagGT)
-(CMPWUconst (MOVDconst [x]) [y]) && uint32(x)==uint32(y) => (FlagEQ)
-(CMPWUconst (MOVDconst [x]) [y]) && uint32(x)<uint32(y) => (FlagLT)
-(CMPWUconst (MOVDconst [x]) [y]) && uint32(x)>uint32(y) => (FlagGT)
+(CMPWUconst (MOVDconst [x]) [y]) && uint32(x)==y => (FlagEQ)
+(CMPWUconst (MOVDconst [x]) [y]) && uint32(x)<y => (FlagLT)
+(CMPWUconst (MOVDconst [x]) [y]) && uint32(x)>y => (FlagGT)
 
 (CMP(W|WU)const (MOVBZreg _) [c]) &&   0xff < c => (FlagLT)
 (CMP(W|WU)const (MOVHZreg _) [c]) && 0xffff < c => (FlagLT)
@@ -1057,14 +1058,14 @@
 (CMPconst  (SRDconst _ [c]) [n]) && c > 0 && n < 0 => (FlagGT)
 (CMPWconst (SRWconst _ [c]) [n]) && c > 0 && n < 0 => (FlagGT)
 
-(CMPUconst  (SRDconst _ [c]) [n]) && c > 0 && c < 64 && (1<<uint(64-c)) <= uint64(uint32(n)) => (FlagLT)
-(CMPWUconst (SRWconst _ [c]) [n]) && c > 0 && c < 32 && (1<<uint(32-c)) <= uint32(n) => (FlagLT)
+(CMPUconst  (SRDconst _ [c]) [n]) && c > 0 && c < 64 && (1<<uint(64-c)) <= uint64(n) => (FlagLT)
+(CMPWUconst (SRWconst _ [c]) [n]) && c > 0 && c < 32 && (1<<uint(32-c)) <= n => (FlagLT)
 
 (CMPWconst  (ANDWconst _ [m]) [n]) && int32(m) >= 0 &&  int32(m) <  int32(n) => (FlagLT)
-(CMPWUconst (ANDWconst _ [m]) [n]) && uint32(m) < uint32(n) => (FlagLT)
+(CMPWUconst (ANDWconst _ [m]) [n]) && uint32(m) < n => (FlagLT)
 
 (CMPconst  (RISBGZ x {r}) [c]) && c > 0 && r.OutMask() < uint64(c) => (FlagLT)
-(CMPUconst (RISBGZ x {r}) [c]) && r.OutMask() < uint64(uint32(c)) => (FlagLT)
+(CMPUconst (RISBGZ x {r}) [c]) && r.OutMask() < uint64(c) => (FlagLT)
 
 // Constant compare-and-branch with immediate.
 (CGIJ  {c} (MOVDconst [x]) [y] yes no) && c&s390x.Equal   != 0 &&  int64(x) ==  int64(y) => (First yes no)
@@ -1107,13 +1108,13 @@
 (CM(P|P|PU)const x:(MOV(H|HZ|HZ)reg _) [c]) => (CMP(W|W|WU)const x [c])
 // A sign-extended value compared unsigned with a 64-bit compare is huge when negative;
 // the 32-bit compare agrees only if the zero-extended immediate is below 1<<31.
-(CMPUconst x:(MOVHreg _) [c]) && c >= 0 => (CMPWUconst x [c])
+(CMPUconst x:(MOVHreg _) [c]) && c < 1<<31 => (CMPWUconst x [c])
 (CM(P|P|PU)const x:(MOV(B|BZ|BZ)reg _) [c]) => (CMP(W|W|WU)const x [c])
-(CMPUconst x:(MOVBreg _) [c]) && c >= 0 => (CMPWUconst x [c])
-(CMPconst  (MOV(WZ|W)reg x:(ANDWconst [m] _)) [c]) && int32(m) >= 0 && c >= 0 => (CMPWUconst x [c])
+(CMPUconst x:(MOVBreg _) [c]) && c < 1<<31 => (CMPWUconst x [c])
+(CMPconst  (MOV(WZ|W)reg x:(ANDWconst [m] _)) [c]) && int32(m) >= 0 && c >= 0 => (CMPWUconst x [uint32(c)])
 (CMPUconst (MOV(WZ|W)reg x:(ANDWconst [m] _)) [c]) && int32(m) >= 0           => (CMPWUconst x [c])
-(CMPconst  x:(SRDconst _ [c]) [n]) && c > 0 && n >= 0 => (CMPUconst  x [n])
-(CMPWconst x:(SRWconst _ [c]) [n]) && c > 0 && n >= 0 => (CMPWUconst x [n])
+(CMPconst  x:(SRDconst _ [c]) [n]) && c > 0 && n >= 0 => (CMPUconst  x [uint32(n)])
+(CMPWconst x:(SRWconst _ [c]) [n]) && c > 0 && n >= 0 => (CMPWUconst x [uint32(n)])
 
 // Absorb sign and zero extensions into 32-bit comparisons.
 (CMP(W|W|WU|WU)      x (MOV(W|WZ|W|WZ)reg y))   => (CMP(W|W|WU|WU) x y)

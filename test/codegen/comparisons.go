@@ -1066,3 +1066,40 @@ func scanByteHighReuse(b []byte) bool {
 	}
 	return false
 }
+
+// Constant folding of s390x CMPUconst must zero-extend the 32-bit immediate (issue 83968).
+func cmpuConstFoldLT(x uint64) bool {
+	var c uint64
+	if (x >> 33) < 0x80000000 {
+		c = 1
+	}
+	// s390x:"MOVD [$]0, R2" -"CMPU"
+	return c+0x7fffffff < 0x80000000
+}
+
+func cmpuConstFoldLE(x uint64) bool {
+	var c uint64
+	if (x >> 33) < 0x80000000 {
+		c = 1
+	}
+	// s390x:"MOVD [$]0, R2" -"CMPU"
+	return c-0x80000001 <= 0x80000000
+}
+
+func cmpuConstFoldGE(x uint64) bool {
+	var c uint64
+	if (x >> 33) < 0x80000000 {
+		c = 1
+	}
+	// s390x:"MOVD [$]1, R2" -"CMPU"
+	return c+0x7fffffff >= 0x80000000
+}
+
+func cmpuConstFoldGTMax(x uint64) bool {
+	var c uint64
+	if (x >> 33) < 0x80000000 {
+		c = 1
+	}
+	// s390x:"MOVD [$]1, R2" -"CMPU"
+	return c+0xffffffff > 0xffffffff
+}

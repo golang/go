@@ -159,6 +159,12 @@ func checkFunc(f *ssa.Func) {
 					f.Fatalf("bad uint8 AuxInt value for %v, saw %d but need %d", v, v.AuxInt, int64(int8(v.AuxInt)))
 				}
 				canHaveAuxInt = true
+			case ssaop.AuxTypeUInt32:
+				// Cast to int32 due to requirement of AuxInt, check its comment for details.
+				if v.AuxInt != int64(int32(v.AuxInt)) {
+					f.Fatalf("bad uint32 AuxInt value for %v, saw %d but need %d", v, v.AuxInt, int64(int32(v.AuxInt)))
+				}
+				canHaveAuxInt = true
 			case ssaop.AuxTypeFloat32:
 				canHaveAuxInt = true
 				if math.IsNaN(v.AuxFloat()) {

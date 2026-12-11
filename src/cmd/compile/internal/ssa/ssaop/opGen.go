@@ -112714,7 +112714,7 @@ var OpcodeTable = [...]OpInfo{
 	},
 	{
 		Name:    "CMPUconst",
-		AuxType: AuxTypeInt32,
+		AuxType: AuxTypeUInt32,
 		ArgLen:  1,
 		asm:     s390x.ACMPU,
 		Reg: RegInfo{
@@ -112725,7 +112725,7 @@ var OpcodeTable = [...]OpInfo{
 	},
 	{
 		Name:    "CMPWUconst",
-		AuxType: AuxTypeInt32,
+		AuxType: AuxTypeUInt32,
 		ArgLen:  1,
 		asm:     s390x.ACMPWU,
 		Reg: RegInfo{

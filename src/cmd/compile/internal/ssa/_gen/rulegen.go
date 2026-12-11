@@ -1485,7 +1485,7 @@ func parseValue(val string, arch arch, loc string) (op opData, oparch, typ, auxi
 
 func opHasAuxInt(op opData) bool {
 	switch op.aux {
-	case "Bool", "Int8", "Int16", "Int32", "Int64", "Int128", "UInt8", "Float32", "Float64",
+	case "Bool", "Int8", "Int16", "Int32", "Int64", "Int128", "UInt8", "UInt32", "Float32", "Float64",
 		"SymOff", "CallOff", "SymValAndOff", "TypSize", "ARM64BitField", "FlagConstant", "CCop",
 		"PanicBoundsC", "PanicBoundsCC", "ARM64ConditionalParams", "SizeAndAlign":
 		return true
@@ -1879,6 +1879,8 @@ func (op opData) auxIntType() string {
 		return "int128"
 	case "UInt8":
 		return "uint8"
+	case "UInt32":
+		return "uint32"
 	case "Float32":
 		return "float32"
 	case "Float64":

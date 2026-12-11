@@ -702,6 +702,10 @@ func AuxIntToOp(cc int64) ssaop.Op {
 	return ssaop.Op(cc)
 }
 
+func AuxIntToUint32(i int64) uint32 {
+	return uint32(i)
+}
+
 func AuxIntToUint64(i int64) uint64 {
 	return uint64(i)
 }
@@ -1569,6 +1573,10 @@ func SymToAux(s Sym) Aux {
 
 func TypeToAux(t *types.Type) Aux {
 	return t
+}
+
+func Uint32ToAuxInt(i uint32) int64 {
+	return int64(int32(i))
 }
 
 func Uint64ToAuxInt(i uint64) int64 {

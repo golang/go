@@ -179,6 +179,13 @@ func (v *Value) AuxInt32() int32 {
 	return int32(v.AuxInt)
 }
 
+func (v *Value) AuxUInt32() uint32 {
+	if ssaop.OpcodeTable[v.Op].AuxType != ssaop.AuxTypeUInt32 {
+		v.Fatalf("op %s doesn't have a uint32 aux field", v.Op)
+	}
+	return uint32(v.AuxInt)
+}
+
 // AuxUnsigned returns v.AuxInt as an unsigned value for OpConst*.
 // v.AuxInt is always sign-extended to 64 bits, even if the
 // represented value is unsigned. This undoes that sign extension.
@@ -285,6 +292,8 @@ func (v *Value) AuxString() string {
 		return fmt.Sprintf(" [%d]", v.AuxInt)
 	case ssaop.AuxTypeUInt8:
 		return fmt.Sprintf(" [%d]", v.AuxUInt8())
+	case ssaop.AuxTypeUInt32:
+		return fmt.Sprintf(" [%d]", v.AuxUInt32())
 	case ssaop.AuxTypeARM64BitField:
 		lsb := v.AuxArm64BitField().Lsb()
 		width := v.AuxArm64BitField().Width()
