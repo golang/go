@@ -236,6 +236,10 @@ func TestCovTool(t *testing.T) {
 		t.Parallel()
 		testPercent(t, s)
 	})
+	t.Run("PercentTotal", func(t *testing.T) {
+		t.Parallel()
+		testPercentTotal(t, s)
+	})
 	t.Run("PkgList", func(t *testing.T) {
 		t.Parallel()
 		testPkgList(t, s)
@@ -366,6 +370,81 @@ func testPercent(t *testing.T, s state) {
 	if bad {
 		dumplines(lines)
 	}
+}
+
+func testPercentTotal(t *testing.T, s state) {
+	ins := "-i=" + s.outdirs[0] + "," + s.outdirs[1]
+
+	// The total across all packages must match the statements in the
+	// text format output, which percent writes from the same data.
+	outf := filepath.Join(s.dir, "total.txt")
+	lines := runToolOp(t, s, "percent", []string{"-total", ins, "-o", outf})
+	want := textfmtPercent(t, outf)
+	if len(lines) != 1 || lines[0] != want {
+		t.Errorf("percent -total: got %q, want %q", lines, want)
+	}
+
+	// The total across a single package must match the percentage
+	// reported for that package.
+	dep := mainPkgPath + "/dep"
+	want = ""
+	for _, line := range runToolOp(t, s, "percent", []string{ins}) {
+		pkg, rest, _ := strings.Cut(strings.TrimSpace(line), "\t")
+		if pkg == dep {
+			want = strings.TrimSpace(rest)
+		}
+	}
+	if want == "" {
+		t.Fatalf("percent: no line for package %s", dep)
+	}
+	lines = runToolOp(t, s, "percent", []string{"-total", "-pkg=" + dep, ins})
+	if len(lines) != 1 || lines[0] != want {
+		t.Errorf("percent -total -pkg=%s: got %q, want %q", dep, lines, want)
+	}
+
+	// Packages without statements are reported as such.
+	lines = runToolOp(t, s, "percent", []string{"-total", "-pkg=notthere", ins})
+	want = "coverage: [no statements]"
+	if len(lines) != 1 || lines[0] != want {
+		t.Errorf("percent -total -pkg=notthere: got %q, want %q", lines, want)
+	}
+}
+
+// textfmtPercent returns the line which "percent -total" emits for
+// the statements in the text format coverage profile in file.
+func textfmtPercent(t *testing.T, file string) string {
+	t.Helper()
+	data, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatalf("reading %s: %v", file, err)
+	}
+	var total, covered int
+	for _, line := range strings.Split(strings.TrimSpace(string(data)), "\n") {
+		if strings.HasPrefix(line, "mode: ") {
+			continue
+		}
+		// Each line is "file:start,end statements count".
+		fields := strings.Fields(line)
+		if len(fields) != 3 {
+			t.Fatalf("unexpected line in %s: %q", file, line)
+		}
+		nx, err := strconv.Atoi(fields[1])
+		if err != nil {
+			t.Fatalf("unexpected line in %s: %q", file, line)
+		}
+		count, err := strconv.Atoi(fields[2])
+		if err != nil {
+			t.Fatalf("unexpected line in %s: %q", file, line)
+		}
+		total += nx
+		if count != 0 {
+			covered += nx
+		}
+	}
+	if total == 0 {
+		t.Fatalf("no statements in %s", file)
+	}
+	return fmt.Sprintf("coverage: %.1f%% of statements", 100*float64(covered)/float64(total))
 }
 
 func testPkgList(t *testing.T, s state) {
