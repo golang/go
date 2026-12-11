@@ -461,6 +461,15 @@ func (p *ReverseProxy) ServeHTTP(rw http.ResponseWriter, req *http.Request) {
 		outreq.Body = nil // Issue 16036: nil Body for http.Transport retries
 	}
 	if outreq.Body != nil {
+		if req.ProtoMajor == 1 {
+			// An HTTP/1 server request body waits for a Read in progress
+			// before it closes, so closing it can block until the client
+			// sends more of the body (Issue 83703).
+			outreq.Body = &unblockingBody{
+				body: outreq.Body,
+				rc:   http.NewResponseController(rw),
+			}
+		}
 		// Reading from the request body after returning from a handler is not
 		// allowed, and the RoundTrip goroutine that reads the Body can outlive
 		// this handler. This can lead to a crash if the handler panics (see
@@ -687,6 +696,57 @@ func (p *ReverseProxy) ServeHTTP(rw http.ResponseWriter, req *http.Request) {
 		}
 	}
 }
+
+// unblockingBody wraps an HTTP/1 server request body that is sent upstream,
+// so that Close unblocks a Read waiting for the client, as [http.Request.Body]
+// requires. If a Read is in progress, Close interrupts it by setting a read
+// deadline in the past on the client connection. The rest of the body is no
+// longer needed, and the server does not reuse a connection whose request
+// body was not read to the end.
+type unblockingBody struct {
+	body io.ReadCloser
+	rc   *http.ResponseController
+
+	mu      sync.Mutex
+	reading bool
+	closed  bool
+}
+
+func (b *unblockingBody) Read(p []byte) (int, error) {
+	b.mu.Lock()
+	if b.closed {
+		b.mu.Unlock()
+		return 0, http.ErrBodyReadAfterClose
+	}
+	b.reading = true
+	b.mu.Unlock()
+
+	n, err := b.body.Read(p)
+
+	b.mu.Lock()
+	b.reading = false
+	b.mu.Unlock()
+	return n, err
+}
+
+func (b *unblockingBody) Close() error {
+	b.mu.Lock()
+	if b.closed {
+		b.mu.Unlock()
+		return nil
+	}
+	b.closed = true
+	reading := b.reading
+	b.mu.Unlock()
+
+	if reading {
+		b.rc.SetReadDeadline(aLongTimeAgo)
+	}
+	return b.body.Close()
+}
+
+// aLongTimeAgo is a non-zero time, far in the past, used to unblock reads.
+var aLongTimeAgo = time.Unix(1, 0)
 
 var inOurTests bool // whether we're in our own tests
 
