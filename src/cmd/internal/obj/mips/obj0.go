@@ -372,23 +372,23 @@ func preprocess(ctxt *obj.Link, cursym *obj.LSym, newprog obj.ProgAlloc) {
 			p.To.Sym = nil
 			p.To.Reg = obj.REG_NONE
 
-			if c.cursym.Func().Text.Mark&LEAF != 0 {
-				if autosize == 0 {
-					p.As = AJMP
-					p.From = obj.Addr{}
-					if retSym != nil { // retjmp
-						p.To.Type = obj.TYPE_BRANCH
-						p.To.Name = obj.NAME_EXTERN
-						p.To.Sym = retSym
-					} else {
-						p.To.Type = obj.TYPE_MEM
-						p.To.Reg = retReg
-						p.To.Offset = 0
-					}
-					p.Mark |= BRANCH
-					break
+			if autosize == 0 {
+				p.As = AJMP
+				p.From = obj.Addr{}
+				if retSym != nil { // retjmp
+					p.To.Type = obj.TYPE_BRANCH
+					p.To.Name = obj.NAME_EXTERN
+					p.To.Sym = retSym
+				} else {
+					p.To.Type = obj.TYPE_MEM
+					p.To.Reg = retReg
+					p.To.Offset = 0
 				}
+				p.Mark |= BRANCH
+				break
+			}
 
+			if c.cursym.Func().Text.Mark&LEAF != 0 {
 				p.As = add
 				p.From.Type = obj.TYPE_CONST
 				p.From.Offset = int64(autosize)
@@ -423,19 +423,17 @@ func preprocess(ctxt *obj.Link, cursym *obj.LSym, newprog obj.ProgAlloc) {
 			p.To.Type = obj.TYPE_REG
 			p.To.Reg = REGLINK
 
-			if autosize != 0 {
-				q = c.newprog()
-				q.As = add
-				q.Pos = p.Pos
-				q.From.Type = obj.TYPE_CONST
-				q.From.Offset = int64(autosize)
-				q.To.Type = obj.TYPE_REG
-				q.To.Reg = REGSP
-				q.Spadj = -autosize
+			q = c.newprog()
+			q.As = add
+			q.Pos = p.Pos
+			q.From.Type = obj.TYPE_CONST
+			q.From.Offset = int64(autosize)
+			q.To.Type = obj.TYPE_REG
+			q.To.Reg = REGSP
+			q.Spadj = -autosize
 
-				q.Link = p.Link
-				p.Link = q
-			}
+			q.Link = p.Link
+			p.Link = q
 
 			q1 = c.newprog()
 			q1.As = AJMP
