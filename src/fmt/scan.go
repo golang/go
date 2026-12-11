@@ -551,6 +551,7 @@ func (s *ss) scanBool(verb rune) bool {
 		}
 		return false
 	}
+	s.error(errBool)
 	return false
 }
 
