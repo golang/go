@@ -5895,6 +5895,69 @@ func testExtendedConnectReadFrameError(t *testing.T) {
 	}
 }
 
+// A successful response to a CONNECT request is a tunnel, and the client
+// must ignore any Content-Length it carries (RFC 9110, Section 9.3.6).
+func TestTransportConnectResponseIgnoresContentLength(t *testing.T) {
+	for _, test := range []struct {
+		name     string
+		extended bool
+		cl       string
+	}{{
+		name: "ConnectContentLength0",
+		cl:   "0",
+	}, {
+		name: "ConnectContentLength1",
+		cl:   "1",
+	}, {
+		name:     "ExtendedConnectContentLength0",
+		extended: true,
+		cl:       "0",
+	}, {
+		name:     "ExtendedConnectContentLength1",
+		extended: true,
+		cl:       "1",
+	}} {
+		synctestSubtest(t, test.name, func(t *testing.T) {
+			testTransportConnectResponseIgnoresContentLength(t, test.extended, test.cl)
+		})
+	}
+}
+func testTransportConnectResponseIgnoresContentLength(t *testing.T, extended bool, cl string) {
+	tc := newTestClientConn(t)
+	if extended {
+		tc.greet(Setting{SettingEnableConnectProtocol, 1})
+	} else {
+		tc.greet()
+	}
+
+	pr, pw := io.Pipe()
+	defer pw.Close()
+	req, _ := http.NewRequest("CONNECT", "https://dummy.tld/", pr)
+	if extended {
+		req.Header.Set(":protocol", "extended-connect")
+	}
+	rt := tc.roundTrip(req)
+
+	tc.wantFrameType(FrameHeaders)
+	tc.writeHeaders(HeadersFrameParam{
+		StreamID:   rt.streamID(),
+		EndHeaders: true,
+		EndStream:  false,
+		BlockFragment: tc.makeHeaderBlockFragment(
+			":status", "200",
+			"content-length", cl,
+		),
+	})
+	res := rt.response()
+	if res.ContentLength != -1 {
+		t.Errorf("ContentLength = %v; want -1", res.ContentLength)
+	}
+
+	const tunnel = "data through the tunnel"
+	tc.writeData(rt.streamID(), true, []byte(tunnel))
+	rt.wantBody([]byte(tunnel))
+}
+
 // TestTransportRequestGoroutineExits verifies that the goroutine spawned to
 // write a request exits once the request has been fully sent, rather than
 // parking for the lifetime of the response stream. For clients with many
