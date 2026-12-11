@@ -8,13 +8,16 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 
 	"cmd/go/internal/base"
 	"cmd/go/internal/gover"
+	"cmd/go/internal/str"
 
 	"golang.org/x/mod/modfile"
 	"golang.org/x/mod/module"
@@ -258,6 +261,12 @@ func checkVendorConsistency(ld *Loader, indexes []*modFileIndex, modFiles []*mod
 				vendErrorf(mod, "is marked as explicit in vendor/modules.txt, but not explicitly required in %vgo.mod", article)
 			}
 
+		}
+	}
+
+	for _, pkg := range slices.Sorted(maps.Keys(vendorPkgModule)) {
+		if mod := vendorPkgModule[pkg]; !str.HasPathPrefix(pkg, mod.Path) {
+			vendErrorf(mod, "provides package %s in vendor/modules.txt, but the package path is not within the module path", pkg)
 		}
 	}
 
