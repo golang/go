@@ -232,7 +232,7 @@ func (t *fsTester) checkDir(dir string) {
 			t.errorf("%s: third Open: ReadDir(%d) after %d: %w", dir, n, len(list2), err)
 			return
 		}
-		if n == 0 {
+		if len(frag) == 0 {
 			t.errorf("%s: third Open: ReadDir(%d) after %d: 0 entries but nil error", dir, n, len(list2))
 			return
 		}
