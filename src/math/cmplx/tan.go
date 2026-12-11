@@ -77,6 +77,11 @@ func Tan(x complex128) complex128 {
 	if d == 0 {
 		return Inf()
 	}
+	if math.IsInf(d, 1) {
+		// cosh(2*imag(x)) overflowed; d is about exp(2*|imag(x)|)/2.
+		re := 2 * math.Sin(2*real(x)) * math.Exp(-2*math.Abs(imag(x)))
+		return complex(re, math.Copysign(1, imag(x)))
+	}
 	return complex(math.Sin(2*real(x))/d, math.Sinh(2*imag(x))/d)
 }
 
@@ -107,6 +112,11 @@ func Tanh(x complex128) complex128 {
 	d := math.Cosh(2*real(x)) + math.Cos(2*imag(x))
 	if d == 0 {
 		return Inf()
+	}
+	if math.IsInf(d, 1) {
+		// cosh(2*real(x)) overflowed; d is about exp(2*|real(x)|)/2.
+		im := 2 * math.Sin(2*imag(x)) * math.Exp(-2*math.Abs(real(x)))
+		return complex(math.Copysign(1, real(x)), im)
 	}
 	return complex(math.Sinh(2*real(x))/d, math.Sin(2*imag(x))/d)
 }
@@ -292,6 +302,11 @@ func Cot(x complex128) complex128 {
 	}
 	if d == 0 {
 		return Inf()
+	}
+	if math.IsInf(d, 1) {
+		// cosh(2*imag(x)) overflowed; d is about exp(2*|imag(x)|)/2.
+		re := 2 * math.Sin(2*real(x)) * math.Exp(-2*math.Abs(imag(x)))
+		return complex(re, -math.Copysign(1, imag(x)))
 	}
 	return complex(math.Sin(2*real(x))/d, -math.Sinh(2*imag(x))/d)
 }
