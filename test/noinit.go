@@ -310,6 +310,19 @@ func gopherize(s string) string { return "gopher gopher gopher " + s }
 
 var animals = gopherize("badger")
 
+// Global new(T) for pointer-free and zero-sized types should be statically allocated (#29691).
+var (
+	newInt1          = new(int)
+	newInt2          = new(int)
+	copyNewInt1      = newInt1
+	newStruct        = new(S)
+	newArray         = new([4]int)
+	newEmpty         = new(struct{})
+	copyNewEmpty     = newEmpty
+	newInStruct      = struct{ P *int }{P: new(int)}
+	newAny       any = new(int)
+)
+
 // These init funcs should optimize away.
 
 func init() {
@@ -339,5 +352,33 @@ func main() {
 	if nfns := main_inittask.nfns; nfns != 0 {
 		println(nfns)
 		panic("unexpected init funcs")
+	}
+	if newInt1 == nil || newInt2 == nil || newInt1 == newInt2 {
+		panic("bad newInt1/newInt2")
+	}
+	if copyNewInt1 != newInt1 {
+		panic("copyNewInt1 != newInt1")
+	}
+	if *newInt1 != 0 || *newInt2 != 0 {
+		panic("newInt not zero")
+	}
+	*newInt1 = 42
+	if *copyNewInt1 != 42 || *newInt2 != 0 {
+		panic("newInt mutation failed")
+	}
+	if newStruct == nil || *newStruct != (S{}) {
+		panic("bad newStruct")
+	}
+	if newArray == nil || *newArray != ([4]int{}) {
+		panic("bad newArray")
+	}
+	if newEmpty == nil || copyNewEmpty != newEmpty {
+		panic("bad newEmpty")
+	}
+	if newInStruct.P == nil || *newInStruct.P != 0 {
+		panic("bad newInStruct")
+	}
+	if p, ok := newAny.(*int); !ok || p == nil || *p != 0 {
+		panic("bad newAny")
 	}
 }
