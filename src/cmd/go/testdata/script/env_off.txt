@@ -1,0 +1,57 @@
+# Test that GOENV=off disables the user's go env file, both for the
+# go command and for the go commands it starts (#83779).
+
+# Write a setting to the default go env file that breaks any go command
+# that reads it. The file is in os.UserConfigDir.
+env HOME=$WORK/home
+env AppData=$WORK/home
+env home=$WORK/home
+go env -w GOCACHEPROG=$WORK/nonexistent-cacheprog
+! go build ./a
+stderr 'nonexistent-cacheprog'
+
+env GOENV=off
+go env GOENV
+stdout '^off$'
+go env -changed
+stdout 'GOENV=''?off''?'
+go env GOCACHEPROG
+stdout '^$'
+go build ./a
+
+# go env -w and -u have no file to write.
+! go env -w GOFLAGS=-v
+stderr '^go: cannot find go env config: GOENV=off$'
+! go env -u GOCACHEPROG
+stderr '^go: cannot find go env config: GOENV=off$'
+
+[short] skip
+
+# 'go test -cover' runs 'go tool covdata' for a package without test files.
+# That go command must not read the env file either.
+go test -cover ./...
+stdout 'example.com/m/a\s+\S+\s+coverage: 100.0% of statements'
+stdout 'example.com/m/b\s+coverage: 0.0% of statements'
+
+-- go.mod --
+module example.com/m
+
+go 1.24
+-- a/a.go --
+package a
+
+func A() int { return 1 }
+-- a/a_test.go --
+package a
+
+import "testing"
+
+func TestA(t *testing.T) {
+	if A() != 1 {
+		t.Fatal("A")
+	}
+}
+-- b/b.go --
+package b
+
+func B() int { return 2 }
