@@ -1319,6 +1319,15 @@ func (t *Transport) dialConn(ctx context.Context, cm connectMethod, isClientConn
 		}
 		return err
 	}
+	proxyTLSHandshakeError := func(err error) error {
+		if cm.proxyURL != nil && cm.proxyURL.Scheme == "https" {
+			_, badRecord := errors.AsType[tls.RecordHeaderError](err)
+			if badRecord || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+				return fmt.Errorf("failed TLS handshake with HTTPS proxy (proxy may only support http://): %w", err)
+			}
+		}
+		return err
+	}
 
 	if cc, err := t.http2ExternalDial(ctx, cm, isClientConn, internalStateHook); err != errors.ErrUnsupported {
 		if err != nil {
@@ -1351,7 +1360,7 @@ func (t *Transport) dialConn(ctx context.Context, cm connectMethod, isClientConn
 					if trace != nil && trace.TLSHandshakeDone != nil {
 						trace.TLSHandshakeDone(tls.ConnectionState{}, err)
 					}
-					return nil, err
+					return nil, proxyTLSHandshakeError(err)
 				}
 			}
 			cs := cstater.ConnectionState()
@@ -1369,7 +1378,7 @@ func (t *Transport) dialConn(ctx context.Context, cm connectMethod, isClientConn
 		if cm.scheme() == "https" {
 			onlyH1 := cm.proxyURL != nil // don't negotiate HTTP/2 with a proxy
 			if err = pconn.addTLS(ctx, cm.addr(), onlyH1, trace); err != nil {
-				return nil, wrapErr(err)
+				return nil, wrapErr(proxyTLSHandshakeError(err))
 			}
 		}
 	}
