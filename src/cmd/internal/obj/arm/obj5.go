@@ -438,11 +438,25 @@ func preprocess(ctxt *obj.Link, cursym *obj.LSym, newprog obj.ProgAlloc) {
 
 			// Make copy because we overwrite p below.
 			q1 := *p
-			if q1.Reg == REGTMP || q1.Reg == 0 && q1.To.Reg == REGTMP {
+			dividend := q1.Reg
+			if dividend == 0 {
+				dividend = q1.To.Reg
+			}
+			if dividend == REGTMP {
 				ctxt.Diag("div already using REGTMP: %v", p)
 			}
+			tmp := int16(REGTMP)
+			if q1.From.Reg == REGTMP {
+				// Avoid clobbering the divisor before storing it to m.divmod.
+				// ABL below clobbers REGLINK anyway.
+				if dividend != REG_R8 {
+					tmp = REG_R8
+				} else {
+					tmp = REGLINK
+				}
+			}
 
-			/* MOV m(g),REGTMP */
+			/* MOV m(g),tmp */
 			p.As = AMOVW
 			p.Pos = q1.Pos
 			p.From.Type = obj.TYPE_MEM
@@ -450,16 +464,16 @@ func preprocess(ctxt *obj.Link, cursym *obj.LSym, newprog obj.ProgAlloc) {
 			p.From.Offset = 6 * 4 // offset of g.m
 			p.Reg = 0
 			p.To.Type = obj.TYPE_REG
-			p.To.Reg = REGTMP
+			p.To.Reg = tmp
 
-			/* MOV a,m_divmod(REGTMP) */
+			/* MOV a,m_divmod(tmp) */
 			p = obj.Appendp(p, newprog)
 			p.As = AMOVW
 			p.Pos = q1.Pos
 			p.From.Type = obj.TYPE_REG
 			p.From.Reg = q1.From.Reg
 			p.To.Type = obj.TYPE_MEM
-			p.To.Reg = REGTMP
+			p.To.Reg = tmp
 			p.To.Offset = 7 * 4 // offset of m.divmod
 
 			/* MOV b, R8 */
@@ -467,10 +481,7 @@ func preprocess(ctxt *obj.Link, cursym *obj.LSym, newprog obj.ProgAlloc) {
 			p.As = AMOVW
 			p.Pos = q1.Pos
 			p.From.Type = obj.TYPE_REG
-			p.From.Reg = q1.Reg
-			if q1.Reg == 0 {
-				p.From.Reg = q1.To.Reg
-			}
+			p.From.Reg = dividend
 			p.To.Type = obj.TYPE_REG
 			p.To.Reg = REG_R8
 			p.To.Offset = 0
