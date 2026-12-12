@@ -29744,7 +29744,7 @@ func rewriteValue_OpAMD64MOVOstore(v *ssa.Value) bool {
 		return true
 	}
 	// match: (MOVOstore [dstOff] {dstSym} ptr (MOVOload [srcOff] {srcSym} (SB) _) mem)
-	// cond: ssa.SymIsRO(srcSym)
+	// cond: ssa.SymIsRO(srcSym) && ssa.Is32Bit(int64(dstOff)+8)
 	// result: (MOVQstore [dstOff+8] {dstSym} ptr (MOVQconst [int64(ssa.Read64(srcSym, int64(srcOff)+8, config.Ctxt.Arch.ByteOrder))]) (MOVQstore [dstOff] {dstSym} ptr (MOVQconst [int64(ssa.Read64(srcSym, int64(srcOff), config.Ctxt.Arch.ByteOrder))]) mem))
 	for {
 		dstOff := ssa.AuxIntToInt32(v.AuxInt)
@@ -29760,7 +29760,7 @@ func rewriteValue_OpAMD64MOVOstore(v *ssa.Value) bool {
 			break
 		}
 		mem := v_2
-		if !(ssa.SymIsRO(srcSym)) {
+		if !(ssa.SymIsRO(srcSym) && ssa.Is32Bit(int64(dstOff)+8)) {
 			break
 		}
 		v.Reset(ssaop.OpAMD64MOVQstore)
