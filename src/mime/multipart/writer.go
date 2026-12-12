@@ -95,7 +95,23 @@ func randomBoundary() string {
 // header. The body of the part should be written to the returned
 // [Writer]. After calling CreatePart, any previous part may no longer
 // be written to.
+//
+// CreatePart writes nothing and returns an error if a header field
+// name or value contains a CR or LF, since either byte would end the
+// field and leave the rest of it to be read as further header fields
+// or as part content.
 func (w *Writer) CreatePart(header textproto.MIMEHeader) (io.Writer, error) {
+	names := slices.Sorted(maps.Keys(header))
+	for _, k := range names {
+		if strings.ContainsAny(k, "\r\n") {
+			return nil, fmt.Errorf("mime: invalid header field name %q", k)
+		}
+		for _, v := range header[k] {
+			if strings.ContainsAny(v, "\r\n") {
+				return nil, fmt.Errorf("mime: invalid value for header field %q", k)
+			}
+		}
+	}
 	if w.lastpart != nil {
 		if err := w.lastpart.close(); err != nil {
 			return nil, err
@@ -108,7 +124,7 @@ func (w *Writer) CreatePart(header textproto.MIMEHeader) (io.Writer, error) {
 		fmt.Fprintf(&b, "--%s\r\n", w.boundary)
 	}
 
-	for _, k := range slices.Sorted(maps.Keys(header)) {
+	for _, k := range names {
 		for _, v := range header[k] {
 			fmt.Fprintf(&b, "%s: %s\r\n", k, v)
 		}
