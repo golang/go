@@ -12,38 +12,44 @@ import "math/bits"
 func P256OrdInverse(k *[4]uint64) {
 	// Inversion is implemented as exponentiation by n - 2, per Fermat's little theorem.
 	//
-	// The sequence of 38 multiplications and 254 squarings is derived from
-	// https://briansmith.org/ecc-inversion-addition-chains-01#p256_scalar_inversion
+	// The sequence of 28 multiplications and 253 squarings is derived from
+	// https://github.com/verifyhash/p256-scalar-inv-281 (doi:10.5281/zenodo.25049167).
 	_1 := new(p256OrdMontElement)
-	_11 := new(p256OrdMontElement)
-	_101 := new(p256OrdMontElement)
-	_111 := new(p256OrdMontElement)
-	_1111 := new(p256OrdMontElement)
-	_10101 := new(p256OrdMontElement)
-	_101111 := new(p256OrdMontElement)
+	_10100 := new(p256OrdMontElement)
+	_11001 := new(p256OrdMontElement)
+	_110010 := new(p256OrdMontElement)
+	_1100101 := new(p256OrdMontElement)
+	_10010111 := new(p256OrdMontElement)
+	_1011110011 := new(p256OrdMontElement)
+	_1100000111 := new(p256OrdMontElement)
+	_10101001111 := new(p256OrdMontElement)
+	_101010101010101 := new(p256OrdMontElement)
+	_101011111100011 := new(p256OrdMontElement)
+	x16 := new(p256OrdMontElement)
 	x := new(p256OrdMontElement)
 	t := new(p256OrdMontElement)
 
 	j := (*p256OrdElement)(k)
-	p256OrdToMontgomery(_1, j) // _1
-	p256OrdSqr(x, _1, 1)       // _10
-	p256OrdMul(_11, x, _1)     // _11
-	p256OrdMul(_101, x, _11)   // _101
-	p256OrdMul(_111, x, _101)  // _111
-	p256OrdSqr(x, _101, 1)     // _1010
-	p256OrdMul(_1111, _101, x) // _1111
-
-	p256OrdSqr(t, x, 1)          // _10100
-	p256OrdMul(_10101, t, _1)    // _10101
-	p256OrdSqr(x, _10101, 1)     // _101010
-	p256OrdMul(_101111, _101, x) // _101111
-	p256OrdMul(x, _10101, x)     // _111111 = x6
-	p256OrdSqr(t, x, 2)          // _11111100
-	p256OrdMul(t, t, _11)        // _11111111 = x8
-	p256OrdSqr(x, t, 8)          // _ff00
-	p256OrdMul(x, x, t)          // _ffff = x16
-	p256OrdSqr(t, x, 16)         // _ffff0000
-	p256OrdMul(t, t, x)          // _ffffffff = x32
+	p256OrdToMontgomery(_1, j)                   // _1
+	p256OrdSqr(t, _1, 2)                         // _100
+	p256OrdMul(x, t, _1)                         // _101
+	p256OrdSqr(_10100, x, 2)                     // _10100
+	p256OrdMul(_11001, _10100, x)                // _11001
+	p256OrdSqr(_110010, _11001, 1)               // _110010
+	p256OrdSqr(t, _110010, 1)                    // _1100100
+	p256OrdMul(_1100101, t, _1)                  // _1100101
+	p256OrdMul(_10010111, _1100101, _110010)     // _10010111
+	p256OrdSqr(t, _10010111, 2)                  // _1001011100
+	p256OrdMul(_1011110011, t, _10010111)        // _1011110011
+	p256OrdMul(_1100000111, _1011110011, _10100) // _1100000111
+	p256OrdMul(_10101001111, _1011110011, t)     // _10101001111
+	p256OrdSqr(t, _10101001111, 4)               // _101010011110000
+	p256OrdMul(_101010101010101, t, _1100101)    // _101010101010101
+	p256OrdMul(_101011111100011, t, _1011110011) // _101011111100011
+	p256OrdSqr(x, _101010101010101, 1)           // _1010101010101010
+	p256OrdMul(x16, x, _101010101010101)         // _ffff = x16
+	p256OrdSqr(t, x16, 16)                       // _ffff0000
+	p256OrdMul(t, t, x16)                        // _ffffffff = x32
 
 	p256OrdSqr(x, t, 64)
 	p256OrdMul(x, x, t)
@@ -51,17 +57,13 @@ func P256OrdInverse(k *[4]uint64) {
 	p256OrdMul(x, x, t)
 
 	sqrs := []int{
-		6, 5, 4, 5, 5,
-		4, 3, 3, 5, 9,
-		6, 2, 5, 6, 5,
-		4, 5, 5, 3, 10,
-		2, 5, 5, 3, 7, 6}
+		11, 5, 4, 15, 5,
+		13, 7, 4, 8, 9,
+		6, 6, 14, 8, 13}
 	muls := []*p256OrdMontElement{
-		_101111, _111, _11, _1111, _10101,
-		_101, _101, _101, _111, _101111,
-		_1111, _1, _1, _1111, _111,
-		_111, _111, _101, _11, _101111,
-		_11, _11, _11, _1, _10101, _1111}
+		_10101001111, _1100000111, x16, _101010101010101, _1100000111,
+		_1011110011, _1100101, _110010, _1011110011, _10100,
+		_101011111100011, _10010111, _101011111100011, _11001, _10101001111}
 
 	for i, s := range sqrs {
 		p256OrdSqr(x, x, s)
