@@ -289,9 +289,10 @@ func (c *ProgCache) Get(a ActionID) (Entry, error) {
 	if res.DiskPath == "" {
 		return Entry{}, &entryNotFoundError{errors.New("GOCACHEPROG didn't populate DiskPath on get hit")}
 	}
-	if copy(e.OutputID[:], res.OutputID) != len(res.OutputID) {
+	if len(res.OutputID) != len(e.OutputID) {
 		return Entry{}, &entryNotFoundError{errors.New("incomplete ProgResponse OutputID")}
 	}
+	copy(e.OutputID[:], res.OutputID)
 	c.noteOutputFile(e.OutputID, res.DiskPath)
 	return e, nil
 }
