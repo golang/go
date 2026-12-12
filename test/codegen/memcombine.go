@@ -9,6 +9,7 @@ package codegen
 import (
 	"encoding/binary"
 	"runtime"
+	"unsafe"
 )
 
 // ------------- //
@@ -1293,6 +1294,24 @@ func wideStore(p *[8]uint64) {
 	// amd64:-"MOVUPS" -"MOVQ"
 	// arm64:-"STP" -"MOVD"
 	p[1] = 0
+}
+
+func wideStoreWrapOffset(p unsafe.Pointer) {
+	hi := (*uint64)(unsafe.Add(p, 1<<31-8))
+	low := (*uint64)(unsafe.Add(p, -1<<31))
+	// amd64:"MOVQ" -"MOVUPS"
+	*hi = 0
+	// amd64:"MOVQ" -"MOVUPS"
+	*low = 0
+}
+
+func wideStoreWrapOffsetRev(p unsafe.Pointer) {
+	low := (*uint64)(unsafe.Add(p, -1<<31))
+	hi := (*uint64)(unsafe.Add(p, 1<<31-8))
+	// amd64:"MOVQ" -"MOVUPS"
+	*low = 0
+	// amd64:"MOVQ" -"MOVUPS"
+	*hi = 0
 }
 
 func wideStore2(p *[8]uint64, x, y uint64) {
