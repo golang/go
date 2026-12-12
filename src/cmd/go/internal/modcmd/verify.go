@@ -9,9 +9,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"runtime"
+	"strings"
 
 	"cmd/go/internal/base"
 	"cmd/go/internal/gover"
@@ -116,10 +118,21 @@ func verifyMod(ld *modload.Loader, ctx context.Context, mod module.Version) []er
 	}
 	h := string(bytes.TrimSpace(data))
 
+	var dirs []string
 	if zipErr != nil && errors.Is(zipErr, fs.ErrNotExist) {
 		// ok
 	} else {
-		hZ, err := dirhash.HashZip(zip, dirhash.DefaultHash)
+		hZ, err := dirhash.HashZip(zip, func(files []string, open func(string) (io.ReadCloser, error)) (string, error) {
+			sum, err := dirhash.DefaultHash(files, open)
+			if err == nil && sum == h {
+				for _, name := range files {
+					if strings.HasSuffix(name, "/") {
+						dirs = append(dirs, name)
+					}
+				}
+			}
+			return sum, err
+		})
 		if err != nil {
 			errs = append(errs, fmt.Errorf("%s %s: %v", mod.Path, mod.Version, err))
 			return errs
@@ -130,7 +143,7 @@ func verifyMod(ld *modload.Loader, ctx context.Context, mod module.Version) []er
 	if dirErr != nil && errors.Is(dirErr, fs.ErrNotExist) {
 		// ok
 	} else {
-		hD, err := dirhash.HashDir(dir, mod.Path+"@"+mod.Version, dirhash.DefaultHash)
+		hD, err := dirhash.HashDir(dir, mod.Path+"@"+mod.Version, hashWithDirs(dirs))
 		if err != nil {
 
 			errs = append(errs, fmt.Errorf("%s %s: %v", mod.Path, mod.Version, err))
@@ -141,4 +154,21 @@ func verifyMod(ld *modload.Loader, ctx context.Context, mod module.Version) []er
 		}
 	}
 	return errs
+}
+
+// HashZip includes explicit directory entries as empty files. Extraction
+// discards them, so restore only the names from the verified archive when
+// hashing the extracted tree. See go.dev/issue/53448.
+func hashWithDirs(dirs []string) dirhash.Hash {
+	if len(dirs) == 0 {
+		return dirhash.DefaultHash
+	}
+	return func(files []string, open func(string) (io.ReadCloser, error)) (string, error) {
+		return dirhash.DefaultHash(append(files, dirs...), func(name string) (io.ReadCloser, error) {
+			if strings.HasSuffix(name, "/") {
+				return io.NopCloser(strings.NewReader("")), nil
+			}
+			return open(name)
+		})
+	}
 }
