@@ -865,6 +865,23 @@ func TestWaitGroupDisassociateInAdd(t *testing.T) {
 	})
 }
 
+func TestWaitGroupDisassociateDoesNotLeak(t *testing.T) {
+	var before, after runtime.MemStats
+	synctest.Run(func() {
+		var wg sync.WaitGroup
+		runtime.ReadMemStats(&before)
+		for range 100_000 {
+			wg.Add(1)
+			wg.Done()
+			wg.Wait()
+		}
+		runtime.ReadMemStats(&after)
+	})
+	if got := int64(after.OtherSys - before.OtherSys); got > 1<<20 {
+		t.Errorf("OtherSys grew by %v bytes, want at most 1 MiB", got)
+	}
+}
+
 var testWaitGroupLinkerAllocatedWG sync.WaitGroup
 
 func TestWaitGroupLinkerAllocated(t *testing.T) {
