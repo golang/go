@@ -425,6 +425,11 @@ func syscall_syscalln(fn, n uintptr, args ...uintptr) (r1, r2, err uintptr) {
 		c.Args = uintptr(noescape(unsafe.Pointer(&args[0])))
 	}
 	errno := cgocall(asmstdcallAddr, unsafe.Pointer(c))
+	// c.Args holds the address of args as a uintptr, which the
+	// garbage collector does not see, and args may be the only
+	// reference to a heap-allocated array, as it is for calls
+	// through syscall.Proc.Call. Keep it alive across the call.
+	KeepAlive(unsafe.Pointer(unsafe.SliceData(args)))
 	// cgocall may reschedule us on to a different M,
 	// but it copies the return values into the new M's
 	// so we can read them from there.
