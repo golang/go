@@ -247,12 +247,16 @@ func stat(path string) info {
 // implied by the overlay.
 func (i *info) children() iter.Seq2[string, info] {
 	return func(yield func(string, info) bool) {
+		// prefix is i.abs with a trailing separator.
+		// i.abs already has one if it is a root directory.
+		prefix := str.WithFilePathSeparator(i.abs)
+
 		// Build list of directory children implied by the binds.
 		// Binds are not sorted, so just loop over them.
 		var dirs []string
 		for _, m := range binds {
 			if str.HasFilePathPrefix(m.from, i.abs) && m.from != i.abs {
-				name := m.from[len(i.abs)+1:]
+				name := m.from[len(prefix):]
 				if i := strings.IndexByte(name, filepath.Separator); i >= 0 {
 					name = name[:i]
 				}
@@ -266,7 +270,7 @@ func (i *info) children() iter.Seq2[string, info] {
 
 		// Loop looking for next possible child in sorted overlay,
 		// which is previous child plus "\x00".
-		target := i.abs + string(filepath.Separator) + "\x00"
+		target := prefix + "\x00"
 		for {
 			// Search for next child: first entry in overlay >= target.
 			j, _ := slices.BinarySearchFunc(overlay, target, func(r replace, t string) int {
@@ -275,7 +279,7 @@ func (i *info) children() iter.Seq2[string, info] {
 
 		Loop:
 			// Skip subdirectories with deleted children (but not direct deleted children).
-			for j < len(overlay) && overlay[j].to == "" && str.HasFilePathPrefix(overlay[j].from, i.abs) && strings.Contains(overlay[j].from[len(i.abs)+1:], string(filepath.Separator)) {
+			for j < len(overlay) && overlay[j].to == "" && str.HasFilePathPrefix(overlay[j].from, i.abs) && strings.Contains(overlay[j].from[len(prefix):], string(filepath.Separator)) {
 				j++
 			}
 			if j >= len(overlay) {
@@ -290,7 +294,7 @@ func (i *info) children() iter.Seq2[string, info] {
 
 			// Found the next child in the directory.
 			// Yield it and its info.
-			name := r.from[len(i.abs)+1:]
+			name := r.from[len(prefix):]
 			actual := r.to
 			dir := false
 			if j := strings.IndexByte(name, filepath.Separator); j >= 0 {
@@ -385,7 +389,7 @@ func initFromJSON(js []byte) error {
 			continue
 		}
 		// have file for r.from; look for child file implying r.from is a directory
-		prefix := r.from + string(filepath.Separator)
+		prefix := str.WithFilePathSeparator(r.from)
 		for _, next := range list[i+1:] {
 			if !strings.HasPrefix(next.from, prefix) {
 				break
