@@ -460,9 +460,9 @@
 // Boolean ops; 0=false, 1=true
 (AndB ...) => (AND ...)
 (OrB  ...) => (OR  ...)
-(EqB  x y) => (SEQZ (SUB <typ.Bool> x y))
-(NeqB x y) => (SNEZ (SUB <typ.Bool> x y))
-(Not  ...) => (SEQZ ...)
+(EqB  x y) => (XORI [1] (XOR <typ.Bool> x y))
+(NeqB ...) => (XOR ...)
+(Not    x) => (XORI [1] x)
 
 // Lowering pointer arithmetic
 // TODO: Special handling for SP offsets, like ARM
@@ -528,6 +528,10 @@
 (BNEZ (SEQZ x) yes no) => (BEQZ x yes no)
 (BNEZ (SNEZ x) yes no) => (BNEZ x yes no)
 
+// Absorb boolean negation into branch.
+(BEQZ (MOVBUreg y:(XORI [1] x)) yes no) && y.Type.IsBoolean() => (BNEZ (MOVBUreg <typ.UInt64> x) yes no)
+(BNEZ (MOVBUreg y:(XORI [1] x)) yes no) && y.Type.IsBoolean() => (BEQZ (MOVBUreg <typ.UInt64> x) yes no)
+
 // Remove redundant NEG from BEQZ/BNEZ.
 (BEQZ (NEG x) yes no) => (BEQZ x yes no)
 (BNEZ (NEG x) yes no) => (BNEZ x yes no)
@@ -571,6 +575,8 @@
 (SEQZ (SNEZ x)) => (SEQZ x)
 (SNEZ (SEQZ x)) => (SEQZ x)
 (SNEZ (SNEZ x)) => (SNEZ x)
+(XORI [1] (SEQZ x)) => (SNEZ x)
+(XORI [1] (SNEZ x)) => (SEQZ x)
 
 // Remove redundant SNEZ from bit test.
 (SNEZ x:(ANDI [1] _)) && ssa.WidenType(x, v.Type) => x
@@ -586,6 +592,7 @@
 (MOVBUreg x:((FLED|FLTD|FEQD|FNED) _ _)) && ssa.WidenType(x, v.Type) => x
 (MOVBUreg x:((SEQZ|SNEZ) _)) && ssa.WidenType(x, v.Type) => x
 (MOVBUreg x:((SLT|SLTU) _ _)) && ssa.WidenType(x, v.Type) => x
+(MOVBUreg x:((SLTI|SLTIU) _)) && ssa.WidenType(x, v.Type) => x
 
 // Avoid extending when already sufficiently masked.
 (MOVBreg  x:(ANDI [c] y)) && c >= 0 && int64(int8(c)) == c && ssa.WidenType(x, v.Type) => x
@@ -792,10 +799,15 @@
 (ORI [-1] x) => (MOVDconst [-1])
 (ORI [x] (MOVDconst [y])) => (MOVDconst [x | y])
 
+// XORI with zero or two constants.
+(XORI [0] x) => x
+(XORI [x] (MOVDconst [y])) => (MOVDconst [x ^ y])
+
 // Combine operations with immediate.
 (ADDI [x] (ADDI [y] z)) && ssa.Is32Bit(x + y) => (ADDI [x + y] z)
 (ANDI [x] (ANDI [y] z)) => (ANDI [x & y] z)
 (ORI  [x] (ORI  [y] z)) => (ORI  [x | y] z)
+(XORI [x] (XORI [y] z)) => (XORI [x ^ y] z)
 
 // Negation of a constant.
 (NEG  (MOVDconst [x])) => (MOVDconst [-x])
@@ -910,6 +922,7 @@
 	(OR (CZEROEQZ <t> x (MOVBUreg <typ.UInt64> cond)) (CZERONEZ <t> y (MOVBUreg <typ.UInt64> cond)))
 (CZERO(EQ|NE)Z x (SNEZ y)) => (CZERO(EQ|NE)Z x y)
 (CZERO(EQ|NE)Z x (SEQZ y)) => (CZERO(NE|EQ)Z x y)
+(CZERO(EQ|NE)Z x (MOVBUreg y:(XORI [1] z))) && y.Type.IsBoolean() => (CZERO(NE|EQ)Z x (MOVBUreg <typ.UInt64> z))
 (CZERO(EQ|NE)Z x (NEG y)) => (CZERO(EQ|NE)Z x y)
 (CZEROEQZ x x) => x
 (CZERONEZ x x) => (MOVDconst [0])
