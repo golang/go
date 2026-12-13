@@ -1,0 +1,73 @@
+# Issue 84038: with -trimpath the build action ID does not include the package
+# directory, but the cgo output cached for it has //line directives that do.
+# go list -compiled must not report cached cgo files naming another directory.
+
+[short] skip
+[!cgo] skip
+
+cp srcs/go.mod dira/go.mod
+cp srcs/c.go dira/c.go
+cp srcs/go.mod dirb/go.mod
+cp srcs/c.go dirb/c.go
+
+cd dira
+go list -trimpath -compiled -f '{{range .CompiledGoFiles}}{{.}}{{"\n"}}{{end}}'
+cp stdout ../files-a.txt
+exec go run ../check/main.go ../files-a.txt
+stdout 'dira[/\\]c.go'
+
+cd ..
+rm dira
+
+cd dirb
+go list -trimpath -compiled -f '{{range .CompiledGoFiles}}{{.}}{{"\n"}}{{end}}'
+cp stdout ../files-b.txt
+exec go run ../check/main.go ../files-b.txt
+stdout 'dirb[/\\]c.go'
+! stdout 'dira'
+
+-- srcs/go.mod --
+module example.com/c
+
+go 1.22
+-- srcs/c.go --
+package c
+
+/*
+int one(void) { return 1; }
+*/
+import "C"
+
+func One() int { return int(C.one()) }
+-- check/main.go --
+package main
+
+import (
+	"bufio"
+	"fmt"
+	"os"
+	"strings"
+)
+
+func main() {
+	list, err := os.Open(os.Args[1])
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	in := bufio.NewScanner(list)
+	for in.Scan() {
+		data, err := os.ReadFile(in.Text())
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		for _, line := range strings.Split(string(data), "\n") {
+			if strings.HasPrefix(line, "//line ") {
+				fmt.Println(line)
+			}
+		}
+	}
+}
+-- dira/placeholder.txt --
+-- dirb/placeholder.txt --
