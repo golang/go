@@ -379,7 +379,7 @@ func (r *Decoder) Uint64() uint64 {
 }
 
 // Len decodes and returns a non-negative int value from the element bitstream.
-func (r *Decoder) Len() int { x := r.Uint64(); v := int(x); assert(uint64(v) == x); return v }
+func (r *Decoder) Len() int { x := r.Uint64(); v := int(x); assert(v >= 0 && uint64(v) == x); return v }
 
 // Int decodes and returns an int value from the element bitstream.
 func (r *Decoder) Int() int { x := r.Int64(); v := int(x); assert(int64(v) == x); return v }
