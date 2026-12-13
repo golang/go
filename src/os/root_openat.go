@@ -228,6 +228,9 @@ func rootRemoveAll(r *Root, name string) error {
 		return &PathError{Op: "RemoveAll", Path: name, Err: syscall.EINVAL}
 	}
 	_, err := doInRoot(r, name, 0, nil, func(parent sysfdType, name string, endsInSlash bool) (struct{}, error) {
+		if name == "." {
+			return struct{}{}, syscall.EINVAL
+		}
 		return struct{}{}, removeAllFrom(parent, name)
 	})
 	if IsNotExist(err) {
