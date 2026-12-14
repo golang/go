@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"go/analysis"
+	"internal/analysis/gotestchecker/fob"
 	"internal/analysis/gotestchecker/protocol"
 	"log"
 	"os"
@@ -30,6 +31,13 @@ func writeMetadata(filename string, vars []Var) error {
 		for _, req := range a.Requires {
 			requires = append(requires, g.index[req])
 		}
+		var gobFacts []string
+		for _, f := range a.FactTypes {
+			t := reflect.TypeOf(f).Elem() // (validated by newGraph)
+			if _, err := fob.New(t); err != nil {
+				gobFacts = append(gobFacts, fmt.Sprintf("%s.%s: %v", t.PkgPath(), t.Name(), err))
+			}
+		}
 		run := runFunc(a)
 		analyzers = append(analyzers, &protocol.Analyzer{
 			Name:     a.Name,
@@ -38,6 +46,7 @@ func writeMetadata(filename string, vars []Var) error {
 			RunFunc:  run,
 			Requires: requires,
 			Facts:    len(a.FactTypes) > 0,
+			GobFacts: gobFacts,
 		})
 	}
 	md := &protocol.Metadata{

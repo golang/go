@@ -77,7 +77,8 @@ func (b *Builder) PrintAnalysisProfile(w io.Writer, dir string) error {
 // tool, giving for each its display label and its Run function (by
 // run-time symbol name), which distinguishes analyzers of the same
 // name by different authors, and defines the number of each ambiguous
-// label (see [analyzerLabels]).
+// label (see [analyzerLabels]). It then lists the fact types that
+// package fob cannot encode, if any.
 func (b *Builder) printAnalyzerNames(w io.Writer, labels []string) {
 	if len(labels) == 0 {
 		return
@@ -93,6 +94,18 @@ func (b *Builder) printAnalyzerNames(w io.Writer, labels []string) {
 		fmt.Fprintf(tw, "  %s\t%s\n", labels[h], b.analysis.plan.analyzers[h].RunFunc)
 	}
 	tw.Flush()
+
+	// List the fact types that fall back to gob (typically few or none).
+	header := false
+	for _, h := range indexes {
+		for _, gf := range b.analysis.plan.analyzers[h].GobFacts {
+			if !header {
+				fmt.Fprintf(w, "vet profile: gob-encoded fact types (slower, larger, nondeterministic):\n")
+				header = true
+			}
+			fmt.Fprintf(w, "  %s: %s\n", labels[h], gf)
+		}
+	}
 }
 
 // printAnalysisSummary summarizes the stats files in dir, written by

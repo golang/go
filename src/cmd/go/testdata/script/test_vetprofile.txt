@@ -20,6 +20,9 @@ stderr '^vet profile: analyzers:$'
 stderr '^  inspect\s+\S+/inspect\.\S+$'
 stderr '^  printf\s+\S+/printf\.\S+$'
 ! stderr 'vet config'
+stderr '^vet profile: gob-encoded fact types \(slower, larger, nondeterministic\):$'
+stderr '^  gobby: example.com/m/gobby.fact: field gobby.fact.X: unsupported type interface {}$'
+! stderr '^  printf: '
 stderr '^vet profile: \d+ packages analyzed \(1 vetted, \d+ dependencies\), total CPU'
 ! stderr '^  cached:'
 stderr '^  by phase:'
@@ -59,3 +62,21 @@ package a
 import "testing"
 
 func Test(t *testing.T) {}
+-- a/go.vet --
+enable . example.com/m/gobby.Analyzer
+-- gobby/gobby.go --
+// Package gobby defines an analyzer whose fact type fob cannot encode.
+package gobby
+
+import "go/analysis"
+
+type fact struct{ X any }
+
+func (*fact) AFact() {}
+
+var Analyzer = &analysis.Analyzer{
+	Name:      "gobby",
+	Doc:       "do nothing",
+	FactTypes: []analysis.Fact{new(fact)},
+	Run:       func(*analysis.Pass) (any, error) { return nil, nil },
+}

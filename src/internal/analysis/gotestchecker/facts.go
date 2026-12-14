@@ -315,6 +315,7 @@ func newFactSet(pkg *types.Package, factTypes []analysis.Fact, imports map[strin
 			// See comment above about issue 82778.
 			// We may want to try to migrate users
 			// away from the need for gob.
+			// (go test -debug-vetprofile lists such types.)
 			log.Printf("fact type %v is gob-encoded: %v", t, err)
 		}
 	}

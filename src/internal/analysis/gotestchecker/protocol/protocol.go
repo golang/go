@@ -96,10 +96,11 @@ type Member struct {
 type Analyzer struct {
 	Name     string
 	Doc      string
-	URL      string `json:",omitempty"`
-	RunFunc  string // run-time symbol name of the Run function (see runtime.Func.Name)
-	Requires []int  // indexes
-	Facts    bool   // whether this analyzer (not its prerequisites) uses facts
+	URL      string   `json:",omitempty"`
+	RunFunc  string   // run-time symbol name of the Run function (see runtime.Func.Name)
+	Requires []int    // indexes
+	Facts    bool     // whether this analyzer (not its prerequisites) uses facts
+	GobFacts []string `json:",omitempty"` // "pkgpath.Type: reason" for each fact type that fob can't encode
 }
 
 // -- analyze --
