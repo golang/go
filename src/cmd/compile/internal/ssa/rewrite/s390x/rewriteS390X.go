@@ -5950,11 +5950,11 @@ func rewriteValue_OpS390XADDload(v *ssa.Value) bool {
 	v_1 := v.Args[1]
 	v_0 := v.Args[0]
 	b := v.Block
-	// match: (ADDload <t> [off] {sym} x ptr1 (FMOVDstore [off] {sym} ptr2 y _))
+	typ := &b.Func.Config.Types
+	// match: (ADDload [off] {sym} x ptr1 (FMOVDstore [off] {sym} ptr2 y _))
 	// cond: ssa.IsSamePtr(ptr1, ptr2)
-	// result: (ADD x (LGDR <t> y))
+	// result: (ADD x (LGDR <typ.UInt64> y))
 	for {
-		t := v.Type
 		off := ssa.AuxIntToInt32(v.AuxInt)
 		sym := ssa.AuxToSym(v.Aux)
 		x := v_0
@@ -5968,7 +5968,7 @@ func rewriteValue_OpS390XADDload(v *ssa.Value) bool {
 			break
 		}
 		v.Reset(ssaop.OpS390XADD)
-		v0 := b.NewValue0(v_2.Pos, ssaop.OpS390XLGDR, t)
+		v0 := b.NewValue0(v_2.Pos, ssaop.OpS390XLGDR, typ.UInt64)
 		v0.AddArg(y)
 		v.AddArg2(x, v0)
 		return true
@@ -6427,11 +6427,11 @@ func rewriteValue_OpS390XANDload(v *ssa.Value) bool {
 	v_1 := v.Args[1]
 	v_0 := v.Args[0]
 	b := v.Block
-	// match: (ANDload <t> [off] {sym} x ptr1 (FMOVDstore [off] {sym} ptr2 y _))
+	typ := &b.Func.Config.Types
+	// match: (ANDload [off] {sym} x ptr1 (FMOVDstore [off] {sym} ptr2 y _))
 	// cond: ssa.IsSamePtr(ptr1, ptr2)
-	// result: (AND x (LGDR <t> y))
+	// result: (AND x (LGDR <typ.UInt64> y))
 	for {
-		t := v.Type
 		off := ssa.AuxIntToInt32(v.AuxInt)
 		sym := ssa.AuxToSym(v.Aux)
 		x := v_0
@@ -6445,7 +6445,7 @@ func rewriteValue_OpS390XANDload(v *ssa.Value) bool {
 			break
 		}
 		v.Reset(ssaop.OpS390XAND)
-		v0 := b.NewValue0(v_2.Pos, ssaop.OpS390XLGDR, t)
+		v0 := b.NewValue0(v_2.Pos, ssaop.OpS390XLGDR, typ.UInt64)
 		v0.AddArg(y)
 		v.AddArg2(x, v0)
 		return true
@@ -11093,11 +11093,11 @@ func rewriteValue_OpS390XMULLDload(v *ssa.Value) bool {
 	v_1 := v.Args[1]
 	v_0 := v.Args[0]
 	b := v.Block
-	// match: (MULLDload <t> [off] {sym} x ptr1 (FMOVDstore [off] {sym} ptr2 y _))
+	typ := &b.Func.Config.Types
+	// match: (MULLDload [off] {sym} x ptr1 (FMOVDstore [off] {sym} ptr2 y _))
 	// cond: ssa.IsSamePtr(ptr1, ptr2)
-	// result: (MULLD x (LGDR <t> y))
+	// result: (MULLD x (LGDR <typ.UInt64> y))
 	for {
-		t := v.Type
 		off := ssa.AuxIntToInt32(v.AuxInt)
 		sym := ssa.AuxToSym(v.Aux)
 		x := v_0
@@ -11111,7 +11111,7 @@ func rewriteValue_OpS390XMULLDload(v *ssa.Value) bool {
 			break
 		}
 		v.Reset(ssaop.OpS390XMULLD)
-		v0 := b.NewValue0(v_2.Pos, ssaop.OpS390XLGDR, t)
+		v0 := b.NewValue0(v_2.Pos, ssaop.OpS390XLGDR, typ.UInt64)
 		v0.AddArg(y)
 		v.AddArg2(x, v0)
 		return true
@@ -11855,11 +11855,11 @@ func rewriteValue_OpS390XORload(v *ssa.Value) bool {
 	v_1 := v.Args[1]
 	v_0 := v.Args[0]
 	b := v.Block
-	// match: (ORload <t> [off] {sym} x ptr1 (FMOVDstore [off] {sym} ptr2 y _))
+	typ := &b.Func.Config.Types
+	// match: (ORload [off] {sym} x ptr1 (FMOVDstore [off] {sym} ptr2 y _))
 	// cond: ssa.IsSamePtr(ptr1, ptr2)
-	// result: (OR x (LGDR <t> y))
+	// result: (OR x (LGDR <typ.UInt64> y))
 	for {
-		t := v.Type
 		off := ssa.AuxIntToInt32(v.AuxInt)
 		sym := ssa.AuxToSym(v.Aux)
 		x := v_0
@@ -11873,7 +11873,7 @@ func rewriteValue_OpS390XORload(v *ssa.Value) bool {
 			break
 		}
 		v.Reset(ssaop.OpS390XOR)
-		v0 := b.NewValue0(v_2.Pos, ssaop.OpS390XLGDR, t)
+		v0 := b.NewValue0(v_2.Pos, ssaop.OpS390XLGDR, typ.UInt64)
 		v0.AddArg(y)
 		v.AddArg2(x, v0)
 		return true
@@ -13840,11 +13840,11 @@ func rewriteValue_OpS390XSUBload(v *ssa.Value) bool {
 	v_1 := v.Args[1]
 	v_0 := v.Args[0]
 	b := v.Block
-	// match: (SUBload <t> [off] {sym} x ptr1 (FMOVDstore [off] {sym} ptr2 y _))
+	typ := &b.Func.Config.Types
+	// match: (SUBload [off] {sym} x ptr1 (FMOVDstore [off] {sym} ptr2 y _))
 	// cond: ssa.IsSamePtr(ptr1, ptr2)
-	// result: (SUB x (LGDR <t> y))
+	// result: (SUB x (LGDR <typ.UInt64> y))
 	for {
-		t := v.Type
 		off := ssa.AuxIntToInt32(v.AuxInt)
 		sym := ssa.AuxToSym(v.Aux)
 		x := v_0
@@ -13858,7 +13858,7 @@ func rewriteValue_OpS390XSUBload(v *ssa.Value) bool {
 			break
 		}
 		v.Reset(ssaop.OpS390XSUB)
-		v0 := b.NewValue0(v_2.Pos, ssaop.OpS390XLGDR, t)
+		v0 := b.NewValue0(v_2.Pos, ssaop.OpS390XLGDR, typ.UInt64)
 		v0.AddArg(y)
 		v.AddArg2(x, v0)
 		return true
@@ -14247,11 +14247,11 @@ func rewriteValue_OpS390XXORload(v *ssa.Value) bool {
 	v_1 := v.Args[1]
 	v_0 := v.Args[0]
 	b := v.Block
-	// match: (XORload <t> [off] {sym} x ptr1 (FMOVDstore [off] {sym} ptr2 y _))
+	typ := &b.Func.Config.Types
+	// match: (XORload [off] {sym} x ptr1 (FMOVDstore [off] {sym} ptr2 y _))
 	// cond: ssa.IsSamePtr(ptr1, ptr2)
-	// result: (XOR x (LGDR <t> y))
+	// result: (XOR x (LGDR <typ.UInt64> y))
 	for {
-		t := v.Type
 		off := ssa.AuxIntToInt32(v.AuxInt)
 		sym := ssa.AuxToSym(v.Aux)
 		x := v_0
@@ -14265,7 +14265,7 @@ func rewriteValue_OpS390XXORload(v *ssa.Value) bool {
 			break
 		}
 		v.Reset(ssaop.OpS390XXOR)
-		v0 := b.NewValue0(v_2.Pos, ssaop.OpS390XLGDR, t)
+		v0 := b.NewValue0(v_2.Pos, ssaop.OpS390XLGDR, typ.UInt64)
 		v0.AddArg(y)
 		v.AddArg2(x, v0)
 		return true
