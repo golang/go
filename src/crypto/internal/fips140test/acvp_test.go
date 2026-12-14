@@ -233,12 +233,14 @@ var (
 
 		"PBKDF": cmdPbkdf(),
 
-		"ML-KEM-768/keyGen":      cmdMlKem768KeyGenAft(),
-		"ML-KEM-768/encap":       cmdMlKem768EncapAft(),
-		"ML-KEM-768/decap/seed":  cmdMlKem768DecapAft(),
-		"ML-KEM-1024/keyGen":     cmdMlKem1024KeyGenAft(),
-		"ML-KEM-1024/encap":      cmdMlKem1024EncapAft(),
-		"ML-KEM-1024/decap/seed": cmdMlKem1024DecapAft(),
+		"ML-KEM-768/keyGen":         cmdMlKem768KeyGenAft(),
+		"ML-KEM-768/encap":          cmdMlKem768EncapAft(),
+		"ML-KEM-768/encapKeyCheck":  cmdMlKemEncapKeyCheck(mlkem.NewEncapsulationKey768),
+		"ML-KEM-768/decap/seed":     cmdMlKem768DecapAft(),
+		"ML-KEM-1024/keyGen":        cmdMlKem1024KeyGenAft(),
+		"ML-KEM-1024/encap":         cmdMlKem1024EncapAft(),
+		"ML-KEM-1024/encapKeyCheck": cmdMlKemEncapKeyCheck(mlkem.NewEncapsulationKey1024),
+		"ML-KEM-1024/decap/seed":    cmdMlKem1024DecapAft(),
 
 		"hmacDRBG/SHA2-224":     cmdHmacDrbgAft(func() hash.Hash { return sha256.New224() }),
 		"hmacDRBG/SHA2-256":     cmdHmacDrbgAft(func() hash.Hash { return sha256.New() }),
@@ -1223,6 +1225,18 @@ func lookupHash(name string) (func() hash.Hash, error) {
 	return h, nil
 }
 
+func cmdMlKemEncapKeyCheck[K any](parseKey func([]byte) (K, error)) command {
+	return command{
+		requiredArgs: 1, // Encapsulation key
+		handler: func(args [][]byte) ([][]byte, error) {
+			if _, err := parseKey(args[0]); err != nil {
+				return [][]byte{{0}}, nil
+			}
+			return [][]byte{{1}}, nil
+		},
+	}
+}
+
 func cmdMlKem768KeyGenAft() command {
 	return command{
 		requiredArgs: 1, // Seed
@@ -2148,7 +2162,7 @@ func TestACVP(t *testing.T) {
 		bsslModule    = "boringssl.googlesource.com/boringssl.git"
 		bsslVersion   = "v0.0.0-20261111171859-cf762d02fe75"
 		goAcvpModule  = "github.com/geomys/acvp-testdata"
-		goAcvpVersion = "v0.0.0-20261111173218-c1dd8151fa10"
+		goAcvpVersion = "v0.0.0-20261214153703-7017fff63ee6"
 	)
 
 	// In crypto/tls/bogo_shim_test.go the test is skipped if run on a builder with runtime.GOOS == "windows"
