@@ -26,7 +26,7 @@ grep 'example.com/vetfiles/checker v1.0.0 h1:' go.sum
 grep 'example.com/vetfiles/localcheck v1.0.0 h1:' go.sum
 
 # The edges are followed only with GOEXPERIMENT=vetfiles.
-env GOEXPERIMENT=
+env GOEXPERIMENT=novetfiles
 cp go.mod.orig go.mod
 go mod tidy
 ! grep checker go.mod
@@ -81,7 +81,7 @@ rm vendor
 
 # Without GOEXPERIMENT=vetfiles, go mod vendor copies no go.vet files
 # other than those in package directories.
-env GOEXPERIMENT=
+env GOEXPERIMENT=novetfiles
 go mod vendor
 exists vendor/example.com/vetfiles/localdep/go.vet
 ! exists vendor/example.com/vetfiles/localdep/group/go.vet

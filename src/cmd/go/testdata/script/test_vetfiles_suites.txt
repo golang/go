@@ -102,7 +102,7 @@ stderr '-vet: not the name of any enabled analyzer: unusedresult$'
 stderr '-vet: not the name of any enabled analyzer: nonesuch, unusedresult$'
 
 # Without GOEXPERIMENT=vetfiles, -vet accepts only the names of vet analyzers.
-env GOEXPERIMENT=
+env GOEXPERIMENT=novetfiles
 ! go test -vet=alpha ./all
 stderr '-vet argument must be a supported analyzer or a distinguished value; found alpha'
 env GOEXPERIMENT=vetfiles

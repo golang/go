@@ -1,4 +1,11 @@
+# Test behavior depends on GOEXPERIMENT=vetfiles (go.dev/issue/82464).
+# These cases are for cmd/vet, except where noted;
+# test_vetfiles_vet.txt repeats the agnostic ones under the experiment.
+
 [short] skip
+
+env ORIG_GOEXPERIMENT=$GOEXPERIMENT
+env GOEXPERIMENT=$ORIG_GOEXPERIMENT,novetfiles
 
 # Test file
 ! go test p1_test.go
@@ -9,12 +16,27 @@ stdout '^ok'
 # Non-test file
 ! go test p1.go
 stderr 'Printf format %d'
+# cmd/vet: -vet=shift enables only shift, so printf is not reported.
 go test -x -vet=shift p1.go
 stderr '[\\/]vet.*-shift'
 stdout '\[no test files\]'
 go test -vet=off p1.go
 ! stderr '[\\/]vet.*-shift'
 stdout '\[no test files\]'
+
+# Analysis driver: -vet selects among the analyzers that go.vet files
+# enable. None enables shift for p1; bools is enabled for all packages.
+env GOEXPERIMENT=$ORIG_GOEXPERIMENT,vetfiles
+! go test -vet=shift p1.go
+stderr '^-vet: not the name of any enabled analyzer: shift$'
+go test -x -vet=bools p1.go
+stderr 'analysistool(\.exe)?"? .*analysis\.cfg'
+! stderr 'Printf format %d'
+stdout '\[no test files\]'
+go test -x -vet=off p1.go
+! stderr 'analysistool'
+stdout '\[no test files\]'
+env GOEXPERIMENT=$ORIG_GOEXPERIMENT,novetfiles
 
 # Test issue #22890
 go test m/vetcycle

@@ -1,8 +1,12 @@
 # Without GOEXPERIMENT=vetfiles, go test runs cmd/vet, as it always has:
 # the analysis driver, the go.vet files of the standard library and of
-# the user, and the -debug-vet flags have no effect.
+# the user, and the -debug-vet{config,profile} flags have no effect.
 
 [short] skip 'runs go test'
+
+# Disable the experiment, keeping any others.
+env ORIG_GOEXPERIMENT=$GOEXPERIMENT
+env GOEXPERIMENT=$ORIG_GOEXPERIMENT,novetfiles
 
 go test -n ./p
 stderr '[/\\]vet(\.exe)?"? .*vet\.cfg'
@@ -19,7 +23,7 @@ stderr 'go: -debug-vetprofile requires GOEXPERIMENT=vetfiles'
 
 # With the setting, the analysis driver runs instead of cmd/vet, and
 # the go.vet files are read.
-env GOEXPERIMENT=vetfiles
+env GOEXPERIMENT=$ORIG_GOEXPERIMENT,vetfiles
 go test -n ./p
 stderr 'analysistool(\.exe)?"? "?-describe='
 ! stderr '[/\\]vet(\.exe)?"? .*vet\.cfg'

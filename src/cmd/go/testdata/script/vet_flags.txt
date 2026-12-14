@@ -1,5 +1,10 @@
 [short] skip 'runs test'
 
+# go test's behavior depends on GOEXPERIMENT=vetfiles (go.dev/issue/82464);
+# go vet's does not.
+env ORIG_GOEXPERIMENT=$GOEXPERIMENT
+env GOEXPERIMENT=$ORIG_GOEXPERIMENT,novetfiles
+
 # The go vet -n commands below use -a, because a cached vet result
 # means no vet command is printed.
 
@@ -60,6 +65,13 @@ env GOFLAGS=
 go test -a -n runtime
 stderr '-unreachable=false'
 
+# With GOEXPERIMENT=vetfiles, GOROOT/src/go.vet disables it.
+env GOEXPERIMENT=$ORIG_GOEXPERIMENT,vetfiles
+go test -debug-vetconfig runtime
+stderr 'src[/\\]go.vet:\d+:1: internal/analysis/suite/vet.Suite\[\*\] for std/...$'
+! stderr 'unreachable'
+env GOEXPERIMENT=$ORIG_GOEXPERIMENT,novetfiles
+
 # A flag terminator should be allowed before the package list.
 go vet -n -- .
 
@@ -111,6 +123,31 @@ go test -a -n -vet=unreachable -run=none .
 stderr '[/\\]vet'$GOEXE'["]? -unreachable ["]?(\$WORK[/\\][^ ]*[/\\]|\.[/\\])vet\.cfg'
 go test -a -n -vet=unreachable -run=none encoding/binary
 stderr '[/\\]vet'$GOEXE'["]? -unreachable ["]?(\$WORK[/\\][^ ]*[/\\]|\.[/\\])vet\.cfg'
+
+# With GOEXPERIMENT=vetfiles, go.vet files determine the analyzers,
+# which exclude unsafeptr and unreachable for both packages, and an
+# empty -vet is equivalent to its absence.
+env GOEXPERIMENT=$ORIG_GOEXPERIMENT,vetfiles
+go test -debug-vetconfig .
+stderr 'src[/\\]go.vet:\d+:1: internal/analysis/suite/vet.Suite\[bools,.*\] for all packages$'
+! stderr 'unsafeptr|unreachable'
+go test -debug-vetconfig -vet= .
+stderr 'src[/\\]go.vet:\d+:1: internal/analysis/suite/vet.Suite\[bools,.*\] for all packages$'
+! stderr 'unsafeptr|unreachable'
+go test -debug-vetconfig encoding/binary
+stderr 'src[/\\]go.vet:\d+:1: internal/analysis/suite/vet.Suite\[\*\] for std/...$'
+! stderr 'unsafeptr|unreachable'
+go test -debug-vetconfig -vet= encoding/binary
+stderr 'src[/\\]go.vet:\d+:1: internal/analysis/suite/vet.Suite\[\*\] for std/...$'
+! stderr 'unsafeptr|unreachable'
+
+# Nor can -vet override them: it only selects among the analyzers they
+# enable.
+! go test -vet=unreachable -run=none .
+stderr '^-vet: not the name of any enabled analyzer: unreachable$'
+go test -debug-vetconfig -vet=unreachable encoding/binary
+stderr '^vet config: no analyzers enabled$'
+env GOEXPERIMENT=$ORIG_GOEXPERIMENT,novetfiles
 
 -- go.mod --
 module example.com/x

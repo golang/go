@@ -6,6 +6,7 @@
 
 # Without GOEXPERIMENT=vetfiles, go test runs cmd/vet, and go.vet files
 # are ignored.
+env GOEXPERIMENT=novetfiles
 go test ./a
 env GOEXPERIMENT=vetfiles
 
