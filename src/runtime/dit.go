@@ -28,7 +28,13 @@ func dit_setDisabled() {
 // syncDIT enables or disables DIT on mp, the current M, as wanted by gp,
 // which is about to run on it.
 func syncDIT(gp *g, mp *m) {
-	if sys.DITSupported && debug.dataindependenttiming != 1 {
+	if sys.DITSupported && gp.ditWanted != mp.ditEnabled {
+		syncDITSlow(gp, mp)
+	}
+}
+
+func syncDITSlow(gp *g, mp *m) {
+	if debug.dataindependenttiming != 1 {
 		if gp.ditWanted && !mp.ditEnabled {
 			// The current M doesn't have DIT enabled, but the goroutine we're
 			// executing does need it, so turn it on.
