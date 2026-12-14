@@ -124,14 +124,16 @@ func verifyMod(ld *modload.Loader, ctx context.Context, mod module.Version) []er
 	} else {
 		hZ, err := dirhash.HashZip(zip, func(files []string, open func(string) (io.ReadCloser, error)) (string, error) {
 			sum, err := dirhash.DefaultHash(files, open)
-			if err == nil && sum == h {
-				for _, name := range files {
-					if strings.HasSuffix(name, "/") {
-						dirs = append(dirs, name)
-					}
+			if err != nil || sum != h {
+				return sum, err
+			}
+			// ZIP entry names use forward slashes on all platforms.
+			for _, name := range files {
+				if strings.HasSuffix(name, "/") {
+					dirs = append(dirs, name)
 				}
 			}
-			return sum, err
+			return sum, nil
 		})
 		if err != nil {
 			errs = append(errs, fmt.Errorf("%s %s: %v", mod.Path, mod.Version, err))
@@ -164,11 +166,15 @@ func hashWithDirs(dirs []string) dirhash.Hash {
 		return dirhash.DefaultHash
 	}
 	return func(files []string, open func(string) (io.ReadCloser, error)) (string, error) {
-		return dirhash.DefaultHash(append(files, dirs...), func(name string) (io.ReadCloser, error) {
-			if strings.HasSuffix(name, "/") {
-				return io.NopCloser(strings.NewReader("")), nil
-			}
-			return open(name)
-		})
+		return dirhash.DefaultHash(append(files, dirs...), openDirsAsEmptyFiles(open))
+	}
+}
+
+func openDirsAsEmptyFiles(open func(string) (io.ReadCloser, error)) func(string) (io.ReadCloser, error) {
+	return func(name string) (io.ReadCloser, error) {
+		if strings.HasSuffix(name, "/") {
+			return io.NopCloser(strings.NewReader("")), nil
+		}
+		return open(name)
 	}
 }
