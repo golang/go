@@ -21,3 +21,6 @@ TEXT testWasm(SB), NOSPLIT, $0-0                          // 01017f23002101
 	Block                                             // 0240
 	Throw $1                                          // 0801
 	End                                               // 0b
+	V128Load8Splat 5(SP)                              // 2001fd070005
+	V128Load64Lane $5, $1                             // fd57030501
+	V128Store64Lane $200, $1                          // fd5b03c80101

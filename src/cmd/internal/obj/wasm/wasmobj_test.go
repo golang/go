@@ -668,3 +668,65 @@ func TestExportWrapperStackSwitch(t *testing.T) {
 		}
 	}
 }
+
+// TestMemarg checks the immediates of the vector loads and stores
+// other than V128Load and V128Store.
+func TestMemarg(t *testing.T) {
+	tests := []struct {
+		p    obj.Prog
+		want []byte
+	}{
+		{obj.Prog{As: AV128Load8x8S, From: constAddr(5)}, []byte{0xFD, 0x01, 3, 5}},
+		{obj.Prog{As: AV128Load8x8U, From: constAddr(5)}, []byte{0xFD, 0x02, 3, 5}},
+		{obj.Prog{As: AV128Load16x4S, From: constAddr(5)}, []byte{0xFD, 0x03, 3, 5}},
+		{obj.Prog{As: AV128Load16x4U, From: constAddr(5)}, []byte{0xFD, 0x04, 3, 5}},
+		{obj.Prog{As: AV128Load32x2S, From: constAddr(5)}, []byte{0xFD, 0x05, 3, 5}},
+		{obj.Prog{As: AV128Load32x2U, From: constAddr(5)}, []byte{0xFD, 0x06, 3, 5}},
+		{obj.Prog{As: AV128Load8Splat, From: constAddr(5)}, []byte{0xFD, 0x07, 0, 5}},
+		{obj.Prog{As: AV128Load16Splat, From: constAddr(5)}, []byte{0xFD, 0x08, 1, 5}},
+		{obj.Prog{As: AV128Load32Splat, From: constAddr(5)}, []byte{0xFD, 0x09, 2, 5}},
+		{obj.Prog{As: AV128Load64Splat, From: constAddr(5)}, []byte{0xFD, 0x0A, 3, 5}},
+		{obj.Prog{As: AV128Load32Zero, From: constAddr(5)}, []byte{0xFD, 0x5C, 2, 5}},
+		{obj.Prog{As: AV128Load64Zero, From: constAddr(200)}, []byte{0xFD, 0x5D, 3, 0xC8, 0x01}},
+
+		{obj.Prog{As: AV128Load8Lane, From: constAddr(5), To: constAddr(15)}, []byte{0xFD, 0x54, 0, 5, 15}},
+		{obj.Prog{As: AV128Load16Lane, From: constAddr(5), To: constAddr(7)}, []byte{0xFD, 0x55, 1, 5, 7}},
+		{obj.Prog{As: AV128Load32Lane, From: constAddr(5), To: constAddr(3)}, []byte{0xFD, 0x56, 2, 5, 3}},
+		{obj.Prog{As: AV128Load64Lane, From: constAddr(5), To: constAddr(1)}, []byte{0xFD, 0x57, 3, 5, 1}},
+		{obj.Prog{As: AV128Store8Lane, From: constAddr(5), To: constAddr(15)}, []byte{0xFD, 0x58, 0, 5, 15}},
+		{obj.Prog{As: AV128Store16Lane, From: constAddr(5), To: constAddr(7)}, []byte{0xFD, 0x59, 1, 5, 7}},
+		{obj.Prog{As: AV128Store32Lane, From: constAddr(5), To: constAddr(3)}, []byte{0xFD, 0x5A, 2, 5, 3}},
+		{obj.Prog{As: AV128Store64Lane, From: constAddr(200), To: constAddr(1)}, []byte{0xFD, 0x5B, 3, 0xC8, 0x01, 1}},
+	}
+	for _, test := range tests {
+		if got := assembleOne(t, &test.p); !bytes.Equal(got, test.want) {
+			t.Errorf("assembleOne(%v) = % x, want % x", test.p.As, got, test.want)
+		}
+	}
+
+	// Check TYPE_MEM lowering in preprocess for both SP and general-purpose registers.
+	memTests := []struct {
+		name string
+		reg  int16
+		want []obj.As
+	}{
+		{"SP", REG_SP, []obj.As{AGet, AV128Load8Splat}},
+		{"R0", REG_R0, []obj.As{AGet, AI32WrapI64, AV128Load8Splat}},
+	}
+	for _, mt := range memTests {
+		t.Run("mem_"+mt.name, func(t *testing.T) {
+			p := &obj.Prog{As: AV128Load8Splat, From: obj.Addr{Type: obj.TYPE_MEM, Reg: mt.reg, Offset: 5}}
+			_, diags := preprocessTest(t, p)
+			if len(*diags) != 0 {
+				t.Fatalf("unexpected diagnostics: %q", *diags)
+			}
+			var got []obj.As
+			for cur := p; cur != nil && len(got) < len(mt.want); cur = cur.Link {
+				got = append(got, cur.As)
+			}
+			if !slices.Equal(got, mt.want) {
+				t.Errorf("got ops %v, want %v", got, mt.want)
+			}
+		})
+	}
+}
