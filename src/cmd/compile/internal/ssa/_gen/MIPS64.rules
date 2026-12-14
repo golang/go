@@ -708,7 +708,7 @@
 (Select1 (DIVVU x (MOVVconst [1]))) => x
 (Select1 (DIVVU x (MOVVconst [c]))) && ssa.IsPowerOfTwo(c) => (SRLVconst [ssa.Log64(c)] x)
 (Select0 (DIVVU _ (MOVVconst [1]))) => (MOVVconst [0])                       // mod
-(Select0 (DIVVU x (MOVVconst [c]))) && ssa.IsPowerOfTwo(c) => (ANDconst [c-1] x) // mod
+(Select0 (DIVVU x (MOVVconst [c]))) && ssa.IsPowerOfTwo(c) => (AND x (MOVVconst [c-1])) // mod
 
 // Absorb conversion between 32 bit and 64 bit if both src and dst are 32 bit.
 (MOVDF ((ABS|SQRT)D (MOVFD x))) => ((ABS|SQRT)F x)

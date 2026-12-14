@@ -8518,7 +8518,7 @@ func rewriteValue_OpSelect0(v *ssa.Value) bool {
 	}
 	// match: (Select0 (DIVVU x (MOVVconst [c])))
 	// cond: ssa.IsPowerOfTwo(c)
-	// result: (ANDconst [c-1] x)
+	// result: (AND x (MOVVconst [c-1]))
 	for {
 		if v_0.Op != ssaop.OpMIPS64DIVVU {
 			break
@@ -8533,9 +8533,10 @@ func rewriteValue_OpSelect0(v *ssa.Value) bool {
 		if !(ssa.IsPowerOfTwo(c)) {
 			break
 		}
-		v.Reset(ssaop.OpMIPS64ANDconst)
-		v.AuxInt = ssa.Int64ToAuxInt(c - 1)
-		v.AddArg(x)
+		v.Reset(ssaop.OpMIPS64AND)
+		v0 := b.NewValue0(v.Pos, ssaop.OpMIPS64MOVVconst, typ.UInt64)
+		v0.AuxInt = ssa.Int64ToAuxInt(c - 1)
+		v.AddArg2(x, v0)
 		return true
 	}
 	// match: (Select0 (DIVV (MOVVconst [c]) (MOVVconst [d])))
