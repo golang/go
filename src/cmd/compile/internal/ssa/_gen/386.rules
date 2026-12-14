@@ -281,7 +281,7 @@
 
 // Strip off any fractional word zeroing.
 (Zero [s] destptr mem) && s%4 != 0 && s > 4 =>
-	(Zero [s-s%4] (ADDLconst destptr [int32(s%4)])
+	(Zero [s-s%4] (ADDLconst <destptr.Type> destptr [int32(s%4)])
 		(MOVLstoreconst [0] destptr mem))
 
 // Zero small numbers of words directly.

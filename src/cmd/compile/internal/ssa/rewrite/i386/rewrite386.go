@@ -10834,7 +10834,7 @@ func rewriteValue_OpZero(v *ssa.Value) bool {
 	}
 	// match: (Zero [s] destptr mem)
 	// cond: s%4 != 0 && s > 4
-	// result: (Zero [s-s%4] (ADDLconst destptr [int32(s%4)]) (MOVLstoreconst [0] destptr mem))
+	// result: (Zero [s-s%4] (ADDLconst <destptr.Type> destptr [int32(s%4)]) (MOVLstoreconst [0] destptr mem))
 	for {
 		s := ssa.AuxIntToInt64(v.AuxInt)
 		destptr := v_0
@@ -10844,7 +10844,7 @@ func rewriteValue_OpZero(v *ssa.Value) bool {
 		}
 		v.Reset(ssaop.OpZero)
 		v.AuxInt = ssa.Int64ToAuxInt(s - s%4)
-		v0 := b.NewValue0(v.Pos, ssaop.Op386ADDLconst, typ.UInt32)
+		v0 := b.NewValue0(v.Pos, ssaop.Op386ADDLconst, destptr.Type)
 		v0.AuxInt = ssa.Int32ToAuxInt(int32(s % 4))
 		v0.AddArg(destptr)
 		v1 := b.NewValue0(v.Pos, ssaop.Op386MOVLstoreconst, types.TypeMem)
