@@ -5392,7 +5392,6 @@ func rewriteValue_OpMove(v *ssa.Value) bool {
 	v_1 := v.Args[1]
 	v_0 := v.Args[0]
 	b := v.Block
-	config := b.Func.Config
 	typ := &b.Func.Config.Types
 	// match: (Move [0] _ _ mem)
 	// result: mem
@@ -5738,7 +5737,7 @@ func rewriteValue_OpMove(v *ssa.Value) bool {
 	}
 	// match: (Move [s] {t} dst src mem)
 	// cond: (s > 16 && ssa.LogLargeCopyValue(v, s) || t.Alignment()%4 != 0)
-	// result: (LoweredMove [int32(t.Alignment())] dst src (ADDconst <src.Type> src [int32(s-ssa.MoveSize(t.Alignment(), config))]) mem)
+	// result: (LoweredMove [s] {t.Alignment()} dst src mem)
 	for {
 		s := ssa.AuxIntToInt64(v.AuxInt)
 		t := ssa.AuxToType(v.Aux)
@@ -5749,11 +5748,9 @@ func rewriteValue_OpMove(v *ssa.Value) bool {
 			break
 		}
 		v.Reset(ssaop.OpMIPSLoweredMove)
-		v.AuxInt = ssa.Int32ToAuxInt(int32(t.Alignment()))
-		v0 := b.NewValue0(v.Pos, ssaop.OpMIPSADDconst, src.Type)
-		v0.AuxInt = ssa.Int32ToAuxInt(int32(s - ssa.MoveSize(t.Alignment(), config)))
-		v0.AddArg(src)
-		v.AddArg4(dst, src, v0, mem)
+		v.AuxInt = ssa.Int64ToAuxInt(s)
+		v.Aux = ssa.Int64ToAux(t.Alignment())
+		v.AddArg3(dst, src, mem)
 		return true
 	}
 	return false
@@ -7304,7 +7301,6 @@ func rewriteValue_OpZero(v *ssa.Value) bool {
 	v_1 := v.Args[1]
 	v_0 := v.Args[0]
 	b := v.Block
-	config := b.Func.Config
 	typ := &b.Func.Config.Types
 	// match: (Zero [0] _ mem)
 	// result: mem
@@ -7564,7 +7560,7 @@ func rewriteValue_OpZero(v *ssa.Value) bool {
 	}
 	// match: (Zero [s] {t} ptr mem)
 	// cond: (s > 16 || t.Alignment()%4 != 0)
-	// result: (LoweredZero [int32(t.Alignment())] ptr (ADDconst <ptr.Type> ptr [int32(s-ssa.MoveSize(t.Alignment(), config))]) mem)
+	// result: (LoweredZero [s] {t.Alignment()} ptr mem)
 	for {
 		s := ssa.AuxIntToInt64(v.AuxInt)
 		t := ssa.AuxToType(v.Aux)
@@ -7574,11 +7570,9 @@ func rewriteValue_OpZero(v *ssa.Value) bool {
 			break
 		}
 		v.Reset(ssaop.OpMIPSLoweredZero)
-		v.AuxInt = ssa.Int32ToAuxInt(int32(t.Alignment()))
-		v0 := b.NewValue0(v.Pos, ssaop.OpMIPSADDconst, ptr.Type)
-		v0.AuxInt = ssa.Int32ToAuxInt(int32(s - ssa.MoveSize(t.Alignment(), config)))
-		v0.AddArg(ptr)
-		v.AddArg3(ptr, v0, mem)
+		v.AuxInt = ssa.Int64ToAuxInt(s)
+		v.Aux = ssa.Int64ToAux(t.Alignment())
+		v.AddArg2(ptr, mem)
 		return true
 	}
 	return false

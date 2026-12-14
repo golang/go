@@ -299,11 +299,8 @@
 
 // large or unaligned zeroing uses a loop
 (Zero [s] {t} ptr mem)
-	&& (s > 16  || t.Alignment()%4 != 0) =>
-	(LoweredZero [int32(t.Alignment())]
-		ptr
-		(ADDconst <ptr.Type> ptr [int32(s-ssa.MoveSize(t.Alignment(), config))])
-		mem)
+	&& (s > 16 || t.Alignment()%4 != 0) =>
+	(LoweredZero [s] {t.Alignment()} ptr mem)
 
 // moves
 (Move [0] _ _ mem) => mem
@@ -353,11 +350,7 @@
 // large or unaligned move uses a loop
 (Move [s] {t} dst src mem)
 	&& (s > 16 && ssa.LogLargeCopyValue(v, s) || t.Alignment()%4 != 0) =>
-	(LoweredMove [int32(t.Alignment())]
-		dst
-		src
-		(ADDconst <src.Type> src [int32(s-ssa.MoveSize(t.Alignment(), config))])
-		mem)
+	(LoweredMove [s] {t.Alignment()} dst src mem)
 
 // calls
 (StaticCall ...)  => (CALLstatic ...)

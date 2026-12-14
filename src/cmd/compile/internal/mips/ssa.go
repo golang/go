@@ -365,24 +365,32 @@ func ssaGenValue(s *ssagen.State, v *ssa.Value) {
 		p.To.Type = obj.TYPE_REG
 		p.To.Reg = v.Reg()
 	case ssaop.OpMIPSLoweredZero:
-		// SUBU	$4, R1
-		// MOVW	R0, 4(R1)
-		// ADDU	$4, R1
-		// BNE	Rarg1, R1, -2(PC)
-		// arg1 is the address of the last element to zero
+		// ADDU	$(n-sz), R1, R_end
+		// SUBU	$sz, R1
+		// MOVW	R0, sz(R1)
+		// ADDU	$sz, R1
+		// BNE	R_end, R1, -2(PC)
+		n, align := v.AuxSizeAndAlign()
 		var sz int64
 		var mov obj.As
 		switch {
-		case v.AuxInt%4 == 0:
+		case align%4 == 0:
 			sz = 4
 			mov = mips.AMOVW
-		case v.AuxInt%2 == 0:
+		case align%2 == 0:
 			sz = 2
 			mov = mips.AMOVH
 		default:
 			sz = 1
 			mov = mips.AMOVB
 		}
+		end := v.RegTmp()
+		p0 := s.Prog(mips.AADDU)
+		p0.From.Type = obj.TYPE_CONST
+		p0.From.Offset = n - sz
+		p0.Reg = mips.REG_R1
+		p0.To.Type = obj.TYPE_REG
+		p0.To.Reg = end
 		p := s.Prog(mips.ASUBU)
 		p.From.Type = obj.TYPE_CONST
 		p.From.Offset = sz
@@ -401,31 +409,39 @@ func ssaGenValue(s *ssagen.State, v *ssa.Value) {
 		p3.To.Reg = mips.REG_R1
 		p4 := s.Prog(mips.ABNE)
 		p4.From.Type = obj.TYPE_REG
-		p4.From.Reg = v.Args[1].Reg()
+		p4.From.Reg = end
 		p4.Reg = mips.REG_R1
 		p4.To.Type = obj.TYPE_BRANCH
 		p4.To.SetTarget(p2)
 	case ssaop.OpMIPSLoweredMove:
-		// SUBU	$4, R1
-		// MOVW	4(R1), Rtmp
+		// ADDU	$(n-sz), R1, R_end
+		// SUBU	$sz, R1
+		// MOVW	sz(R1), Rtmp
 		// MOVW	Rtmp, (R2)
-		// ADDU	$4, R1
-		// ADDU	$4, R2
-		// BNE	Rarg2, R1, -4(PC)
-		// arg2 is the address of the last element of src
+		// ADDU	$sz, R1
+		// ADDU	$sz, R2
+		// BNE	R_end, R1, -4(PC)
+		n, align := v.AuxSizeAndAlign()
 		var sz int64
 		var mov obj.As
 		switch {
-		case v.AuxInt%4 == 0:
+		case align%4 == 0:
 			sz = 4
 			mov = mips.AMOVW
-		case v.AuxInt%2 == 0:
+		case align%2 == 0:
 			sz = 2
 			mov = mips.AMOVH
 		default:
 			sz = 1
 			mov = mips.AMOVB
 		}
+		end := v.RegTmp()
+		p0 := s.Prog(mips.AADDU)
+		p0.From.Type = obj.TYPE_CONST
+		p0.From.Offset = n - sz
+		p0.Reg = mips.REG_R1
+		p0.To.Type = obj.TYPE_REG
+		p0.To.Reg = end
 		p := s.Prog(mips.ASUBU)
 		p.From.Type = obj.TYPE_CONST
 		p.From.Offset = sz
@@ -454,7 +470,7 @@ func ssaGenValue(s *ssagen.State, v *ssa.Value) {
 		p5.To.Reg = mips.REG_R2
 		p6 := s.Prog(mips.ABNE)
 		p6.From.Type = obj.TYPE_REG
-		p6.From.Reg = v.Args[2].Reg()
+		p6.From.Reg = end
 		p6.Reg = mips.REG_R1
 		p6.To.Type = obj.TYPE_BRANCH
 		p6.To.SetTarget(p2)

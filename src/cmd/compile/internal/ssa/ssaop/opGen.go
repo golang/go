@@ -102808,32 +102808,31 @@ var OpcodeTable = [...]OpInfo{
 	},
 	{
 		Name:           "LoweredZero",
-		AuxType:        AuxTypeInt32,
-		ArgLen:         3,
+		AuxType:        AuxTypeSizeAndAlign,
+		ArgLen:         2,
+		NeedIntTemp:    true,
 		FaultOnNilArg0: true,
 		AddrSinkArg0:   true,
-		AddrSinkArg1:   true,
 		Reg: RegInfo{
 			Inputs: []InputInfo{
-				{0, RegMask{V1: 2, V2: 0}},         // R1
-				{1, RegMask{V1: 335544318, V2: 0}}, // R1 R2 R3 R4 R5 R6 R7 R8 R9 R10 R11 R12 R13 R14 R15 R16 R17 R18 R19 R20 R21 R22 R24 R25 R28 R31
+				{0, RegMask{V1: 2, V2: 0}}, // R1
 			},
 			Clobbers: RegMask{V1: 2, V2: 0}, // R1
 		},
 	},
 	{
 		Name:           "LoweredMove",
-		AuxType:        AuxTypeInt32,
-		ArgLen:         4,
+		AuxType:        AuxTypeSizeAndAlign,
+		ArgLen:         3,
+		NeedIntTemp:    true,
 		FaultOnNilArg0: true,
 		FaultOnNilArg1: true,
 		AddrSinkArg0:   true,
 		AddrSinkArg1:   true,
 		Reg: RegInfo{
 			Inputs: []InputInfo{
-				{0, RegMask{V1: 4, V2: 0}},         // R2
-				{1, RegMask{V1: 2, V2: 0}},         // R1
-				{2, RegMask{V1: 335544318, V2: 0}}, // R1 R2 R3 R4 R5 R6 R7 R8 R9 R10 R11 R12 R13 R14 R15 R16 R17 R18 R19 R20 R21 R22 R24 R25 R28 R31
+				{0, RegMask{V1: 4, V2: 0}}, // R2
+				{1, RegMask{V1: 2, V2: 0}}, // R1
 			},
 			Clobbers: RegMask{V1: 6, V2: 0}, // R1 R2
 		},
@@ -104336,34 +104335,33 @@ var OpcodeTable = [...]OpInfo{
 	},
 	{
 		Name:           "LoweredZero",
-		AuxType:        AuxTypeInt64,
-		ArgLen:         3,
+		AuxType:        AuxTypeSizeAndAlign,
+		ArgLen:         2,
 		ClobberFlags:   true,
+		NeedIntTemp:    true,
 		FaultOnNilArg0: true,
 		AddrSinkArg0:   true,
-		AddrSinkArg1:   true,
 		Reg: RegInfo{
 			Inputs: []InputInfo{
-				{0, RegMask{V1: 2, V2: 0}},         // R1
-				{1, RegMask{V1: 167772158, V2: 0}}, // R1 R2 R3 R4 R5 R6 R7 R8 R9 R10 R11 R12 R13 R14 R15 R16 R17 R18 R19 R20 R21 R22 R24 R25 R31
+				{0, RegMask{V1: 2, V2: 0}}, // R1
 			},
 			Clobbers: RegMask{V1: 2, V2: 0}, // R1
 		},
 	},
 	{
 		Name:           "LoweredMove",
-		AuxType:        AuxTypeInt64,
-		ArgLen:         4,
+		AuxType:        AuxTypeSizeAndAlign,
+		ArgLen:         3,
 		ClobberFlags:   true,
+		NeedIntTemp:    true,
 		FaultOnNilArg0: true,
 		FaultOnNilArg1: true,
 		AddrSinkArg0:   true,
 		AddrSinkArg1:   true,
 		Reg: RegInfo{
 			Inputs: []InputInfo{
-				{0, RegMask{V1: 4, V2: 0}},         // R2
-				{1, RegMask{V1: 2, V2: 0}},         // R1
-				{2, RegMask{V1: 167772158, V2: 0}}, // R1 R2 R3 R4 R5 R6 R7 R8 R9 R10 R11 R12 R13 R14 R15 R16 R17 R18 R19 R20 R21 R22 R24 R25 R31
+				{0, RegMask{V1: 4, V2: 0}}, // R2
+				{1, RegMask{V1: 2, V2: 0}}, // R1
 			},
 			Clobbers: RegMask{V1: 6, V2: 0}, // R1 R2
 		},

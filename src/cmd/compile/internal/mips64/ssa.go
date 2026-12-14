@@ -367,26 +367,47 @@ func ssaGenValue(s *ssagen.State, v *ssa.Value) {
 		p.To.Sym = ir.Syms.Duffzero
 		p.To.Offset = v.AuxInt
 	case ssaop.OpMIPS64LoweredZero:
-		// SUBV	$8, R1
-		// MOVV	R0, 8(R1)
-		// ADDV	$8, R1
-		// BNE	Rarg1, R1, -2(PC)
-		// arg1 is the address of the last element to zero
+		// ADDV	$(n-sz), R1, R_end
+		// SUBV	$sz, R1
+		// MOVV	R0, sz(R1)
+		// ADDV	$sz, R1
+		// BNE	R_end, R1, -2(PC)
+		n, align := v.AuxSizeAndAlign()
 		var sz int64
 		var mov obj.As
 		switch {
-		case v.AuxInt%8 == 0:
+		case align%8 == 0:
 			sz = 8
 			mov = mips.AMOVV
-		case v.AuxInt%4 == 0:
+		case align%4 == 0:
 			sz = 4
 			mov = mips.AMOVW
-		case v.AuxInt%2 == 0:
+		case align%2 == 0:
 			sz = 2
 			mov = mips.AMOVH
 		default:
 			sz = 1
 			mov = mips.AMOVB
+		}
+		end := v.RegTmp()
+		if n-sz <= math.MaxInt32 {
+			p0 := s.Prog(mips.AADDVU)
+			p0.From.Type = obj.TYPE_CONST
+			p0.From.Offset = n - sz
+			p0.Reg = mips.REG_R1
+			p0.To.Type = obj.TYPE_REG
+			p0.To.Reg = end
+		} else {
+			p0 := s.Prog(mips.AMOVV)
+			p0.From.Type = obj.TYPE_CONST
+			p0.From.Offset = n - sz
+			p0.To.Type = obj.TYPE_REG
+			p0.To.Reg = end
+			p0 = s.Prog(mips.AADDVU)
+			p0.From.Type = obj.TYPE_REG
+			p0.From.Reg = mips.REG_R1
+			p0.To.Type = obj.TYPE_REG
+			p0.To.Reg = end
 		}
 		p := s.Prog(mips.ASUBVU)
 		p.From.Type = obj.TYPE_CONST
@@ -406,7 +427,7 @@ func ssaGenValue(s *ssagen.State, v *ssa.Value) {
 		p3.To.Reg = mips.REG_R1
 		p4 := s.Prog(mips.ABNE)
 		p4.From.Type = obj.TYPE_REG
-		p4.From.Reg = v.Args[1].Reg()
+		p4.From.Reg = end
 		p4.Reg = mips.REG_R1
 		p4.To.Type = obj.TYPE_BRANCH
 		p4.To.SetTarget(p2)
@@ -417,28 +438,49 @@ func ssaGenValue(s *ssagen.State, v *ssa.Value) {
 		p.To.Sym = ir.Syms.Duffcopy
 		p.To.Offset = v.AuxInt
 	case ssaop.OpMIPS64LoweredMove:
-		// SUBV	$8, R1
-		// MOVV	8(R1), Rtmp
+		// ADDV	$(n-sz), R1, R_end
+		// SUBV	$sz, R1
+		// MOVV	sz(R1), Rtmp
 		// MOVV	Rtmp, (R2)
-		// ADDV	$8, R1
-		// ADDV	$8, R2
-		// BNE	Rarg2, R1, -4(PC)
-		// arg2 is the address of the last element of src
+		// ADDV	$sz, R1
+		// ADDV	$sz, R2
+		// BNE	R_end, R1, -4(PC)
+		n, align := v.AuxSizeAndAlign()
 		var sz int64
 		var mov obj.As
 		switch {
-		case v.AuxInt%8 == 0:
+		case align%8 == 0:
 			sz = 8
 			mov = mips.AMOVV
-		case v.AuxInt%4 == 0:
+		case align%4 == 0:
 			sz = 4
 			mov = mips.AMOVW
-		case v.AuxInt%2 == 0:
+		case align%2 == 0:
 			sz = 2
 			mov = mips.AMOVH
 		default:
 			sz = 1
 			mov = mips.AMOVB
+		}
+		end := v.RegTmp()
+		if n-sz <= math.MaxInt32 {
+			p0 := s.Prog(mips.AADDVU)
+			p0.From.Type = obj.TYPE_CONST
+			p0.From.Offset = n - sz
+			p0.Reg = mips.REG_R1
+			p0.To.Type = obj.TYPE_REG
+			p0.To.Reg = end
+		} else {
+			p0 := s.Prog(mips.AMOVV)
+			p0.From.Type = obj.TYPE_CONST
+			p0.From.Offset = n - sz
+			p0.To.Type = obj.TYPE_REG
+			p0.To.Reg = end
+			p0 = s.Prog(mips.AADDVU)
+			p0.From.Type = obj.TYPE_REG
+			p0.From.Reg = mips.REG_R1
+			p0.To.Type = obj.TYPE_REG
+			p0.To.Reg = end
 		}
 		p := s.Prog(mips.ASUBVU)
 		p.From.Type = obj.TYPE_CONST
@@ -468,7 +510,7 @@ func ssaGenValue(s *ssagen.State, v *ssa.Value) {
 		p5.To.Reg = mips.REG_R2
 		p6 := s.Prog(mips.ABNE)
 		p6.From.Type = obj.TYPE_REG
-		p6.From.Reg = v.Args[2].Reg()
+		p6.From.Reg = end
 		p6.Reg = mips.REG_R1
 		p6.To.Type = obj.TYPE_BRANCH
 		p6.To.SetTarget(p2)

@@ -315,55 +315,57 @@ func init() {
 
 		// large or unaligned zeroing
 		// arg0 = address of memory to zero (in R1, changed as side effect)
-		// arg1 = address of the last element to zero
-		// arg2 = mem
-		// auxint = alignment
+		// arg1 = mem
+		// auxint = size (must be a multiple of alignment)
+		// aux = alignment (1, 2, 4, or 8, as an int64)
 		// returns mem
-		//	SUBV	$8, R1
-		//	MOVV	R0, 8(R1)
-		//	ADDV	$8, R1
-		//	BNE	Rarg1, R1, -2(PC)
+		//	ADDV	$(size-align), R1, Rtmp2
+		//	SUBV	$align, R1
+		//	MOVV	R0, align(R1)
+		//	ADDV	$align, R1
+		//	BNE	Rtmp2, R1, -2(PC)
 		{
 			name:      "LoweredZero",
-			aux:       "Int64",
-			argLength: 3,
+			aux:       "SizeAndAlign",
+			argLength: 2,
 			reg: regInfo{
-				inputs:   []regMask{buildReg("R1"), gp},
+				inputs:   []regMask{buildReg("R1")},
 				clobbers: buildReg("R1"),
 			},
+			needIntTemp:    true,
 			clobberFlags:   true,
 			faultOnNilArg0: true,
 			addrSinkArg0:   true,
-			addrSinkArg1:   true,
 		},
 
 		// large or unaligned move
 		// arg0 = address of dst memory (in R2, changed as side effect)
 		// arg1 = address of src memory (in R1, changed as side effect)
-		// arg2 = address of the last element of src
-		// arg3 = mem
-		// auxint = alignment
+		// arg2 = mem
+		// auxint = size (must be a multiple of alignment)
+		// aux = alignment (1, 2, 4, or 8, as an int64)
 		// returns mem
-		//	SUBV	$8, R1
-		//	MOVV	8(R1), Rtmp
+		//	ADDV	$(size-align), R1, Rtmp2
+		//	SUBV	$align, R1
+		//	MOVV	align(R1), Rtmp
 		//	MOVV	Rtmp, (R2)
-		//	ADDV	$8, R1
-		//	ADDV	$8, R2
-		//	BNE	Rarg2, R1, -4(PC)
+		//	ADDV	$align, R1
+		//	ADDV	$align, R2
+		//	BNE	Rtmp2, R1, -4(PC)
 		{
 			name:      "LoweredMove",
-			aux:       "Int64",
-			argLength: 4,
+			aux:       "SizeAndAlign",
+			argLength: 3,
 			reg: regInfo{
-				inputs:   []regMask{buildReg("R2"), buildReg("R1"), gp},
+				inputs:   []regMask{buildReg("R2"), buildReg("R1")},
 				clobbers: buildReg("R1 R2"),
 			},
+			needIntTemp:    true,
 			clobberFlags:   true,
 			faultOnNilArg0: true,
 			faultOnNilArg1: true,
 			addrSinkArg0:   true,
 			addrSinkArg1:   true,
-			// TODO: could use addrSinkArg2 here.
 		},
 
 		// atomic and/or.
