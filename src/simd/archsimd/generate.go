@@ -8,4 +8,4 @@ package archsimd
 
 // Invoke code generators.
 
-//go:generate go run -C _gen . -w
+//go:generate go run -C ../internal/_gen . -w

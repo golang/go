@@ -369,7 +369,7 @@ func isExcluded(pkgPath string) bool {
 
 	// Submodules where not all dependencies are available.
 	// See go.dev/issue/46027.
-	if strings.HasPrefix(pkgPath, "simd/archsimd/_gen") {
+	if strings.HasPrefix(pkgPath, "simd/internal/_gen") {
 		return true
 	}
 	if slices.Contains(strings.Split(pkgPath, "/"), "_asm") {
