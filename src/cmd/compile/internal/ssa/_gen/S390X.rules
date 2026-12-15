@@ -427,7 +427,7 @@
 
 // Zero more than 1024 bytes using a loop.
 (Zero [s] destptr mem) && s > 1024 =>
-	(LoweredZero [s%256] destptr (ADDconst <destptr.Type> destptr [(int32(s)/256-1)*256]) mem)
+	(LoweredZero [s%256] destptr (ADD <destptr.Type> destptr (MOVDconst [(s/256-1)*256])) mem)
 
 // Lowering constants
 (Const(64|32|16|8) [val]) => (MOVDconst [int64(val)])
