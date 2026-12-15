@@ -429,7 +429,7 @@ func (r *Rewriter) createDispatcherBody(d *syntax.FuncDecl, sig *types2.Signatur
 	var emulation syntax.Stmt
 
 	makeCallReturnStmt := func(k int) syntax.Stmt {
-		fnName := fmt.Sprintf("%s%s%d", d.Name.Value, SimdMark, k)
+		fnName := fmt.Sprintf("%s%s%d", r.analyzer.specializationBase(d.Name), SimdMark, k)
 		fnIdent := syntax.NewName(d.Pos(), fnName)
 
 		var fun syntax.Expr
