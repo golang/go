@@ -84,26 +84,34 @@ func MakeTask() {
 		}
 	}
 
-	// Record user init functions.
-	for _, fn := range typecheck.Target.Inits {
-		if staticinit.CanOptimize(fn) {
-			s := staticinit.Schedule{
-				Plans: make(map[ir.Node]*staticinit.Plan),
-				Temps: make(map[ir.Node]*ir.Name),
-			}
-			for _, n := range fn.Body {
-				s.StaticInit(fn, n)
-			}
-			fn.Body = s.Out
-			ir.WithPos(fn, func() {
-				typecheck.Stmts(fn, fn.Body)
-			})
-
-			if len(fn.Body) == 0 {
-				fn.Body = []ir.Node{ir.NewBlockStmt(src.NoXPos, nil)}
-			}
+	// Separate all init functions into static and dynamic sections,
+	// using a single schedule, as if the functions were all inlined.
+	s := staticinit.Schedule{
+		Plans: make(map[ir.Node]*staticinit.Plan),
+		Temps: make(map[ir.Node]*ir.Name),
+	}
+	for _, fn := range typecheck.Target.Funcs {
+		if !staticinit.CanOptimize(fn) {
+			continue
 		}
 
+		// Reduce the body to statements that
+		// can't be turned into static data.
+		s.Out = nil
+		for _, n := range fn.Body {
+			s.StaticInit(fn, n)
+		}
+		fn.Body = s.Out
+		ir.WithPos(fn, func() {
+			typecheck.Stmts(fn, fn.Body)
+		})
+		if len(fn.Body) == 0 {
+			fn.Body = []ir.Node{ir.NewBlockStmt(src.NoXPos, nil)}
+		}
+	}
+
+	// Record user init functions.
+	for _, fn := range typecheck.Target.Inits {
 		// Skip init functions with empty bodies.
 		if len(fn.Body) == 1 {
 			if stmt := fn.Body[0]; stmt.Op() == ir.OBLOCK && len(stmt.(*ir.BlockStmt).List) == 0 {

@@ -1215,5 +1215,22 @@ func GenerateVarInitFunc() *ir.Func {
 // CanOptimize reports whether the given fn can be optimized for static assignments.
 func CanOptimize(fn *ir.Func) bool {
 	name := fn.Sym().Name
-	return name == "init" || strings.HasPrefix(name, varInitFuncPrefix)
+	if name == "init" {
+		return true
+	}
+
+	// Check whether fn is one of the parts a large synthetic init
+	// function is split into (by GenerateVarInitFunc).
+	// We Return false for Closures within an init func,
+	// such as init.part.N.funcM.
+	n, ok := strings.CutPrefix(name, varInitFuncPrefix)
+	if !ok || n == "" {
+		return false
+	}
+	for _, c := range n {
+		if c < '0' || c > '9' {
+			return false
+		}
+	}
+	return true
 }
