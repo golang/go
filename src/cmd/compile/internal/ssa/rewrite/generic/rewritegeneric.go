@@ -16029,11 +16029,10 @@ func rewriteValue_OpLsh16x64(v *ssa.Value) bool {
 		v.AuxInt = ssa.Int16ToAuxInt(0)
 		return true
 	}
-	// match: (Lsh16x64 <t> (Lsh16x64 x (Const64 [c])) (Const64 [d]))
+	// match: (Lsh16x64 (Lsh16x64 x (Const64 [c])) (Const64 [d]))
 	// cond: !uaddOvf(c,d)
-	// result: (Lsh16x64 x (Const64 <t> [c+d]))
+	// result: (Lsh16x64 x (Const64 <typ.UInt64> [c+d]))
 	for {
-		t := v.Type
 		if v_0.Op != ssaop.OpLsh16x64 {
 			break
 		}
@@ -16052,7 +16051,7 @@ func rewriteValue_OpLsh16x64(v *ssa.Value) bool {
 			break
 		}
 		v.Reset(ssaop.OpLsh16x64)
-		v0 := b.NewValue0(v.Pos, ssaop.OpConst64, t)
+		v0 := b.NewValue0(v.Pos, ssaop.OpConst64, typ.UInt64)
 		v0.AuxInt = ssa.Int64ToAuxInt(c + d)
 		v.AddArg2(x, v0)
 		return true
@@ -16561,11 +16560,10 @@ func rewriteValue_OpLsh32x64(v *ssa.Value) bool {
 		v.AuxInt = ssa.Int32ToAuxInt(0)
 		return true
 	}
-	// match: (Lsh32x64 <t> (Lsh32x64 x (Const64 [c])) (Const64 [d]))
+	// match: (Lsh32x64 (Lsh32x64 x (Const64 [c])) (Const64 [d]))
 	// cond: !uaddOvf(c,d)
-	// result: (Lsh32x64 x (Const64 <t> [c+d]))
+	// result: (Lsh32x64 x (Const64 <typ.UInt64> [c+d]))
 	for {
-		t := v.Type
 		if v_0.Op != ssaop.OpLsh32x64 {
 			break
 		}
@@ -16584,7 +16582,7 @@ func rewriteValue_OpLsh32x64(v *ssa.Value) bool {
 			break
 		}
 		v.Reset(ssaop.OpLsh32x64)
-		v0 := b.NewValue0(v.Pos, ssaop.OpConst64, t)
+		v0 := b.NewValue0(v.Pos, ssaop.OpConst64, typ.UInt64)
 		v0.AuxInt = ssa.Int64ToAuxInt(c + d)
 		v.AddArg2(x, v0)
 		return true
@@ -17093,11 +17091,10 @@ func rewriteValue_OpLsh64x64(v *ssa.Value) bool {
 		v.AuxInt = ssa.Int64ToAuxInt(0)
 		return true
 	}
-	// match: (Lsh64x64 <t> (Lsh64x64 x (Const64 [c])) (Const64 [d]))
+	// match: (Lsh64x64 (Lsh64x64 x (Const64 [c])) (Const64 [d]))
 	// cond: !uaddOvf(c,d)
-	// result: (Lsh64x64 x (Const64 <t> [c+d]))
+	// result: (Lsh64x64 x (Const64 <typ.UInt64> [c+d]))
 	for {
-		t := v.Type
 		if v_0.Op != ssaop.OpLsh64x64 {
 			break
 		}
@@ -17116,7 +17113,7 @@ func rewriteValue_OpLsh64x64(v *ssa.Value) bool {
 			break
 		}
 		v.Reset(ssaop.OpLsh64x64)
-		v0 := b.NewValue0(v.Pos, ssaop.OpConst64, t)
+		v0 := b.NewValue0(v.Pos, ssaop.OpConst64, typ.UInt64)
 		v0.AuxInt = ssa.Int64ToAuxInt(c + d)
 		v.AddArg2(x, v0)
 		return true
@@ -17625,11 +17622,10 @@ func rewriteValue_OpLsh8x64(v *ssa.Value) bool {
 		v.AuxInt = ssa.Int8ToAuxInt(0)
 		return true
 	}
-	// match: (Lsh8x64 <t> (Lsh8x64 x (Const64 [c])) (Const64 [d]))
+	// match: (Lsh8x64 (Lsh8x64 x (Const64 [c])) (Const64 [d]))
 	// cond: !uaddOvf(c,d)
-	// result: (Lsh8x64 x (Const64 <t> [c+d]))
+	// result: (Lsh8x64 x (Const64 <typ.UInt64> [c+d]))
 	for {
-		t := v.Type
 		if v_0.Op != ssaop.OpLsh8x64 {
 			break
 		}
@@ -17648,7 +17644,7 @@ func rewriteValue_OpLsh8x64(v *ssa.Value) bool {
 			break
 		}
 		v.Reset(ssaop.OpLsh8x64)
-		v0 := b.NewValue0(v.Pos, ssaop.OpConst64, t)
+		v0 := b.NewValue0(v.Pos, ssaop.OpConst64, typ.UInt64)
 		v0.AuxInt = ssa.Int64ToAuxInt(c + d)
 		v.AddArg2(x, v0)
 		return true
@@ -31798,11 +31794,10 @@ func rewriteValue_OpRsh16Ux64(v *ssa.Value) bool {
 		v.AuxInt = ssa.Int16ToAuxInt(0)
 		return true
 	}
-	// match: (Rsh16Ux64 <t> (Rsh16Ux64 x (Const64 [c])) (Const64 [d]))
+	// match: (Rsh16Ux64 (Rsh16Ux64 x (Const64 [c])) (Const64 [d]))
 	// cond: !uaddOvf(c,d)
-	// result: (Rsh16Ux64 x (Const64 <t> [c+d]))
+	// result: (Rsh16Ux64 x (Const64 <typ.UInt64> [c+d]))
 	for {
-		t := v.Type
 		if v_0.Op != ssaop.OpRsh16Ux64 {
 			break
 		}
@@ -31821,7 +31816,7 @@ func rewriteValue_OpRsh16Ux64(v *ssa.Value) bool {
 			break
 		}
 		v.Reset(ssaop.OpRsh16Ux64)
-		v0 := b.NewValue0(v.Pos, ssaop.OpConst64, t)
+		v0 := b.NewValue0(v.Pos, ssaop.OpConst64, typ.UInt64)
 		v0.AuxInt = ssa.Int64ToAuxInt(c + d)
 		v.AddArg2(x, v0)
 		return true
@@ -32145,11 +32140,10 @@ func rewriteValue_OpRsh16x64(v *ssa.Value) bool {
 		v.AuxInt = ssa.Int16ToAuxInt(0)
 		return true
 	}
-	// match: (Rsh16x64 <t> (Rsh16x64 x (Const64 [c])) (Const64 [d]))
+	// match: (Rsh16x64 (Rsh16x64 x (Const64 [c])) (Const64 [d]))
 	// cond: !uaddOvf(c,d)
-	// result: (Rsh16x64 x (Const64 <t> [c+d]))
+	// result: (Rsh16x64 x (Const64 <typ.UInt64> [c+d]))
 	for {
-		t := v.Type
 		if v_0.Op != ssaop.OpRsh16x64 {
 			break
 		}
@@ -32168,7 +32162,7 @@ func rewriteValue_OpRsh16x64(v *ssa.Value) bool {
 			break
 		}
 		v.Reset(ssaop.OpRsh16x64)
-		v0 := b.NewValue0(v.Pos, ssaop.OpConst64, t)
+		v0 := b.NewValue0(v.Pos, ssaop.OpConst64, typ.UInt64)
 		v0.AuxInt = ssa.Int64ToAuxInt(c + d)
 		v.AddArg2(x, v0)
 		return true
@@ -32426,11 +32420,10 @@ func rewriteValue_OpRsh32Ux64(v *ssa.Value) bool {
 		v.AuxInt = ssa.Int32ToAuxInt(0)
 		return true
 	}
-	// match: (Rsh32Ux64 <t> (Rsh32Ux64 x (Const64 [c])) (Const64 [d]))
+	// match: (Rsh32Ux64 (Rsh32Ux64 x (Const64 [c])) (Const64 [d]))
 	// cond: !uaddOvf(c,d)
-	// result: (Rsh32Ux64 x (Const64 <t> [c+d]))
+	// result: (Rsh32Ux64 x (Const64 <typ.UInt64> [c+d]))
 	for {
-		t := v.Type
 		if v_0.Op != ssaop.OpRsh32Ux64 {
 			break
 		}
@@ -32449,7 +32442,7 @@ func rewriteValue_OpRsh32Ux64(v *ssa.Value) bool {
 			break
 		}
 		v.Reset(ssaop.OpRsh32Ux64)
-		v0 := b.NewValue0(v.Pos, ssaop.OpConst64, t)
+		v0 := b.NewValue0(v.Pos, ssaop.OpConst64, typ.UInt64)
 		v0.AuxInt = ssa.Int64ToAuxInt(c + d)
 		v.AddArg2(x, v0)
 		return true
@@ -32791,11 +32784,10 @@ func rewriteValue_OpRsh32x64(v *ssa.Value) bool {
 		v.AuxInt = ssa.Int32ToAuxInt(0)
 		return true
 	}
-	// match: (Rsh32x64 <t> (Rsh32x64 x (Const64 [c])) (Const64 [d]))
+	// match: (Rsh32x64 (Rsh32x64 x (Const64 [c])) (Const64 [d]))
 	// cond: !uaddOvf(c,d)
-	// result: (Rsh32x64 x (Const64 <t> [c+d]))
+	// result: (Rsh32x64 x (Const64 <typ.UInt64> [c+d]))
 	for {
-		t := v.Type
 		if v_0.Op != ssaop.OpRsh32x64 {
 			break
 		}
@@ -32814,7 +32806,7 @@ func rewriteValue_OpRsh32x64(v *ssa.Value) bool {
 			break
 		}
 		v.Reset(ssaop.OpRsh32x64)
-		v0 := b.NewValue0(v.Pos, ssaop.OpConst64, t)
+		v0 := b.NewValue0(v.Pos, ssaop.OpConst64, typ.UInt64)
 		v0.AuxInt = ssa.Int64ToAuxInt(c + d)
 		v.AddArg2(x, v0)
 		return true
@@ -33090,11 +33082,10 @@ func rewriteValue_OpRsh64Ux64(v *ssa.Value) bool {
 		v.AuxInt = ssa.Int64ToAuxInt(0)
 		return true
 	}
-	// match: (Rsh64Ux64 <t> (Rsh64Ux64 x (Const64 [c])) (Const64 [d]))
+	// match: (Rsh64Ux64 (Rsh64Ux64 x (Const64 [c])) (Const64 [d]))
 	// cond: !uaddOvf(c,d)
-	// result: (Rsh64Ux64 x (Const64 <t> [c+d]))
+	// result: (Rsh64Ux64 x (Const64 <typ.UInt64> [c+d]))
 	for {
-		t := v.Type
 		if v_0.Op != ssaop.OpRsh64Ux64 {
 			break
 		}
@@ -33113,7 +33104,7 @@ func rewriteValue_OpRsh64Ux64(v *ssa.Value) bool {
 			break
 		}
 		v.Reset(ssaop.OpRsh64Ux64)
-		v0 := b.NewValue0(v.Pos, ssaop.OpConst64, t)
+		v0 := b.NewValue0(v.Pos, ssaop.OpConst64, typ.UInt64)
 		v0.AuxInt = ssa.Int64ToAuxInt(c + d)
 		v.AddArg2(x, v0)
 		return true
@@ -33473,11 +33464,10 @@ func rewriteValue_OpRsh64x64(v *ssa.Value) bool {
 		v.AuxInt = ssa.Int64ToAuxInt(0)
 		return true
 	}
-	// match: (Rsh64x64 <t> (Rsh64x64 x (Const64 [c])) (Const64 [d]))
+	// match: (Rsh64x64 (Rsh64x64 x (Const64 [c])) (Const64 [d]))
 	// cond: !uaddOvf(c,d)
-	// result: (Rsh64x64 x (Const64 <t> [c+d]))
+	// result: (Rsh64x64 x (Const64 <typ.UInt64> [c+d]))
 	for {
-		t := v.Type
 		if v_0.Op != ssaop.OpRsh64x64 {
 			break
 		}
@@ -33496,7 +33486,7 @@ func rewriteValue_OpRsh64x64(v *ssa.Value) bool {
 			break
 		}
 		v.Reset(ssaop.OpRsh64x64)
-		v0 := b.NewValue0(v.Pos, ssaop.OpConst64, t)
+		v0 := b.NewValue0(v.Pos, ssaop.OpConst64, typ.UInt64)
 		v0.AuxInt = ssa.Int64ToAuxInt(c + d)
 		v.AddArg2(x, v0)
 		return true
@@ -33790,11 +33780,10 @@ func rewriteValue_OpRsh8Ux64(v *ssa.Value) bool {
 		v.AuxInt = ssa.Int8ToAuxInt(0)
 		return true
 	}
-	// match: (Rsh8Ux64 <t> (Rsh8Ux64 x (Const64 [c])) (Const64 [d]))
+	// match: (Rsh8Ux64 (Rsh8Ux64 x (Const64 [c])) (Const64 [d]))
 	// cond: !uaddOvf(c,d)
-	// result: (Rsh8Ux64 x (Const64 <t> [c+d]))
+	// result: (Rsh8Ux64 x (Const64 <typ.UInt64> [c+d]))
 	for {
-		t := v.Type
 		if v_0.Op != ssaop.OpRsh8Ux64 {
 			break
 		}
@@ -33813,7 +33802,7 @@ func rewriteValue_OpRsh8Ux64(v *ssa.Value) bool {
 			break
 		}
 		v.Reset(ssaop.OpRsh8Ux64)
-		v0 := b.NewValue0(v.Pos, ssaop.OpConst64, t)
+		v0 := b.NewValue0(v.Pos, ssaop.OpConst64, typ.UInt64)
 		v0.AuxInt = ssa.Int64ToAuxInt(c + d)
 		v.AddArg2(x, v0)
 		return true
@@ -34079,6 +34068,7 @@ func rewriteValue_OpRsh8x64(v *ssa.Value) bool {
 	v_1 := v.Args[1]
 	v_0 := v.Args[0]
 	b := v.Block
+	typ := &b.Func.Config.Types
 	// match: (Rsh8x64 (Const8 [c]) (Const64 [d]))
 	// result: (Const8 [c >> uint64(d)])
 	for {
@@ -34118,11 +34108,10 @@ func rewriteValue_OpRsh8x64(v *ssa.Value) bool {
 		v.AuxInt = ssa.Int8ToAuxInt(0)
 		return true
 	}
-	// match: (Rsh8x64 <t> (Rsh8x64 x (Const64 [c])) (Const64 [d]))
+	// match: (Rsh8x64 (Rsh8x64 x (Const64 [c])) (Const64 [d]))
 	// cond: !uaddOvf(c,d)
-	// result: (Rsh8x64 x (Const64 <t> [c+d]))
+	// result: (Rsh8x64 x (Const64 <typ.UInt64> [c+d]))
 	for {
-		t := v.Type
 		if v_0.Op != ssaop.OpRsh8x64 {
 			break
 		}
@@ -34141,7 +34130,7 @@ func rewriteValue_OpRsh8x64(v *ssa.Value) bool {
 			break
 		}
 		v.Reset(ssaop.OpRsh8x64)
-		v0 := b.NewValue0(v.Pos, ssaop.OpConst64, t)
+		v0 := b.NewValue0(v.Pos, ssaop.OpConst64, typ.UInt64)
 		v0.AuxInt = ssa.Int64ToAuxInt(c + d)
 		v.AddArg2(x, v0)
 		return true
