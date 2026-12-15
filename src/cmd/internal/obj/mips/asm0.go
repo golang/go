@@ -1449,7 +1449,7 @@ func (c *ctxt0) asmout(p *obj.Prog, o *Optab, out []uint32) {
 		switch o.size {
 		case 12:
 			o1 = OP_IRR(c.opirr(ALUI), uint32((v+1<<15)>>16), REGZERO, REGTMP)
-			o2 = OP_RRR(c.oprrr(add), r, REGTMP, REGTMP)
+			o2 = c.addOffsetHi(add, v, r)
 			o3 = OP_IRR(c.opirr(a), uint32(v), REGTMP, p.To.Reg)
 
 		case 4:
@@ -1469,7 +1469,7 @@ func (c *ctxt0) asmout(p *obj.Prog, o *Optab, out []uint32) {
 		switch o.size {
 		case 12:
 			o1 = OP_IRR(c.opirr(ALUI), uint32((v+1<<15)>>16), REGZERO, REGTMP)
-			o2 = OP_RRR(c.oprrr(add), r, REGTMP, REGTMP)
+			o2 = c.addOffsetHi(add, v, r)
 			o3 = OP_IRR(c.opirr(a), uint32(v), REGTMP, p.From.Reg)
 
 		case 4:
@@ -1513,7 +1513,7 @@ func (c *ctxt0) asmout(p *obj.Prog, o *Optab, out []uint32) {
 		}
 		v := c.regoff(&p.To)
 		o1 = OP_IRR(c.opirr(ALUI), uint32((v+1<<15)>>16), REGZERO, REGTMP)
-		o2 = OP_RRR(c.oprrr(add), r, REGTMP, REGTMP)
+		o2 = c.addOffsetHi(add, v, r)
 		o3 = OP_IRR(c.opirr(p.As), uint32(v), REGTMP, p.From.Reg)
 
 	case 36: /* mov lext/auto/oreg,r ==> lw o(REGTMP) */
@@ -1523,7 +1523,7 @@ func (c *ctxt0) asmout(p *obj.Prog, o *Optab, out []uint32) {
 		}
 		v := c.regoff(&p.From)
 		o1 = OP_IRR(c.opirr(ALUI), uint32((v+1<<15)>>16), REGZERO, REGTMP)
-		o2 = OP_RRR(c.oprrr(add), r, REGTMP, REGTMP)
+		o2 = c.addOffsetHi(add, v, r)
 		o3 = OP_IRR(c.opirr(-p.As), uint32(v), REGTMP, p.To.Reg)
 
 	case 37: /* movw r,mr */
@@ -1702,6 +1702,15 @@ func (c *ctxt0) asmout(p *obj.Prog, o *Optab, out []uint32) {
 	out[1] = o2
 	out[2] = o3
 	out[3] = o4
+}
+
+func (c *ctxt0) addOffsetHi(add obj.As, offset int32, base int16) uint32 {
+	if add == AADDVU && offset >= 0x7fff8000 {
+		// LUI sign-extends the rounded high part to -2^31 on MIPS64.
+		// Subtract it to get the correct base for the signed low part.
+		return OP_RRR(c.oprrr(ASUBVU), REGTMP, base, REGTMP)
+	}
+	return OP_RRR(c.oprrr(add), base, REGTMP, REGTMP)
 }
 
 func (c *ctxt0) vregoff(a *obj.Addr) int64 {
