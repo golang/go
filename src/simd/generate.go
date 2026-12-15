@@ -4,8 +4,8 @@
 
 //go:build goexperiment.simdstable
 
-package archsimd
+package simd
 
 // Invoke code generators.
 
-//go:generate go run -C ../internal/_gen . -w
+//go:generate go run -C internal/_gen . -w

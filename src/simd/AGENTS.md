@@ -78,8 +78,9 @@ go run . -tools <tool> -diff | wc -l
 
 Edit the generator input and regenerate. The first line of each generated file
 names the inputs it was built from; use those to find what to edit, but
-regenerate with `go generate` (see the README), not by re-running the command
-in that line. Commit regenerated output in the same commit as the change that
+regenerate with `go generate` in this directory (see
+[internal/_gen/README.md](internal/_gen/README.md)), not by re-running the
+command in that line. Commit regenerated output in the same commit as the change that
 caused it.
 
 ## If you were handed one spec transition task

@@ -165,6 +165,9 @@ the default). **Use `-diff` constantly.** The generated files are checked in, so
 byte-for-byte comparison against them is available as a regression test for any
 change you make — including refactors that are supposed to change nothing.
 
+To run every generator and write its output into the tree, run `go generate` in
+`src/simd`, which is equivalent to `go run . -w` in this directory.
+
 Be sure to include changes to generated outputs in the same commit that changes
 the generator. This makes it easy to review the effects of the generator change.
 
