@@ -21,7 +21,7 @@ func loadSpec(t *testing.T) *specPackage {
 		var root contextRoot
 		ctx := context{root: &root}
 
-		specPkg = loadSpecPackage(ctx, "../../../internal/spec", &LoadOptions{})
+		specPkg = loadSpecPackage(ctx, "../../spec", &LoadOptions{})
 		if err := root.gatherErrors(); err != nil {
 			specLoadErr = err
 		}
@@ -112,7 +112,7 @@ func TestLoadSpecNameTmpl(t *testing.T) {
 }
 
 func TestLoadTypes(t *testing.T) {
-	idx, err := LoadIndex("../../../internal/spec", nil)
+	idx, err := LoadIndex("../../spec", nil)
 	if err != nil {
 		t.Fatalf("LoadIndex: %v", err)
 	}

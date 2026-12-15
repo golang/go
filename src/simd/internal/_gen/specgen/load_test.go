@@ -8,7 +8,7 @@ import "testing"
 
 func BenchmarkLoad(b *testing.B) {
 	for b.Loop() {
-		funcs, types, err := Load("../../../internal/spec", &LoadOptions{})
+		funcs, types, err := Load("../../spec", &LoadOptions{})
 		if err != nil {
 			b.Fatalf("Load failed: %s", err)
 		}

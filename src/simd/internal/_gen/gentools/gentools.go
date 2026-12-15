@@ -2,8 +2,8 @@
 // Use of this source code is governed by a BSD-style
 // license that can be found in the LICENSE file.
 
-// Package gentools provides shared helper utilities for Go code generator tools
-// in archsimd.
+// Package gentools provides shared helper utilities for the Go SIMD code
+// generators.
 //
 // Basic usage:
 //

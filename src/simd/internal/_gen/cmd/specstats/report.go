@@ -12,7 +12,7 @@ import (
 
 func (m *metrics) report(w *bytes.Buffer) {
 	fmt.Fprintf(w, "SIMD spec transition progress\n\n")
-	fmt.Fprintf(w, "Produced by go run ./cmd/specstats in archsimd/_gen.\n\n")
+	fmt.Fprintf(w, "Produced by go run ./cmd/specstats in internal/_gen.\n\n")
 	fmt.Fprintf(w, "Every fraction heads for 100%%; every count heads for zero. Bracketed\n")
 	fmt.Fprintf(w, "names are SPEC-TRANSITION.md tasks that move the figure. Indented,\n")
 	fmt.Fprintf(w, "untagged numbers are context breaking down the figure above them.\n")

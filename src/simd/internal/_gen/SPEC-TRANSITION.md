@@ -1396,7 +1396,7 @@ each is far cheaper to settle before the bodies are written than after.
 `cmd/specstats` prints the transition scoreboard:
 
 ```sh
-cd $GOROOT/src/simd/archsimd/_gen
+cd $GOROOT/src/simd/internal/_gen
 go run . -w                   # (if necessary) ensure generator outputs are up-to-date
 go run ./cmd/specstats        # print the report
 go test ./cmd/specstats       # check the counts that must stay at zero

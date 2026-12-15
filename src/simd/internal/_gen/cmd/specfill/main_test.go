@@ -77,7 +77,7 @@ func TestFill(t *testing.T) {
 				if !isGen {
 					fix = "\tgo run ./cmd/specfill -w\n"
 				}
-				t.Errorf("%s diverges from internal/spec:\n%s\nTo fix:\n\tcd $GOROOT/src/simd/archsimd/_gen\n%s\tgo run . -w", relPath, diff, fix)
+				t.Errorf("%s diverges from internal/spec:\n%s\nTo fix:\n\tcd $GOROOT/src/simd/internal/_gen\n%s\tgo run . -w", relPath, diff, fix)
 			}
 		}
 	}

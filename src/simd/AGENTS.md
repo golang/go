@@ -1,7 +1,7 @@
 # Working in the SIMD packages
 
 What these packages are, how the generators fit together, how to run them is in
-[archsimd/_gen/README.md](archsimd/_gen/README.md). How to test them is in
+[internal/_gen/README.md](internal/_gen/README.md). How to test them is in
 [README.md](README.md). This file is only about not burning your context
 window.
 
@@ -84,7 +84,7 @@ caused it.
 
 ## If you were handed one spec transition task
 
-[archsimd/_gen/SPEC-TRANSITION.md](archsimd/_gen/SPEC-TRANSITION.md) is the
+[internal/_gen/SPEC-TRANSITION.md](internal/_gen/SPEC-TRANSITION.md) is the
 active plan. Read Part 2 (the rationale; tasks cite it by section number) and
 your own task from Part 4. **Don't read Part 4 end to end** — it is every task
 in the project, and you were given one.
