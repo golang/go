@@ -11,9 +11,7 @@
 // The test relies on address arithmetic wrapping around, which wasm does
 // not do when adding a constant offset to a memory access.
 
-// Loong64 also has a bug tickled by this.
-
-//go:build !(wasm || wasm32 || loong64)
+//go:build !(wasm || wasm32)
 
 package main
 
