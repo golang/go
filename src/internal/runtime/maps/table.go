@@ -6,8 +6,10 @@ package maps
 
 import (
 	"internal/abi"
+	"internal/goarch"
 	"internal/goexperiment"
 	"internal/runtime/math"
+	"internal/runtime/sys"
 	"unsafe"
 )
 
@@ -737,6 +739,79 @@ type Iter struct {
 	entryIdx uint64
 }
 
+// Start initializes Iter for iteration and advances to the first element.
+// It is equivalent to calling Init followed by Next, avoiding redundant work
+// for the common small-map case.
+func (it *Iter) Start(typ *abi.MapType, m *Map) {
+	it.typ = typ
+
+	if m == nil || m.used == 0 {
+		it.key = nil
+		it.elem = nil
+		return
+	}
+
+	if m.writing != 0 {
+		fatal("concurrent map iteration and map write")
+		return
+	}
+
+	r := rand()
+	if m.dirLen <= 0 && !goarch.BigEndian {
+		it.m = m
+		it.entryOffset = r
+		it.globalDepth = m.globalDepth
+		it.dirIdx = -1
+		it.group = groupReference{data: m.dirPtr}
+		it.clearSeq = m.clearSeq
+
+		full := (^uint64(*it.group.ctrls())) & bitsetMSB
+		if full == 0 {
+			it.entryIdx = abi.MapGroupSlots
+			it.key = nil
+			it.elem = nil
+			return
+		}
+		rotBits := (r & (abi.MapGroupSlots - 1)) << 3
+		rot := (full >> (rotBits & 63)) | (full << ((-rotBits) & 63))
+		step := uint64(sys.TrailingZeros64(rot) >> 3)
+		k := uintptr((step + r) & (abi.MapGroupSlots - 1))
+		it.entryIdx = step + 1
+
+		key := it.group.key(typ, k)
+		elem := it.group.elem(typ, k)
+		if typ.Flags&(abi.MapIndirectKey|abi.MapIndirectElem) != 0 {
+			if typ.IndirectKey() {
+				key = *((*unsafe.Pointer)(key))
+			}
+			if typ.IndirectElem() {
+				elem = *((*unsafe.Pointer)(elem))
+			}
+		}
+		it.key = key
+		it.elem = elem
+		return
+	}
+
+	dirIdx := 0
+	var groupSmall groupReference
+	if m.dirLen <= 0 {
+		dirIdx = -1
+		groupSmall.data = m.dirPtr
+	}
+
+	it.m = m
+	it.entryOffset = r
+	if dirIdx >= 0 {
+		it.dirOffset = r >> 16
+	}
+	it.globalDepth = m.globalDepth
+	it.dirIdx = dirIdx
+	it.group = groupSmall
+	it.clearSeq = m.clearSeq
+	it.Next()
+}
+
 // Init initializes Iter for iteration.
 func (it *Iter) Init(typ *abi.MapType, m *Map) {
 	it.typ = typ
@@ -754,8 +829,11 @@ func (it *Iter) Init(typ *abi.MapType, m *Map) {
 	}
 
 	it.m = m
-	it.entryOffset = rand()
-	it.dirOffset = rand()
+	r := rand()
+	it.entryOffset = r
+	if dirIdx >= 0 {
+		it.dirOffset = r >> 16
+	}
 	it.globalDepth = m.globalDepth
 	it.dirIdx = dirIdx
 	it.group = groupSmall
@@ -885,6 +963,69 @@ func (it *Iter) Next() {
 
 	if it.dirIdx < 0 {
 		// Map was small at Init.
+		if !goarch.BigEndian && it.entryIdx < abi.MapGroupSlots {
+			full := (^uint64(*it.group.ctrls())) & bitsetMSB
+			rotBits := (it.entryOffset & (abi.MapGroupSlots - 1)) << 3
+			rot := (full >> (rotBits & 63)) | (full << ((-rotBits) & 63))
+			for it.entryIdx < abi.MapGroupSlots {
+				rem := rot >> ((it.entryIdx & 7) << 3)
+				if rem == 0 {
+					it.entryIdx = abi.MapGroupSlots
+					break
+				}
+				step := uint64(sys.TrailingZeros64(rem) >> 3)
+				it.entryIdx += step
+				k := uintptr((it.entryIdx + it.entryOffset) & (abi.MapGroupSlots - 1))
+
+				if it.m.dirLen == 0 {
+					typ := it.typ
+					key := it.group.key(typ, k)
+					elem := it.group.elem(typ, k)
+					if typ.Flags&(abi.MapIndirectKey|abi.MapIndirectElem) != 0 {
+						if typ.IndirectKey() {
+							key = *((*unsafe.Pointer)(key))
+						}
+						if typ.IndirectElem() {
+							elem = *((*unsafe.Pointer)(elem))
+						}
+					}
+					it.entryIdx++
+					it.key = key
+					it.elem = elem
+					return
+				}
+
+				key := it.group.key(it.typ, k)
+				if it.typ.IndirectKey() {
+					key = *((*unsafe.Pointer)(key))
+				}
+
+				var elem unsafe.Pointer
+				newKey, newElem, ok := it.m.getWithKey(it.typ, key)
+				if !ok {
+					if it.clearSeq == it.m.clearSeq && !it.typ.Key.Equal(key, key) {
+						elem = it.group.elem(it.typ, k)
+						if it.typ.IndirectElem() {
+							elem = *((*unsafe.Pointer)(elem))
+						}
+					} else {
+						it.entryIdx++
+						continue
+					}
+				} else {
+					key = newKey
+					elem = newElem
+				}
+
+				it.entryIdx++
+				it.key = key
+				it.elem = elem
+				return
+			}
+			it.key = nil
+			it.elem = nil
+			return
+		}
 		for ; it.entryIdx < abi.MapGroupSlots; it.entryIdx++ {
 			k := uintptr(it.entryIdx+it.entryOffset) % abi.MapGroupSlots
 
