@@ -78,24 +78,19 @@ func ExampleCopy() {
 }
 
 func ExampleGrow() {
-	m := map[string]int{
-		"one": 1,
-		"two": 2,
+	// register adds entries to a map owned by its caller. It cannot
+	// replace dst with a larger map, because the caller keeps using dst,
+	// so it uses Grow to make room in place before copying.
+	register := func(dst, src map[string]int) {
+		maps.Grow(dst, len(src))
+		maps.Copy(dst, src)
 	}
-	batch := []string{"three", "four", "five"}
 
-	maps.Grow(m, len(batch))
-	fmt.Println(len(m))
-
-	for i, k := range batch {
-		m[k] = i + 3
-	}
-	fmt.Println(len(m))
-	fmt.Println(m)
+	ports := map[string]int{"ssh": 22}
+	register(ports, map[string]int{"http": 80, "https": 443})
+	fmt.Println(ports)
 	// Output:
-	// 2
-	// 5
-	// map[five:5 four:4 one:1 three:3 two:2]
+	// map[http:80 https:443 ssh:22]
 }
 
 func ExampleDeleteFunc() {
