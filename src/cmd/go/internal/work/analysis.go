@@ -582,24 +582,31 @@ func (b *Builder) planAnalysis(md *protocol.Metadata, driverID cache.ActionID, i
 
 	// Validate each reference against the metadata, once, recording
 	// its problems, and expand it to the members it selects.
-	// Record the names of the analyzers enabled for some root package.
 	members := make(map[*load.VetRef][]*protocol.Member)
-	enabledNames := make(map[string]bool)
 	for _, ref := range st.refs {
 		if !ref.ByName() {
 			members[ref] = resolveMembers(md, ref)
-			if ref.Decl.Enable {
-				for _, m := range members[ref] {
-					enabledNames[md.Analyzers[m.Analyzer].Name] = true
-				}
-			}
 		}
 	}
 
 	// Apply selectors and negations, and compute the analyzers
-	// reported for each root package.
+	// reported for each root package. Record the names of the
+	// analyzers enabled for some root package, after negations: a
+	// -vet name cannot override a go.vet file's disable.
+	enabledNames := make(map[string]bool)
 	for _, a := range st.roots {
-		plan.reported[a] = resolveAnalyzers(md, st.rootRefs[a], members, st.only)
+		enabled := resolveAnalyzers(md, st.rootRefs[a], members)
+		for h := range enabled {
+			enabledNames[md.Analyzers[h].Name] = true
+		}
+		// With an explicit -vet flag, only the enabled
+		// analyzers it names run.
+		if st.only != nil {
+			maps.DeleteFunc(enabled, func(h int, _ *load.VetRef) bool {
+				return !slices.Contains(st.only, md.Analyzers[h].Name)
+			})
+		}
+		plan.reported[a] = enabled
 	}
 
 	// Each -vet name must be that of an enabled analyzer.
@@ -610,6 +617,13 @@ func (b *Builder) planAnalysis(md *protocol.Metadata, driverID cache.ActionID, i
 		}
 	}
 	if badNames != nil {
+		// TODO(adonovan): disambiguate a -vet name that a go.vet file
+		// disables from one that no go.vet file enables, e.g.:
+		//  -vet: analyzer printf is disabled by a/go.vet:3:1; -vet cannot override go.vet files
+		//  -vet: analyzer unreachable is not enabled by any go.vet file for these packages
+		//  -vet: unknown analyzer: prnitf
+		// To avoid duplicating the negation rules (again), have
+		// resolveAnalyzers return the "deciding" reference, +ve or -ve.
 		vetNamesErr = fmt.Errorf("-vet: not the name of any enabled analyzer: %s", strings.Join(badNames, ", "))
 		plan.vetNamesFailed = true
 	}
@@ -680,11 +694,11 @@ func (b *Builder) planAnalysis(md *protocol.Metadata, driverID cache.ActionID, i
 // root package, whose references (see load.AnalyzersFor) are refs: it
 // enables the members of each positive reference, as computed by
 // [resolveMembers], and applies negations by pointer (index), or, for a
-// disable by name, by Analyzer.Name. If only is non-nil, only the
-// analyzers of those names run (see analysisState.only). It returns
-// the analyzers whose diagnostics are reported, by index, each with
-// the most specific reference that enabled it.
-func resolveAnalyzers(md *protocol.Metadata, refs []*load.VetRef, members map[*load.VetRef][]*protocol.Member, only []string) map[int]*load.VetRef {
+// disable by name, by Analyzer.Name. It returns the enabled
+// analyzers, by index, each with the most specific reference that
+// enabled it. (The caller applies the -vet flag's selection; see
+// analysisState.only.)
+func resolveAnalyzers(md *protocol.Metadata, refs []*load.VetRef, members map[*load.VetRef][]*protocol.Member) map[int]*load.VetRef {
 	// Enable the members of each positive reference. The first
 	// (most specific) enabling reference of each analyzer wins.
 	enabled := make(map[int]*load.VetRef)
@@ -718,16 +732,6 @@ func resolveAnalyzers(md *protocol.Metadata, refs []*load.VetRef, members map[*l
 		}
 		for _, m := range members[ref] {
 			delete(enabled, m.Analyzer)
-		}
-	}
-
-	// With an explicit -vet flag, only the enabled analyzers it
-	// names run.
-	if only != nil {
-		for h := range enabled {
-			if !slices.Contains(only, md.Analyzers[h].Name) {
-				delete(enabled, h)
-			}
 		}
 	}
 	return enabled
