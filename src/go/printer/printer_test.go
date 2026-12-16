@@ -36,7 +36,6 @@ const (
 	rawFormat
 	normNumber
 	idempotent
-	allowTypeParams
 )
 
 // format parses src, prints the corresponding AST, verifies the resulting
@@ -184,7 +183,7 @@ var data = []entry{
 	{"complit.input", "complit.x", export},
 	{"go2numbers.input", "go2numbers.golden", idempotent},
 	{"go2numbers.input", "go2numbers.norm", normNumber | idempotent},
-	{"generics.input", "generics.golden", idempotent | allowTypeParams},
+	{"generics.input", "generics.golden", idempotent},
 	{"gobuild1.input", "gobuild1.golden", idempotent},
 	{"gobuild2.input", "gobuild2.golden", idempotent},
 	{"gobuild3.input", "gobuild3.golden", idempotent},
