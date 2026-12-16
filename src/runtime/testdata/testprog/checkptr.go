@@ -21,6 +21,7 @@ func init() {
 	register("CheckPtrSmall", CheckPtrSmall)
 	register("CheckPtrSliceOK", CheckPtrSliceOK)
 	register("CheckPtrSliceFail", CheckPtrSliceFail)
+	register("CheckPtrSlicePanic", CheckPtrSlicePanic)
 	register("CheckPtrStringOK", CheckPtrStringOK)
 	register("CheckPtrStringFail", CheckPtrStringFail)
 	register("CheckPtrAlignmentNested", CheckPtrAlignmentNested)
@@ -104,6 +105,24 @@ func CheckPtrSliceFail() {
 	p := new(int64)
 	sink2 = p
 	sink2 = unsafe.Slice(p, 100)
+}
+
+func CheckPtrSlicePanic() {
+	var p *int64
+	n := -1
+	for _, f := range []func(){
+		func() { sink2 = unsafe.Slice(p, 1) },
+		func() { sink2 = unsafe.Slice(new(int64), n) },
+	} {
+		func() {
+			defer func() {
+				if recover() == nil {
+					println("unsafe.Slice did not panic")
+				}
+			}()
+			f()
+		}()
+	}
 }
 
 func CheckPtrStringOK() {
