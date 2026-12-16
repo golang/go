@@ -582,24 +582,31 @@ func (b *Builder) planAnalysis(md *protocol.Metadata, driverID cache.ActionID, i
 
 	// Validate each reference against the metadata, once, recording
 	// its problems, and expand it to the members it selects.
-	// Record the names of the analyzers enabled for some root package.
 	members := make(map[*load.VetRef][]*protocol.Member)
-	enabledNames := make(map[string]bool)
 	for _, ref := range st.refs {
 		if !ref.ByName() {
 			members[ref] = resolveMembers(md, ref)
-			if ref.Decl.Enable {
-				for _, m := range members[ref] {
-					enabledNames[md.Analyzers[m.Analyzer].Name] = true
-				}
-			}
 		}
 	}
 
 	// Apply selectors and negations, and compute the analyzers
-	// reported for each root package.
+	// reported for each root package. Record the names of the
+	// analyzers enabled for some root package, after negations: a
+	// -vet name cannot override a go.vet file's disable.
+	enabledNames := make(map[string]bool)
 	for _, a := range st.roots {
-		plan.reported[a] = resolveAnalyzers(md, st.rootRefs[a], members, st.only)
+		enabled := resolveAnalyzers(md, st.rootRefs[a], members)
+		for h := range enabled {
+			enabledNames[md.Analyzers[h].Name] = true
+		}
+		// With an explicit -vet flag, only the enabled
+		// analyzers it names run.
+		if st.only != nil {
+			maps.DeleteFunc(enabled, func(h int, _ *load.VetRef) bool {
+				return !slices.Contains(st.only, md.Analyzers[h].Name)
+			})
+		}
+		plan.reported[a] = enabled
 	}
 
 	// Each -vet name must be that of an enabled analyzer.
@@ -610,6 +617,13 @@ func (b *Builder) planAnalysis(md *protocol.Metadata, driverID cache.ActionID, i
 		}
 	}
 	if badNames != nil {
+		// TODO(adonovan): disambiguate a -vet name that a go.vet file
+		// disables from one that no go.vet file enables, e.g.:
+		//  -vet: analyzer printf is disabled by a/go.vet:3:1; -vet cannot override go.vet files
+		//  -vet: analyzer unreachable is not enabled by any go.vet file for these packages
+		//  -vet: unknown analyzer: prnitf
+		// To avoid duplicating the negation rules (again), have
+		// resolveAnalyzers return the "deciding" reference, +ve or -ve.
 		vetNamesErr = fmt.Errorf("-vet: not the name of any enabled analyzer: %s", strings.Join(badNames, ", "))
 		plan.vetNamesFailed = true
 	}
@@ -680,11 +694,11 @@ func (b *Builder) planAnalysis(md *protocol.Metadata, driverID cache.ActionID, i
 // root package, whose references (see load.AnalyzersFor) are refs: it
 // enables the members of each positive reference, as computed by
 // [resolveMembers], and applies negations by pointer (index), or, for a
-// disable by name, by Analyzer.Name. If only is non-nil, only the
-// analyzers of those names run (see analysisState.only). It returns
-// the analyzers whose diagnostics are reported, by index, each with
-// the most specific reference that enabled it.
-func resolveAnalyzers(md *protocol.Metadata, refs []*load.VetRef, members map[*load.VetRef][]*protocol.Member, only []string) map[int]*load.VetRef {
+// disable by name, by Analyzer.Name. It returns the enabled
+// analyzers, by index, each with the most specific reference that
+// enabled it. (The caller applies the -vet flag's selection; see
+// analysisState.only.)
+func resolveAnalyzers(md *protocol.Metadata, refs []*load.VetRef, members map[*load.VetRef][]*protocol.Member) map[int]*load.VetRef {
 	// Enable the members of each positive reference. The first
 	// (most specific) enabling reference of each analyzer wins.
 	enabled := make(map[int]*load.VetRef)
@@ -718,16 +732,6 @@ func resolveAnalyzers(md *protocol.Metadata, refs []*load.VetRef, members map[*l
 		}
 		for _, m := range members[ref] {
 			delete(enabled, m.Analyzer)
-		}
-	}
-
-	// With an explicit -vet flag, only the enabled analyzers it
-	// names run.
-	if only != nil {
-		for h := range enabled {
-			if !slices.Contains(only, md.Analyzers[h].Name) {
-				delete(enabled, h)
-			}
 		}
 	}
 	return enabled
@@ -845,27 +849,14 @@ func (b *Builder) analysisVet(ctx context.Context, a *Action) error {
 		_, ok := plan.reported[a][index]
 		return ok
 	}
-	vcfg0, vetDir := buildVetConfig(a)
+	vcfg, vetDir := buildVetConfig(a)
 
 	// The vet config names files generated in vetDir (those generated
-	// by cgo) relative to it, since cmd/vet runs there (see trimObjdir).
-	// The tool runs in the package directory, so make them absolute.
-	absFiles := func(files []string) []string {
-		res := make([]string, len(files))
-		for i, file := range files {
-			if !filepath.IsAbs(file) {
-				file = vetDir + file
-			}
-			res[i] = file
-		}
-		return res
-	}
-	var (
-		goFiles      = absFiles(vcfg0.GoFiles)
-		nonGoFiles   = absFiles(vcfg0.NonGoFiles)
-		ignoredFiles = absFiles(vcfg0.IgnoredFiles)
-		extraInputs  = mkAbsFiles(a.Package.Dir, a.Package.CgoFiles) // original cgo files, read by cgocall
-	)
+	// by cgo) relative to it (see trimObjdir). The tool, like cmd/vet,
+	// runs in vetDir and is given those names, since it records the
+	// names of the files it parses in its outputs (e.g. the export
+	// data), which must not vary from run to run (go.dev/issue/82758).
+	extraInputs := mkAbsFiles(a.Package.Dir, a.Package.CgoFiles) // original cgo files, read by cgocall
 
 	// Compute a key for the package's inputs. (We don't use the
 	// compile action ID, which depends on incidental details of the
@@ -875,10 +866,10 @@ func (b *Builder) analysisVet(ctx context.Context, a *Action) error {
 	// cutoff when a dependency changes but its API does not.
 	pkgID := func() cache.ActionID {
 		h := cache.NewHash("analysis pkg " + a.Package.ImportPath)
-		fmt.Fprintf(h, "id %q\nimportpath %q\ngoversion %q\n", vcfg0.ID, vcfg0.ImportPath, vcfg0.GoVersion)
+		fmt.Fprintf(h, "id %q\nimportpath %q\ngoversion %q\n", vcfg.ID, vcfg.ImportPath, vcfg.GoVersion)
 		// The target configuration.
 		fmt.Fprintf(h, "goos %q\ngoarch %q\ntags %q\ntooltags %q\n", cfg.Goos, cfg.Goarch, cfg.BuildContext.BuildTags, cfg.BuildContext.ToolTags)
-		if m := vcfg0.Module; m != nil {
+		if m := vcfg.Module; m != nil {
 			fmt.Fprintf(h, "module %q %q %q\n", m.Path, m.Version, m.GoVersion)
 		}
 		// Files are identified by name and content. The name
@@ -887,9 +878,13 @@ func (b *Builder) analysisVet(ctx context.Context, a *Action) error {
 		// for files generated (by cgo or -cover) in the work
 		// directory, whose name varies from run to run, and which
 		// are identified by base name.
-		fmt.Fprintf(h, "dir %q\n", vcfg0.Dir)
-		for _, files := range [][]string{goFiles, nonGoFiles, ignoredFiles, extraInputs} {
+		fmt.Fprintf(h, "dir %q\n", vcfg.Dir)
+		for _, files := range [][]string{vcfg.GoFiles, vcfg.NonGoFiles, vcfg.IgnoredFiles, extraInputs} {
 			for _, file := range files {
+				// The go command itself needs absolute names.
+				if !filepath.IsAbs(file) {
+					file = vetDir + file // generated by cgo (see trimObjdir)
+				}
 				name := file
 				if str.HasFilePathPrefix(file, b.WorkDir) {
 					name = filepath.Base(file)
@@ -906,8 +901,8 @@ func (b *Builder) analysisVet(ctx context.Context, a *Action) error {
 		for _, a1 := range deps {
 			depPaths[a1.Package.ImportPath] = true
 		}
-		for _, k := range slices.Sorted(maps.Keys(vcfg0.ImportMap)) {
-			if v := vcfg0.ImportMap[k]; depPaths[v] {
+		for _, k := range slices.Sorted(maps.Keys(vcfg.ImportMap)) {
+			if v := vcfg.ImportMap[k]; depPaths[v] {
 				fmt.Fprintf(h, "importmap %q %q\n", k, v)
 			}
 		}
@@ -971,17 +966,17 @@ func (b *Builder) analysisVet(ctx context.Context, a *Action) error {
 	// Run the tool, if necessary.
 	if len(missing) > 0 || needTypes {
 		areq := &protocol.AnalyzeRequest{
-			ID:           vcfg0.ID,
-			ImportPath:   vcfg0.ImportPath,
-			Dir:          vcfg0.Dir,
-			GoFiles:      goFiles,
-			NonGoFiles:   nonGoFiles,
-			IgnoredFiles: ignoredFiles,
+			ID:           vcfg.ID,
+			ImportPath:   vcfg.ImportPath,
+			Dir:          vcfg.Dir,
+			GoFiles:      vcfg.GoFiles,
+			NonGoFiles:   vcfg.NonGoFiles,
+			IgnoredFiles: vcfg.IgnoredFiles,
 			ExtraInputs:  extraInputs,
-			ImportMap:    vcfg0.ImportMap,
-			GoVersion:    vcfg0.GoVersion,
+			ImportMap:    vcfg.ImportMap,
+			GoVersion:    vcfg.GoVersion,
 			GOARCH:       cfg.Goarch,
-			Module:       protocolModule(vcfg0.Module),
+			Module:       protocolModule(vcfg.Module),
 			TypeImports:  make(map[string]string),
 			Facts:        make(map[int]map[string]string),
 			Outputs:      make(map[int]string),
@@ -997,7 +992,7 @@ func (b *Builder) analysisVet(ctx context.Context, a *Action) error {
 		}
 		if cfg.DebugVetProfile != "" {
 			// Profile is not an input to any cache key.
-			areq.Profile = filepath.Join(cfg.DebugVetProfile, url.PathEscape(vcfg0.ID))
+			areq.Profile = filepath.Join(cfg.DebugVetProfile, url.PathEscape(vcfg.ID))
 		}
 		for i, index := range missing {
 			areq.Outputs[index] = fmt.Sprintf("%spass%d", a.Objdir, i)
@@ -1031,7 +1026,10 @@ func (b *Builder) analysisVet(ctx context.Context, a *Action) error {
 			return err
 		}
 		p := a.Package
-		if err := sh.run(p.Dir, p.ImportPath, b.cCompilerEnv(), cfg.BuildToolexec, st.toolPath, a.Objdir+"analysis.cfg"); err != nil {
+		// Run the tool in vetDir (see above), but report its
+		// output, as usual, relative to the package directory.
+		out, err := sh.runOut(vetDir, b.cCompilerEnv(), cfg.BuildToolexec, st.toolPath, a.Objdir+"analysis.cfg")
+		if err := sh.reportCmd(p.ImportPath, p.Dir, out, err); err != nil {
 			return err
 		}
 
@@ -1054,7 +1052,7 @@ func (b *Builder) analysisVet(ctx context.Context, a *Action) error {
 				return err
 			}
 			if err := json.Unmarshal(data, &res.typeErrs); err != nil {
-				return fmt.Errorf("decoding type errors of %s: %v", vcfg0.ID, err)
+				return fmt.Errorf("decoding type errors of %s: %v", vcfg.ID, err)
 			}
 			if err := cache.PutBytes(c, typeErrsKey, data); err != nil {
 				return err

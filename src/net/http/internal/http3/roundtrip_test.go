@@ -17,6 +17,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -1440,6 +1441,173 @@ func TestRoundTripResponseHeaderTimeout(t *testing.T) {
 			}
 			if got := tc.cc.InFlight(); got != 0 {
 				t.Errorf("cc.InFlight() = %d; want 0", got)
+			}
+		})
+	}
+}
+
+func TestRoundTripTrace(t *testing.T) {
+	for _, test := range []struct {
+		name       string
+		fn         func(ctx context.Context, tc *testClientConn)
+		wantEvents []string
+	}{{
+		name: "no body with 103",
+		fn: func(ctx context.Context, tc *testClientConn) {
+			req, _ := http.NewRequestWithContext(ctx, "GET", "https://example.tld/", nil)
+			rt := tc.roundTrip(req)
+			st := tc.wantStream(streamTypeRequest)
+			st.wantHeaders(nil)
+			st.wantClosed("request has no body")
+
+			st.writeHeaders(http.Header{":status": {"103"}})
+			st.writeHeaders(http.Header{":status": {"200"}})
+			st.CloseWrite()
+			rt.wantStatus(200)
+			rt.response().Body.Close()
+		},
+		wantEvents: []string{"WroteHeaders", "WroteRequest(nil)", "GotFirstResponseByte"},
+	}, {
+		name: "unknown frame before stream reset",
+		fn: func(ctx context.Context, tc *testClientConn) {
+			req, _ := http.NewRequestWithContext(ctx, "GET", "https://example.tld/", nil)
+			rt := tc.roundTrip(req)
+			st := tc.wantStream(streamTypeRequest)
+			st.wantHeaders(nil)
+			st.wantClosed("request has no body")
+
+			// Unknown frame before HEADERS must not trigger GotFirstResponseByte.
+			st.writeVarint(0x1f + 0x21)
+			st.writeVarint(0)
+			st.Flush()
+			synctest.Wait()
+
+			st.Reset(uint64(errH3InternalError))
+			rt.wantError("server reset stream")
+		},
+		wantEvents: []string{"WroteHeaders", "WroteRequest(nil)"},
+	}, {
+		name: "body with 100-continue",
+		fn: func(ctx context.Context, tc *testClientConn) {
+			req, _ := http.NewRequestWithContext(ctx, "POST", "https://example.tld/", strings.NewReader("hello"))
+			req.Header.Set("Expect", "100-continue")
+			rt := tc.roundTrip(req)
+			st := tc.wantStream(streamTypeRequest)
+			st.wantHeaders(nil)
+
+			st.writeHeaders(http.Header{":status": {"100"}})
+			st.wantData([]byte("hello"))
+			st.wantClosed("request body finished")
+			synctest.Wait()
+
+			st.writeHeaders(http.Header{":status": {"200"}})
+			st.CloseWrite()
+			rt.wantStatus(200)
+			rt.response().Body.Close()
+		},
+		wantEvents: []string{"WroteHeaders", "Wait100Continue", "GotFirstResponseByte", "Got100Continue", "WroteRequest(nil)"},
+	}, {
+		name: "100-continue rejected with final response",
+		fn: func(ctx context.Context, tc *testClientConn) {
+			req, _ := http.NewRequestWithContext(ctx, "POST", "https://example.tld/", strings.NewReader("hello"))
+			req.Header.Set("Expect", "100-continue")
+			rt := tc.roundTrip(req)
+			st := tc.wantStream(streamTypeRequest)
+			st.wantHeaders(nil)
+
+			st.writeHeaders(http.Header{":status": {"403"}})
+			st.CloseWrite()
+			rt.wantStatus(403)
+			rt.response().Body.Close()
+		},
+		wantEvents: []string{"WroteHeaders", "Wait100Continue", "GotFirstResponseByte", "WroteRequest(nil)"},
+	}, {
+		name: "100-continue reset before response",
+		fn: func(ctx context.Context, tc *testClientConn) {
+			req, _ := http.NewRequestWithContext(ctx, "POST", "https://example.tld/", strings.NewReader("hello"))
+			req.Header.Set("Expect", "100-continue")
+			rt := tc.roundTrip(req)
+			st := tc.wantStream(streamTypeRequest)
+			st.wantHeaders(nil)
+
+			st.Reset(uint64(errH3InternalError))
+			rt.wantError("server reset stream")
+		},
+		wantEvents: []string{"WroteHeaders", "Wait100Continue", "WroteRequest(err)"},
+	}, {
+		name: "body read error",
+		fn: func(ctx context.Context, tc *testClientConn) {
+			bodyr, bodyw := io.Pipe()
+			req, _ := http.NewRequestWithContext(ctx, "POST", "https://example.tld/", bodyr)
+			rt := tc.roundTrip(req)
+			st := tc.wantStream(streamTypeRequest)
+			st.wantHeaders(nil)
+
+			bodyw.CloseWithError(errors.New("read failed"))
+			rt.wantError("request body read error")
+		},
+		wantEvents: []string{"WroteHeaders", "WroteRequest(err)"},
+	}, {
+		name: "body ignored by server",
+		fn: func(ctx context.Context, tc *testClientConn) {
+			bodyr, bodyw := io.Pipe()
+			defer bodyw.Close()
+			req, _ := http.NewRequestWithContext(ctx, "POST", "https://example.tld/", bodyr)
+			rt := tc.roundTrip(req)
+			st := tc.wantStream(streamTypeRequest)
+			st.wantHeaders(nil)
+
+			st.CloseRead(uint64(errH3NoError))
+			synctest.Wait()
+			bodyw.Write([]byte("ignored"))
+			synctest.Wait()
+
+			st.writeHeaders(http.Header{":status": {"200"}})
+			st.CloseWrite()
+			rt.wantStatus(200)
+			rt.response().Body.Close()
+		},
+		wantEvents: []string{"WroteHeaders", "WroteRequest(err)", "GotFirstResponseByte"},
+	}, {
+		name: "header encode error",
+		fn: func(ctx context.Context, tc *testClientConn) {
+			req, _ := http.NewRequestWithContext(ctx, "GET", "https://example.tld/", nil)
+			req.Header.Set("Connection", "invalid")
+			rt := tc.roundTrip(req)
+			rt.wantError("invalid Connection header")
+		},
+		wantEvents: []string{"WroteRequest(err)"},
+	}} {
+		synctest.Subtest(t, test.name, func(t *testing.T) {
+			tc := newTestClientConn(t)
+			tc.greet()
+
+			var mu sync.Mutex
+			var events []string
+			add := func(s string) {
+				mu.Lock()
+				events = append(events, s)
+				mu.Unlock()
+			}
+			trace := &httptrace.ClientTrace{
+				WroteHeaders:         func() { add("WroteHeaders") },
+				Wait100Continue:      func() { add("Wait100Continue") },
+				Got100Continue:       func() { add("Got100Continue") },
+				GotFirstResponseByte: func() { add("GotFirstResponseByte") },
+				WroteRequest: func(info httptrace.WroteRequestInfo) {
+					if info.Err != nil {
+						add("WroteRequest(err)")
+					} else {
+						add("WroteRequest(nil)")
+					}
+				},
+			}
+			ctx := httptrace.WithClientTrace(t.Context(), trace)
+			test.fn(ctx, tc)
+			mu.Lock()
+			defer mu.Unlock()
+			if !slices.Equal(events, test.wantEvents) {
+				t.Errorf("events = %v, want %v", events, test.wantEvents)
 			}
 		})
 	}

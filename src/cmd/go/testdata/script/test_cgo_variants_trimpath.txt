@@ -1,4 +1,7 @@
 # Check for data races when concurrently building test variants of a cgo package.
+# No cache entry may mention the temporary directory (go.dev/issue/82758),
+# whether go test's vet checks use cmd/vet (the default) or the analysis
+# driver of GOEXPERIMENT=vetfiles, whatever the builder's setting.
 
 [short] skip
 [!cgo] skip
@@ -6,6 +9,13 @@
 env GOCACHE=$WORK/gocache
 env GOTMPDIR=$WORK/tmp
 mkdir $WORK/tmp
+env ORIG_GOEXPERIMENT=$GOEXPERIMENT
+
+env GOEXPERIMENT=$ORIG_GOEXPERIMENT,novetfiles
+go test -run=^$ ./...
+go run ./checkwork $GOCACHE $GOTMPDIR
+
+env GOEXPERIMENT=$ORIG_GOEXPERIMENT,vetfiles
 go test -run=^$ ./...
 go run ./checkwork $GOCACHE $GOTMPDIR
 

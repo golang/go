@@ -25,6 +25,10 @@ type priorityWriteSchedulerRFC9218 struct {
 	// 8 represents u=0 up to u=7, and 2 represents i=false and i=true.
 	heads [8][2]*writeQueue
 
+	// exhausted reports whether a full Pop walk of heads[u][i] found no
+	// frames that could be consumed.
+	exhausted [8][2]bool
+
 	// streams contains a mapping between each stream ID and their metadata, so
 	// we can quickly locate them when needing to, for example, adjust their
 	// priority.
@@ -145,6 +149,7 @@ func (ws *priorityWriteSchedulerRFC9218) AdjustStream(streamID uint32, priority 
 		location: q,
 		priority: priority,
 	}
+	ws.exhausted[u][i] = false
 }
 
 func (ws *priorityWriteSchedulerRFC9218) Push(wr FrameWriteRequest) {
@@ -152,7 +157,8 @@ func (ws *priorityWriteSchedulerRFC9218) Push(wr FrameWriteRequest) {
 		ws.control.push(wr)
 		return
 	}
-	q := ws.streams[wr.StreamID()].location
+	m := ws.streams[wr.StreamID()]
+	q := m.location
 	if q == nil {
 		// This is a closed stream.
 		// wr should not be a HEADERS or DATA frame.
@@ -164,6 +170,7 @@ func (ws *priorityWriteSchedulerRFC9218) Push(wr FrameWriteRequest) {
 		return
 	}
 	q.push(wr)
+	ws.exhausted[m.priority.urgency][m.priority.incremental] = false
 }
 
 func (ws *priorityWriteSchedulerRFC9218) Pop() (FrameWriteRequest, bool) {
@@ -189,7 +196,7 @@ func (ws *priorityWriteSchedulerRFC9218) Pop() (FrameWriteRequest, bool) {
 				i = (i + 1) % 2
 			}
 			q := ws.heads[u][i]
-			if q == nil {
+			if q == nil || ws.exhausted[u][i] {
 				continue
 			}
 			for {
@@ -214,6 +221,7 @@ func (ws *priorityWriteSchedulerRFC9218) Pop() (FrameWriteRequest, bool) {
 				}
 				q = q.next
 				if q == ws.heads[u][i] {
+					ws.exhausted[u][i] = true
 					break
 				}
 			}
@@ -221,4 +229,14 @@ func (ws *priorityWriteSchedulerRFC9218) Pop() (FrameWriteRequest, bool) {
 		}
 	}
 	return FrameWriteRequest{}, false
+}
+
+func (ws *priorityWriteSchedulerRFC9218) Unblock(streamID uint32) {
+	if streamID == 0 {
+		ws.exhausted = [8][2]bool{}
+		return
+	}
+	if m, ok := ws.streams[streamID]; ok {
+		ws.exhausted[m.priority.urgency][m.priority.incremental] = false
+	}
 }

@@ -85,11 +85,14 @@ stderr 'all.go:1:1: gamma$'
 ! stderr 'all.go:1:1: alpha$'
 
 # The -vet flag only disables: a name selected by -vet does not
-# override the user's negations of it, by reference or by name...
-go test -vet=beta ./negmember
-! stderr 'beta'
-go test -vet=gamma ./negname
-! stderr 'gamma'
+# override the user's negations of it, by reference or by name; since
+# the negated analyzer is not enabled, selecting it is an error...
+! go test -vet=beta ./negmember
+stderr '-vet: not the name of any enabled analyzer: beta$'
+! stderr 'negmember.go:1:1: beta$'
+! go test -vet=gamma ./negname
+stderr '-vet: not the name of any enabled analyzer: gamma$'
+! stderr 'negname.go:1:1: gamma$'
 
 # ...nor does it enable an analyzer of the vet suite that no go.vet
 # file enables: a name that is not that of an enabled analyzer is an

@@ -79,6 +79,8 @@ func TestConfigFlags(t *testing.T) {
 	if goarm64().Version != "v9.0" || goarm64().LSE != true || goarm64().Crypto != false {
 		t.Errorf("Wrong parsing of GOARM64=v9.0")
 	}
+	defer func(goarch string) { GOARCH = goarch }(GOARCH)
+	GOARCH = "wasm"
 	os.Setenv("GOWASM", "stackswitch")
 	if !gowasm().StackSwitch {
 		t.Errorf("Wrong parsing of GOWASM=stackswitch")
@@ -88,6 +90,17 @@ func TestConfigFlags(t *testing.T) {
 	if _ = gowasm(); Error == nil {
 		t.Errorf("Wrong parsing of GOWASM=invalid")
 	}
+	GOARCH = "wasm32" // ignores GOWASM, but still checks it
+	Error = nil
+	os.Setenv("GOWASM", "stackswitch")
+	if f := gowasm(); f != (GowasmFeatures{}) || Error != nil {
+		t.Errorf("GOWASM=stackswitch on wasm32: got %+v, %v; want {}, nil", f, Error)
+	}
+	os.Setenv("GOWASM", "invalid")
+	if _ = gowasm(); Error == nil {
+		t.Errorf("Wrong parsing of GOWASM=invalid on wasm32")
+	}
+	Error = nil
 }
 
 func TestGoarm64FeaturesSupports(t *testing.T) {
@@ -157,6 +170,9 @@ func TestGogoarchTags(t *testing.T) {
 
 	if got, want := GogoarchTags("wasm", "satconv,stackswitch"), []string{"wasm.satconv", "wasm.signext", "wasm.stackswitch"}; strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Errorf("GogoarchTags(wasm, satconv,stackswitch) = %v, want %v", got, want)
+	}
+	if got := GogoarchTags("wasm32", "satconv,stackswitch"); got != nil {
+		t.Errorf("GogoarchTags(wasm32, satconv,stackswitch) = %v, want nil", got)
 	}
 }
 

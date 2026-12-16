@@ -427,7 +427,7 @@
 
 // Zero more than 1024 bytes using a loop.
 (Zero [s] destptr mem) && s > 1024 =>
-	(LoweredZero [s%256] destptr (ADDconst <destptr.Type> destptr [(int32(s)/256-1)*256]) mem)
+	(LoweredZero [s%256] destptr (ADD <destptr.Type> destptr (MOVDconst [(s/256-1)*256])) mem)
 
 // Lowering constants
 (Const(64|32|16|8) [val]) => (MOVDconst [int64(val)])
@@ -861,12 +861,12 @@
 (FMOVSload [off] {sym} ptr1 (FMOVSstore [off] {sym} ptr2 x _)) && ssa.IsSamePtr(ptr1, ptr2) => x
 
 // prefer FPR <-> GPR moves over combined load ops
-(MULLDload <t> [off] {sym} x ptr1 (FMOVDstore [off] {sym} ptr2 y _)) && ssa.IsSamePtr(ptr1, ptr2) => (MULLD x (LGDR <t> y))
-(ADDload   <t> [off] {sym} x ptr1 (FMOVDstore [off] {sym} ptr2 y _)) && ssa.IsSamePtr(ptr1, ptr2) => (ADD   x (LGDR <t> y))
-(SUBload   <t> [off] {sym} x ptr1 (FMOVDstore [off] {sym} ptr2 y _)) && ssa.IsSamePtr(ptr1, ptr2) => (SUB   x (LGDR <t> y))
-(ORload    <t> [off] {sym} x ptr1 (FMOVDstore [off] {sym} ptr2 y _)) && ssa.IsSamePtr(ptr1, ptr2) => (OR    x (LGDR <t> y))
-(ANDload   <t> [off] {sym} x ptr1 (FMOVDstore [off] {sym} ptr2 y _)) && ssa.IsSamePtr(ptr1, ptr2) => (AND   x (LGDR <t> y))
-(XORload   <t> [off] {sym} x ptr1 (FMOVDstore [off] {sym} ptr2 y _)) && ssa.IsSamePtr(ptr1, ptr2) => (XOR   x (LGDR <t> y))
+(MULLDload [off] {sym} x ptr1 (FMOVDstore [off] {sym} ptr2 y _)) && ssa.IsSamePtr(ptr1, ptr2) => (MULLD x (LGDR <typ.UInt64> y))
+(ADDload   [off] {sym} x ptr1 (FMOVDstore [off] {sym} ptr2 y _)) && ssa.IsSamePtr(ptr1, ptr2) => (ADD   x (LGDR <typ.UInt64> y))
+(SUBload   [off] {sym} x ptr1 (FMOVDstore [off] {sym} ptr2 y _)) && ssa.IsSamePtr(ptr1, ptr2) => (SUB   x (LGDR <typ.UInt64> y))
+(ORload    [off] {sym} x ptr1 (FMOVDstore [off] {sym} ptr2 y _)) && ssa.IsSamePtr(ptr1, ptr2) => (OR    x (LGDR <typ.UInt64> y))
+(ANDload   [off] {sym} x ptr1 (FMOVDstore [off] {sym} ptr2 y _)) && ssa.IsSamePtr(ptr1, ptr2) => (AND   x (LGDR <typ.UInt64> y))
+(XORload   [off] {sym} x ptr1 (FMOVDstore [off] {sym} ptr2 y _)) && ssa.IsSamePtr(ptr1, ptr2) => (XOR   x (LGDR <typ.UInt64> y))
 
 // detect attempts to set/clear the sign bit
 // may need to be reworked when NIHH/OIHH are added

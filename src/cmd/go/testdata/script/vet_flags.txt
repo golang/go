@@ -142,11 +142,11 @@ stderr 'src[/\\]go.vet:\d+:1: internal/analysis/suite/vet.Suite\[\*\] for std/..
 ! stderr 'unsafeptr|unreachable'
 
 # Nor can -vet override them: it only selects among the analyzers they
-# enable.
+# enable, so naming any other analyzer is an error.
 ! go test -vet=unreachable -run=none .
 stderr '^-vet: not the name of any enabled analyzer: unreachable$'
-go test -debug-vetconfig -vet=unreachable encoding/binary
-stderr '^vet config: no analyzers enabled$'
+! go test -vet=unreachable -run=none encoding/binary
+stderr '^-vet: not the name of any enabled analyzer: unreachable$'
 env GOEXPERIMENT=$ORIG_GOEXPERIMENT,novetfiles
 
 -- go.mod --

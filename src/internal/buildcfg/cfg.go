@@ -439,6 +439,11 @@ func gowasm() GowasmFeatures {
 	if err != nil {
 		Error = err
 	}
+	if GOARCH == "wasm32" {
+		// No GOWASM feature applies to wasm32.
+		// TODO(go.dev/issue/81963): support stack switching on wasm32.
+		return GowasmFeatures{}
+	}
 	return f
 }
 
@@ -485,7 +490,7 @@ func GOGOARCH() (name, value string) {
 		return "GOPPC64", fmt.Sprintf("power%d", GOPPC64)
 	case "riscv64":
 		return "GORISCV64", fmt.Sprintf("rva%du64", GORISCV64)
-	case "wasm", "wasm32":
+	case "wasm":
 		return "GOWASM", GOWASM.String()
 	}
 	return "", ""
@@ -558,7 +563,7 @@ func GogoarchTags(goarch, archEnv string) []string {
 			list = append(list, goarch+"."+"rva23u64")
 		}
 		return list
-	case "wasm", "wasm32":
+	case "wasm":
 		f, err := ParseGowasm(archEnv)
 		var list []string
 		// SatConv is always enabled

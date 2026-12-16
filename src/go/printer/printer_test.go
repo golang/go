@@ -209,6 +209,16 @@ func TestFiles(t *testing.T) {
 	}
 }
 
+// TestManual is for manual one-off testing of testdata/manual.input, typically for debugging.
+// Modify the empty package in testdata/manual.input as desired to debug a formatting issue.
+// Use "go test -run Manual -update" to create/update testdata/manual.golden.
+func TestManual(t *testing.T) {
+	t.Parallel()
+	source := filepath.Join(dataDir, "manual.input")
+	golden := filepath.Join(dataDir, "manual.golden")
+	check(t, source, golden, idempotent)
+}
+
 // TestLineComments, using a simple test case, checks that consecutive line
 // comments are properly terminated with a newline even if the AST position
 // information is incorrect.
