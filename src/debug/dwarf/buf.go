@@ -29,7 +29,8 @@ type dataFormat interface {
 	// DWARF version number. Zero means unknown.
 	version() int
 
-	// 64-bit DWARF format?
+	// dwarf64 reports whether the DWARF format is 64-bit.
+	// The second result reports whether the format is known.
 	dwarf64() (dwarf64 bool, isKnown bool)
 
 	// Size of an address, in bytes. Zero means unknown.

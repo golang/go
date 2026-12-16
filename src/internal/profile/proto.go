@@ -28,7 +28,7 @@ import (
 )
 
 type buffer struct {
-	field int
+	field uint64
 	typ   int
 	u64   uint64
 	data  []byte
@@ -205,7 +205,7 @@ func decodeField(b *buffer, data []byte) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	b.field = int(x >> 3)
+	b.field = x >> 3
 	b.typ = int(x & 7)
 	b.data = nil
 	b.u64 = 0
@@ -265,7 +265,7 @@ func decodeMessage(b *buffer, m message) error {
 		if err != nil {
 			return err
 		}
-		if b.field >= len(dec) || dec[b.field] == nil {
+		if b.field >= uint64(len(dec)) || dec[b.field] == nil {
 			continue
 		}
 		if err := dec[b.field](b, m); err != nil {

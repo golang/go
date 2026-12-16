@@ -267,9 +267,10 @@ func (l *linker) relocFuncExt(w *pkgbits.Encoder, name *ir.Name) {
 	w.Sync(pkgbits.SyncFuncExt)
 
 	l.pragmaFlag(w, name.Func.Pragma)
+	w.Bool(name.Func.Wrapper())
 	l.linkname(w, name)
 
-	if buildcfg.GOARCH == "wasm" {
+	if buildcfg.GOARCH == "wasm" || buildcfg.GOARCH == "wasm32" {
 		if name.Func.WasmImport != nil {
 			w.String(name.Func.WasmImport.Module)
 			w.String(name.Func.WasmImport.Name)

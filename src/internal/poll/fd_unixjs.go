@@ -43,7 +43,9 @@ func (fd *FD) Fchdir() error {
 		return err
 	}
 	defer fd.decref()
-	return syscall.Fchdir(fd.Sysfd)
+	return ignoringEINTR(func() error {
+		return syscall.Fchdir(fd.Sysfd)
+	})
 }
 
 // ReadDirent wraps syscall.ReadDirent.

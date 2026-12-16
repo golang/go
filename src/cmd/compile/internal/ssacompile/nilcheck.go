@@ -272,6 +272,14 @@ func nilcheckelim2(f *ssa.Func) {
 				unnecessary.Clear()
 			}
 
+			// Any use of a pointer, other than the FaultOnNil* ones identified below,
+			// cause the nil check on that pointer to be needed.
+			// The other use could be pointer arithmetic, a load with a large offset, etc.
+			// See issue 80518.
+			for _, a := range v.Args {
+				unnecessary.Remove(a.ID)
+			}
+
 			// Find any pointers that this op is guaranteed to fault on if nil.
 			var ptrstore [2]*ssa.Value
 			ptrs := ptrstore[:0]

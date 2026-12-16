@@ -317,7 +317,7 @@ func dname(name, tag string, pkg *types.Pkg, exported, embedded bool) *obj.LSym 
 // backing array of the []method field should be written.
 func dextratype(lsym *obj.LSym, off int64, t *types.Type, dataAdd int) {
 	m := methods(t)
-	if t.Sym() == nil && len(m) == 0 {
+	if t.Sym() == nil && len(m) == 0 && !t.NotInHeap() {
 		base.Fatalf("extra requested of type with no extra info %v", t)
 	}
 	noff := types.RoundUp(off, int64(types.PtrSize))
@@ -345,7 +345,15 @@ func dextratype(lsym *obj.LSym, off int64, t *types.Type, dataAdd int) {
 	c.Field("Mcount").WriteUint16(uint16(mcount))
 	c.Field("Xcount").WriteUint16(uint16(xcount))
 	c.Field("Moff").WriteUint32(uint32(dataAdd))
-	// Note: there is an unused uint32 field here.
+	var uflags abi.UFlag
+	if t.IsSIMD() {
+		uflags |= abi.UFlagSIMD
+	}
+	if t.NotInHeap() {
+		uflags |= abi.UFlagNotInHeap
+	}
+	c.Field("Flags").WriteUint16(uint16(uflags))
+	// Note: there is an unused uint16 of padding here.
 
 	// Write the backing array for the []method field.
 	array := rttype.NewArrayCursor(lsym, off+int64(dataAdd), rttype.Method, mcount)
@@ -700,7 +708,6 @@ func writeType(t *types.Type) *obj.LSym {
 		// noalg instance of the same type, it left out the algorithms this
 		// instance needs, so fill them in, including TFlagRegularMemory.
 		if lsym.WeakDef() && !types.TypeHasNoAlg(t) {
-			lsym.Set(obj.AttrWeakDef, false)
 			if eqfunc := geneq(t); eqfunc != nil {
 				objw.SymPtr(lsym, int(rttype.Type.OffsetOf("Equal")), eqfunc, 0)
 			}
@@ -708,6 +715,10 @@ func writeType(t *types.Type) *obj.LSym {
 				off := int(rttype.Type.OffsetOf("TFlag"))
 				objw.Uint8(lsym, off, lsym.P[off]|uint8(abi.TFlagRegularMemory))
 			}
+			// The noalg instance was also marked weak and left out of the
+			// typelinks table. Redo those decisions for the descriptor we
+			// have now.
+			setAlgAttrs(lsym, t)
 		}
 		return lsym
 	}
@@ -748,6 +759,7 @@ func writeType(t *types.Type) *obj.LSym {
 	// | internal/abi.UncommonType      |   dextratype
 	// | This section is optional,      |
 	// | if type has a name or methods  |
+	// | or uncommon flags              |
 	// +--------------------------------+                            - C
 	// | variable-length data           |   code in the switch below
 	// | referenced by                  |
@@ -761,8 +773,12 @@ func writeType(t *types.Type) *obj.LSym {
 	// internal/abi.Type.DescriptorSize is aware of this type layout,
 	// and must be changed if the layout change.
 
-	// UncommonType section is included if we have a name or a method.
-	extra := t.Sym() != nil || len(methods(t)) != 0
+	// UncommonType section is included if we have a name, methods,
+	// or uncommon flags. This must agree with types.hasUncommon,
+	// which decides TFlagUncommon.
+	// NotInHeap is only final once t's size is computed.
+	types.CalcSize(t)
+	extra := t.Sym() != nil || len(methods(t)) != 0 || t.NotInHeap()
 
 	// Decide the underlying type of the descriptor, and remember
 	// the size we need for variable-length data.
@@ -939,6 +955,18 @@ func writeType(t *types.Type) *obj.LSym {
 
 	objw.Global(lsym, int32(E), int16(dupok|obj.RODATA))
 
+	setAlgAttrs(lsym, t)
+	lsym.Align = int16(types.PtrSize)
+
+	return lsym
+}
+
+// setAlgAttrs sets the attributes of t's descriptor symbol that depend on
+// whether the descriptor carries the type's hash and equality algorithms.
+// Both the code that writes a descriptor and the code that upgrades a noalg
+// descriptor into a full one must set all of them, so they live here
+// together. See issue #82462 for what happens when the two disagree.
+func setAlgAttrs(lsym *obj.LSym, t *types.Type) {
 	// A noalg type gets a descriptor without the type's hash and equality
 	// algorithms, because this package has no use for them. Another package
 	// may well have one, and emit a descriptor for the same type that does
@@ -946,49 +974,46 @@ func writeType(t *types.Type) *obj.LSym {
 	// mark this one weak: the descriptor with the algorithms is usable
 	// everywhere this one is, and has to be the one the linker keeps.
 	// See cmd/internal/obj.AttrWeakDef.
-	if types.TypeHasNoAlg(t) {
-		lsym.Set(obj.AttrWeakDef, true)
-	}
+	lsym.Set(obj.AttrWeakDef, types.TypeHasNoAlg(t))
+	lsym.Set(obj.AttrMakeTypelink, needTypelink(t))
+}
 
-	// The linker will leave a table of all the typelinks for
-	// types in the binary, so the runtime can find them.
-	//
+// needTypelink reports whether t's descriptor belongs in the table of
+// typelinks that the linker leaves for the runtime to find.
+func needTypelink(t *types.Type) bool {
+	// Do not put Noalg types in typelinks. See issue #22605.
+	if types.TypeHasNoAlg(t) {
+		return false
+	}
 	// When buildmode=shared, all types are in typelinks so the
 	// runtime can deduplicate type pointers.
-	keep := base.Ctxt.Flag_dynlink
-	if !keep && t.Sym() == nil {
-		// For an unnamed type, we only need the link if the type can
-		// be created at run time by reflect.PointerTo and similar
-		// functions. If the type exists in the program, those
-		// functions must return the existing type structure rather
-		// than creating a new one.
-		switch t.Kind() {
-		case types.TPTR, types.TARRAY, types.TCHAN, types.TFUNC, types.TMAP, types.TSLICE, types.TSTRUCT:
-			keep = true
-		}
+	if base.Ctxt.Flag_dynlink {
+		return true
 	}
-	// Do not put Noalg types in typelinks.  See issue #22605.
-	if types.TypeHasNoAlg(t) {
-		keep = false
+	if t.Sym() != nil {
+		return false
 	}
-	lsym.Set(obj.AttrMakeTypelink, keep)
-	lsym.Align = int16(types.PtrSize)
-
-	return lsym
+	// For an unnamed type, we only need the link if the type can
+	// be created at run time by reflect.PointerTo and similar
+	// functions. If the type exists in the program, those
+	// functions must return the existing type structure rather
+	// than creating a new one.
+	switch t.Kind() {
+	case types.TPTR, types.TARRAY, types.TCHAN, types.TFUNC, types.TMAP, types.TSLICE, types.TSTRUCT:
+		return true
+	}
+	return false
 }
 
 // InterfaceMethodOffset returns the offset of the i-th method in the interface
 // type descriptor, ityp.
 func InterfaceMethodOffset(ityp *types.Type, i int64) int64 {
 	// interface type descriptor layout is struct {
-	//   _type        // commonSize
-	//   pkgpath      // 1 word
-	//   []imethod    // 3 words (pointing to [...]imethod below)
+	//   internal/abi.InterfaceType
 	//   uncommontype // uncommonSize
 	//   [...]imethod
 	// }
-	// The size of imethod is 8.
-	return int64(commonSize()+4*types.PtrSize+uncommonSize(ityp)) + i*8
+	return rttype.InterfaceType.Size() + int64(uncommonSize(ityp)) + i*rttype.IMethod.Size()
 }
 
 // NeedRuntimeType ensures that a runtime type descriptor is emitted for t.
@@ -1096,7 +1121,7 @@ func writeITab(lsym *obj.LSym, typ, iface *types.Type, allowNonImplement bool) {
 		var a rttype.ArrayCursor
 		a, delta = c.ModifyArray(len(entries))
 		for i, fn := range entries {
-			a.Elem(i).WritePtrWeak(fn) // method pointer for each method
+			a.Elem(i).WriteFuncPtrWeak(fn) // method pointer for each method
 		}
 	}
 	// Nothing writes static itabs, so they are read only.

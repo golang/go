@@ -41,7 +41,7 @@ func encodeSIMD(dst, src []byte) int {
 // 0x0L0H: the two nibbles in output order, which one in-lane byte
 // shuffle turns into digits.
 func encodeBlock(digits archsimd.Uint8x32, spread archsimd.Uint16x16, src *[16]uint8, dst *[32]uint8) {
-	w := archsimd.LoadUint8x16Array(src).ExtendToUint16().Mul(spread).ShiftAllRight(4)
+	w := archsimd.Uint8x32{}.SetLo(archsimd.LoadUint8x16Array(src)).ExtendToUint16().Mul(spread).ShiftAllRight(4)
 	digits.PermuteOrZeroGrouped(w.AsUint8x32().AsInt8x32()).StoreArray(dst)
 }
 

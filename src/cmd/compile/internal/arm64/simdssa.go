@@ -157,16 +157,16 @@ func ssaGenSIMDValue(s *ssagen.State, v *ssa.Value) bool {
 		ssaop.OpARM64VUMIN16B,
 		ssaop.OpARM64VMUL16B,
 		ssaop.OpARM64VORR16B,
-		ssaop.OpARM64VORN16B,
-		ssaop.OpARM64VSQSHL16B,
-		ssaop.OpARM64VUQSHL16B,
 		ssaop.OpARM64VSSHL16B,
 		ssaop.OpARM64VUSHL16B,
+		ssaop.OpARM64VSQSHL16B,
+		ssaop.OpARM64VUQSHL16B,
 		ssaop.OpARM64VSUB16B,
 		ssaop.OpARM64VSQSUB16B,
 		ssaop.OpARM64VUQSUB16B,
 		ssaop.OpARM64VCMTST16B,
-		ssaop.OpARM64VEOR16B:
+		ssaop.OpARM64VEOR16B,
+		ssaop.OpARM64VORN16B:
 		p = simdV21(s, v, arm64.ARNG_16B)
 
 	case ssaop.OpARM64VFADD2D,
@@ -195,10 +195,10 @@ func ssaGenSIMDValue(s *ssagen.State, v *ssa.Value) bool {
 		ssaop.OpARM64VFMAX2D,
 		ssaop.OpARM64VFMIN2D,
 		ssaop.OpARM64VFMUL2D,
-		ssaop.OpARM64VSQSHL2D,
-		ssaop.OpARM64VUQSHL2D,
 		ssaop.OpARM64VSSHL2D,
 		ssaop.OpARM64VUSHL2D,
+		ssaop.OpARM64VSQSHL2D,
+		ssaop.OpARM64VUQSHL2D,
 		ssaop.OpARM64VFSUB2D,
 		ssaop.OpARM64VSUB2D,
 		ssaop.OpARM64VSQSUB2D,
@@ -243,10 +243,10 @@ func ssaGenSIMDValue(s *ssagen.State, v *ssa.Value) bool {
 		ssaop.OpARM64VUMIN4S,
 		ssaop.OpARM64VFMUL4S,
 		ssaop.OpARM64VMUL4S,
-		ssaop.OpARM64VSQSHL4S,
-		ssaop.OpARM64VUQSHL4S,
 		ssaop.OpARM64VSSHL4S,
 		ssaop.OpARM64VUSHL4S,
+		ssaop.OpARM64VSQSHL4S,
+		ssaop.OpARM64VUQSHL4S,
 		ssaop.OpARM64VFSUB4S,
 		ssaop.OpARM64VSUB4S,
 		ssaop.OpARM64VSQSUB4S,
@@ -280,10 +280,10 @@ func ssaGenSIMDValue(s *ssagen.State, v *ssa.Value) bool {
 		ssaop.OpARM64VSMIN8H,
 		ssaop.OpARM64VUMIN8H,
 		ssaop.OpARM64VMUL8H,
-		ssaop.OpARM64VSQSHL8H,
-		ssaop.OpARM64VUQSHL8H,
 		ssaop.OpARM64VSSHL8H,
 		ssaop.OpARM64VUSHL8H,
+		ssaop.OpARM64VSQSHL8H,
+		ssaop.OpARM64VUQSHL8H,
 		ssaop.OpARM64VSUB8H,
 		ssaop.OpARM64VSQSUB8H,
 		ssaop.OpARM64VUQSUB8H,
@@ -308,16 +308,19 @@ func ssaGenSIMDValue(s *ssagen.State, v *ssa.Value) bool {
 	case ssaop.OpARM64VMLA8H:
 		p = simdV31ResultInArg0(s, v, arm64.ARNG_8H)
 
-	case ssaop.OpARM64VMOVBextr:
+	case ssaop.OpARM64VSMOVBextr,
+		ssaop.OpARM64VMOVBextr:
 		p = simdVgpImmIn1(s, v, arm64.ARNG_B)
 
 	case ssaop.OpARM64VMOVDextr:
 		p = simdVgpImmIn1(s, v, arm64.ARNG_D)
 
-	case ssaop.OpARM64VMOVHextr:
+	case ssaop.OpARM64VSMOVHextr,
+		ssaop.OpARM64VMOVHextr:
 		p = simdVgpImmIn1(s, v, arm64.ARNG_H)
 
-	case ssaop.OpARM64VMOVSextr:
+	case ssaop.OpARM64VSMOVSextr,
+		ssaop.OpARM64VMOVSextr:
 		p = simdVgpImmIn1(s, v, arm64.ARNG_S)
 
 	case ssaop.OpARM64VMOVBins:
@@ -392,7 +395,8 @@ func ssaGenSIMDValue(s *ssagen.State, v *ssa.Value) bool {
 		p = simdV11ImmLong(s, v, arm64.ARNG_8H)
 
 	case ssaop.OpARM64VSMULL16B,
-		ssaop.OpARM64VUMULL16B:
+		ssaop.OpARM64VUMULL16B,
+		ssaop.OpARM64VPMULL16B:
 		p = simdV21Long(s, v, arm64.ARNG_16B)
 
 	case ssaop.OpARM64VPMULL2D:
@@ -460,7 +464,8 @@ func ssaGenSIMDValue(s *ssagen.State, v *ssa.Value) bool {
 		p = simdV11ImmLong2(s, v, arm64.ARNG_8H)
 
 	case ssaop.OpARM64VSMULL2_16B,
-		ssaop.OpARM64VUMULL2_16B:
+		ssaop.OpARM64VUMULL2_16B,
+		ssaop.OpARM64VPMULL2_16B:
 		p = simdV21Long2(s, v, arm64.ARNG_16B)
 
 	case ssaop.OpARM64VPMULL2_2D:

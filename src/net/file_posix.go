@@ -44,6 +44,9 @@ func newFileFD(f *os.File) (*netFD, error) {
 	laddr := fd.addrFunc()(lsa)
 	raddr := fd.addrFunc()(rsa)
 	fd.net = laddr.Network()
+	if a, ok := laddr.(*UDPAddr); ok && a.Port == 0 {
+		fd.pfd.Unbound = true
+	}
 	if err := fd.init(); err != nil {
 		fd.Close()
 		return nil, err

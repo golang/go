@@ -27,6 +27,11 @@ func TestIsPrint(t *testing.T) {
 
 // Verify that our IsGraphic agrees with unicode.IsGraphic.
 func TestIsGraphic(t *testing.T) {
+	// A negative rune whose low 16 bits are U+00A0 is not graphic.
+	if r := rune(0x00A0 - 1<<16); IsGraphic(r) {
+		t.Errorf("IsGraphic(%d)=true incorrect", r)
+	}
+
 	n := 0
 	for r := rune(0); r <= unicode.MaxRune; r++ {
 		if IsGraphic(r) != unicode.IsGraphic(r) {
@@ -103,6 +108,42 @@ func BenchmarkQuoteRune(b *testing.B) {
 	}
 }
 
+var quoteRuneResult string
+
+func BenchmarkQuoteRuneEscaping(b *testing.B) {
+	cases := []struct {
+		name string
+		r    rune
+	}{
+		{"ASCII", 'a'},
+		{"Control", '\n'},
+		{"NonASCII", '界'},
+		{"GraphicSpace", '\u2000'},
+		{"NonBMP", '\U0010ffff'},
+		{"Invalid", -1},
+	}
+	for _, tc := range cases {
+		b.Run("QuoteRune/"+tc.name, func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				quoteRuneResult = QuoteRune(tc.r)
+			}
+		})
+		b.Run("QuoteRuneToASCII/"+tc.name, func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				quoteRuneResult = QuoteRuneToASCII(tc.r)
+			}
+		})
+		b.Run("QuoteRuneToGraphic/"+tc.name, func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				quoteRuneResult = QuoteRuneToGraphic(tc.r)
+			}
+		})
+	}
+}
+
 var benchQuoteBuf []byte
 
 func BenchmarkAppendQuote(b *testing.B) {
@@ -129,9 +170,12 @@ type quoteRuneTest struct {
 var quoterunetests = []quoteRuneTest{
 	{'a', `'a'`, `'a'`, `'a'`},
 	{'\a', `'\a'`, `'\a'`, `'\a'`},
+	{'\'', `'\''`, `'\''`, `'\''`},
 	{'\\', `'\\'`, `'\\'`, `'\\'`},
 	{0xFF, `'ÿ'`, `'\u00ff'`, `'ÿ'`},
 	{0x263a, `'☺'`, `'\u263a'`, `'☺'`},
+	{0x1f600, `'😀'`, `'\U0001f600'`, `'😀'`},
+	{-1, `'�'`, `'\ufffd'`, `'�'`},
 	{0xdead, `'�'`, `'\ufffd'`, `'�'`},
 	{0xfffd, `'�'`, `'\ufffd'`, `'�'`},
 	{0x0010ffff, `'\U0010ffff'`, `'\U0010ffff'`, `'\U0010ffff'`},
@@ -173,6 +217,29 @@ func TestQuoteRuneToGraphic(t *testing.T) {
 		if out := AppendQuoteRuneToGraphic([]byte("abc"), tt.in); string(out) != "abc"+tt.graphic {
 			t.Errorf("AppendQuoteRuneToGraphic(%q, %U) = %s, want %s", "abc", tt.in, out, "abc"+tt.graphic)
 		}
+	}
+}
+
+func TestQuoteRuneAllocs(t *testing.T) {
+	for _, variant := range []struct {
+		name  string
+		quote func(rune) string
+	}{
+		{"QuoteRune", QuoteRune},
+		{"QuoteRuneToASCII", QuoteRuneToASCII},
+		{"QuoteRuneToGraphic", QuoteRuneToGraphic},
+	} {
+		t.Run(variant.name, func(t *testing.T) {
+			for _, tt := range quoterunetests {
+				// Retain the result so the returned string escapes the call.
+				allocs := testing.AllocsPerRun(100, func() {
+					quoteRuneResult = variant.quote(tt.in)
+				})
+				if allocs > 1 {
+					t.Errorf("%s(%U) allocated %g times; want at most 1", variant.name, tt.in, allocs)
+				}
+			}
+		})
 	}
 }
 
@@ -258,13 +325,22 @@ var unquotetests = []unQuoteTest{
 	{`'☹'`, "☹"},
 	{`'\a'`, "\a"},
 	{`'\x10'`, "\x10"},
-	{`'\377'`, "\377"},
 	{`'\u1234'`, "\u1234"},
 	{`'\U00010111'`, "\U00010111"},
 	{`'\t'`, "\t"},
 	{`' '`, " "},
 	{`'\''`, "'"},
 	{`'"'`, "\""},
+
+	// The correct result is the UTF-8 encoding of the rune,
+	// not a string whose sole byte has the same numeric
+	// value as the rune; see go.dev/issue/82205.
+	{`'\377'`, "\u00ff"},
+	{`'\xff'`, "\u00ff"},
+	{`'\u00ff'`, "\u00ff"},
+	{`'\U000000ff'`, "\u00ff"},
+	{`'\x80'`, "\u0080"},
+	{`'\200'`, "\u0080"},
 
 	{"``", ``},
 	{"`a`", `a`},

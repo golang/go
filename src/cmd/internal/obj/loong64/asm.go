@@ -7,6 +7,7 @@ package loong64
 import (
 	"cmd/internal/obj"
 	"cmd/internal/objabi"
+	"errors"
 	"fmt"
 	"log"
 	"math/bits"
@@ -239,7 +240,7 @@ var optab = []Optab{
 	{AVMOVQ, C_SOREG_12, C_NONE, C_NONE, C_VREG, C_NONE, 8, 4, REGZERO, 0},
 	{AVMOVQ, C_VREG, C_NONE, C_NONE, C_ROFF, C_NONE, 20, 4, 0, 0},
 	{AVMOVQ, C_ROFF, C_NONE, C_NONE, C_VREG, C_NONE, 21, 4, 0, 0},
-	{AVMOVQ, C_SOREG_12, C_NONE, C_NONE, C_ARNG, C_NONE, 42, 4, 0, 0}, // vldrepl.{b/h/w/d}
+	{AVMOVQ, C_SOREG_16, C_NONE, C_NONE, C_ARNG, C_NONE, 42, 4, 0, 0}, // vldrepl.{b/h/w/d}
 	{AVMOVQ, C_ELEM, C_NONE, C_NONE, C_SOREG_12, C_NONE, 43, 4, 0, 0}, // vstelm.{b/h/w/d}
 	// moving data between registers
 	{AVMOVQ, C_VREG, C_NONE, C_NONE, C_VREG, C_NONE, 1, 4, 0, 0},
@@ -255,7 +256,7 @@ var optab = []Optab{
 	{AXVMOVQ, C_SAUTO, C_NONE, C_NONE, C_XREG, C_NONE, 8, 4, REGSP, 0},
 	{AXVMOVQ, C_XREG, C_NONE, C_NONE, C_ROFF, C_NONE, 20, 4, 0, 0},
 	{AXVMOVQ, C_ROFF, C_NONE, C_NONE, C_XREG, C_NONE, 21, 4, 0, 0},
-	{AXVMOVQ, C_SOREG_12, C_NONE, C_NONE, C_ARNG, C_NONE, 42, 4, 0, 0}, // xvldrepl.{b/h/w/d}
+	{AXVMOVQ, C_SOREG_16, C_NONE, C_NONE, C_ARNG, C_NONE, 42, 4, 0, 0}, // xvldrepl.{b/h/w/d}
 	{AXVMOVQ, C_ELEM, C_NONE, C_NONE, C_SOREG_12, C_NONE, 43, 4, 0, 0}, // xvstelm.{b/h/w/d}
 	// moving data between registers
 	{AXVMOVQ, C_XREG, C_NONE, C_NONE, C_XREG, C_NONE, 1, 4, 0, 0},
@@ -286,10 +287,11 @@ var optab = []Optab{
 	{ABFPT, C_NONE, C_NONE, C_NONE, C_BRAN, C_NONE, 6, 4, 0, 0},
 	{ABFPT, C_FCCREG, C_NONE, C_NONE, C_BRAN, C_NONE, 6, 4, 0, 0},
 	// jmp and call
-	{AJMP, C_NONE, C_NONE, C_NONE, C_BRAN, C_NONE, 11, 4, 0, 0},        // b
-	{AJAL, C_NONE, C_NONE, C_NONE, C_BRAN, C_NONE, 11, 4, 0, 0},        // bl
-	{AJMP, C_NONE, C_NONE, C_NONE, C_ZOREG, C_NONE, 18, 4, REGZERO, 0}, // jirl r0, rj, 0
-	{AJAL, C_NONE, C_NONE, C_NONE, C_ZOREG, C_NONE, 18, 4, REGLINK, 0}, // jirl r1, rj, 0
+	{AJMP, C_NONE, C_NONE, C_NONE, C_BRAN, C_NONE, 11, 4, 0, 0},           // b
+	{AJAL, C_NONE, C_NONE, C_NONE, C_BRAN, C_NONE, 11, 4, 0, 0},           // bl
+	{AJMP, C_NONE, C_NONE, C_NONE, C_SOREG_18, C_NONE, 18, 4, REGZERO, 0}, // jirl r0, rj, 0
+	{AJAL, C_NONE, C_NONE, C_NONE, C_SOREG_18, C_NONE, 18, 4, REGLINK, 0}, // jirl r1, rj, 0
+	{AJAL, C_NONE, C_NONE, C_NONE, C_SOREG_18, C_REG, 18, 4, 0, 0},        // jirl rd, rj, offset
 
 	{ABSTRPICKW, C_U6CON, C_REG, C_U6CON, C_REG, C_NONE, 17, 4, 0, 0},
 	{ABSTRPICKW, C_U6CON, C_REG, C_ZCON, C_REG, C_NONE, 17, 4, 0, 0},
@@ -315,6 +317,9 @@ var optab = []Optab{
 
 	{ASYSCALL, C_NONE, C_NONE, C_NONE, C_NONE, C_NONE, 5, 4, 0, 0},
 	{ASYSCALL, C_U15CON, C_NONE, C_NONE, C_NONE, C_NONE, 5, 4, 0, 0},
+
+	{ACSRRD, C_U15CON, C_NONE, C_NONE, C_REG, C_NONE, 75, 4, 0, 0},
+	{ACSRXCHG, C_U15CON, C_REG, C_NONE, C_REG, C_NONE, 75, 4, 0, 0},
 
 	{AFMADDF, C_FREG, C_FREG, C_NONE, C_FREG, C_NONE, 37, 4, 0, 0},
 	{AFMADDF, C_FREG, C_FREG, C_FREG, C_FREG, C_NONE, 37, 4, 0, 0},
@@ -418,7 +423,7 @@ var optab = []Optab{
 	{AXVSLLV, C_U6CON, C_NONE, C_NONE, C_XREG, C_NONE, 32, 4, 0, 0},
 
 	{AWORD, C_32CON, C_NONE, C_NONE, C_NONE, C_NONE, 38, 4, 0, 0},
-	{AWORD, C_DCON, C_NONE, C_NONE, C_NONE, C_NONE, 61, 4, 0, 0},
+	{AWORD, C_DCON, C_NONE, C_NONE, C_NONE, C_NONE, 38, 8, 0, 0},
 
 	{ANOOP, C_NONE, C_NONE, C_NONE, C_NONE, C_NONE, 49, 4, 0, 0},
 
@@ -775,6 +780,8 @@ func (c *ctxt0) aclass(a *obj.Addr) int {
 				return C_SOREG_12
 			} else if c.instoffset >= -BIG_16 && c.instoffset < BIG_16 {
 				return C_SOREG_16
+			} else if c.instoffset >= -BIG_18 && c.instoffset < BIG_18 {
+				return C_SOREG_18
 			} else if c.instoffset >= -BIG_32 && c.instoffset < BIG_32 {
 				return C_LOREG_32
 			} else {
@@ -1243,11 +1250,15 @@ func cmp(a int, b int) bool {
 		if b == C_ZOREG || b == C_SOREG_8 ||
 			b == C_SOREG_9 || b == C_SOREG_10 ||
 			b == C_SOREG_11 || b == C_SOREG_12 ||
-			b == C_SOREG_16 || b == C_LOREG_32 {
+			b == C_SOREG_16 || b == C_SOREG_18 ||
+			b == C_LOREG_32 {
 			return true
 		}
 
 	case C_LOREG_32:
+		return cmp(C_SOREG_18, b)
+
+	case C_SOREG_18:
 		return cmp(C_SOREG_16, b)
 
 	case C_SOREG_16:
@@ -1523,9 +1534,25 @@ func buildop(ctxt *obj.Link) {
 
 		case AVSHUFB:
 			opset(AVBITSELV, r0)
+			opset(AVFMADDF, r0)
+			opset(AVFMADDD, r0)
+			opset(AVFMSUBF, r0)
+			opset(AVFMSUBD, r0)
+			opset(AVFNMADDF, r0)
+			opset(AVFNMADDD, r0)
+			opset(AVFNMSUBF, r0)
+			opset(AVFNMSUBD, r0)
 
 		case AXVSHUFB:
 			opset(AXVBITSELV, r0)
+			opset(AXVFMADDF, r0)
+			opset(AXVFMADDD, r0)
+			opset(AXVFMSUBF, r0)
+			opset(AXVFMSUBD, r0)
+			opset(AXVFNMADDF, r0)
+			opset(AXVFNMADDD, r0)
+			opset(AXVFNMSUBF, r0)
+			opset(AXVFNMSUBD, r0)
 
 		case AMOVW,
 			AMOVV,
@@ -1540,6 +1567,7 @@ func buildop(ctxt *obj.Link) {
 			AFSEL,
 			AADDV16,
 			ASCQ,
+			ACSRXCHG,
 			obj.ANOP,
 			obj.ATEXT,
 			obj.AFUNCDATA,
@@ -1550,6 +1578,9 @@ func buildop(ctxt *obj.Link) {
 		case ARDTIMELW:
 			opset(ARDTIMEHW, r0)
 			opset(ARDTIMED, r0)
+
+		case ACSRRD:
+			opset(ACSRWR, r0)
 
 		case ACLOW:
 			opset(ACLZW, r0)
@@ -1614,6 +1645,14 @@ func buildop(ctxt *obj.Link) {
 			opset(AVSLTH, r0)
 			opset(AVSLTW, r0)
 			opset(AVSLTV, r0)
+			opset(AVMAXB, r0)
+			opset(AVMAXH, r0)
+			opset(AVMAXW, r0)
+			opset(AVMAXV, r0)
+			opset(AVMINB, r0)
+			opset(AVMINH, r0)
+			opset(AVMINW, r0)
+			opset(AVMINV, r0)
 
 		// xvseq.b xd, xj, xk
 		// xvseqi.b xd, xj, si5
@@ -1625,6 +1664,14 @@ func buildop(ctxt *obj.Link) {
 			opset(AXVSLTH, r0)
 			opset(AXVSLTW, r0)
 			opset(AXVSLTV, r0)
+			opset(AXVMAXB, r0)
+			opset(AXVMAXH, r0)
+			opset(AXVMAXW, r0)
+			opset(AXVMAXV, r0)
+			opset(AXVMINB, r0)
+			opset(AXVMINH, r0)
+			opset(AXVMINW, r0)
+			opset(AXVMINV, r0)
 
 		// vslt.bu vd, vj, vk
 		// vslti.bu vd, vj, ui5
@@ -1632,6 +1679,14 @@ func buildop(ctxt *obj.Link) {
 			opset(AVSLTHU, r0)
 			opset(AVSLTWU, r0)
 			opset(AVSLTVU, r0)
+			opset(AVMAXBU, r0)
+			opset(AVMAXHU, r0)
+			opset(AVMAXWU, r0)
+			opset(AVMAXVU, r0)
+			opset(AVMINBU, r0)
+			opset(AVMINHU, r0)
+			opset(AVMINWU, r0)
+			opset(AVMINVU, r0)
 
 		// xvslt.bu xd, xj, xk
 		// xvslti.bu xd, xj, ui5
@@ -1639,6 +1694,14 @@ func buildop(ctxt *obj.Link) {
 			opset(AXVSLTHU, r0)
 			opset(AXVSLTWU, r0)
 			opset(AXVSLTVU, r0)
+			opset(AXVMAXBU, r0)
+			opset(AXVMAXHU, r0)
+			opset(AXVMAXWU, r0)
+			opset(AXVMAXVU, r0)
+			opset(AXVMINBU, r0)
+			opset(AXVMINHU, r0)
+			opset(AXVMINWU, r0)
+			opset(AXVMINVU, r0)
 
 		// vandi.b vd, vj, ui8
 		case AVANDB:
@@ -1842,6 +1905,18 @@ func buildop(ctxt *obj.Link) {
 			opset(AVMADDWODWHUH, r0)
 			opset(AVMADDWODVWUW, r0)
 			opset(AVMADDWODQVUV, r0)
+			opset(AVFADDF, r0)
+			opset(AVFADDD, r0)
+			opset(AVFSUBF, r0)
+			opset(AVFSUBD, r0)
+			opset(AVFMULF, r0)
+			opset(AVFMULD, r0)
+			opset(AVFDIVF, r0)
+			opset(AVFDIVD, r0)
+			opset(AVFMAXF, r0)
+			opset(AVFMAXD, r0)
+			opset(AVFMINF, r0)
+			opset(AVFMIND, r0)
 
 		// xvadd.b xd, xj, xk
 		case AXVADDB:
@@ -2011,6 +2086,18 @@ func buildop(ctxt *obj.Link) {
 			opset(AXVMADDWODWHUH, r0)
 			opset(AXVMADDWODVWUW, r0)
 			opset(AXVMADDWODQVUV, r0)
+			opset(AXVFADDF, r0)
+			opset(AXVFADDD, r0)
+			opset(AXVFSUBF, r0)
+			opset(AXVFSUBD, r0)
+			opset(AXVFMULF, r0)
+			opset(AXVFMULD, r0)
+			opset(AXVFDIVF, r0)
+			opset(AXVFDIVD, r0)
+			opset(AXVFMAXF, r0)
+			opset(AXVFMAXD, r0)
+			opset(AXVFMINF, r0)
+			opset(AXVFMIND, r0)
 
 		// vpcnt.b vd, vj
 		case AVPCNTB:
@@ -2039,6 +2126,10 @@ func buildop(ctxt *obj.Link) {
 			opset(AVFRINTD, r0)
 			opset(AVFCLASSF, r0)
 			opset(AVFCLASSD, r0)
+			opset(AVMSKLTZB, r0)
+			opset(AVMSKLTZH, r0)
+			opset(AVMSKLTZW, r0)
+			opset(AVMSKLTZV, r0)
 
 		// xvpcnt.b xd, xj
 		case AXVPCNTB:
@@ -2067,6 +2158,10 @@ func buildop(ctxt *obj.Link) {
 			opset(AXVFRINTD, r0)
 			opset(AXVFCLASSF, r0)
 			opset(AXVFCLASSD, r0)
+			opset(AXVMSKLTZB, r0)
+			opset(AXVMSKLTZH, r0)
+			opset(AXVMSKLTZW, r0)
+			opset(AXVMSKLTZV, r0)
 
 		// vsll.b vd, vj, vk
 		// vslli.b vd, vj, ui3
@@ -2464,7 +2559,7 @@ func (c *ctxt0) asmout(p *obj.Prog, o *Optab, out []uint32) {
 				c.ctxt.Diag("branch too far \n%v", p)
 			}
 		}
-		o1 = OP_B_BL(c.opirr(p.As), uint32(v))
+		o1 = OP_B_BL(c.opi(p.As), uint32(v))
 		if p.To.Sym != nil {
 			c.cursym.AddRel(c.ctxt, obj.Reloc{
 				Type: objabi.R_CALLLOONG64,
@@ -2546,12 +2641,19 @@ func (c *ctxt0) asmout(p *obj.Prog, o *Optab, out []uint32) {
 
 		o1 = OP_IRIR(c.opirir(p.As), uint32(msb), uint32(rj), uint32(lsb), uint32(rd))
 
-	case 18: // jmp [r1],0(r2)
-		r := int(p.Reg)
+	case 18: // jmp [r1], offset(r2)
+		r := int(p.RegTo2)
 		if r == 0 {
 			r = int(o.param)
 		}
-		o1 = OP_RRR(c.oprrr(p.As), uint32(0), uint32(p.To.Reg), uint32(r))
+
+		v := int32(p.To.Offset) >> 2
+		if v < -1<<15 || v >= 1<<15 {
+			c.ctxt.Diag("offset out of 18 bit range: %v", p)
+		}
+
+		o1 = OP_16IRR(c.opirr(p.As), uint32(v), uint32(p.To.Reg), uint32(r))
+
 		if p.As == obj.ACALL {
 			c.cursym.AddRel(c.ctxt, obj.Reloc{
 				Type: objabi.R_CALLIND,
@@ -2636,7 +2738,7 @@ func (c *ctxt0) asmout(p *obj.Prog, o *Optab, out []uint32) {
 		switch o.size {
 		case 12:
 			o1 = OP_IR(c.opir(ALU12IW), uint32((v+1<<11)>>12), uint32(REGTMP))
-			o2 = OP_RRR(c.oprrr(add), uint32(r), uint32(REGTMP), uint32(REGTMP))
+			o2 = c.addOffsetHi(add, v, uint32(r))
 			o3 = OP_12IRR(c.opirr(-p.As), uint32(v), uint32(REGTMP), uint32(p.To.Reg))
 
 		case 4:
@@ -2652,7 +2754,7 @@ func (c *ctxt0) asmout(p *obj.Prog, o *Optab, out []uint32) {
 		switch o.size {
 		case 12:
 			o1 = OP_IR(c.opir(ALU12IW), uint32((v+1<<11)>>12), uint32(REGTMP))
-			o2 = OP_RRR(c.oprrr(add), uint32(r), uint32(REGTMP), uint32(REGTMP))
+			o2 = c.addOffsetHi(add, v, uint32(r))
 			o3 = OP_12IRR(c.opirr(p.As), uint32(v), uint32(REGTMP), uint32(p.From.Reg))
 
 		case 4:
@@ -2706,7 +2808,7 @@ func (c *ctxt0) asmout(p *obj.Prog, o *Optab, out []uint32) {
 			r = int(o.param)
 		}
 		o1 = OP_IR(c.opir(ALU12IW), uint32((v+1<<11)>>12), uint32(REGTMP))
-		o2 = OP_RRR(c.oprrr(add), uint32(r), uint32(REGTMP), uint32(REGTMP))
+		o2 = c.addOffsetHi(add, v, uint32(r))
 		o3 = OP_12IRR(c.opirr(p.As), uint32(v), uint32(REGTMP), uint32(p.From.Reg))
 
 	case 36: // mov lext/auto/oreg,r
@@ -2716,7 +2818,7 @@ func (c *ctxt0) asmout(p *obj.Prog, o *Optab, out []uint32) {
 			r = int(o.param)
 		}
 		o1 = OP_IR(c.opir(ALU12IW), uint32((v+1<<11)>>12), uint32(REGTMP))
-		o2 = OP_RRR(c.oprrr(add), uint32(r), uint32(REGTMP), uint32(REGTMP))
+		o2 = c.addOffsetHi(add, v, uint32(r))
 		o3 = OP_12IRR(c.opirr(-p.As), uint32(v), uint32(REGTMP), uint32(p.To.Reg))
 
 	case 37: // fmadd r1, r2, [r3], r4
@@ -2727,7 +2829,14 @@ func (c *ctxt0) asmout(p *obj.Prog, o *Optab, out []uint32) {
 		o1 = OP_RRRR(c.oprrrr(p.As), uint32(p.From.Reg), uint32(p.Reg), uint32(r), uint32(p.To.Reg))
 
 	case 38: // word
-		o1 = uint32(c.regoff(&p.From))
+		switch o.size {
+		case 4:
+			o1 = uint32(c.regoff(&p.From))
+
+		case 8:
+			o1 = uint32(c.vregoff(&p.From) >> 0)
+			o2 = uint32(c.vregoff(&p.From) >> 32)
+		}
 
 	case 39: // vmov Rn, Vd.<T>[index]
 		v, m := c.specialLsxMovInst(p.As, p.From.Reg, p.To.Reg, false)
@@ -2769,28 +2878,24 @@ func (c *ctxt0) asmout(p *obj.Prog, o *Optab, out []uint32) {
 			c.ctxt.Diag("illegal arng type combination: %v\n", p)
 		}
 
+		// C_SOREG_12 stops at -2046; the range is checked here instead.
 		si := c.regoff(&p.From)
 		Rj := uint32(p.From.Reg & EXT_REG_MASK)
 		Vd := uint32(p.To.Reg & EXT_REG_MASK)
 		switch v & 0xc00000 {
 		case 0x800000: // [x]vldrepl.b
+			c.checkldreploff(p, si, 0)
 			o1 = OP_12IRR(v, uint32(si), Rj, Vd)
 		case 0x400000: // [x]vldrepl.h
-			if si&1 != 0 {
-				c.ctxt.Diag("%v: offset must be a multiple of 2.\n", p)
-			}
+			c.checkldreploff(p, si, 1)
 			o1 = OP_11IRR(v, uint32(si>>1), Rj, Vd)
 		case 0x0:
 			switch v & 0x300000 {
 			case 0x200000: // [x]vldrepl.w
-				if si&3 != 0 {
-					c.ctxt.Diag("%v: offset must be a multiple of 4.\n", p)
-				}
+				c.checkldreploff(p, si, 2)
 				o1 = OP_10IRR(v, uint32(si>>2), Rj, Vd)
 			case 0x100000: // [x]vldrepl.d
-				if si&7 != 0 {
-					c.ctxt.Diag("%v: offset must be a multiple of 8.\n", p)
-				}
+				c.checkldreploff(p, si, 3)
 				o1 = OP_9IRR(v, uint32(si>>3), Rj, Vd)
 			}
 		}
@@ -2806,24 +2911,37 @@ func (c *ctxt0) asmout(p *obj.Prog, o *Optab, out []uint32) {
 		index := uint32(p.From.Index)
 		c.checkindex(p, index, m)
 
+		// The offset field is si8 scaled by the element size.
 		si := c.regoff(&p.To)
 		switch v & 0x00F00000 {
 		case 0x00100000: // [x]vstelm.d
 			if si&7 != 0 {
 				c.ctxt.Diag("%v: offset must be a multiple of 8.\n", p)
 			}
+			if si < -1024 || si > 1016 {
+				c.ctxt.Diag("%v: offset out of range [-1024, 1016].\n", p)
+			}
 			o1 = OP_5IIRR(v, index, uint32(si>>3)&0xff, rj, vd)
 		case 0x00200000: // [x]vstelm.w
 			if si&3 != 0 {
 				c.ctxt.Diag("%v: offset must be a multiple of 4.\n", p)
+			}
+			if si < -512 || si > 508 {
+				c.ctxt.Diag("%v: offset out of range [-512, 508].\n", p)
 			}
 			o1 = OP_5IIRR(v, index, uint32(si>>2)&0xff, rj, vd)
 		case 0x00400000: // [x]vstelm.h
 			if si&1 != 0 {
 				c.ctxt.Diag("%v: offset must be a multiple of 2.\n", p)
 			}
+			if si < -256 || si > 254 {
+				c.ctxt.Diag("%v: offset out of range [-256, 254].\n", p)
+			}
 			o1 = OP_5IIRR(v, index, uint32(si>>1)&0xff, rj, vd)
 		case 0x00800000: // [x]vstelm.b
+			if si < -128 || si > 127 {
+				c.ctxt.Diag("%v: offset out of range [-128, 127].\n", p)
+			}
 			o1 = OP_5IIRR(v, index, uint32(si)&0xff, rj, vd)
 		}
 
@@ -3038,10 +3156,6 @@ func (c *ctxt0) asmout(p *obj.Prog, o *Optab, out []uint32) {
 		}
 		o5 = OP_RRR(c.oprrr(p.As), uint32(REGTMP), uint32(r), uint32(p.To.Reg))
 
-	case 61: // word C_DCON
-		o1 = uint32(c.vregoff(&p.From))
-		o2 = uint32(c.vregoff(&p.From) >> 32)
-
 	case 62: // rdtimex rd, rj
 		o1 = OP_RR(c.oprr(p.As), uint32(p.To.Reg), uint32(p.RegTo2))
 
@@ -3255,6 +3369,19 @@ func (c *ctxt0) asmout(p *obj.Prog, o *Optab, out []uint32) {
 			o4 = OP_RRR(c.oprrr(add), uint32(r), uint32(REGTMP), uint32(REGTMP))
 			o5 = OP_14IRR(c.opirr(p.As), uint32(v>>2), uint32(REGTMP), uint32(p.To.Reg))
 		}
+
+	case 75: // csrrd/csrwr/csrxchg $csr, [rj], rd
+		v := c.regoff(&p.From)
+		c.checkoperand(p, uint32(v), 0x3fff)
+		if p.As != ACSRXCHG {
+			// csrrd and csrwr: the rj field (0 or 1) is part of the opcode.
+			o1 = OP_14IRR(c.opir(p.As), uint32(v), 0, uint32(p.To.Reg))
+			break
+		}
+		if p.Reg == REG_R0 || p.Reg == REG_R1 {
+			c.ctxt.Diag("CSRXCHG mask register must not be R0 or R1: %v", p)
+		}
+		o1 = OP_14IRR(c.opirr(p.As), uint32(v), uint32(p.Reg), uint32(p.To.Reg))
 	}
 
 	out[0] = o1
@@ -3271,11 +3398,31 @@ func (c *ctxt0) checkoperand(p *obj.Prog, operand uint32, mask uint32) {
 	}
 }
 
+// checkldreploff checks a [x]vldrepl offset for 1<<shift byte elements.
+func (c *ctxt0) checkldreploff(p *obj.Prog, offset int32, shift uint) {
+	size := int32(1) << shift
+	if offset&(size-1) != 0 {
+		c.ctxt.Diag("%v: offset must be a multiple of %d.\n", p, size)
+	}
+	if offset < -2048 || offset > 2048-size {
+		c.ctxt.Diag("%v: offset out of range [-2048, %d].\n", p, 2048-size)
+	}
+}
+
 // checkindex checks if index >= 0 && index <= maxindex
 func (c *ctxt0) checkindex(p *obj.Prog, index uint32, mask uint32) {
 	if (index & ^mask) != 0 {
 		c.ctxt.Diag("register element index out of range 0 to %d: %v", mask, p)
 	}
+}
+
+func (c *ctxt0) addOffsetHi(add obj.As, offset int32, base uint32) uint32 {
+	if offset >= 0x7ffff800 {
+		// The rounded high part is +2^31, but LU12I.W produces -2^31.
+		// Subtract it to get the correct base for the signed low part.
+		return OP_RRR(c.oprrr(ASUBVU), uint32(REGTMP), base, uint32(REGTMP))
+	}
+	return OP_RRR(c.oprrr(add), base, uint32(REGTMP), uint32(REGTMP))
 }
 
 func (c *ctxt0) vregoff(a *obj.Addr) int64 {
@@ -3382,6 +3529,14 @@ func vshift(a obj.As) bool {
 
 // The following functions are used only within the linker's
 // gentxt, elfsetupplt, addpltsym, gentramp, and gentrampgot.
+func OpCodeI(a obj.As) uint32 {
+	op, ok := opi[a]
+	if ok {
+		return op
+	}
+	log.Fatalf("bad ir opcode %v", a)
+	return 0
+}
 
 func OpCodeIR(a obj.As) uint32 {
 	op, ok := opir[a]
@@ -3408,4 +3563,83 @@ func OpCodeRRR(a obj.As) uint32 {
 	}
 	log.Fatalf("bad rrr opcode %v", a)
 	return 0
+}
+
+var loong64ElemExtMap = map[string]int16{
+	"B":  ARNG_B,
+	"H":  ARNG_H,
+	"W":  ARNG_W,
+	"V":  ARNG_V,
+	"BU": ARNG_BU,
+	"HU": ARNG_HU,
+	"WU": ARNG_WU,
+	"VU": ARNG_VU,
+}
+
+var loong64LsxArngExtMap = map[string]int16{
+	"B16": ARNG_16B,
+	"H8":  ARNG_8H,
+	"W4":  ARNG_4W,
+	"V2":  ARNG_2V,
+}
+
+var loong64LasxArngExtMap = map[string]int16{
+	"B32": ARNG_32B,
+	"H16": ARNG_16H,
+	"W8":  ARNG_8W,
+	"V4":  ARNG_4V,
+	"Q2":  ARNG_2Q,
+}
+
+// Loong64RegisterExtension constructs an Loong64 register with extension or arrangement.
+func EncodeRegisterExtension(a *obj.Addr, ext string, reg, num int16, isAmount, isIndex bool) error {
+	var ok bool
+	var arngType int16
+	var simdType int16
+	var simdReg int16
+
+	switch {
+	case reg >= REG_V0 && reg <= REG_V31:
+		simdType = LSX
+		simdReg = reg - REG_V0
+	case reg >= REG_X0 && reg <= REG_X31:
+		simdType = LASX
+		simdReg = reg - REG_X0
+	default:
+		return errors.New("Loong64 extension: invalid LSX/LASX register: " + fmt.Sprintf("%d", reg))
+	}
+
+	if isIndex {
+		arngType, ok = loong64ElemExtMap[ext]
+		if !ok {
+			return errors.New("Loong64 extension: invalid LSX/LASX arrangement type: " + ext)
+		}
+
+		a.Reg = REG_ELEM
+		a.Reg += ((simdReg & EXT_REG_MASK) << EXT_REG_SHIFT)
+		a.Reg += ((arngType & EXT_TYPE_MASK) << EXT_TYPE_SHIFT)
+		a.Reg += ((simdType & EXT_SIMDTYPE_MASK) << EXT_SIMDTYPE_SHIFT)
+		a.Index = num
+	} else {
+		switch simdType {
+		case LSX:
+			arngType, ok = loong64LsxArngExtMap[ext]
+			if !ok {
+				return errors.New("Loong64 extension: invalid LSX arrangement type: " + ext)
+			}
+
+		case LASX:
+			arngType, ok = loong64LasxArngExtMap[ext]
+			if !ok {
+				return errors.New("Loong64 extension: invalid LASX arrangement type: " + ext)
+			}
+		}
+
+		a.Reg = REG_ARNG
+		a.Reg += ((simdReg & EXT_REG_MASK) << EXT_REG_SHIFT)
+		a.Reg += ((arngType & EXT_TYPE_MASK) << EXT_TYPE_SHIFT)
+		a.Reg += ((simdType & EXT_SIMDTYPE_MASK) << EXT_SIMDTYPE_SHIFT)
+	}
+
+	return nil
 }

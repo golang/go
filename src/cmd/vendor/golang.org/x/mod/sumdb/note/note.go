@@ -230,6 +230,7 @@ var (
 
 const (
 	algEd25519 = 1
+	algMLDSA44 = 6
 )
 
 // isValidName reports whether name is valid.
@@ -268,6 +269,12 @@ func NewVerifier(vkey string) (Verifier, error) {
 		v.verify = func(msg, sig []byte) bool {
 			return ed25519.Verify(key, msg, sig)
 		}
+	case algMLDSA44:
+		verify, err := mldsa44Verify(name, key)
+		if err != nil {
+			return nil, err
+		}
+		v.verify = verify
 	}
 
 	return v, nil
@@ -319,6 +326,12 @@ func NewSigner(skey string) (Signer, error) {
 		pubkey = append([]byte{algEd25519}, key[32:]...)
 		s.sign = func(msg []byte) ([]byte, error) {
 			return ed25519.Sign(key, msg), nil
+		}
+	case algMLDSA44:
+		var err error
+		pubkey, s.sign, err = mldsa44Sign(name, key)
+		if err != nil {
+			return nil, err
 		}
 	}
 

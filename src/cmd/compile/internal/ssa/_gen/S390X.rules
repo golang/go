@@ -80,11 +80,13 @@
 (OffPtr [off] ptr) && ssa.Is32Bit(off) => (ADDconst [int32(off)] ptr)
 (OffPtr [off] ptr) => (ADD (MOVDconst [off]) ptr)
 
-(Ctz(64|32|16|8)NonZero ...) => (Ctz64 ...)
+(Ctz64NonZero ...) => (Ctz64 ...)
+// Extend argument to ensure subsequent calculations have 64 correct bits.
+(Ctz(32|16|8)NonZero x) => (Ctz64 (ZeroExt(32|16|8)to64 x))
 
 // Ctz(x) = 64 - findLeftmostOne((x-1)&^x)
 (Ctz64 <t> x) => (SUB (MOVDconst [64]) (FLOGR (AND <t> (SUBconst <t> [1] x) (NOT <t> x))))
-(Ctz32 <t> x) => (SUB (MOVDconst [64]) (FLOGR (MOVWZreg (ANDW <t> (SUBWconst <t> [1] x) (NOTW <t> x)))))
+(Ctz32 x) => (SUB (MOVDconst [64]) (FLOGR (MOVWZreg (ANDW <typ.UInt32> (SUBWconst <typ.UInt32> [1] x) (NOTW <typ.UInt32> x)))))
 (Ctz16 x) => (Ctz64 (Or64 <typ.UInt64> x (MOVDconst [1<<16])))
 (Ctz8  x) => (Ctz64 (Or64 <typ.UInt64> x (MOVDconst [1<<8])))
 
@@ -142,6 +144,7 @@
 (RoundToEven x) => (FIDBR [4] x)
 (Round       x) => (FIDBR [1] x)
 (FMA     x y z) => (FMADD z x y)
+(FMA32   x y z) => (FMADDS z x y)
 
 (Sqrt32    ...) => (FSQRTS ...)
 
@@ -398,7 +401,7 @@
 
 // Move more than 1024 bytes using a loop.
 (Move [s] dst src mem) && s > 1024 && ssa.LogLargeCopyValue(v, s) =>
-	(LoweredMove [s%256] dst src (ADD <src.Type> src (MOVDconst [(s/256)*256])) mem)
+	(LoweredMove [s%256] dst src (ADD <src.Type> src (MOVDconst [(s/256-1)*256])) mem)
 
 // Lowering Zero instructions
 (Zero [0] _ mem) => mem
@@ -424,7 +427,7 @@
 
 // Zero more than 1024 bytes using a loop.
 (Zero [s] destptr mem) && s > 1024 =>
-	(LoweredZero [s%256] destptr (ADDconst <destptr.Type> destptr [(int32(s)/256)*256]) mem)
+	(LoweredZero [s%256] destptr (ADD <destptr.Type> destptr (MOVDconst [(s/256-1)*256])) mem)
 
 // Lowering constants
 (Const(64|32|16|8) [val]) => (MOVDconst [int64(val)])
@@ -509,20 +512,20 @@
 
 // Remove zero extensions after zero extending load.
 // Note: take care that if x is spilled it is restored correctly.
-(MOV(B|H|W)Zreg x:(MOVBZload    _   _)) && (!x.Type.IsSigned() || x.Type.Size() > 1) => x
-(MOV(H|W)Zreg   x:(MOVHZload    _   _)) && (!x.Type.IsSigned() || x.Type.Size() > 2) => x
-(MOVWZreg       x:(MOVWZload    _   _)) && (!x.Type.IsSigned() || x.Type.Size() > 4) => x
+(MOV(B|H|W)Zreg x:(MOVBZload    _   _)) && (!x.Type.IsSigned() || x.Type.Size() > 1) && ssa.WidenType(x, v.Type) => x
+(MOV(H|W)Zreg   x:(MOVHZload    _   _)) && (!x.Type.IsSigned() || x.Type.Size() > 2) && ssa.WidenType(x, v.Type) => x
+(MOVWZreg       x:(MOVWZload    _   _)) && (!x.Type.IsSigned() || x.Type.Size() > 4) && ssa.WidenType(x, v.Type) => x
 
 // Remove sign extensions after sign extending load.
 // Note: take care that if x is spilled it is restored correctly.
-(MOV(B|H|W)reg x:(MOVBload    _   _)) && (x.Type.IsSigned() || x.Type.Size() == 8) => x
-(MOV(H|W)reg   x:(MOVHload    _   _)) && (x.Type.IsSigned() || x.Type.Size() == 8) => x
-(MOVWreg       x:(MOVWload    _   _)) && (x.Type.IsSigned() || x.Type.Size() == 8) => x
+(MOV(B|H|W)reg x:(MOVBload    _   _)) && (x.Type.IsSigned() || x.Type.Size() == 8) && ssa.WidenType(x, v.Type) => x
+(MOV(H|W)reg   x:(MOVHload    _   _)) && (x.Type.IsSigned() || x.Type.Size() == 8) && ssa.WidenType(x, v.Type) => x
+(MOVWreg       x:(MOVWload    _   _)) && (x.Type.IsSigned() || x.Type.Size() == 8) && ssa.WidenType(x, v.Type) => x
 
 // Remove sign extensions after zero extending load.
 // These type checks are probably unnecessary but do them anyway just in case.
-(MOV(H|W)reg x:(MOVBZload    _   _)) && (!x.Type.IsSigned() || x.Type.Size() > 1) => x
-(MOVWreg     x:(MOVHZload    _   _)) && (!x.Type.IsSigned() || x.Type.Size() > 2) => x
+(MOV(H|W)reg x:(MOVBZload    _   _)) && (!x.Type.IsSigned() || x.Type.Size() > 1) && ssa.WidenType(x, v.Type) => x
+(MOVWreg     x:(MOVHZload    _   _)) && (!x.Type.IsSigned() || x.Type.Size() > 2) && ssa.WidenType(x, v.Type) => x
 
 // Fold sign and zero extensions into loads.
 //
@@ -543,16 +546,6 @@
   && ssa.Clobber(x)
   => @x.Block (MOV(B|H|W)load <t> [o] {s} p mem)
 
-// Remove zero extensions after argument load.
-(MOVBZreg x:(Arg <t>)) && !t.IsSigned() && t.Size() == 1 => x
-(MOVHZreg x:(Arg <t>)) && !t.IsSigned() && t.Size() <= 2 => x
-(MOVWZreg x:(Arg <t>)) && !t.IsSigned() && t.Size() <= 4 => x
-
-// Remove sign extensions after argument load.
-(MOVBreg x:(Arg <t>)) && t.IsSigned() && t.Size() == 1 => x
-(MOVHreg x:(Arg <t>)) && t.IsSigned() && t.Size() <= 2 => x
-(MOVWreg x:(Arg <t>)) && t.IsSigned() && t.Size() <= 4 => x
-
 // Fold zero extensions into constants.
 (MOVBZreg (MOVDconst [c])) => (MOVDconst [int64( uint8(c))])
 (MOVHZreg (MOVDconst [c])) => (MOVDconst [int64(uint16(c))])
@@ -565,10 +558,13 @@
 
 // Remove zero extension of conditional move.
 // Note: only for MOVBZreg for now since it is added as part of 'if' statement lowering.
-(MOVBZreg x:(LOCGR (MOVDconst [c]) (MOVDconst [d]) _))
+(MOVBZreg x:(LOCGR y:(MOVDconst [c]) z:(MOVDconst [d]) _))
   && int64(uint8(c)) == c
   && int64(uint8(d)) == d
   && (!x.Type.IsSigned() || x.Type.Size() > 1)
+  && ssa.WidenType(y, v.Type)
+  && ssa.WidenType(z, v.Type)
+  && ssa.WidenType(x, v.Type)
   => x
 
 // Fold boolean tests into blocks.
@@ -593,8 +589,8 @@
 // Note: bit 3 (unordered) must not be set so we mask out s390x.Unordered.
 (BRC {c} (CMPconst   x [y]) yes no) && y == int32( int8(y)) => (CGIJ  {c&^s390x.Unordered} x [ int8(y)] yes no)
 (BRC {c} (CMPWconst  x [y]) yes no) && y == int32( int8(y)) => (CIJ   {c&^s390x.Unordered} x [ int8(y)] yes no)
-(BRC {c} (CMPUconst  x [y]) yes no) && y == int32(uint8(y)) => (CLGIJ {c&^s390x.Unordered} x [uint8(y)] yes no)
-(BRC {c} (CMPWUconst x [y]) yes no) && y == int32(uint8(y)) => (CLIJ  {c&^s390x.Unordered} x [uint8(y)] yes no)
+(BRC {c} (CMPUconst  x [y]) yes no) && y == uint32(uint8(y)) => (CLGIJ {c&^s390x.Unordered} x [uint8(y)] yes no)
+(BRC {c} (CMPWUconst x [y]) yes no) && y == uint32(uint8(y)) => (CLIJ  {c&^s390x.Unordered} x [uint8(y)] yes no)
 
 // Absorb immediate into compare-and-branch.
 (C(R|GR)J  {c} x (MOVDconst [y]) yes no) && is8Bit(y)  => (C(I|GI)J  {c} x [ int8(y)] yes no)
@@ -605,12 +601,12 @@
 // Prefer comparison with immediate to compare-and-branch.
 (CGRJ  {c} x (MOVDconst [y]) yes no) && !is8Bit(y)  && ssa.Is32Bit(y)  => (BRC {c} (CMPconst   x [int32(y)]) yes no)
 (CRJ   {c} x (MOVDconst [y]) yes no) && !is8Bit(y)  && ssa.Is32Bit(y)  => (BRC {c} (CMPWconst  x [int32(y)]) yes no)
-(CLGRJ {c} x (MOVDconst [y]) yes no) && !isU8Bit(y) && ssa.IsU32Bit(y) => (BRC {c} (CMPUconst  x [int32(y)]) yes no)
-(CLRJ  {c} x (MOVDconst [y]) yes no) && !isU8Bit(y) && ssa.IsU32Bit(y) => (BRC {c} (CMPWUconst x [int32(y)]) yes no)
+(CLGRJ {c} x (MOVDconst [y]) yes no) && !isU8Bit(y) && ssa.IsU32Bit(y) => (BRC {c} (CMPUconst  x [uint32(y)]) yes no)
+(CLRJ  {c} x (MOVDconst [y]) yes no) && !isU8Bit(y) && ssa.IsU32Bit(y) => (BRC {c} (CMPWUconst x [uint32(y)]) yes no)
 (CGRJ  {c} (MOVDconst [x]) y yes no) && !is8Bit(x)  && ssa.Is32Bit(x)  => (BRC {c.ReverseComparison()} (CMPconst   y [int32(x)]) yes no)
 (CRJ   {c} (MOVDconst [x]) y yes no) && !is8Bit(x)  && ssa.Is32Bit(x)  => (BRC {c.ReverseComparison()} (CMPWconst  y [int32(x)]) yes no)
-(CLGRJ {c} (MOVDconst [x]) y yes no) && !isU8Bit(x) && ssa.IsU32Bit(x) => (BRC {c.ReverseComparison()} (CMPUconst  y [int32(x)]) yes no)
-(CLRJ  {c} (MOVDconst [x]) y yes no) && !isU8Bit(x) && ssa.IsU32Bit(x) => (BRC {c.ReverseComparison()} (CMPWUconst y [int32(x)]) yes no)
+(CLGRJ {c} (MOVDconst [x]) y yes no) && !isU8Bit(x) && ssa.IsU32Bit(x) => (BRC {c.ReverseComparison()} (CMPUconst  y [uint32(x)]) yes no)
+(CLRJ  {c} (MOVDconst [x]) y yes no) && !isU8Bit(x) && ssa.IsU32Bit(x) => (BRC {c.ReverseComparison()} (CMPWUconst y [uint32(x)]) yes no)
 
 // Absorb sign/zero extensions into 32-bit compare-and-branch.
 (CIJ  {c} (MOV(W|WZ)reg x) [y] yes no) => (CIJ  {c} x [y] yes no)
@@ -633,8 +629,7 @@
 // Bring out-of-range immediates into range by switching signedness (only == and !=).
 (BRC {c} (CMPconst   x [y]) yes no) && y == int32(uint8(y)) && (c == s390x.Equal || c == s390x.LessOrGreater) => (CLGIJ {c} x [uint8(y)] yes no)
 (BRC {c} (CMPWconst  x [y]) yes no) && y == int32(uint8(y)) && (c == s390x.Equal || c == s390x.LessOrGreater) => (CLIJ  {c} x [uint8(y)] yes no)
-(BRC {c} (CMPUconst  x [y]) yes no) && y == int32( int8(y)) && (c == s390x.Equal || c == s390x.LessOrGreater) => (CGIJ  {c} x [ int8(y)] yes no)
-(BRC {c} (CMPWUconst x [y]) yes no) && y == int32( int8(y)) && (c == s390x.Equal || c == s390x.LessOrGreater) => (CIJ   {c} x [ int8(y)] yes no)
+(BRC {c} (CMPWUconst x [y]) yes no) && int32(y) == int32(int8(y)) && (c == s390x.Equal || c == s390x.LessOrGreater) => (CIJ {c} x [int8(y)] yes no)
 
 // Fold constants into instructions.
 (ADD x (MOVDconst <t> [c])) && ssa.Is32Bit(c) && !t.IsPtr() => (ADDconst [int32(c)] x)
@@ -702,12 +697,14 @@
 (CMP (MOVDconst [c]) x) && ssa.Is32Bit(c) => (InvertFlags (CMPconst x [int32(c)]))
 
 // Unsigned 64-bit comparison with immediate.
-(CMPU x (MOVDconst [c])) && ssa.IsU32Bit(c) => (CMPUconst x [int32(c)])
-(CMPU (MOVDconst [c]) x) && ssa.IsU32Bit(c) => (InvertFlags (CMPUconst x [int32(c)]))
+(CMPU x (MOVDconst [c])) && ssa.IsU32Bit(c) => (CMPUconst x [uint32(c)])
+(CMPU (MOVDconst [c]) x) && ssa.IsU32Bit(c) => (InvertFlags (CMPUconst x [uint32(c)]))
 
 // Signed and unsigned 32-bit comparison with immediate.
-(CMP(W|WU) x (MOVDconst [c])) => (CMP(W|WU)const x [int32(c)])
-(CMP(W|WU) (MOVDconst [c]) x) => (InvertFlags (CMP(W|WU)const x [int32(c)]))
+(CMPW  x (MOVDconst [c])) => (CMPWconst  x [int32(c)])
+(CMPWU x (MOVDconst [c])) => (CMPWUconst x [uint32(c)])
+(CMPW  (MOVDconst [c]) x) => (InvertFlags (CMPWconst  x [int32(c)]))
+(CMPWU (MOVDconst [c]) x) => (InvertFlags (CMPWUconst x [uint32(c)]))
 
 // Match (x >> c) << d to 'rotate then insert selected bits [into zero]'.
 (SLDconst (SRDconst x [c]) [d]) => (RISBGZ x {s390x.NewRotateParams(uint8(max(0, int8(c-d))), 63-d, uint8(int8(d-c)&63))})
@@ -850,7 +847,8 @@
 (LOCGR {c} x y (InvertFlags cmp)) => (LOCGR {c.ReverseComparison()} x y cmp)
 
 // replace load from same location as preceding store with copy
-(MOVDload  [off] {sym} ptr1 (MOVDstore  [off] {sym} ptr2 x _)) && ssa.IsSamePtr(ptr1, ptr2) => x
+(MOVDload  [off] {sym} ptr1 (MOVDstore  [off] {sym} ptr2 x _)) && ssa.IsSamePtr(ptr1, ptr2) && v.Type.HasPointers() == x.Type.HasPointers() => x
+(MOVDload  [off] {sym} ptr1 (MOVDstore  [off] {sym} ptr2 x mem)) && ssa.IsSamePtr(ptr1, ptr2) && v.Type.HasPointers() != x.Type.HasPointers() => @v.Args[1].Block (Convert <v.Type> x mem)
 (MOVWload  [off] {sym} ptr1 (MOVWstore  [off] {sym} ptr2 x _)) && ssa.IsSamePtr(ptr1, ptr2) => (MOVWreg x)
 (MOVHload  [off] {sym} ptr1 (MOVHstore  [off] {sym} ptr2 x _)) && ssa.IsSamePtr(ptr1, ptr2) => (MOVHreg x)
 (MOVBload  [off] {sym} ptr1 (MOVBstore  [off] {sym} ptr2 x _)) && ssa.IsSamePtr(ptr1, ptr2) => (MOVBreg x)
@@ -1050,9 +1048,9 @@
 (CMPWconst (MOVDconst [x]) [y]) && int32(x)==int32(y) => (FlagEQ)
 (CMPWconst (MOVDconst [x]) [y]) && int32(x)<int32(y) => (FlagLT)
 (CMPWconst (MOVDconst [x]) [y]) && int32(x)>int32(y) => (FlagGT)
-(CMPWUconst (MOVDconst [x]) [y]) && uint32(x)==uint32(y) => (FlagEQ)
-(CMPWUconst (MOVDconst [x]) [y]) && uint32(x)<uint32(y) => (FlagLT)
-(CMPWUconst (MOVDconst [x]) [y]) && uint32(x)>uint32(y) => (FlagGT)
+(CMPWUconst (MOVDconst [x]) [y]) && uint32(x)==y => (FlagEQ)
+(CMPWUconst (MOVDconst [x]) [y]) && uint32(x)<y => (FlagLT)
+(CMPWUconst (MOVDconst [x]) [y]) && uint32(x)>y => (FlagGT)
 
 (CMP(W|WU)const (MOVBZreg _) [c]) &&   0xff < c => (FlagLT)
 (CMP(W|WU)const (MOVHZreg _) [c]) && 0xffff < c => (FlagLT)
@@ -1061,13 +1059,13 @@
 (CMPWconst (SRWconst _ [c]) [n]) && c > 0 && n < 0 => (FlagGT)
 
 (CMPUconst  (SRDconst _ [c]) [n]) && c > 0 && c < 64 && (1<<uint(64-c)) <= uint64(n) => (FlagLT)
-(CMPWUconst (SRWconst _ [c]) [n]) && c > 0 && c < 32 && (1<<uint(32-c)) <= uint32(n) => (FlagLT)
+(CMPWUconst (SRWconst _ [c]) [n]) && c > 0 && c < 32 && (1<<uint(32-c)) <= n => (FlagLT)
 
 (CMPWconst  (ANDWconst _ [m]) [n]) && int32(m) >= 0 &&  int32(m) <  int32(n) => (FlagLT)
-(CMPWUconst (ANDWconst _ [m]) [n]) && uint32(m) < uint32(n) => (FlagLT)
+(CMPWUconst (ANDWconst _ [m]) [n]) && uint32(m) < n => (FlagLT)
 
 (CMPconst  (RISBGZ x {r}) [c]) && c > 0 && r.OutMask() < uint64(c) => (FlagLT)
-(CMPUconst (RISBGZ x {r}) [c]) && r.OutMask() < uint64(uint32(c)) => (FlagLT)
+(CMPUconst (RISBGZ x {r}) [c]) && r.OutMask() < uint64(c) => (FlagLT)
 
 // Constant compare-and-branch with immediate.
 (CGIJ  {c} (MOVDconst [x]) [y] yes no) && c&s390x.Equal   != 0 &&  int64(x) ==  int64(y) => (First yes no)
@@ -1107,12 +1105,16 @@
 // to unsigned comparisons.
 // Helps simplify constant comparison detection.
 (CM(P|PU)const (MOV(W|WZ)reg x) [c]) => (CMP(W|WU)const x [c])
-(CM(P|P|PU|PU)const x:(MOV(H|HZ|H|HZ)reg _) [c]) => (CMP(W|W|WU|WU)const x [c])
-(CM(P|P|PU|PU)const x:(MOV(B|BZ|B|BZ)reg _) [c]) => (CMP(W|W|WU|WU)const x [c])
-(CMPconst  (MOV(WZ|W)reg x:(ANDWconst [m] _)) [c]) && int32(m) >= 0 && c >= 0 => (CMPWUconst x [c])
+(CM(P|P|PU)const x:(MOV(H|HZ|HZ)reg _) [c]) => (CMP(W|W|WU)const x [c])
+// A sign-extended value compared unsigned with a 64-bit compare is huge when negative;
+// the 32-bit compare agrees only if the zero-extended immediate is below 1<<31.
+(CMPUconst x:(MOVHreg _) [c]) && c < 1<<31 => (CMPWUconst x [c])
+(CM(P|P|PU)const x:(MOV(B|BZ|BZ)reg _) [c]) => (CMP(W|W|WU)const x [c])
+(CMPUconst x:(MOVBreg _) [c]) && c < 1<<31 => (CMPWUconst x [c])
+(CMPconst  (MOV(WZ|W)reg x:(ANDWconst [m] _)) [c]) && int32(m) >= 0 && c >= 0 => (CMPWUconst x [uint32(c)])
 (CMPUconst (MOV(WZ|W)reg x:(ANDWconst [m] _)) [c]) && int32(m) >= 0           => (CMPWUconst x [c])
-(CMPconst  x:(SRDconst _ [c]) [n]) && c > 0 && n >= 0 => (CMPUconst  x [n])
-(CMPWconst x:(SRWconst _ [c]) [n]) && c > 0 && n >= 0 => (CMPWUconst x [n])
+(CMPconst  x:(SRDconst _ [c]) [n]) && c > 0 && n >= 0 => (CMPUconst  x [uint32(n)])
+(CMPWconst x:(SRWconst _ [c]) [n]) && c > 0 && n >= 0 => (CMPWUconst x [uint32(n)])
 
 // Absorb sign and zero extensions into 32-bit comparisons.
 (CMP(W|W|WU|WU)      x (MOV(W|WZ|W|WZ)reg y))   => (CMP(W|W|WU|WU) x y)
@@ -1362,17 +1364,14 @@
 (STM2 [i] {s} p (SRDconst [32] x) x mem) => (MOVDstore [i] {s} p x mem)
 
 // Fold bit reversal into loads.
-(MOVWBR x:(MOVWZload    [off] {sym} ptr     mem)) && x.Uses == 1 => @x.Block (MOVWZreg (MOVWBRload    [off] {sym} ptr     mem)) // need zero extension?
-(MOVWBR x:(MOVWZloadidx [off] {sym} ptr idx mem)) && x.Uses == 1 => @x.Block (MOVWZreg (MOVWBRloadidx [off] {sym} ptr idx mem)) // need zero extension?
-(MOVDBR x:(MOVDload     [off] {sym} ptr     mem)) && x.Uses == 1 => @x.Block (MOVDBRload    [off] {sym} ptr     mem)
-(MOVDBR x:(MOVDloadidx  [off] {sym} ptr idx mem)) && x.Uses == 1 => @x.Block (MOVDBRloadidx [off] {sym} ptr idx mem)
+(MOVWBR x:(MOVWZload    [off] {sym} ptr     mem)) && x.Uses == 1 && ptr.Op != ssaop.OpSB => @x.Block (MOVWZreg (MOVWBRload    [off] {sym} ptr     mem)) // need zero extension?
+(MOVDBR x:(MOVDload     [off] {sym} ptr     mem)) && x.Uses == 1 && ptr.Op != ssaop.OpSB => @x.Block (MOVDBRload    [off] {sym} ptr     mem)
 
 // Fold bit reversal into stores.
-(MOV(D|W)store    [off] {sym} ptr     r:(MOV(D|W)BR x) mem) && r.Uses == 1 => (MOV(D|W)BRstore    [off] {sym} ptr     x mem)
-(MOV(D|W)storeidx [off] {sym} ptr idx r:(MOV(D|W)BR x) mem) && r.Uses == 1 => (MOV(D|W)BRstoreidx [off] {sym} ptr idx x mem)
+(MOV(D|W)store    [off] {sym} ptr     r:(MOV(D|W)BR x) mem) && r.Uses == 1 && ptr.Op != ssaop.OpSB => (MOV(D|W)BRstore    [off] {sym} ptr     x mem)
 
 // Special bswap16 rules
-(Bswap16 x:(MOVHZload    [off] {sym} ptr     mem)) => @x.Block (MOVHZreg (MOVHBRload    [off] {sym} ptr     mem))
-(Bswap16 x:(MOVHZloadidx [off] {sym} ptr idx mem)) => @x.Block (MOVHZreg (MOVHBRloadidx [off] {sym} ptr idx mem))
-(MOVHstore    [off] {sym} ptr     (Bswap16 val) mem) => (MOVHBRstore    [off] {sym} ptr     val mem)
-(MOVHstoreidx [off] {sym} ptr idx (Bswap16 val) mem) => (MOVHBRstoreidx [off] {sym} ptr idx val mem)
+(Bswap16 x:(MOVHZload    [off] {sym} ptr     mem)) && ptr.Op != ssaop.OpSB => @x.Block (MOVHZreg (MOVHBRload    [off] {sym} ptr     mem))
+(Bswap16 x:(MOVHZload    [off] {sym} ptr:(SB) mem)) => @x.Block (MOVHZreg (MOVHBRload (MOVDaddr <ptr.Type> [off] {sym} ptr) mem))
+(MOVHstore    [off] {sym} ptr     (Bswap16 val) mem) && ptr.Op != ssaop.OpSB => (MOVHBRstore    [off] {sym} ptr     val mem)
+(MOVHstore    [off] {sym} ptr:(SB) (Bswap16 val) mem) => (MOVHBRstore (MOVDaddr <ptr.Type> [off] {sym} ptr) val mem)

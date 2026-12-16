@@ -59,9 +59,6 @@ func (check *Checker) recordUntyped() {
 func (check *Checker) recordTypeAndValue(x ast.Expr, mode operandMode, typ Type, val constant.Value) {
 	assert(x != nil)
 	assert(typ != nil)
-	if mode == invalid {
-		return // omit
-	}
 	if mode == constant_ {
 		assert(val != nil)
 		// We check allBasic(typ, IsConstType) here as constant expressions may be
@@ -97,7 +94,7 @@ func (check *Checker) recordBuiltinType(f ast.Expr, sig *Signature) {
 func (check *Checker) recordCommaOkTypes(x ast.Expr, a []*operand) {
 	assert(x != nil)
 	assert(len(a) == 2)
-	if a[0].mode() == invalid {
+	if !a[0].isValid() {
 		return
 	}
 	t0, t1 := a[0].typ(), a[1].typ()
@@ -144,14 +141,14 @@ func (check *Checker) recordInstance(expr ast.Expr, targs []Type, typ Type) {
 				copy.recv = pars.vars[0]
 				pars.vars = pars.vars[1:]
 				copy.params = &pars
-				m[ident] = Instance{newTypeList(targs), &copy}
+				m[ident] = Instance{NewTypeList(targs), &copy}
 				return
 			}
 			copy.recv = sig.recvold
-			m[ident] = Instance{newTypeList(targs), &copy}
+			m[ident] = Instance{NewTypeList(targs), &copy}
 			return
 		}
-		m[ident] = Instance{newTypeList(targs), typ}
+		m[ident] = Instance{NewTypeList(targs), typ}
 	}
 }
 

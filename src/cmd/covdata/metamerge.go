@@ -225,7 +225,7 @@ func (mm *metaMerge) emitMeta(outdir string, pcombine bool) [16]byte {
 		ph := fhSum.Sum(nil)
 		blobs = append(blobs, blob)
 		if _, err := fh.Write(ph[:]); err != nil {
-			panic(fmt.Sprintf("internal error: md5 sum failed: %v", err))
+			panic(fmt.Sprintf("internal error: hash failed: %v", err))
 		}
 		tlen += uint64(len(blob))
 	}

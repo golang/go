@@ -94,26 +94,37 @@ func (s sweepClass) split() (spc spanClass, full bool) {
 // central sweep buffers. It returns ownership of the span to the caller.
 // Returns nil if no such span exists.
 func (h *mheap) nextSpanForSweep() *mspan {
+	var buf [1]*mspan
+	if h.nextSpansForSweep(buf[:]) == 0 {
+		return nil
+	}
+	return buf[0]
+}
+
+// nextSpansForSweep finds up to len(buf) spans to sweep, all of the same
+// sweep class, stores them in buf, and returns how many it found, which
+// is 0 only if there are no more spans to sweep.
+func (h *mheap) nextSpansForSweep(buf []*mspan) int {
 	sg := h.sweepgen
 	for sc := sweep.centralIndex.load(); sc < numSweepClasses; sc++ {
 		spc, full := sc.split()
 		c := &h.central[spc].mcentral
-		var s *mspan
+		var n int
 		if full {
-			s = c.fullUnswept(sg).pop()
+			n = c.fullUnswept(sg).popN(buf)
 		} else {
-			s = c.partialUnswept(sg).pop()
+			n = c.partialUnswept(sg).popN(buf)
 		}
-		if s != nil {
+		if n != 0 {
 			// Write down that we found something so future sweepers
 			// can start from here.
 			sweep.centralIndex.update(sc)
-			return s
+			return n
 		}
 	}
 	// Write down that we found nothing.
 	sweep.centralIndex.update(sweepClassDone)
-	return nil
+	return 0
 }
 
 const sweepDrainedMask = 1 << 31
@@ -231,11 +242,24 @@ func (a *activeSweep) reset() {
 func finishsweep_m() {
 	assertWorldStopped()
 
-	// Sweeping must be complete before marking commences, so
-	// sweep any unswept spans. If this is a concurrent GC, there
-	// shouldn't be any spans left to sweep, so this should finish
-	// instantly. If GC was forced before the concurrent sweep
-	// finished, there may be spans to sweep.
+	// Sweeping must be complete before marking commences.
+	//
+	// gcStart picks up any unswept spans prior to commencing, which
+	// ensures there are no unswept spans in the presence of a single GC.
+	// However, in the case of gcStart racing with another GC, there are
+	// edge cases that allow finishsweep_m to observe unswept spans. For
+	// example,
+	//
+	// - gcStart sweeps remaining spans prior to taking work.startSema.
+	//   While blocked waiting, another goroutine could take the lock and
+	//   complete an entire GC cycle. When the original goroutine finally
+	//   unblocks there are now unswept spans from the subsequent GC cycle.
+	//
+	// - Mark termination makes most sweep work prior to startTheWorld, but
+	//   it calls prepareForSweep after restarting the world, which adds more
+	//   work. A concurrent gcStart call could finish all of the initial work
+	//   before prepareForSweep adds more, and thus gcStart doesn't see it
+	//   until after taking work.startSema.
 	for sweepone() != ^uintptr(0) {
 	}
 
@@ -363,90 +387,111 @@ func sweepone() uintptr {
 	// in the middle of sweep thus leaving the span in an inconsistent state for next GC
 	gp.m.locks++
 
-	// TODO(austin): sweepone is almost always called in a loop;
-	// lift the sweepLocker into its callers.
 	sl := sweep.active.begin()
 	if !sl.valid {
 		gp.m.locks--
 		return ^uintptr(0)
 	}
+	npages, drained := sl.sweepone()
+	sweep.active.end(sl)
+	if drained {
+		sweepDrained()
+	}
+	gp.m.locks--
+	return npages
+}
 
-	// Find a span to sweep.
-	npages := ^uintptr(0)
-	var noMoreWork bool
+// sweepone sweeps some unswept heap span and returns the number of pages
+// returned to the heap, or ^uintptr(0) if there was nothing to sweep.
+//
+// If drained is true, this call took the last of the sweep work, and the
+// caller must call sweepDrained once it has called sweep.active.end.
+//
+// The caller must be non-preemptible.
+func (l *sweepLocker) sweepone() (npages uintptr, drained bool) {
 	for {
 		s := mheap_.nextSpanForSweep()
 		if s == nil {
-			noMoreWork = sweep.active.markDrained()
-			break
+			return ^uintptr(0), sweep.active.markDrained()
 		}
-		if state := s.state.get(); state != mSpanInUse {
-			// This can happen if direct sweeping already
-			// swept this span, but in that case the sweep
-			// generation should always be up-to-date.
-			if !(s.sweepgen == sl.sweepGen || s.sweepgen == sl.sweepGen+3) {
-				print("runtime: bad span s.state=", state, " s.sweepgen=", s.sweepgen, " sweepgen=", sl.sweepGen, "\n")
-				throw("non in-use span in unswept list")
-			}
-			continue
-		}
-		if s, ok := sl.tryAcquire(s); ok {
-			// Sweep the span we found.
-			npages = s.npages
-			if s.sweep(false) {
-				// Whole span was freed. Count it toward the
-				// page reclaimer credit since these pages can
-				// now be used for span allocation.
-				mheap_.reclaimCredit.Add(npages)
-			} else {
-				// Span is still in-use, so this returned no
-				// pages to the heap and the span needs to
-				// move to the swept in-use list.
-				npages = 0
-			}
-			break
+		if npages, ok := l.sweepSpan(s); ok {
+			return npages, false
 		}
 	}
-	sweep.active.end(sl)
+}
 
-	if noMoreWork {
-		// The sweep list is empty. There may still be
-		// concurrent sweeps running, but we're at least very
-		// close to done sweeping.
-
-		// Move the scavenge gen forward (signaling
-		// that there's new work to do) and wake the scavenger.
-		//
-		// The scavenger is signaled by the last sweeper because once
-		// sweeping is done, we will definitely have useful work for
-		// the scavenger to do, since the scavenger only runs over the
-		// heap once per GC cycle. This update is not done during sweep
-		// termination because in some cases there may be a long delay
-		// between sweep done and sweep termination (e.g. not enough
-		// allocations to trigger a GC) which would be nice to fill in
-		// with scavenging work.
-		if debug.scavtrace > 0 {
-			systemstack(func() {
-				lock(&mheap_.lock)
-
-				// Get released stats.
-				releasedBg := mheap_.pages.scav.releasedBg.Load()
-				releasedEager := mheap_.pages.scav.releasedEager.Load()
-
-				// Print the line.
-				printScavTrace(releasedBg, releasedEager, false)
-
-				// Update the stats.
-				mheap_.pages.scav.releasedBg.Add(-releasedBg)
-				mheap_.pages.scav.releasedEager.Add(-releasedEager)
-				unlock(&mheap_.lock)
-			})
+// sweepSpan sweeps s, which the caller must have just taken off an
+// unswept span set, and returns the number of pages returned to the
+// heap. ok is false if s turned out not to need sweeping.
+//
+// The caller must be non-preemptible.
+func (l *sweepLocker) sweepSpan(s *mspan) (npages uintptr, ok bool) {
+	if state := s.state.get(); state != mSpanInUse {
+		// This can happen if direct sweeping already
+		// swept this span, but in that case the sweep
+		// generation should always be up-to-date.
+		if !(s.sweepgen == l.sweepGen || s.sweepgen == l.sweepGen+3) {
+			print("runtime: bad span s.state=", state, " s.sweepgen=", s.sweepgen, " sweepgen=", l.sweepGen, "\n")
+			throw("non in-use span in unswept list")
 		}
-		scavenger.ready()
+		return 0, false
 	}
+	ss, ok := l.tryAcquire(s)
+	if !ok {
+		return 0, false
+	}
+	// Sweep the span we found.
+	npages = ss.npages
+	if ss.sweep(false) {
+		// Whole span was freed. Count it toward the
+		// page reclaimer credit since these pages can
+		// now be used for span allocation.
+		mheap_.reclaimCredit.Add(npages)
+	} else {
+		// Span is still in-use, so this returned no
+		// pages to the heap and the span needs to
+		// move to the swept in-use list.
+		npages = 0
+	}
+	return npages, true
+}
 
-	gp.m.locks--
-	return npages
+// sweepDrained must be called by the sweeper that took the last of the
+// sweep work, after it has deregistered with sweep.active.end.
+func sweepDrained() {
+	// The sweep list is empty. There may still be
+	// concurrent sweeps running, but we're at least very
+	// close to done sweeping.
+
+	// Move the scavenge gen forward (signaling
+	// that there's new work to do) and wake the scavenger.
+	//
+	// The scavenger is signaled by the last sweeper because once
+	// sweeping is done, we will definitely have useful work for
+	// the scavenger to do, since the scavenger only runs over the
+	// heap once per GC cycle. This update is not done during sweep
+	// termination because in some cases there may be a long delay
+	// between sweep done and sweep termination (e.g. not enough
+	// allocations to trigger a GC) which would be nice to fill in
+	// with scavenging work.
+	if debug.scavtrace > 0 {
+		systemstack(func() {
+			lock(&mheap_.lock)
+
+			// Get released stats.
+			releasedBg := mheap_.pages.scav.releasedBg.Load()
+			releasedEager := mheap_.pages.scav.releasedEager.Load()
+
+			// Print the line.
+			printScavTrace(releasedBg, releasedEager, false)
+
+			// Update the stats.
+			mheap_.pages.scav.releasedBg.Add(-releasedBg)
+			mheap_.pages.scav.releasedEager.Add(-releasedEager)
+			unlock(&mheap_.lock)
+		})
+	}
+	scavenger.ready()
 }
 
 // isSweepDone reports whether all spans are swept.
@@ -866,7 +911,10 @@ func (sl *sweepLocked) sweep(preserve bool) bool {
 func (s *mspan) reportZombies() {
 	printlock()
 	print("runtime: marked free object in span ", s, ", elemsize=", s.elemsize, " freeindex=", s.freeindex, " (bad use of unsafe.Pointer or having race conditions? try -d=checkptr or -race)\n")
-	mbits := s.markBitsForBase()
+	// Inline mark bits have already been moved to gcmarkBits by sweep, so
+	// read gcmarkBits directly rather than through markBitsForBase, which
+	// would read the now-cleared inline mark bits.
+	mbits := markBits{&s.gcmarkBits.x, uint8(1), 0}
 	abits := s.allocBitsForIndex(0)
 	for i := uintptr(0); i < uintptr(s.nelems); i++ {
 		addr := s.base() + i*s.elemsize
@@ -898,6 +946,66 @@ func (s *mspan) reportZombies() {
 		abits.advance()
 	}
 	throw("found pointer to free object")
+}
+
+// sweepDebtBatch is the most spans sweepDebt takes off an unswept span
+// set at once.
+//
+// A sweeper cannot be preempted until it has swept the spans it took,
+// so this is no larger than it needs to be. 8 is where the gain levels
+// off: on 16 Ps with the live heap at the memory limit, a batch of 4
+// does nearly as much work but the GC waits far longer for the world
+// to stop, and 16 to 64 do no better than 8. See go.dev/issue/83553.
+const sweepDebtBatch = 8
+
+// sweepDebt sweeps spans until pagesTarget pages have been swept since
+// sweptBasis, or until there is nothing left to sweep. It reports whether
+// sweep pacing changed in the meantime, in which case the caller must
+// recompute its debt.
+func sweepDebt(pagesTarget int64, sweptBasis uint64) (repace bool) {
+	// Sweepers must not be preempted. See sweepone.
+	mp := acquirem()
+
+	// Register as a sweeper once for the whole debt, not once per span.
+	// sweep.active is a single word shared by every sweeper, and when the
+	// heap goal leaves little runway every allocating P is in here at once.
+	sl := sweep.active.begin()
+	if !sl.valid {
+		mheap_.sweepPagesPerByte = 0
+		releasem(mp)
+		return false
+	}
+	var drained bool
+	var buf [sweepDebtBatch]*mspan
+	for {
+		debt := pagesTarget - int64(mheap_.pagesSwept.Load()-sweptBasis)
+		if debt <= 0 {
+			break
+		}
+		// Take as many spans as the debt needs in one go. Every sweeper
+		// takes its spans from the same span set, so with a large debt
+		// taking them one at a time costs more than sweeping them. A span
+		// is at least one page, so this never takes more than it needs.
+		n := mheap_.nextSpansForSweep(buf[:min(debt, sweepDebtBatch)])
+		if n == 0 {
+			drained = sweep.active.markDrained()
+			mheap_.sweepPagesPerByte = 0
+			break
+		}
+		for _, s := range buf[:n] {
+			sl.sweepSpan(s)
+		}
+		if mheap_.pagesSweptBasis.Load() != sweptBasis {
+			repace = true
+			break
+		}
+	}
+	sweep.active.end(sl)
+	if drained {
+		sweepDrained()
+	}
+	releasem(mp)
+	return repace
 }
 
 // deductSweepCredit deducts sweep credit for allocating a span of
@@ -954,12 +1062,8 @@ retry:
 		newHeapLive += uintptr(live - liveBasis)
 	}
 	pagesTarget := int64(mheap_.sweepPagesPerByte*float64(newHeapLive)) - int64(callerSweepPages)
-	for pagesTarget > int64(mheap_.pagesSwept.Load()-sweptBasis) {
-		if sweepone() == ^uintptr(0) {
-			mheap_.sweepPagesPerByte = 0
-			break
-		}
-		if mheap_.pagesSweptBasis.Load() != sweptBasis {
+	if pagesTarget > int64(mheap_.pagesSwept.Load()-sweptBasis) {
+		if repace := sweepDebt(pagesTarget, sweptBasis); repace {
 			// Sweep pacing changed. Recompute debt.
 			goto retry
 		}

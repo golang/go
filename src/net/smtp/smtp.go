@@ -15,6 +15,13 @@
 // Some external packages provide more functionality. See:
 //
 //	https://godoc.org/?q=smtp
+//
+// # Security Considerations
+//
+// This package is not hardened against adversarial inputs or servers
+// and is out of scope for the [Go Security Policy].
+//
+// [Go Security Policy]: https://go.dev/security/policy.
 package smtp
 
 import (
@@ -139,6 +146,7 @@ func (c *Client) ehlo() error {
 		extList = extList[1:]
 		for _, line := range extList {
 			k, v, _ := strings.Cut(line, " ")
+			k = strings.ToUpper(k)
 			ext[k] = v
 		}
 	}

@@ -60,7 +60,7 @@ func testConfigTransportSettings(t *testing.T) {
 		SettingMaxFrameSize:      uint32(config.MaxReadFrameSize),
 		SettingMaxHeaderListSize: maxHeaderBytes + (32 * 10),
 	})
-	tc.wantWindowUpdate(0, uint32(config.MaxReceiveBufferPerConnection))
+	tc.wantWindowUpdate(0, uint32(config.MaxReceiveBufferPerConnection-InitialWindowSize))
 }
 
 func TestConfigPingTimeoutServer(t *testing.T) { synctest.Test(t, testConfigPingTimeoutServer) }

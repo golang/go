@@ -22,7 +22,7 @@ import (
 var maxExecDepth = initMaxExecDepth()
 
 func initMaxExecDepth() int {
-	if runtime.GOARCH == "wasm" {
+	if runtime.GOARCH == "wasm" || runtime.GOARCH == "wasm32" {
 		return 1000
 	}
 	return 100000
@@ -105,12 +105,6 @@ func (s *state) at(node parse.Node) {
 	s.node = node
 }
 
-// doublePercent returns the string with %'s replaced by %%, if necessary,
-// so it can be used safely inside a Printf format string.
-func doublePercent(str string) string {
-	return strings.ReplaceAll(str, "%", "%%")
-}
-
 // TODO: It would be nice if ExecError was more broken down, but
 // the way ErrorContext embeds the template name makes the
 // processing too clumsy.
@@ -133,16 +127,19 @@ func (e ExecError) Unwrap() error {
 
 // errorf records an ExecError and terminates processing.
 func (s *state) errorf(format string, args ...any) {
-	name := doublePercent(s.tmpl.Name())
+	name := s.tmpl.Name()
+	var err error
 	if s.node == nil {
-		format = fmt.Sprintf("template: %s: %s", name, format)
+		args = append([]any{name}, args...)
+		err = fmt.Errorf("template: %s: "+format, args...)
 	} else {
 		location, context := s.tmpl.ErrorContext(s.node)
-		format = fmt.Sprintf("template: %s: executing %q at <%s>: %s", location, name, doublePercent(context), format)
+		args = append([]any{location, name, context}, args...)
+		err = fmt.Errorf("template: %s: executing %q at <%s>: "+format, args...)
 	}
 	panic(ExecError{
 		Name: s.tmpl.Name(),
-		Err:  fmt.Errorf(format, args...),
+		Err:  err,
 	})
 }
 
@@ -1134,7 +1131,14 @@ func (s *state) printValue(n parse.Node, v reflect.Value) {
 // is best for a call to formatted printer.
 func printableValue(v reflect.Value) (any, bool) {
 	if v.Kind() == reflect.Pointer {
-		v, _ = indirect(v) // fmt.Fprint handles nil.
+		var isNil bool
+		v, isNil = indirect(v) // fmt.Fprint handles nil.
+		if !isNil && !v.CanInterface() && v.CanAddr() {
+			// The value pointed to cannot be stored in an interface,
+			// so print the pointer to it; fmt.Fprint formats the
+			// value through the pointer.
+			v = v.Addr()
+		}
 	}
 	if !v.IsValid() {
 		return "<no value>", true
@@ -1149,6 +1153,9 @@ func printableValue(v reflect.Value) (any, bool) {
 				return nil, false
 			}
 		}
+	}
+	if !v.CanInterface() {
+		return nil, false
 	}
 	return v.Interface(), true
 }

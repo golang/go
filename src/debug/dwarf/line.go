@@ -301,6 +301,10 @@ func (r *LineReader) readHeader(compDir string) error {
 			if err != nil {
 				return err
 			}
+			if i > 0 && !pathIsAbs(dir) {
+				// Relative paths are relative to the compilation directory in entry 0.
+				dir = pathJoin(r.directories[0], dir)
+			}
 			r.directories[i] = dir
 		}
 		fileFormat := r.readLNCTFormat()
@@ -436,7 +440,7 @@ func (r *LineReader) readLNCT(s []lnctForm, dwarf64 bool) (path string, mtime ui
 		}
 	}
 
-	if dir != "" && path != "" {
+	if dir != "" && path != "" && !pathIsAbs(path) {
 		path = pathJoin(dir, path)
 	}
 

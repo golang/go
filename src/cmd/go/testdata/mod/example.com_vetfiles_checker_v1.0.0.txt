@@ -1,0 +1,36 @@
+-- .mod --
+module example.com/vetfiles/checker
+
+go 1.26
+
+require example.com/vetfiles/dep v1.0.0
+-- .info --
+{"Version":"v1.0.0"}
+-- go.mod --
+module example.com/vetfiles/checker
+
+go 1.26
+
+require example.com/vetfiles/dep v1.0.0
+-- checker.go --
+// Package checker defines an analyzer for the API of package dep,
+// which it imports. (dep's 'enable' declaration of checker is not an import,
+// so this is not a cycle.)
+package checker
+
+import (
+	"go/analysis"
+
+	"example.com/vetfiles/dep"
+)
+
+var _ = dep.F
+
+var Analyzer = &analysis.Analyzer{
+	Name: "checker",
+	Doc:  "report the analyzer name",
+	Run: func(pass *analysis.Pass) (any, error) {
+		pass.Reportf(pass.Files[0].Package, "%s", pass.Analyzer.Name)
+		return nil, nil
+	},
+}

@@ -192,7 +192,7 @@ func (ka *ecdheKeyAgreement) generateServerKeyExchange(config *Config, cert *Cer
 
 	var sig []byte
 	if ka.version >= VersionTLS12 {
-		ka.signatureAlgorithm, err = selectSignatureScheme(ka.version, cert, clientHello.supportedSignatureAlgorithms)
+		ka.signatureAlgorithm, err = selectSignatureScheme(ka.version, cert, clientHello.supportedSignatureAlgorithms, fips140Restrictions(config.noFIPS140Restrictions))
 		if err != nil {
 			return nil, err
 		}
@@ -217,6 +217,9 @@ func (ka *ecdheKeyAgreement) generateServerKeyExchange(config *Config, cert *Cer
 			return nil, errors.New("tls: failed to sign ECDHE parameters: " + err.Error())
 		}
 	} else {
+		if !authPolicyAllowsPublicKey(priv.Public()) {
+			return nil, &policyError{setting: "tlsauth", value: authPolicy, msg: "tls: certificate"}
+		}
 		sigType, sigHash, err := legacyTypeAndHashFromPublicKey(priv.Public())
 		if err != nil {
 			return nil, err

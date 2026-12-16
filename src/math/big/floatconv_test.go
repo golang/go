@@ -191,6 +191,26 @@ func TestFloatSetFloat64String(t *testing.T) {
 	}
 }
 
+func TestFloatParseTrailingInput(t *testing.T) {
+	for _, test := range []struct {
+		s              string
+		base, wantBase int
+	}{
+		{"1!", 10, 10},
+		{"0x1p2!", 0, 16},
+	} {
+		var z Float
+		f, b, err := z.Parse(test.s, test.base)
+		if f != nil || b != test.wantBase || err == nil {
+			t.Errorf("Float.Parse(%q, %d) = (%v, %d, %v), want (nil, %d, error)", test.s, test.base, f, b, err, test.wantBase)
+		}
+		f, b, err = ParseFloat(test.s, test.base, 64, ToNearestEven)
+		if f != nil || b != test.wantBase || err == nil {
+			t.Errorf("ParseFloat(%q, %d, 64, ToNearestEven) = (%v, %d, %v), want (nil, %d, error)", test.s, test.base, f, b, err, test.wantBase)
+		}
+	}
+}
+
 func fdiv(a, b float64) float64 { return a / b }
 
 const (

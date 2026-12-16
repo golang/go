@@ -1,0 +1,20 @@
+-- .mod --
+module example.com/vetfiles/dep
+
+go 1.26
+
+require example.com/vetfiles/checker v1.0.0
+-- .info --
+{"Version":"v1.0.0"}
+-- go.mod --
+module example.com/vetfiles/dep
+
+go 1.26
+
+require example.com/vetfiles/checker v1.0.0
+-- dep.go --
+package dep
+
+func F() {}
+-- go.vet --
+enable importers example.com/vetfiles/checker.Analyzer

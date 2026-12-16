@@ -22,6 +22,7 @@ type Config struct {
 	PingTimeout                   time.Duration
 	WriteByteTimeout              time.Duration
 	PermitProhibitedCipherSuites  bool
+	EnableConnectProtocol         bool
 	CountError                    func(errType string)
 }
 
@@ -59,7 +60,11 @@ func setConfigDefaults(conf *Config, server bool) {
 	} else {
 		setDefault(&conf.MaxReceiveBufferPerStream, 1, math.MaxInt32, transportDefaultStreamFlow)
 	}
-	setDefault(&conf.MaxReadFrameSize, minMaxFrameSize, maxFrameSize, defaultMaxReadFrameSize)
+	if server {
+		setDefault(&conf.MaxReadFrameSize, minMaxFrameSize, maxFrameSize, defaultMaxReadFrameSize)
+	} else {
+		setDefault(&conf.MaxReadFrameSize, minMaxFrameSize, maxFrameSize, minMaxFrameSize)
+	}
 	setDefault(&conf.PingTimeout, 1, math.MaxInt64, 15*time.Second)
 }
 
@@ -109,6 +114,9 @@ func fillNetHTTPConfig(conf *Config, h2 Config) {
 	}
 	if h2.PermitProhibitedCipherSuites {
 		conf.PermitProhibitedCipherSuites = true
+	}
+	if h2.EnableConnectProtocol {
+		conf.EnableConnectProtocol = true
 	}
 	if h2.CountError != nil {
 		conf.CountError = h2.CountError

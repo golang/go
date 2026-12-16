@@ -11,6 +11,7 @@ package types
 
 import (
 	"go/ast"
+	"go/constant"
 	"go/token"
 	. "internal/types/errors"
 	"strings"
@@ -135,7 +136,7 @@ func (check *Checker) compositeLit(T *target, x *operand, e *ast.CompositeLit) {
 		typ = T.typ
 		base = typ
 		// *T implies &T{}
-		u, _ := commonUnder(base, nil)
+		u := CommonUnderlying(base)
 		if b, ok := deref(u); ok {
 			base = b
 		}
@@ -156,7 +157,7 @@ func (check *Checker) compositeLit(T *target, x *operand, e *ast.CompositeLit) {
 		return
 	}
 
-	switch u, _ := commonUnder(base, nil); utyp := u.(type) {
+	switch utyp := CommonUnderlying(base).(type) {
 	case *Struct:
 		if len(e.Elts) == 0 {
 			break
@@ -172,6 +173,7 @@ func (check *Checker) compositeLit(T *target, x *operand, e *ast.CompositeLit) {
 				kv, _ := e.(*ast.KeyValueExpr)
 				if kv == nil {
 					check.error(e, MixedStructLit, "mixture of field:value and value elements in struct literal")
+					check.use(e)
 					continue
 				}
 				key, _ := kv.Key.(*ast.Ident)
@@ -223,6 +225,7 @@ func (check *Checker) compositeLit(T *target, x *operand, e *ast.CompositeLit) {
 			for i, e := range e.Elts {
 				if kv, _ := e.(*ast.KeyValueExpr); kv != nil {
 					check.error(kv, MixedStructLit, "mixture of field:value and value elements in struct literal")
+					check.use(kv.Value)
 					continue
 				}
 				if i >= len(fields) {
@@ -287,6 +290,7 @@ func (check *Checker) compositeLit(T *target, x *operand, e *ast.CompositeLit) {
 			kv, _ := e.(*ast.KeyValueExpr)
 			if kv == nil {
 				check.error(e, MissingLitKey, "missing key in map literal")
+				check.use(e)
 				continue
 			}
 			check.genericExpr(newHint(utyp.key, "map key"), x, kv.Key)
@@ -356,37 +360,40 @@ func (check *Checker) compositeLit(T *target, x *operand, e *ast.CompositeLit) {
 // literal (maximum index value + 1).
 func (check *Checker) indexedElts(elts []ast.Expr, typ Type, length int64) int64 {
 	visited := make(map[int64]bool, len(elts))
-	var index, max int64
+	var index, max int64 // implicit index of next element and its max value; valid if >= 0
 	for _, e := range elts {
 		// determine and check index
-		validIndex := false
 		eval := e
+		i := index // index of current element; valid if >= 0
 		if kv, _ := e.(*ast.KeyValueExpr); kv != nil {
-			if typ, i := check.index(kv.Key, length); isValid(typ) {
-				if i >= 0 {
-					index = i
-					validIndex = true
-				} else {
-					check.errorf(e, InvalidLitIndex, "index %s must be integer constant", kv.Key)
-				}
+			var t Type
+			if t, i = check.index(kv.Key, length); isValid(t) && i < 0 {
+				check.errorf(e, InvalidLitIndex, "index %s must be integer constant", kv.Key)
 			}
 			eval = kv.Value
-		} else if length >= 0 && index >= length {
-			check.errorf(e, OversizeArrayLit, "index %d is out of bounds (>= %d)", index, length)
-		} else {
-			validIndex = true
+		} else if length >= 0 && i >= length {
+			check.errorf(e, OversizeArrayLit, "index %d is out of bounds (>= %d)", i, length)
+			i = -1
 		}
 
-		// if we have a valid index, check for duplicate entries
-		if validIndex {
-			if visited[index] {
-				check.errorf(e, DuplicateLitKey, "duplicate index %d in array or slice literal", index)
+		// check for duplicate entries and advance index
+		if index >= 0 {
+			// if we have a valid explicit index, update index
+			if i >= 0 {
+				index = i
+				if visited[index] {
+					check.errorf(e, DuplicateLitKey, "duplicate index %d in array or slice literal", index)
+				}
+				visited[index] = true
 			}
-			visited[index] = true
-		}
-		index++
-		if index > max {
-			max = index
+			index++
+			if index < 0 {
+				// index overflow
+				// TODO(gri) define a dedicated error code
+				check.error(e, TypeTooLarge, "array or slice too large")
+			} else if index > max {
+				max = index
+			}
 		}
 
 		// check element against composite literal element type
@@ -395,4 +402,46 @@ func (check *Checker) indexedElts(elts []ast.Expr, typ Type, length int64) int64
 		check.assignment(&x, typ, "array or slice literal")
 	}
 	return max
+}
+
+// keyVal maps a complex, float, integer, string or boolean constant value
+// to the corresponding complex128, float64, int64, uint64, string, or bool
+// Go value if possible; otherwise it returns x.
+// A complex constant that can be represented as a float (such as 1.2 + 0i)
+// is returned as a floating point value; if a floating point value can be
+// represented as an integer (such as 1.0) it is returned as an integer value.
+// This ensures that constants of different kind but equal value (such as
+// 1.0 + 0i, 1.0, 1) result in the same value.
+func keyVal(x constant.Value) any {
+	switch x.Kind() {
+	case constant.Complex:
+		f := constant.ToFloat(x)
+		if f.Kind() != constant.Float {
+			r, _ := constant.Float64Val(constant.Real(x))
+			i, _ := constant.Float64Val(constant.Imag(x))
+			return complex(r, i)
+		}
+		x = f
+		fallthrough
+	case constant.Float:
+		i := constant.ToInt(x)
+		if i.Kind() != constant.Int {
+			v, _ := constant.Float64Val(x)
+			return v
+		}
+		x = i
+		fallthrough
+	case constant.Int:
+		if v, ok := constant.Int64Val(x); ok {
+			return v
+		}
+		if v, ok := constant.Uint64Val(x); ok {
+			return v
+		}
+	case constant.String:
+		return constant.StringVal(x)
+	case constant.Bool:
+		return constant.BoolVal(x)
+	}
+	return x
 }

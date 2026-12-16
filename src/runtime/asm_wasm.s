@@ -53,7 +53,7 @@ TEXT runtime·gogo(SB), NOSPLIT, $0-8
 
 	I32Const $1
 	Return
-
+#ifndef GOWASM_stackswitch // see stackswitch_wasm.s
 // func mcall(fn func(*g))
 // Switch to m->g0's stack, call fn(g).
 // Fn must never return. It should gogo(&g->sched)
@@ -103,7 +103,7 @@ TEXT runtime·mcall(SB), NOSPLIT, $0-8
 	Set SP
 
 	JMP runtime·badmcall2(SB)
-
+#endif
 // func systemstack(fn func())
 TEXT runtime·systemstack(SB), NOSPLIT, $0-8
 	// R0 = fn
@@ -217,7 +217,7 @@ TEXT runtime·switchToCrashStack0(SB), NOSPLIT, $0-8
 	// should never return
 	CALL	runtime·abort(SB)
 	UNDEF
-
+#ifndef GOWASM_stackswitch // see stackswitch_wasm.s
 // Called during function prolog when more stack is needed.
 //
 // The traceback routines see morestack on a g0 as being
@@ -266,7 +266,7 @@ TEXT runtime·morestack(SB), NOSPLIT, $0-0
 	MOVD g_sched+gobuf_sp(R2), SP
 	CALL runtime·newstack(SB)
 	UNDEF // crash if newstack returns
-
+#endif
 // morestack but not preserving ctxt.
 TEXT runtime·morestack_noctxt(SB),NOSPLIT,$0
 	MOVD $0, CTXT

@@ -16,11 +16,13 @@ import (
 //
 // DO NOT add new packages here just to make the tests pass.
 var AllowedInternalPackages = map[string]bool{
-	// entropy.Depleted/Seed is the entropy source, and sysrand.Read
-	// is the actual (but uncredited!) random bytes source.
-	"crypto/internal/entropy":        true,
-	"crypto/internal/entropy/v1.0.0": true,
-	"crypto/internal/sysrand":        true,
+	// entropy.Depleted/Seed is the entropy source, scratch.Acquire provides
+	// the memory it accesses, and sysrand.Read is the actual (but uncredited!)
+	// random bytes source.
+	"crypto/internal/entropy":         true,
+	"crypto/internal/entropy/scratch": true,
+	"crypto/internal/entropy/v1.0.0":  true,
+	"crypto/internal/sysrand":         true,
 
 	// impl.Register is how the packages expose their alternative
 	// implementations to tests outside the module.
@@ -94,19 +96,21 @@ func TestImports(t *testing.T) {
 
 	// Ensure that all packages except check and check's dependencies import check.
 	for pkg := range allPackages {
-		switch pkg {
-		case "crypto/internal/fips140/check":
-		case "crypto/internal/fips140":
-		case "crypto/internal/fips140/alias":
-		case "crypto/internal/fips140/subtle":
-		case "crypto/internal/fips140/hmac":
-		case "crypto/internal/fips140/sha3":
-		case "crypto/internal/fips140/sha256":
-		case "crypto/internal/fips140/sha512":
-		default:
-			if !importCheck[pkg] {
-				t.Errorf("package %s does not import crypto/internal/fips140/check", pkg)
-			}
+		if pkg == "crypto/internal/fips140/check" || checkDeps[pkg] {
+			continue
+		}
+		if !importCheck[pkg] {
+			t.Errorf("package %s does not import crypto/internal/fips140/check", pkg)
 		}
 	}
+}
+
+// checkDeps are the module packages that crypto/internal/fips140/check depends
+// on, which therefore can't import it.
+var checkDeps = map[string]bool{
+	"crypto/internal/fips140":        true,
+	"crypto/internal/fips140/alias":  true,
+	"crypto/internal/fips140/subtle": true,
+	"crypto/internal/fips140/hmac":   true,
+	"crypto/internal/fips140/sha256": true,
 }

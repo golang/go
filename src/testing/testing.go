@@ -82,6 +82,25 @@
 //
 // means that the body of the loop ran 68453040 times at a speed of 17.8 ns per loop.
 //
+// To also report memory allocations, run the benchmark with the -benchmem flag
+// or call [B.ReportAllocs] inside it:
+//
+//	func BenchmarkSprintf(b *testing.B) {
+//	    b.ReportAllocs()
+//	    for b.Loop() {
+//	        fmt.Sprintf("%d", 42)
+//	    }
+//	}
+//
+// The output
+//
+//	BenchmarkSprintf-8   	54145555	        21.62 ns/op	       2 B/op	       1 allocs/op
+//
+// has two more columns. B/op is the average number of bytes allocated on the heap
+// per iteration, and allocs/op is the average number of heap allocations per
+// iteration. Both are rounded down to an integer. In this example, each iteration
+// allocated 2 bytes in 1 allocation, on average.
+//
 // Only the body of the loop is timed, so benchmarks may do expensive
 // setup before calling b.Loop, which will not be counted toward the
 // benchmark measurement:
@@ -719,8 +738,8 @@ type common struct {
 	creator    []uintptr // If level > 0, the stack trace at the point where the parent called t.Run.
 	modulePath string
 	importPath string
-	name       string            // Name of test or benchmark.
-	start      highPrecisionTime // Time test or benchmark started
+	name       string    // Name of test or benchmark.
+	start      time.Time // Time test or benchmark started
 	duration   time.Duration
 	barrier    chan bool // To signal parallel subtests they may start. Nil when T.Parallel is not present (B) or not usable (when fuzzing).
 	signal     chan bool // To signal a test is done.
@@ -1596,6 +1615,7 @@ func (c *common) makeTempDir() (string, error) {
 		_, err := os.Stat(c.tempDir)
 		nonExistent = os.IsNotExist(err)
 		if err != nil && !nonExistent {
+			c.tempDirMu.Unlock()
 			return "", err
 		}
 	}
@@ -1915,6 +1935,8 @@ func parallelConflict(op string) string {
 
 // Parallel signals that this test is to be run in parallel with (and only with)
 // other parallel tests, and pauses until all non-parallel tests have finished.
+// When called in a subtest, execution does not resume until the parent
+// test function has returned.
 //
 // When a test is run multiple times due to use of -test.count or -test.cpu,
 // multiple instances of a single test never run in parallel with each other.
@@ -1940,7 +1962,7 @@ func (t *T) Parallel() {
 	// We don't want to include the time we spend waiting for serial tests
 	// in the test duration. Record the elapsed time thus far and reset the
 	// timer afterwards.
-	t.duration += highPrecisionTimeSince(t.start)
+	t.duration += time.Since(t.start)
 
 	// Add to the list of tests to be released by the parent.
 	t.parent.sub = append(t.parent.sub, t)
@@ -1970,8 +1992,8 @@ func (t *T) Parallel() {
 	if t.chatty != nil {
 		t.chatty.Updatef(t.name, "=== CONT  %s\n", t.name)
 	}
-	running.Store(t.name, highPrecisionTimeNow())
-	t.start = highPrecisionTimeNow()
+	running.Store(t.name, time.Now())
+	t.start = time.Now()
 
 	// Reset the local race counter to ignore any races that happened while this
 	// goroutine was blocked, such as in the parent test or in other parallel
@@ -2118,7 +2140,7 @@ func tRunner(t *T, fn func(t *T)) {
 			// Skip this if this *T is a synctest bubble, because we're not a subtest.
 			for root := &t.common; !root.isSynctest && root.parent != nil; root = root.parent {
 				root.mu.Lock()
-				root.duration += highPrecisionTimeSince(root.start)
+				root.duration += time.Since(root.start)
 				d := root.duration
 				root.mu.Unlock()
 				// Output buffered logs.
@@ -2135,7 +2157,7 @@ func tRunner(t *T, fn func(t *T)) {
 			doPanic(err)
 		}
 
-		t.duration += highPrecisionTimeSince(t.start)
+		t.duration += time.Since(t.start)
 
 		if len(t.sub) > 0 {
 			// Run parallel subtests.
@@ -2153,10 +2175,10 @@ func tRunner(t *T, fn func(t *T)) {
 
 			// Run any cleanup callbacks, marking the test as running
 			// in case the cleanup hangs.
-			cleanupStart := highPrecisionTimeNow()
+			cleanupStart := time.Now()
 			running.Store(t.name, cleanupStart)
 			err := t.runCleanup(recoverAndReturnPanic)
-			t.duration += highPrecisionTimeSince(cleanupStart)
+			t.duration += time.Since(cleanupStart)
 			if err != nil {
 				doPanic(err)
 			}
@@ -2197,7 +2219,7 @@ func tRunner(t *T, fn func(t *T)) {
 		}
 	}()
 
-	t.start = highPrecisionTimeNow()
+	t.start = time.Now()
 	t.resetRaces()
 	fn(t)
 
@@ -2257,7 +2279,7 @@ func (t *T) Run(name string, f func(t *T)) bool {
 	if t.chatty != nil {
 		t.chatty.Updatef(t.name, "=== RUN   %s\n", t.name)
 	}
-	running.Store(t.name, highPrecisionTimeNow())
+	running.Store(t.name, time.Now())
 
 	// Instead of reducing the running count of this test before calling the
 	// tRunner and increasing it afterwards, we rely on tRunner keeping the
@@ -2974,7 +2996,7 @@ func (m *M) startAlarm() time.Time {
 func runningList() []string {
 	var list []string
 	running.Range(func(k, v any) bool {
-		list = append(list, fmt.Sprintf("%s (%v)", k.(string), highPrecisionTimeSince(v.(highPrecisionTime)).Round(time.Second)))
+		list = append(list, fmt.Sprintf("%s (%v)", k.(string), time.Since(v.(time.Time)).Round(time.Second)))
 		return true
 	})
 	slices.Sort(list)

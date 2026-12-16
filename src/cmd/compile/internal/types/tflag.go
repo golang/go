@@ -76,6 +76,13 @@ func hasUncommon(t *Type) bool {
 	if t.Sym() != nil {
 		return true
 	}
+	// A not-in-heap type records that fact in its abi.UncommonType
+	// (abi.UFlagNotInHeap), so it needs one even if it has no name and
+	// no methods. NotInHeap is only final once t's size is computed.
+	CalcSize(t)
+	if t.NotInHeap() {
+		return true
+	}
 	if t.HasShape() {
 		return false
 	}

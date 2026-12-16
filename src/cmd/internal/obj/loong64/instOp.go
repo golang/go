@@ -21,6 +21,22 @@ var oprrrr = map[obj.As]uint32{
 	AXVSHUFB:   0xd6 << 20, // xvshuf.b
 	AVBITSELV:  0xd1 << 20, // vbitsel.v
 	AXVBITSELV: 0xd2 << 20, // xvbitsel.v
+	AVFMADDF:   0x91 << 20, // vfmadd.s
+	AVFMADDD:   0x92 << 20, // vfmadd.d
+	AVFMSUBF:   0x95 << 20, // vfmsub.s
+	AVFMSUBD:   0x96 << 20, // vfmsub.d
+	AVFNMADDF:  0x99 << 20, // vfnmadd.s
+	AVFNMADDD:  0x9a << 20, // vfnmadd.d
+	AVFNMSUBF:  0x9d << 20, // vfnmsub.s
+	AVFNMSUBD:  0x9e << 20, // vfnmsub.d
+	AXVFMADDF:  0xa1 << 20, // xvfmadd.s
+	AXVFMADDD:  0xa2 << 20, // xvfmadd.d
+	AXVFMSUBF:  0xa5 << 20, // xvfmsub.s
+	AXVFMSUBD:  0xa6 << 20, // xvfmsub.d
+	AXVFNMADDF: 0xa9 << 20, // xvfnmadd.s
+	AXVFNMADDD: 0xaa << 20, // xvfnmadd.d
+	AXVFNMSUBF: 0xad << 20, // xvfnmsub.s
+	AXVFNMSUBD: 0xae << 20, // xvfnmsub.d
 }
 
 var oprrr = map[obj.As]uint32{
@@ -83,8 +99,6 @@ var oprrr = map[obj.As]uint32{
 	ACRCCWHW:       0x4d << 15,          // crcc.w.h.w
 	ACRCCWWW:       0x4e << 15,          // crcc.w.w.w
 	ACRCCWVW:       0x4f << 15,          // crcc.w.d.w
-	AJMP:           0x13 << 26,          // jirl r0, rj, 0
-	AJAL:           0x13<<26 | 1<<0,     // jirl r1, rj, 0
 	AMULF:          0x209 << 15,         // fmul.s
 	AMULD:          0x20a << 15,         // fmul.d
 	ADIVF:          0x20d << 15,         // fdiv.s
@@ -544,6 +558,62 @@ var oprrr = map[obj.As]uint32{
 	AXVSHUFH:       0x0eaf5 << 15,       // xvshuf.h
 	AXVSHUFW:       0x0eaf6 << 15,       // xvshuf.w
 	AXVSHUFV:       0x0eaf7 << 15,       // xvshuf.d
+	AVFADDF:        0xe261 << 15,        // vfadd.s
+	AVFADDD:        0xe262 << 15,        // vfadd.s
+	AVFSUBF:        0xe265 << 15,        // vfsub.s
+	AVFSUBD:        0xe266 << 15,        // vfsub.d
+	AVFMULF:        0xe271 << 15,        // vfmul.s
+	AVFMULD:        0xe272 << 15,        // vfmul.d
+	AVFDIVF:        0xe275 << 15,        // vfdiv.s
+	AVFDIVD:        0xe276 << 15,        // vfdiv.d
+	AXVFADDF:       0xea61 << 15,        // xvfadd.s
+	AXVFADDD:       0xea62 << 15,        // xvfadd.s
+	AXVFSUBF:       0xea65 << 15,        // xvfsub.s
+	AXVFSUBD:       0xea66 << 15,        // xvfsub.d
+	AXVFMULF:       0xea71 << 15,        // xvfmul.s
+	AXVFMULD:       0xea72 << 15,        // xvfmul.d
+	AXVFDIVF:       0xea75 << 15,        // xvfdiv.s
+	AXVFDIVD:       0xea76 << 15,        // xvfdiv.d
+	AVMAXB:         0xe0e0 << 15,        // vmax.b
+	AVMAXH:         0xe0e1 << 15,        // vmax.h
+	AVMAXW:         0xe0e2 << 15,        // vmax.w
+	AVMAXV:         0xe0e3 << 15,        // vmax.v
+	AVMINB:         0xe0e4 << 15,        // vmin.b
+	AVMINH:         0xe0e5 << 15,        // vmin.h
+	AVMINW:         0xe0e6 << 15,        // vmin.w
+	AVMINV:         0xe0e7 << 15,        // vmin.v
+	AVMAXBU:        0xe0e8 << 15,        // vmax.bu
+	AVMAXHU:        0xe0e9 << 15,        // vmax.hu
+	AVMAXWU:        0xe0ea << 15,        // vmax.wu
+	AVMAXVU:        0xe0eb << 15,        // vmax.vu
+	AVMINBU:        0xe0ec << 15,        // vmin.bu
+	AVMINHU:        0xe0ed << 15,        // vmin.hu
+	AVMINWU:        0xe0ee << 15,        // vmin.wu
+	AVMINVU:        0xe0ef << 15,        // vmin.vu
+	AXVMAXB:        0xe8e0 << 15,        // xvmax.b
+	AXVMAXH:        0xe8e1 << 15,        // xvmax.h
+	AXVMAXW:        0xe8e2 << 15,        // xvmax.w
+	AXVMAXV:        0xe8e3 << 15,        // xvmax.v
+	AXVMINB:        0xe8e4 << 15,        // xvmin.b
+	AXVMINH:        0xe8e5 << 15,        // xvmin.h
+	AXVMINW:        0xe8e6 << 15,        // xvmin.w
+	AXVMINV:        0xe8e7 << 15,        // xvmin.v
+	AXVMAXBU:       0xe8e8 << 15,        // xvmax.bu
+	AXVMAXHU:       0xe8e9 << 15,        // xvmax.hu
+	AXVMAXWU:       0xe8ea << 15,        // xvmax.wu
+	AXVMAXVU:       0xe8eb << 15,        // xvmax.vu
+	AXVMINBU:       0xe8ec << 15,        // xvmin.bu
+	AXVMINHU:       0xe8ed << 15,        // xvmin.hu
+	AXVMINWU:       0xe8ee << 15,        // xvmin.wu
+	AXVMINVU:       0xe8ef << 15,        // xvmin.vu
+	AVFMAXF:        0xe279 << 15,        // vfmax.s
+	AVFMAXD:        0xe27a << 15,        // vfmax.d
+	AVFMINF:        0xe27d << 15,        // vfmin.s
+	AVFMIND:        0xe27e << 15,        // vfmin.d
+	AXVFMAXF:       0xea79 << 15,        // xvfmax.s
+	AXVFMAXD:       0xea7a << 15,        // xvfmax.d
+	AXVFMINF:       0xea7d << 15,        // xvfmin.s
+	AXVFMIND:       0xea7e << 15,        // xvfmin.d
 }
 
 var oprr = map[obj.As]uint32{
@@ -699,6 +769,14 @@ var oprr = map[obj.As]uint32{
 	AXVSETALLNEH: 0x1da72d<<10 | 0x0<<3, // xvsetallnez.h
 	AXVSETALLNEW: 0x1da72e<<10 | 0x0<<3, // xvsetallnez.w
 	AXVSETALLNEV: 0x1da72f<<10 | 0x0<<3, // xvsetallnez.d
+	AVMSKLTZB:    0x1ca710 << 10,        // vmskltz.b
+	AVMSKLTZH:    0x1ca711 << 10,        // vmskltz.h
+	AVMSKLTZW:    0x1ca712 << 10,        // vmskltz.w
+	AVMSKLTZV:    0x1ca713 << 10,        // vmskltz.d
+	AXVMSKLTZB:   0x1da710 << 10,        // xvmskltz.b
+	AXVMSKLTZH:   0x1da711 << 10,        // xvmskltz.h
+	AXVMSKLTZW:   0x1da712 << 10,        // xvmskltz.w
+	AXVMSKLTZV:   0x1da713 << 10,        // xvmskltz.d
 }
 
 var opi = map[obj.As]uint32{
@@ -706,13 +784,17 @@ var opi = map[obj.As]uint32{
 	ABREAK:   0x54 << 15,   // break
 	ADBAR:    0x70e4 << 15, // dbar
 	AIBAR:    0x70e5 << 15, // ibar
+	AJMP:     0x14 << 26,   // b
+	AJAL:     0x15 << 26,   // bl
 }
 
 var opir = map[obj.As]uint32{
-	ALU12IW:    0x0a << 25, // lu12i.w
-	ALU32ID:    0x0b << 25, // lu32i.d
-	APCALAU12I: 0x0d << 25, // pcalau12i
-	APCADDU12I: 0x0e << 25, // pcaddu12i
+	ALU12IW:    0x0a << 25,       // lu12i.w
+	ALU32ID:    0x0b << 25,       // lu32i.d
+	APCALAU12I: 0x0d << 25,       // pcalau12i
+	APCADDU12I: 0x0e << 25,       // pcaddu12i
+	ACSRRD:     0x4<<24 | 0x0<<5, // csrrd
+	ACSRWR:     0x4<<24 | 0x1<<5, // csrwr
 }
 
 var opirr = map[obj.As]uint32{
@@ -733,9 +815,8 @@ var opirr = map[obj.As]uint32{
 	AADDV16:     0x4 << 26,            // addu16i.d
 	-ABEQ:       0x10 << 26,           // beqz
 	-ABNE:       0x11 << 26,           // bnez
-	AJIRL:       0x13 << 26,           // jirl
-	AJMP:        0x14 << 26,           // b
-	AJAL:        0x15 << 26,           // bl
+	AJMP:        0x13 << 26,           // jirl
+	AJAL:        0x13 << 26,           // jirl
 	ABEQ:        0x16 << 26,           // beq
 	ABNE:        0x17 << 26,           // bne
 	ABLT:        0x18 << 26,           // blt
@@ -749,6 +830,7 @@ var opirr = map[obj.As]uint32{
 	ABFPT:       0x12<<26 | 0x1<<8,    // bcnez
 	ABFPF:       0x12<<26 | 0x0<<8,    // bceqz
 	APRELDX:     0x07058 << 15,        // preldx
+	ACSRXCHG:    0x4 << 24,            // csrxchg
 	-AMOVB:      0x0a0 << 22,          // ld.b
 	-AMOVH:      0x0a1 << 22,          // ld.h
 	-AMOVW:      0x0a2 << 22,          // ld.w
@@ -911,6 +993,38 @@ var opirr = map[obj.As]uint32{
 	AXVBITREVV:  0x1dc6<<18 | 0x1<<16, // xvbitrevi.d
 	AVBITSELB:   0x1cf1 << 18,         // vbitseli.b
 	AXVBITSELB:  0x1df1 << 18,         // xvbitseli.b
+	AVMAXB:      0xe520 << 15,         // vmaxi.b
+	AVMAXH:      0xe521 << 15,         // vmaxi.h
+	AVMAXW:      0xe522 << 15,         // vmaxi.w
+	AVMAXV:      0xe523 << 15,         // vmaxi.v
+	AVMINB:      0xe524 << 15,         // vmini.b
+	AVMINH:      0xe525 << 15,         // vmini.h
+	AVMINW:      0xe526 << 15,         // vmini.w
+	AVMINV:      0xe527 << 15,         // vmini.v
+	AVMAXBU:     0xe528 << 15,         // vmaxi.bu
+	AVMAXHU:     0xe529 << 15,         // vmaxi.hu
+	AVMAXWU:     0xe52a << 15,         // vmaxi.wu
+	AVMAXVU:     0xe52b << 15,         // vmaxi.vu
+	AVMINBU:     0xe52c << 15,         // vmini.bu
+	AVMINHU:     0xe52d << 15,         // vmini.hu
+	AVMINWU:     0xe52e << 15,         // vmini.wu
+	AVMINVU:     0xe52f << 15,         // vmini.vu
+	AXVMAXB:     0xed20 << 15,         // xvmaxi.b
+	AXVMAXH:     0xed21 << 15,         // xvmaxi.h
+	AXVMAXW:     0xed22 << 15,         // xvmaxi.w
+	AXVMAXV:     0xed23 << 15,         // xvmaxi.v
+	AXVMINB:     0xed24 << 15,         // xvmini.b
+	AXVMINH:     0xed25 << 15,         // xvmini.h
+	AXVMINW:     0xed26 << 15,         // xvmini.w
+	AXVMINV:     0xed27 << 15,         // xvmini.v
+	AXVMAXBU:    0xed28 << 15,         // xvmaxi.bu
+	AXVMAXHU:    0xed29 << 15,         // xvmaxi.hu
+	AXVMAXWU:    0xed2a << 15,         // xvmaxi.wu
+	AXVMAXVU:    0xed2b << 15,         // xvmaxi.vu
+	AXVMINBU:    0xed2c << 15,         // xvmini.bu
+	AXVMINHU:    0xed2d << 15,         // xvmini.hu
+	AXVMINWU:    0xed2e << 15,         // xvmini.wu
+	AXVMINVU:    0xed2f << 15,         // xvmini.vu
 }
 
 var opirrr = map[obj.As]uint32{

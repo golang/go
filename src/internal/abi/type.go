@@ -223,8 +223,9 @@ type Method struct {
 	Tfn  TextOff // fn used for normal method call
 }
 
-// UncommonType is present only for defined types or types with methods
-// (if T is a defined type, the uncommonTypes for T and *T have methods).
+// UncommonType is present only for defined types, types with methods
+// (if T is a defined type, the uncommonTypes for T and *T have methods),
+// and types with uncommon flags (see UFlag).
 // Using a pointer to this struct reduces the overall size required
 // to describe a non-defined type with no methods.
 type UncommonType struct {
@@ -232,8 +233,39 @@ type UncommonType struct {
 	Mcount  uint16  // number of methods
 	Xcount  uint16  // number of exported methods
 	Moff    uint32  // offset from this uncommontype to [mcount]Method
-	_       uint32  // unused
+	Flags   UFlag   // flags for rare properties of the type
+
+	// Padding: the type-dependent data that may follow an UncommonType
+	// (see cmd/compile/internal/reflectdata.writeType) can contain
+	// pointers, so the size of UncommonType must be a multiple of 8.
+	_ uint16
 }
+
+// UFlag is used by an UncommonType to record rare properties of a type, which
+// don't merit one of the scarce TFlag bits. Only a type with an UncommonType
+// can have these properties.
+type UFlag uint16
+
+const (
+	// UFlagSIMD means the type is a SIMD vector or mask type: one of the
+	// vector or mask types of simd/archsimd, or a type defined in terms
+	// of one. These are all defined types, so they all have an
+	// UncommonType anyway, so using an uncommon type flag costs nothing.
+	// An array or struct type that contains a SIMD type doesn't have this
+	// flag.
+	UFlagSIMD UFlag = 1 << 0
+
+	// UFlagNotInHeap means the type is not-in-heap: it is
+	// internal/runtime/sys.NotInHeap, an array or struct type that
+	// contains a not-in-heap type, or a type defined in terms of one.
+	// Unlike UFlagSIMD, this flag is set on every such type, including
+	// array types of length 0 and array and struct types that are not
+	// defined types. Those have an UncommonType just to hold this flag,
+	// which is affordable because they are rare. Pointer, slice, map,
+	// channel and function types are never not-in-heap themselves.
+	// Use Type.NotInHeap to test it.
+	UFlagNotInHeap UFlag = 1 << 1
+)
 
 func (t *UncommonType) Methods() []Method {
 	if t.Mcount == 0 {
@@ -321,58 +353,76 @@ func (t *Type) Uncommon() *UncommonType {
 	if t.TFlag&TFlagUncommon == 0 {
 		return nil
 	}
-	switch t.Kind() {
-	case Struct:
-		return &(*structTypeUncommon)(unsafe.Pointer(t)).u
-	case Pointer:
-		type u struct {
-			PtrType
-			u UncommonType
-		}
-		return &(*u)(unsafe.Pointer(t)).u
-	case Func:
-		type u struct {
-			FuncType
-			u UncommonType
-		}
-		return &(*u)(unsafe.Pointer(t)).u
-	case Slice:
-		type u struct {
-			SliceType
-			u UncommonType
-		}
-		return &(*u)(unsafe.Pointer(t)).u
-	case Array:
-		type u struct {
-			ArrayType
-			u UncommonType
-		}
-		return &(*u)(unsafe.Pointer(t)).u
-	case Chan:
-		type u struct {
-			ChanType
-			u UncommonType
-		}
-		return &(*u)(unsafe.Pointer(t)).u
-	case Map:
-		type u struct {
-			MapType
-			u UncommonType
-		}
-		return &(*u)(unsafe.Pointer(t)).u
-	case Interface:
-		type u struct {
-			InterfaceType
-			u UncommonType
-		}
-		return &(*u)(unsafe.Pointer(t)).u
-	default:
-		type u struct {
-			Type
-			u UncommonType
-		}
-		return &(*u)(unsafe.Pointer(t)).u
+	return t.uncommonUnsafe()
+}
+
+// uncommonUnsafe returns a pointer to t's "uncommon" data. The caller must
+// ensure that t has an UncommonType, e.g., by checking TFlagUncommon.
+func (t *Type) uncommonUnsafe() *UncommonType {
+	return (*UncommonType)(unsafe.Add(unsafe.Pointer(t), uncommonBaseOff+uintptr(uncommonExtra[t.Kind_])))
+}
+
+// uncommonBaseOff is the offset of the UncommonType for a type descriptor
+// that consists only of Type and doesn't have any additional data between
+// the Type and the UncommonType.
+const uncommonBaseOff = unsafe.Offsetof(struct {
+	Type
+	u UncommonType
+}{}.u)
+
+// uncommonExtra[k] is the size of the data that a type descriptor of kind k
+// has between the Type and the UncommonType. The UncommonType of a type of
+// kind k is at offset uncommonBaseOff+uncommonExtra[k] from the *Type. We
+// factor out uncommonBaseOff so that "0" entries in this array are correct
+// for any kind that simply uses Type. It has an entry for every possible
+// Kind so that indexing it needs no bounds check.
+var uncommonExtra = [1 << 8]uint8{
+	Array: uint8(unsafe.Offsetof(struct {
+		ArrayType
+		u UncommonType
+	}{}.u) - uncommonBaseOff),
+	Chan: uint8(unsafe.Offsetof(struct {
+		ChanType
+		u UncommonType
+	}{}.u) - uncommonBaseOff),
+	Func: uint8(unsafe.Offsetof(struct {
+		FuncType
+		u UncommonType
+	}{}.u) - uncommonBaseOff),
+	Interface: uint8(unsafe.Offsetof(struct {
+		InterfaceType
+		u UncommonType
+	}{}.u) - uncommonBaseOff),
+	Map: uint8(unsafe.Offsetof(struct {
+		MapType
+		u UncommonType
+	}{}.u) - uncommonBaseOff),
+	Pointer: uint8(unsafe.Offsetof(struct {
+		PtrType
+		u UncommonType
+	}{}.u) - uncommonBaseOff),
+	Slice: uint8(unsafe.Offsetof(struct {
+		SliceType
+		u UncommonType
+	}{}.u) - uncommonBaseOff),
+	Struct: uint8(unsafe.Offsetof(structTypeUncommon{}.u) - uncommonBaseOff),
+}
+
+// UFlags returns the flags in t's "uncommon" data, or 0 if there is none.
+func (t *Type) UFlags() UFlag {
+	if u := t.Uncommon(); u != nil {
+		return u.Flags
 	}
+	return 0
+}
+
+// NotInHeap reports whether t is a not-in-heap type: one that is, or is
+// an array or struct containing, internal/runtime/sys.NotInHeap.
+// A value of such a type must not be allocated by the Go memory
+// allocator, and a pointer to one is not a GC pointer: it is not
+// traced, may hold any bit pattern, and is not direct-iface.
+func (t *Type) NotInHeap() bool {
+	return t.UFlags()&UFlagNotInHeap != 0
 }
 
 // Elem returns the element type for t if t is an array, channel, map, pointer, or slice, otherwise nil.

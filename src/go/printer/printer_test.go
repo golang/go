@@ -829,6 +829,144 @@ func TestParenthesizedDecl(t *testing.T) {
 	}
 }
 
+// A composite literal that starts with a type name must be parenthesized
+// in a control clause, even if the AST doesn't contain the parentheses.
+func TestCompositeLitInControlClause(t *testing.T) { // issue 43598
+	blank := ast.NewIdent("_")
+	cond := ast.NewIdent("ok")
+	body := &ast.BlockStmt{}
+
+	stmts := []struct {
+		format string
+		stmt   func(x ast.Expr) ast.Stmt
+	}{
+		// if
+		{"if %s {\n}", func(x ast.Expr) ast.Stmt {
+			return &ast.IfStmt{Cond: x, Body: body}
+		}},
+		{"if _ = %s; ok {\n}", func(x ast.Expr) ast.Stmt {
+			init := &ast.AssignStmt{Lhs: []ast.Expr{blank}, Tok: token.ASSIGN, Rhs: []ast.Expr{x}}
+			return &ast.IfStmt{Init: init, Cond: cond, Body: body}
+		}},
+		{"if %s; ok {\n}", func(x ast.Expr) ast.Stmt {
+			init := &ast.ExprStmt{X: x}
+			return &ast.IfStmt{Init: init, Cond: cond, Body: body}
+		}},
+		{"if %s++; ok {\n}", func(x ast.Expr) ast.Stmt {
+			init := &ast.IncDecStmt{X: x, Tok: token.INC}
+			return &ast.IfStmt{Init: init, Cond: cond, Body: body}
+		}},
+		{"if _ <- %s; ok {\n}", func(x ast.Expr) ast.Stmt {
+			init := &ast.SendStmt{Chan: blank, Value: x}
+			return &ast.IfStmt{Init: init, Cond: cond, Body: body}
+		}},
+		{"if %s <- _; ok {\n}", func(x ast.Expr) ast.Stmt {
+			init := &ast.SendStmt{Chan: x, Value: blank}
+			return &ast.IfStmt{Init: init, Cond: cond, Body: body}
+		}},
+
+		// for
+		{"for %s {\n}", func(x ast.Expr) ast.Stmt {
+			return &ast.ForStmt{Cond: x, Body: body}
+		}},
+		{"for ; ok; %s {\n}", func(x ast.Expr) ast.Stmt {
+			post := &ast.ExprStmt{X: x}
+			return &ast.ForStmt{Cond: cond, Post: post, Body: body}
+		}},
+		{"for range %s {\n}", func(x ast.Expr) ast.Stmt {
+			return &ast.RangeStmt{X: x, Body: body}
+		}},
+
+		// switch
+		{"switch %s {\n}", func(x ast.Expr) ast.Stmt {
+			return &ast.SwitchStmt{Tag: x, Body: body}
+		}},
+		{"switch _ = %s; ok.(type) {\n}", func(x ast.Expr) ast.Stmt {
+			init := &ast.AssignStmt{Lhs: []ast.Expr{blank}, Tok: token.ASSIGN, Rhs: []ast.Expr{x}}
+			assign := &ast.ExprStmt{X: &ast.TypeAssertExpr{X: cond}}
+			return &ast.TypeSwitchStmt{Init: init, Assign: assign, Body: body}
+		}},
+	}
+
+	for _, test := range []struct {
+		expr string // expression in a context that doesn't require parentheses
+		want string // expression as printed in a control clause
+	}{
+		// parentheses required and introduced in control clause
+		// (this can only happen for incorrectly constructed ASTs)
+		{"T{}", "(T{})"},
+		{"-T{}", "(-T{})"},
+		{"*T{}", "(*T{})"},
+		{"x == T{}", "(x == T{})"},
+		{"x == p.T{}", "(x == p.T{})"},
+		{"x == T[int]{}", "(x == T[int]{})"},
+		{"x == p.T[int, string]{}", "(x == p.T[int, string]{})"},
+		{"&T{} == x", "(&T{} == x)"},
+		{"T{}.m()", "(T{}.m())"},
+		{"T{1, 2}[i]", "(T{1, 2}[i])"},
+		{"{} == x", "({} == x)"},
+
+		// parentheses required, at least one level of enclosing parentheses left in place
+		{"x == (T{})", "x == (T{})"},
+		{"x == (((T{})))", "x == (T{})"},
+		{"(x == T{})", "(x == T{})"},
+		{"(((x == T{})))", "(x == T{})"},
+		{"(x == {})", "(x == {})"},
+		{"(((x == {})))", "(x == {})"},
+
+		// parentheses required: the parser accepts these invalid
+		// composite literal types and so must the printer
+		{"f().T{}", "(f().T{})"},
+		{"x == f().T{}", "(x == f().T{})"},
+		{"(((x == f().T{})))", "(x == f().T{})"},
+		{"x == a[i].T[int]{}", "(x == a[i].T[int]{})"},
+		{"(((x == a[i].T[int]{})))", "(x == a[i].T[int]{})"},
+		{"T{}.U{}", "(T{}.U{})"},
+		{"T{}.U[V{}]{}", "(T{}.U[V{}]{})"},
+		{"(((T{}.U[V{}]{})))", "(T{}.U[V{}]{})"},
+
+		// no parentheses required
+		{"x == []T{T{}}", "x == []T{T{}}"},
+		{"x == struct{}{}", "x == struct{}{}"},
+		{"x == map[T]T{T{}: T{}}[T{}]", "x == map[T]T{T{}: T{}}[T{}]"},
+		{"f(T{})", "f(T{})"},
+		{"a[T{}.i:]", "a[T{}.i:]"},
+		{"x == [len(T{})]int{}", "x == [len(T{})]int{}"},
+		{"func() bool { return x == T{} }()", "func() bool { return x == T{} }()"},
+
+		// technically no parentheses required, but retained or introduced for consistency
+		// (makes it easier to transition from untyped to typed composite literals)
+		// (related: go.dev/issue/83887)
+		{"(x == {})", "(x == {})"},
+		{"(((x == {})))", "(x == {})"},
+		{"x == {}", "(x == {})"},
+	} {
+		for _, s := range stmts {
+			fset := token.NewFileSet()
+			x, err := parser.ParseExprFrom(fset, "", test.expr, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			var buf bytes.Buffer
+			if err := Fprint(&buf, fset, s.stmt(x)); err != nil {
+				t.Fatal(err)
+			}
+			got := buf.String()
+
+			if want := fmt.Sprintf(s.format, test.want); got != want {
+				t.Errorf("%s: got %q, want %q", test.expr, got, want)
+			}
+
+			// The result must be valid Go code.
+			src := "package p; func _() { " + got + " }"
+			if _, err := parser.ParseFile(token.NewFileSet(), "", src, parser.SkipObjectResolution); err != nil {
+				t.Errorf("%s: %q does not parse: %v", test.expr, got, err)
+			}
+		}
+	}
+}
+
 // Verify that we don't print a newline between "return" and its results, as
 // that would incorrectly cause a naked return.
 func TestIssue32854(t *testing.T) {

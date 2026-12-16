@@ -1176,10 +1176,10 @@ func (gp *g) isMaybeRunnable() bool {
 	case waitReasonChanReceive,
 		waitReasonSelect,
 		waitReasonChanSend:
-		// Cycle all through all *sudog to check whether
+		// Cycle all through all waitingGs to check whether
 		// the goroutine is waiting on a marked channel.
-		for sg := gp.waiting; sg != nil; sg = sg.waitlink {
-			if isMarkedOrNotInHeap(unsafe.Pointer(sg.c.get())) {
+		for wg := gp.waiting; wg != nil; wg = wg.waitlink {
+			if isMarkedOrNotInHeap(unsafe.Pointer(wg.c.get())) {
 				return true
 			}
 		}
@@ -1190,7 +1190,8 @@ func (gp *g) isMaybeRunnable() bool {
 		waitReasonSyncRWMutexLock,
 		waitReasonSyncRWMutexRLock:
 		// If waiting on mutexes, wait groups, or condition variables,
-		// check if the synchronization primitive attached to the sudog is marked.
+		// check if the synchronization primitive attached to the
+		// waitingG is marked.
 		if gp.waiting != nil {
 			return isMarkedOrNotInHeap(gp.waiting.elem.get())
 		}
@@ -1233,9 +1234,10 @@ func findMaybeRunnableGoroutines() (moreWork bool) {
 	return newRootJobs > oldRootJobs
 }
 
-// setSyncObjectsUntraceable scans allgs and sets the elem and c fields of all sudogs to
-// an untrackable pointer. This prevents the GC from marking these objects as live in memory
-// by following these pointers when runnning deadlock detection.
+// setSyncObjectsUntraceable scans allgs and sets the elem and c fields of all
+// waitingGs to an untrackable pointer. This prevents the GC from marking these
+// objects as live in memory by following these pointers when runnning deadlock
+// detection.
 func setSyncObjectsUntraceable() {
 	assertWorldStopped()
 
@@ -1244,29 +1246,42 @@ func setSyncObjectsUntraceable() {
 		// blocked at concurrency operations that could leak.
 		switch {
 		case gp.waitreason.isSyncWait():
-			// Synchronization primitives are reachable from the *sudog via
-			// via the elem field.
-			for sg := gp.waiting; sg != nil; sg = sg.waitlink {
-				sg.elem.setUntraceable()
+			// Goroutines can only be blocked on a single semaphore
+			// or sync.Cond, which is reachable via the elem field.
+			//
+			// N.B., Do not iterate through waitlink. For
+			// semaphores, waitlink is a list of goroutines blocked
+			// on the same semaphore. forEachGRace is already going
+			// to visit every goroutine.
+			if wg := gp.waiting; wg != nil {
+				wg.elem.setUntraceable()
 			}
 		case gp.waitreason.isChanWait():
-			// Channels and select statements are reachable from the *sudog via the c field.
-			for sg := gp.waiting; sg != nil; sg = sg.waitlink {
-				sg.c.setUntraceable()
+			// Channels and select statements are reachable from
+			// the waitingG via the c field.
+			for wg := gp.waiting; wg != nil; wg = wg.waitlink {
+				wg.c.setUntraceable()
 			}
 		}
 	})
 }
 
-// gcRestoreSyncObjects restores the elem and c fields of all sudogs to their original values.
-// Should be invoked after the goroutine leak detection phase.
+// gcRestoreSyncObjects restores the elem and c fields of all waitingGs to
+// their original values. Invoked after the goroutine leak detection phase.
 func gcRestoreSyncObjects() {
 	assertWorldStopped()
 
 	forEachGRace(func(gp *g) {
-		for sg := gp.waiting; sg != nil; sg = sg.waitlink {
-			sg.elem.setTraceable()
-			sg.c.setTraceable()
+		// See setSyncObjectsUntraceable.
+		switch {
+		case gp.waitreason.isSyncWait():
+			if wg := gp.waiting; wg != nil {
+				wg.elem.setTraceable()
+			}
+		case gp.waitreason.isChanWait():
+			for wg := gp.waiting; wg != nil; wg = wg.waitlink {
+				wg.c.setTraceable()
+			}
 		}
 	})
 }
@@ -1305,13 +1320,14 @@ func findGoroutineLeaks() bool {
 		// NOTE(vsaioc): these primitives should also be reachable
 		// from the goroutine's stack, but let's play it safe.
 		switch {
-		case gp.waitreason.isChanWait():
-			for sg := gp.waiting; sg != nil; sg = sg.waitlink {
-				shade(sg.c.uintptr())
-			}
 		case gp.waitreason.isSyncWait():
-			for sg := gp.waiting; sg != nil; sg = sg.waitlink {
-				shade(sg.elem.uintptr())
+			// Don't walk waitlink. See setSyncObjectsUntraceable.
+			if wg := gp.waiting; wg != nil {
+				shade(wg.elem.uintptr())
+			}
+		case gp.waitreason.isChanWait():
+			for wg := gp.waiting; wg != nil; wg = wg.waitlink {
+				shade(wg.c.uintptr())
 			}
 		}
 	}
@@ -1390,6 +1406,7 @@ func gcMarkTermination(stw worldStop) {
 	})
 
 	var stwSwept bool
+	var mProfHeapStats heapStatsDelta
 	systemstack(func() {
 		work.heap2 = work.bytesMarked
 		if debug.gccheckmark > 0 {
@@ -1401,6 +1418,12 @@ func gcMarkTermination(stw worldStop) {
 
 		// marking is complete so we can turn the write barrier off
 		setGCPhase(_GCoff)
+
+		// Advance the heap profiling cycle so that allocations leading
+		// up to this mark termination and frees from the subsequent
+		// sweeping are published together. We need to update the cycle
+		// here since gcSweep can do the sweeping synchronously.
+		mProf_AdvanceCycle(&mProfHeapStats)
 		stwSwept = gcSweep(work.mode)
 	})
 
@@ -1483,11 +1506,6 @@ func gcMarkTermination(stw worldStop) {
 	// Release the CPU limiter.
 	gcCPULimiter.finishGCTransition(now)
 
-	// Finish the current heap profiling cycle and start a new
-	// heap profiling cycle. We do this before starting the world
-	// so events don't leak into the wrong cycle.
-	mProf_NextCycle()
-
 	// There may be stale spans in mcaches that need to be swept.
 	// Those aren't tracked in any sweep lists, so we need to
 	// count them against sweep completion until we ensure all
@@ -1508,8 +1526,15 @@ func gcMarkTermination(stw worldStop) {
 	}
 
 	if work.goroutineLeak.enabled {
-		// Restore the elem and c fields of all sudogs to their original values.
+		// Restore the elem and c fields of all waitingGs to their original values.
 		gcRestoreSyncObjects()
+	}
+
+	if stwSwept {
+		// Sweeping is already complete. Collect runtime metrics before
+		// restarting the world so they are up to date when this cycle is published.
+		i := mProfCycleNext(mProfCycle.read()) % uint32(len(memRecord{}.future))
+		captureMProfMetrics(&mProfMetrics[i], &mProfHeapStats, mProfMCacheAllocBytes.Load())
 	}
 
 	var goroutineLeakDone bool
@@ -1531,10 +1556,16 @@ func gcMarkTermination(stw worldStop) {
 		startTheWorldWithSema(now, stw)
 	})
 
-	// Flush the heap profile so we can start a new cycle next GC.
+	// Publish the heap profile so we can start a new cycle next GC.
 	// This is relatively expensive, so we don't do it with the
 	// world stopped.
-	mProf_Flush()
+
+	mProf_Publish()
+	if stwSwept {
+		// Sweeping has already completed, so publish its frees without
+		// advancing the cycle, as we do in GC()
+		mProf_PostSweep()
+	}
 
 	// Prepare workbufs for freeing by the sweeper. We do this
 	// asynchronously because it can take non-trivial time.
@@ -1572,6 +1603,12 @@ func gcMarkTermination(stw worldStop) {
 		}
 		pp.pinnerCache = nil
 	})
+	if !stwSwept {
+		// All stale mcaches are now accounted for, so we can publish
+		// the memory metrics for this profile cycle.
+		i := mProfCycleNext(mProfCycle.read()) % uint32(len(memRecord{}.future))
+		captureMProfMetrics(&mProfMetrics[i], &mProfHeapStats, mProfMCacheAllocBytes.Load())
+	}
 	if sl.valid {
 		// Now that we've swept stale spans in mcaches, they don't
 		// count against unswept spans.
@@ -2098,11 +2135,6 @@ func gcSweep(mode gcMode) bool {
 		for freeSomeWbufs(false) {
 		}
 		freeDeadSpanSPMCs()
-		// All "free" events for this mark/sweep cycle have
-		// now happened, so we can make this profile cycle
-		// available immediately.
-		mProf_NextCycle()
-		mProf_Flush()
 		return true
 	}
 
@@ -2183,18 +2215,18 @@ func clearpools() {
 		atomicstorep(p, nil)
 	}
 
-	// Clear central sudog cache.
+	// Clear central waitingG cache.
 	// Leave per-P caches alone, they have strictly bounded size.
 	// Disconnect cached list before dropping it on the floor,
 	// so that a dangling ref to one entry does not pin all of them.
-	lock(&sched.sudoglock)
-	var sg, sgnext *sudog
-	for sg = sched.sudogcache; sg != nil; sg = sgnext {
-		sgnext = sg.next
-		sg.next = nil
+	lock(&sched.waitingGLock)
+	var wg, wgnext *waitingG
+	for wg = sched.waitingGCache; wg != nil; wg = wgnext {
+		wgnext = wg.next
+		wg.next = nil
 	}
-	sched.sudogcache = nil
-	unlock(&sched.sudoglock)
+	sched.waitingGCache = nil
+	unlock(&sched.waitingGLock)
 
 	// Clear central defer pool.
 	// Leave per-P pools alone, they have strictly bounded size.

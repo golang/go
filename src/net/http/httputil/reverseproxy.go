@@ -11,10 +11,10 @@ import (
 	"errors"
 	"fmt"
 	"internal/godebug"
+	"internal/mediatype"
 	"io"
 	"log"
 	"maps"
-	"mime"
 	"net"
 	"net/http"
 	"net/http/httptrace"
@@ -24,6 +24,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	_ "unsafe" // for linkname
 
 	"golang.org/x/net/http/httpguts"
 )
@@ -355,15 +356,20 @@ func NewSingleHostReverseProxy(target *url.URL) *ReverseProxy {
 }
 
 func rewriteRequestURL(req *http.Request, target *url.URL) {
-	targetQuery := target.RawQuery
-	req.URL.Scheme = target.Scheme
-	req.URL.Host = target.Host
-	req.URL.Path, req.URL.RawPath = joinURLPath(target, req.URL)
-	if targetQuery == "" || req.URL.RawQuery == "" {
-		req.URL.RawQuery = targetQuery + req.URL.RawQuery
-	} else {
-		req.URL.RawQuery = targetQuery + "&" + req.URL.RawQuery
+	u := url.URL{
+		Scheme:     target.Scheme,
+		User:       target.User,
+		Host:       target.Host,
+		OmitHost:   target.OmitHost,
+		ForceQuery: req.URL.ForceQuery,
 	}
+	u.Path, u.RawPath = joinURLPath(target, req.URL)
+	if target.RawQuery == "" || req.URL.RawQuery == "" {
+		u.RawQuery = target.RawQuery + req.URL.RawQuery
+	} else {
+		u.RawQuery = target.RawQuery + "&" + req.URL.RawQuery
+	}
+	*req.URL = u
 }
 
 func copyHeader(dst, src http.Header) {
@@ -474,8 +480,8 @@ func (p *ReverseProxy) ServeHTTP(rw http.ResponseWriter, req *http.Request) {
 
 	if p.Director != nil {
 		p.Director(outreq)
-		if outreq.Form != nil {
-			outreq.URL.RawQuery = cleanQueryParams(outreq.URL.RawQuery)
+		if outreq.Query != nil || outreq.Form != nil {
+			outreq.URL.RawQuery = cleanQueryParams(outreq.URL.RawQuery, requestQueryLimits(req))
 		}
 	}
 	outreq.Close = false
@@ -524,7 +530,15 @@ func (p *ReverseProxy) ServeHTTP(rw http.ResponseWriter, req *http.Request) {
 		outreq.Header.Del("X-Forwarded-Proto")
 
 		// Remove unparsable query parameters from the outbound request.
-		outreq.URL.RawQuery = cleanQueryParams(outreq.URL.RawQuery)
+		outreq.URL.RawQuery = cleanQueryParams(outreq.URL.RawQuery, requestQueryLimits(req))
+
+		// Do not preserve absolute-form URLs such as a:b:/path.
+		outreq.URL.Opaque = ""
+		outreq.URL.OmitHost = false
+
+		// Do not preserve userinfo. RFC 9110 4.2.4 says:
+		// "A sender MUST NOT generate the userinfo subcomponent [...] as a target [...]"
+		outreq.URL.User = nil
 
 		pr := &ProxyRequest{
 			In:  req,
@@ -721,7 +735,7 @@ func (p *ReverseProxy) flushInterval(res *http.Response) time.Duration {
 
 	// For Server-Sent Events responses, flush immediately.
 	// The MIME type is defined in https://www.w3.org/TR/eventsource/#text-event-stream
-	if baseCT, _, _ := mime.ParseMediaType(resCT); baseCT == "text/event-stream" {
+	if baseCT, _, _ := mediatype.Parse(resCT); baseCT == "text/event-stream" {
 		return -1 // negative means immediately
 	}
 
@@ -968,26 +982,30 @@ var urlmaxqueryparams = godebug.New("urlmaxqueryparams")
 // Keep this in sync with net/url.
 const defaultMaxParams = 10000
 
-func cleanQueryParams(s string) string {
-	reencode := func(s string) string {
-		v, _ := url.ParseQuery(s)
+func cleanQueryParams(s string, limits url.QueryLimits) string {
+	reencode := func(s string, limits url.QueryLimits) string {
+		v, _ := url.ParseQueryWithLimits(s, limits)
 		return v.Encode()
 	}
-	if urlmaxqueryparams.Value() != "" {
-		// Always reencode when a non-default urlmaxqueryparams is set.
-		return reencode(s)
+	if limits.MaxValueCount == 0 {
+		if urlmaxqueryparams.Value() != "" {
+			// Always reencode when a non-default urlmaxqueryparams is set
+			// and we're using the default limit.
+			return reencode(s, limits)
+		}
+		limits.MaxValueCount = defaultMaxParams
 	}
-	if numParams := strings.Count(s, "&") + 1; numParams > defaultMaxParams {
+	if numParams := strings.Count(s, "&") + 1; numParams > limits.MaxValueCount {
 		// Too many query parameters.
-		return reencode(s)
+		return reencode(s, limits)
 	}
 	for i := 0; i < len(s); {
 		switch s[i] {
 		case ';':
-			return reencode(s)
+			return reencode(s, limits)
 		case '%':
 			if i+2 >= len(s) || !ishex(s[i+1]) || !ishex(s[i+2]) {
-				return reencode(s)
+				return reencode(s, limits)
 			}
 			i += 3
 		default:
@@ -1008,3 +1026,6 @@ func ishex(c byte) bool {
 	}
 	return false
 }
+
+//go:linknamestd requestQueryLimits net/http.requestQueryLimits
+func requestQueryLimits(req *http.Request) url.QueryLimits

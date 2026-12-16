@@ -8,7 +8,6 @@ package http
 
 import (
 	"context"
-	"net"
 )
 
 // omitHTTP2Server is true when the nethttpomithttp2 or
@@ -18,7 +17,7 @@ const omitHTTP2Server = true
 
 func (s *Server) configureHTTP2()                               {}
 func (s *Server) setHTTP2Config(conf http2ExternalServerConfig) {}
-func (s *Server) serveHTTP2Conn(ctx context.Context, nc net.Conn, h Handler, sawClientPreface bool, upgradeReq *Request, settings []byte, onClose func()) {
+func (s *Server) serveHTTP2Conn(ctx context.Context, opts serveHTTP2ConnOpts) {
 }
 
 type http2Server struct{}

@@ -64,7 +64,7 @@ func makemap(t *abi.MapType, hint int, m *maps.Map) *maps.Map {
 		hint = 0
 	}
 
-	return maps.NewMap(t, uintptr(hint), m, maxAlloc)
+	return maps.NewMap(t, uintptr(hint), m)
 }
 
 // mapaccess1 returns a pointer to h[key].  Never returns nil, instead
@@ -90,10 +90,10 @@ func mapaccess1(t *abi.MapType, m *maps.Map, key unsafe.Pointer) unsafe.Pointer
 //go:linkname mapaccess2
 func mapaccess2(t *abi.MapType, m *maps.Map, key unsafe.Pointer) (unsafe.Pointer, bool)
 
-//go:linkname mapaccess1_fat
+//go:linknamestd mapaccess1_fat
 func mapaccess1_fat(t *abi.MapType, m *maps.Map, key, zero unsafe.Pointer) unsafe.Pointer
 
-//go:linkname mapaccess2_fat
+//go:linknamestd mapaccess2_fat
 func mapaccess2_fat(t *abi.MapType, m *maps.Map, key, zero unsafe.Pointer) (unsafe.Pointer, bool)
 
 // mapassign is pushed from internal/runtime/maps. We could just call it, but
@@ -316,4 +316,21 @@ func mapclone(m any) any {
 	map_ = map_.Clone(typ)
 	e.data = (unsafe.Pointer)(map_)
 	return m
+}
+
+// mapgrow for implementing maps.Grow and maps.Copy's presizing. n must
+// be non-negative; maps.Grow rejects negative counts before calling here.
+//
+//go:linknamestd mapgrow maps.grow
+func mapgrow(m any, n int) {
+	if n == 0 {
+		return
+	}
+	e := efaceOf(&m)
+	typ := (*abi.MapType)(unsafe.Pointer(e._type))
+	map_ := (*maps.Map)(e.data)
+	if map_ == nil {
+		panic(maps_errNilAssign)
+	}
+	map_.Grow(typ, uintptr(n))
 }

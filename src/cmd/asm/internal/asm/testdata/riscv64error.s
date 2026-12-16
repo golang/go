@@ -81,6 +81,16 @@ TEXT errors(SB),$0
 	SLLIW	$-1, X5, X6			// ERROR "immediate out of range 0 to 31"
 	SRLIW	$-1, X5, X6			// ERROR "immediate out of range 0 to 31"
 	SRAIW	$-1, X5, X6			// ERROR "immediate out of range 0 to 31"
+	SLLIUW	$64, X5, X6			// ERROR "immediate out of range 0 to 63"
+	SLLIUW	$-1, X5, X6			// ERROR "immediate out of range 0 to 63"
+	BCLRI	$64, X5, X6			// ERROR "immediate out of range 0 to 63"
+	BCLRI	$-1, X5, X6			// ERROR "immediate out of range 0 to 63"
+	BSETI	$64, X5, X6			// ERROR "immediate out of range 0 to 63"
+	BSETI	$-1, X5, X6			// ERROR "immediate out of range 0 to 63"
+	BINVI	$64, X5, X6			// ERROR "immediate out of range 0 to 63"
+	BINVI	$-1, X5, X6			// ERROR "immediate out of range 0 to 63"
+	BEXTI	$64, X5, X6			// ERROR "immediate out of range 0 to 63"
+	BEXTI	$-1, X5, X6			// ERROR "immediate out of range 0 to 63"
 	SD	X5, 4294967296(X6)		// ERROR "constant 4294967296 too large"
 	FNES	F1, (X5)			// ERROR "needs an integer register output"
 
@@ -480,5 +490,16 @@ TEXT errors(SB),$0
 	VSM4KVI		$0, V2, V4, V3			// ERROR "too many operands for instruction"
 	VSM4RVS		V2, V4, V3			// ERROR "too many operands for instruction"
 	VSM4RVV		V2, V4, V3			// ERROR "too many operands for instruction"
+
+	//
+	// "Zfa" Extension for Additional Floating-Point Instructions
+	//
+	// Load-Immediate Instructions
+	FLIS	$(0.1), F1				// ERROR "invalid floating point immediate"
+	FLID	$(0.1), F1				// ERROR "invalid floating point immediate"
+	FLIS	$(-2.0), F1				// ERROR "invalid floating point immediate"
+	FLID	$(-2.0), F1				// ERROR "invalid floating point immediate"
+	FLIS	$(1e10), F1				// ERROR "invalid floating point immediate"
+	FLID	$(1e10), F1				// ERROR "invalid floating point immediate"
 
 	RET

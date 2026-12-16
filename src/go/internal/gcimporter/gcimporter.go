@@ -10,12 +10,11 @@ import (
 	"fmt"
 	"go/token"
 	"go/types"
+	typesexportdata "go/types/exportdata"
 	"internal/exportdata"
 	"internal/pkgbits"
 	"io"
 	"os"
-
-	"golang.org/x/tools/go/gcexportdata"
 )
 
 // Import imports a gc-generated package given its import path and srcDir, adds
@@ -77,7 +76,13 @@ func Import(fset *token.FileSet, packages map[string]*types.Package, path, srcDi
 		return
 	}
 	if peek[0] == 'i' {
-		pkg, err = gcexportdata.Read(buf, fset, packages, path)
+		// Indexed export data, produced by cmd/export (go list -export).
+		var data []byte
+		data, err = io.ReadAll(buf)
+		if err != nil {
+			return
+		}
+		pkg, err = typesexportdata.Decode(fset, path, data, typesexportdata.PackagesFromMap(packages), typesexportdata.DecodeOptions{})
 		return
 	}
 	data, err := exportdata.ReadUnified(buf, false)

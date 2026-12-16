@@ -1,0 +1,14 @@
+// This file declares the analyzers that go test runs on the packages
+// beneath this directory (see go.dev/issue/82464).
+
+// The packages of the Go distribution are checked by go test with all
+// the analyzers of the vet suite, except those disabled below.
+enable ./... internal/analysis/suite/vet.Suite[*]
+
+// There is too much unsafe.Pointer code that unsafeptr does not like
+// in low-level packages (go.dev/cl/176439, for go.dev/issue/31916).
+disable ./... "unsafeptr"
+
+// During testing it is common to make changes, such as forced
+// returns, that make code unreachable (go.dev/cl/240550).
+disable ./... "unreachable"

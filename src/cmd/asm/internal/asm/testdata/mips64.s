@@ -256,6 +256,17 @@ label4:
 	MOVD	F1, (R2)
 
 //
+// Large offsets around the LUI sign-extension boundary (0x7fff8000).
+//
+	MOVBU	2147450879(R1), R2	// 3c177fff02e1b82d92e27fff
+	MOVBU	2147450880(R1), R2	// 3c1780000037b82f92e28000
+	MOVV	2147450880(R1), R2	// 3c1780000037b82fdee28000
+	MOVV	R2, 2147450880(R1)	// 3c1780000037b82ffee28000
+	MOVB	R2, 2147483647(R1)	// 3c1780000037b82fa2e2ffff
+	MOVD	2147450880(R1), F2	// 3c1780000037b82fd6e28000
+	MOVD	F2, 2147450880(R1)	// 3c1780000037b82ff6e28000
+
+//
 // floating point status
 //
 //	LMOVW fpscr ',' freg

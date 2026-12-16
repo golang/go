@@ -3,12 +3,13 @@ module std
 go 1.28
 
 require (
-	golang.org/x/crypto v0.57.1-0.20260921070245-7a4a4d6beae2
-	golang.org/x/net v0.59.0
-	golang.org/x/tools v0.50.1-0.20260929192349-98444708d405
+	golang.org/x/crypto v0.60.0
+	golang.org/x/net v0.64.0
+	golang.org/x/sys v0.50.1-0.20261120131340-d4690d67735d
+	golang.org/x/tools v0.53.1-0.20261211175021-ed998007f023
 )
 
 require (
-	golang.org/x/sys v0.48.0 // indirect
-	golang.org/x/text v0.42.0 // indirect
+	golang.org/x/mod v0.43.1-0.20261203225801-dd05bf97a6a5 // indirect
+	golang.org/x/text v0.44.1-0.20261117190556-9e7a977af666 // indirect
 )

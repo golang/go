@@ -153,6 +153,34 @@ func TestRWMutex(t *testing.T) {
 	HammerRWMutex(10, 5, n)
 }
 
+// TestRWMutexWriterHandoff checks that the RUnlock that releases a waiting
+// writer runs that writer before returning. The writer already owns the lock
+// at that point, and every other reader and writer is queued behind it.
+func TestRWMutexWriterHandoff(t *testing.T) {
+	defer runtime.GOMAXPROCS(runtime.GOMAXPROCS(1))
+	var rw RWMutex
+	var locked atomic.Bool
+	done := make(chan bool)
+	rw.RLock()
+	go func() {
+		rw.Lock()
+		locked.Store(true)
+		rw.Unlock()
+		done <- true
+	}()
+	// Wait for the writer to announce itself, then let it park.
+	for rw.TryRLock() {
+		rw.RUnlock()
+		runtime.Gosched()
+	}
+	runtime.Gosched()
+	rw.RUnlock()
+	if !locked.Load() {
+		t.Error("writer did not run before RUnlock returned")
+	}
+	<-done
+}
+
 func TestRLocker(t *testing.T) {
 	var wl RWMutex
 	var rl Locker

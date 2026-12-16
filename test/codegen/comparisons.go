@@ -25,6 +25,8 @@ func CompareString1(s string) bool {
 	// arm64:`MOVHU \(.*\), [R]` `MOVD [$]` `CMPW R`
 	// ppc64le:`MOVHZ \(.*\), [R]` `CMPW .*, [$]`
 	// s390x:`MOVHBR \(.*\), [R]` `CMPW .*, [$]`
+	// wasm:`I64Load16U` -`I64Load8U`
+	// wasm32:`I64Load16U` -`I64Load8U`
 	return s == "xx"
 }
 
@@ -33,6 +35,8 @@ func CompareString2(s string) bool {
 	// arm64:`MOVWU \(.*\), [R]` `CMPW .*, [R]`
 	// ppc64le:`MOVWZ \(.*\), [R]` `CMPW .*, [R]`
 	// s390x:`MOVWBR \(.*\), [R]` `CMPW .*, [$]`
+	// wasm:`I64Load32U` -`I64Load8U`
+	// wasm32:`I64Load32U` -`I64Load8U`
 	return s == "xxxx"
 }
 
@@ -51,6 +55,8 @@ func CompareArray1(a, b [2]byte) bool {
 	// arm64:-`MOVBU `
 	// ppc64le:-`MOVBZ `
 	// s390x:-`MOVBZ `
+	// wasm:-`I64Load8U`
+	// wasm32:-`I64Load8U`
 	return a == b
 }
 
@@ -69,11 +75,15 @@ func CompareArray3(a, b [3]int16) bool {
 func CompareArray4(a, b [12]int8) bool {
 	// amd64:`CMPQ command-line-arguments[.+_a-z0-9]+\(SP\), [A-Z]`
 	// amd64:`CMPL command-line-arguments[.+_a-z0-9]+\(SP\), [A-Z]`
+	// wasm:`I64Load\s` -`Call`
+	// wasm32:`I64Load\s` -`Call`
 	return a == b
 }
 
 func CompareArray5(a, b [15]byte) bool {
 	// amd64:`CMPQ command-line-arguments[.+_a-z0-9]+\(SP\), [A-Z]`
+	// wasm:`I64Load\s` -`Call`
+	// wasm32:`I64Load\s` -`Call`
 	return a == b
 }
 
@@ -95,6 +105,8 @@ type T1 struct {
 func CompareStruct1(s1, s2 T1) bool {
 	// amd64:`CMPQ command-line-arguments[.+_a-z0-9]+\(SP\), [A-Z]`
 	// amd64:-`CALL`
+	// wasm:`I64Load\s` -`Call`
+	// wasm32:`I64Load\s` -`Call`
 	return s1 == s2
 }
 
@@ -105,6 +117,8 @@ type T2 struct {
 func CompareStruct2(s1, s2 T2) bool {
 	// amd64:`CMPQ command-line-arguments[.+_a-z0-9]+\(SP\), [A-Z]`
 	// amd64:-`CALL`
+	// wasm:`I64Load\s` -`Call`
+	// wasm32:`I64Load\s` -`Call`
 	return s1 == s2
 }
 
@@ -765,10 +779,11 @@ func cmpToCmnLessThan(a, b, c, d int) int {
 	if a*b+c < 0 {
 		c3 = 1
 	}
-	// arm64:`MSUB` `LSR`
+	// arm64:`MSUB`
 	if a-b*c < 0 {
 		c4 = 1
 	}
+	// arm64:`ADD R[0-9]+>>63`
 	return c1 + c2 + c3 + c4
 }
 
@@ -1050,4 +1065,41 @@ func scanByteHighReuse(b []byte) bool {
 		}
 	}
 	return false
+}
+
+// Constant folding of s390x CMPUconst must zero-extend the 32-bit immediate (issue 83968).
+func cmpuConstFoldLT(x uint64) bool {
+	var c uint64
+	if (x >> 33) < 0x80000000 {
+		c = 1
+	}
+	// s390x:"MOVD [$]0, R2" -"CMPU"
+	return c+0x7fffffff < 0x80000000
+}
+
+func cmpuConstFoldLE(x uint64) bool {
+	var c uint64
+	if (x >> 33) < 0x80000000 {
+		c = 1
+	}
+	// s390x:"MOVD [$]0, R2" -"CMPU"
+	return c-0x80000001 <= 0x80000000
+}
+
+func cmpuConstFoldGE(x uint64) bool {
+	var c uint64
+	if (x >> 33) < 0x80000000 {
+		c = 1
+	}
+	// s390x:"MOVD [$]1, R2" -"CMPU"
+	return c+0x7fffffff >= 0x80000000
+}
+
+func cmpuConstFoldGTMax(x uint64) bool {
+	var c uint64
+	if (x >> 33) < 0x80000000 {
+		c = 1
+	}
+	// s390x:"MOVD [$]1, R2" -"CMPU"
+	return c+0xffffffff > 0xffffffff
 }

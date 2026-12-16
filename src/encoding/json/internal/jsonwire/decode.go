@@ -179,12 +179,12 @@ func ConsumeStringResumable(flags *ValueFlags, b []byte, resumeOffset int, valid
 						return resumeOffset, io.ErrUnexpectedEOF
 					}
 					flags.Join(stringNonCanonical)
-					return n, NewInvalidEscapeSequenceError(b[n:])
+					return n, newInvalidEscapeSequenceError(b, n, n, false)
 				}
 				v1, ok := parseHexUint16(b[n+2 : n+6])
 				if !ok {
 					flags.Join(stringNonCanonical)
-					return n, NewInvalidEscapeSequenceError(b[n : n+6])
+					return n, newInvalidEscapeSequenceError(b, n, n, false)
 				}
 				// Only certain control characters can use the \uFFFF notation
 				// for canonical formatting (per RFC 8785, section 3.2.2.2.).
@@ -214,13 +214,13 @@ func ConsumeStringResumable(flags *ValueFlags, b []byte, resumeOffset int, valid
 							return resumeOffset, io.ErrUnexpectedEOF
 						}
 						flags.Join(stringNonCanonical)
-						return n - 6, NewInvalidEscapeSequenceError(b[n-6:])
+						return n - 6, newInvalidEscapeSequenceError(b, n-6, n, true)
 					} else if v2, ok := parseHexUint16(b[n+2 : n+6]); b[n] != '\\' || b[n+1] != 'u' || !ok {
 						flags.Join(stringNonCanonical)
-						return n - 6, NewInvalidEscapeSequenceError(b[n-6 : n+6])
+						return n - 6, newInvalidEscapeSequenceError(b, n-6, n, true)
 					} else if r = utf16.DecodeRune(rune(v1), rune(v2)); r == utf8.RuneError {
 						flags.Join(stringNonCanonical)
-						return n - 6, NewInvalidEscapeSequenceError(b[n-6 : n+6])
+						return n - 6, newInvalidEscapeSequenceError(b, n-6, n, true)
 					} else {
 						n += 6
 					}
@@ -330,11 +330,11 @@ func AppendUnquote(dst, src []byte) (v []byte, err error) {
 					if hasEscapedUTF16Prefix(src[n:], false) {
 						return dst, io.ErrUnexpectedEOF
 					}
-					return dst, NewInvalidEscapeSequenceError(src[n:])
+					return dst, newInvalidEscapeSequenceError(src, n, n, false)
 				}
 				v1, ok := parseHexUint16(src[n+2 : n+6])
 				if !ok {
-					return dst, NewInvalidEscapeSequenceError(src[n : n+6])
+					return dst, newInvalidEscapeSequenceError(src, n, n, false)
 				}
 				n += 6
 
@@ -346,11 +346,11 @@ func AppendUnquote(dst, src []byte) (v []byte, err error) {
 						if hasEscapedUTF16Prefix(src[n:], true) {
 							return utf8.AppendRune(dst, r), io.ErrUnexpectedEOF
 						}
-						err = NewInvalidEscapeSequenceError(src[n-6:])
+						err = newInvalidEscapeSequenceError(src, n-6, n, true)
 					} else if v2, ok := parseHexUint16(src[n+2 : n+6]); src[n] != '\\' || src[n+1] != 'u' || !ok {
-						err = NewInvalidEscapeSequenceError(src[n-6 : n+6])
+						err = newInvalidEscapeSequenceError(src, n-6, n, true)
 					} else if r = utf16.DecodeRune(rune(v1), rune(v2)); r == utf8.RuneError {
-						err = NewInvalidEscapeSequenceError(src[n-6 : n+6])
+						err = newInvalidEscapeSequenceError(src, n-6, n, true)
 					} else {
 						n += 6
 					}
@@ -383,6 +383,21 @@ func AppendUnquote(dst, src []byte) (v []byte, err error) {
 	}
 	dst = append(dst, src[i:n]...)
 	return dst, io.ErrUnexpectedEOF
+}
+
+// newInvalidEscapeSequenceError reports b[start:] as an invalid escape sequence,
+// where b[n:] is the start of an invalid \uFFFF escape sequence.
+// The reported sequence ends at the first invalid byte so that
+// the error does not depend on how much of b is available.
+func newInvalidEscapeSequenceError(b []byte, start, n int, lowerSurrogateHalf bool) error {
+	end := min(n+len(`\uFFFF`), len(b))
+	for i := n + 1; i < end; i++ {
+		if !hasEscapedUTF16Prefix(b[n:i], lowerSurrogateHalf) {
+			end = i
+			break
+		}
+	}
+	return NewInvalidEscapeSequenceError(b[start:end])
 }
 
 // hasEscapedUTF16Prefix reports whether b is possibly

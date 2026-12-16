@@ -58,6 +58,15 @@ func TestNameAccessors(t *testing.T) {
 		{` FORM-DATA ; name=foo`, "foo", ""},
 		{` FORM-DATA ; filename="foo.txt"; name=foo; baz=quux`, "foo", "foo.txt"},
 		{` not-form-data ; filename="bar.txt"; name=foo; baz=quux`, "", "bar.txt"},
+		{` form-data ; name="foo"; filename*=UTF-8''bar-%c3%a4.txt`, "foo", "bar-ä.txt"},
+		{` form-data ; name="foo"; filename="fallback.txt"; filename*=UTF-8''bar-%c3%a4.txt`, "foo", "bar-ä.txt"},
+		{` form-data ; name="foo"; filename="fallback.txt"; filename*=ISO-8859-1''bar.txt`, "foo", "fallback.txt"},
+		{` form-data ; name="foo"; filename*0="bar"; filename*1=".txt"`, "foo", ""},
+		{` form-data ; name="foo"; name="bar"`, "", ""},
+		{` form-data ; name="foo"; name="foo"`, "foo", ""},
+		{` attachment ; filename*=UTF-8''foo-%c3%a4.txt`, "", "foo-ä.txt"},
+		{` attachment ; filename*0="foo"; filename*1=".txt"`, "", ""},
+		{` form-data ; filename="foo.txt"; bogus`, "", ""},
 	}
 	for i, test := range tests {
 		p := &Part{Header: make(map[string][]string)}

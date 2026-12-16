@@ -177,9 +177,9 @@
 
 // rotates
 (RotateLeft8 <t> x (MOVVconst [c])) => (Or8 (Lsh8x64 <t> x (MOVVconst [c&7])) (Rsh8Ux64 <t> x (MOVVconst [-c&7])))
-(RotateLeft8 <t> x y) => (OR <t> (SLLV <t> x (ANDconst <typ.Int64> [7] y)) (SRLV <t> (ZeroExt8to64 x) (ANDconst <typ.Int64> [7] (NEGV <typ.Int64> y))))
+(RotateLeft8 <t> x y) => (OR <t> (SLLV <t> x (ANDconst <y.Type> [7] y)) (SRLV <t> (ZeroExt8to64 x) (ANDconst <y.Type> [7] (NEGV <y.Type> y))))
 (RotateLeft16 <t> x (MOVVconst [c])) => (Or16 (Lsh16x64 <t> x (MOVVconst [c&15])) (Rsh16Ux64 <t> x (MOVVconst [-c&15])))
-(RotateLeft16 <t> x y) => (ROTR <t> (OR <typ.UInt32> (ZeroExt16to32 x) (SLLVconst <t> (ZeroExt16to32 x) [16])) (NEGV <typ.Int64> y))
+(RotateLeft16 <t> x y) => (ROTR <t> (OR <typ.UInt32> (ZeroExt16to32 x) (SLLVconst <typ.UInt32> (ZeroExt16to32 x) [16])) (NEGV <y.Type> y))
 (RotateLeft32 x y) => (ROTR  x (NEGV <y.Type> y))
 (RotateLeft64 x y) => (ROTRV x (NEGV <y.Type> y))
 
@@ -285,7 +285,7 @@
 (Eq(32|64)F x y) => (FPFlagTrue (CMPEQ(F|D) x y))
 
 (Neq8 x y)  => (SGTU (XOR (ZeroExt8to64 x) (ZeroExt8to64 y)) (MOVVconst [0]))
-(Neq16 x y) => (SGTU (XOR (ZeroExt16to32 x) (ZeroExt16to64 y)) (MOVVconst [0]))
+(Neq16 x y) => (SGTU (XOR (ZeroExt16to64 x) (ZeroExt16to64 y)) (MOVVconst [0]))
 (Neq32 x y) => (SGTU (XOR (ZeroExt32to64 x) (ZeroExt32to64 y)) (MOVVconst [0]))
 (Neq64 x y) => (SGTU (XOR x y) (MOVVconst [0]))
 (NeqPtr x y) => (SGTU (XOR x y) (MOVVconst [0]))
@@ -312,6 +312,11 @@
 (Leq16U x y) => (XOR (MOVVconst [1]) (SGTU (ZeroExt16to64 x) (ZeroExt16to64 y)))
 (Leq32U x y) => (XOR (MOVVconst [1]) (SGTU (ZeroExt32to64 x) (ZeroExt32to64 y)))
 (Leq64U x y) => (XOR (MOVVconst [1]) (SGTU x y))
+
+// Strict comparison-select idioms preserve the selected operand's NaN payload
+// and signed zero. CMPGT is ordered, so unordered operands select y.
+(Min(32|64)FSel x y) => (FSEL x y (CMPGT(F|D) y x))
+(Max(32|64)FSel x y) => (FSEL x y (CMPGT(F|D) x y))
 
 (OffPtr [off] ptr:(SP)) => (MOVVaddr [int32(off)] ptr)
 (OffPtr [off] ptr) => (ADDVconst [off] ptr)
@@ -440,8 +445,10 @@
 (MOVFload  [off] {sym} ptr (MOVWstore [off] {sym} ptr val _)) => (MOVWgpfp val)
 
 // If the memory load and store operations use the same ptr, they are combined into a direct move operation between registers.
-(MOV(V|W|H|B)load [off] {sym} ptr (MOV(V|W|H|B)store [off] {sym} ptr x _)) => (MOV(V|W|H|B)reg x)
-(MOV(W|H|B)Uload  [off] {sym} ptr (MOV(W|H|B)store   [off] {sym} ptr x _)) => (MOV(W|H|B)Ureg  x)
+(MOVVload [off] {sym} ptr (MOVVstore [off] {sym} ptr x _)) && v.Type.HasPointers() == x.Type.HasPointers() => x
+(MOVVload [off] {sym} ptr (MOVVstore [off] {sym} ptr x mem)) && v.Type.HasPointers() != x.Type.HasPointers() => @v.Args[1].Block (Convert <v.Type> x mem)
+(MOV(W|H|B)load  [off] {sym} ptr (MOV(W|H|B)store [off] {sym} ptr x _)) => (MOV(W|H|B)reg  x)
+(MOV(W|H|B)Uload [off] {sym} ptr (MOV(W|H|B)store [off] {sym} ptr x _)) => (MOV(W|H|B)Ureg x)
 
 // Similarly for stores, if we see a store after FPR <=> GPR move, then redirect store to use the other register set.
 (MOVVstore [off] {sym} ptr (MOVVfpgp val) mem) => (MOVDstore [off] {sym} ptr val mem)
@@ -512,8 +519,9 @@
 (GetCallerPC ...) => (LoweredGetCallerPC ...)
 
 (If cond yes no) => (NEZ (MOVBUreg <typ.UInt64> cond) yes no)
-(MOVBUreg x:((SGT|SGTU) _ _)) => x
-(MOVBUreg x:(XOR (MOVVconst [1]) ((SGT|SGTU) _ _))) => x
+(MOVBUreg x:((SGT|SGTU) _ _)) && ssa.WidenType(x, v.Type) => x
+(MOVBUreg x:(XOR y:(MOVVconst [1]) z:((SGT|SGTU) _ _))) && ssa.WidenType(y, v.Type) && ssa.WidenType(z, v.Type) && ssa.WidenType(x, v.Type) => x
+(MOVBUreg x:(FPFlag(True|False) _)) && ssa.WidenType(x, v.Type) => x
 
 (JumpTable idx) => (JUMPTABLE {ssa.MakeJumpTableSym(b)} idx (MOVVaddr <typ.Uintptr> {ssa.MakeJumpTableSym(b)} (SB)))
 
@@ -641,10 +649,10 @@
 // fold constant into arithmetic ops
 (ADDV x (MOVVconst <t> [c])) && ssa.Is32Bit(c) && !t.IsPtr() => (ADDVconst [c] x)
 (SUBV x (MOVVconst [c])) && ssa.Is32Bit(c) => (SUBVconst [c] x)
-(AND x (MOVVconst [c])) && ssa.Is32Bit(c) => (ANDconst [c] x)
 (OR  x (MOVVconst [c])) && ssa.Is32Bit(c) => (ORconst  [c] x)
 (XOR x (MOVVconst [c])) && ssa.Is32Bit(c) => (XORconst [c] x)
 (NOR x (MOVVconst [c])) && ssa.Is32Bit(c) => (NORconst [c] x)
+(AND x (MOVVconst [c])) && (ssa.Is32Bit(c) || ssa.IsContiguousZeros(uint64(c)) || ssa.IsContiguousOnes(uint64(c))) => (ANDconst [c] x)
 
 (SLL _ (MOVVconst [c])) && uint64(c)>=32 => (MOVVconst [0])
 (SLLV _ (MOVVconst [c])) && uint64(c)>=64 => (MOVVconst [0])
@@ -671,12 +679,12 @@
 (SRAV x (ANDconst [63] y)) => (SRAV x y)
 
 // Avoid unnecessary zero and sign extension when right shifting.
-(SRLVconst [rc] (MOVWUreg y)) && rc >= 0 && rc <= 31 => (SRLconst [int64(rc)] y)
+(SRLVconst [rc] (MOVWUreg y)) && rc > 0 && rc <= 31 => (SRLconst [int64(rc)] y)
 (SRAVconst [rc] (MOVWreg y)) && rc >= 0 && rc <= 31 => (SRAconst [int64(rc)] y)
 
 // Replace right shifts that exceed size of signed type.
-(SRAVconst <t> [rc] (MOVBreg y)) && rc >=  8 => (SRAVconst [63] (SLLVconst <t> [56] y))
-(SRAVconst <t> [rc] (MOVHreg y)) && rc >= 16 => (SRAVconst  [63] (SLLVconst <t> [48] y))
+(SRAVconst <t> [rc] (MOVBreg y)) && rc >=  8 => (SRAVconst [63] (SLLVconst <typ.Int64> [56] y))
+(SRAVconst <t> [rc] (MOVHreg y)) && rc >= 16 => (SRAVconst [63] (SLLVconst <typ.Int64> [48] y))
 (SRAVconst <t> [rc] (MOVWreg y)) && rc >= 32 => (SRAconst [31] y)
 
 // If the shift amount is larger than the datasize(32, 16, 8), we can optimize to constant 0.
@@ -690,8 +698,10 @@
 (SRLVconst [rc] (MOVBUreg x)) && rc >= 8 => (MOVVconst [0])
 
 // (x + x) << c -> x << c+1
-((SLLV|SLL)const <t> [c] (ADDV x x)) && c < t.Size() * 8 - 1  => ((SLLV|SLL)const [c+1] x)
-((SLLV|SLL)const <t> [c] (ADDV x x)) && c >= t.Size() * 8 - 1 => (MOVVconst [0])
+(SLLconst  <t> [c] (ADDV x x)) && c < 31  => (SLLconst  [c+1] x)
+(SLLVconst <t> [c] (ADDV x x)) && c < 63  => (SLLVconst [c+1] x)
+(SLLconst  <t> [c] (ADDV x x)) && c == 31 => (MOVVconst [0])
+(SLLVconst <t> [c] (ADDV x x)) && c == 63 => (MOVVconst [0])
 
 // mul by constant
 (MULV _ (MOVVconst [0])) => (MOVVconst [0])
@@ -712,6 +722,7 @@
 
 // FMA
 (FMA ...) => (FMADDD ...)
+(FMA32 ...) => (FMADDF ...)
 ((ADD|SUB)F (MULF x y) z) && z.Block.Func.UseFMA(v) => (FM(ADD|SUB)F x y z)
 ((ADD|SUB)D (MULD x y) z) && z.Block.Func.UseFMA(v) => (FM(ADD|SUB)D x y z)
 // z - xy -> -(xy - z)
@@ -762,6 +773,9 @@
 (XORconst [-1] x) => (NORconst [0] x)
 (MASKEQZ (MOVVconst [0]) cond) => (MOVVconst [0])
 (MASKNEZ (MOVVconst [0]) cond) => (MOVVconst [0])
+// The mask instructions only test whether the condition is zero.
+(MASK(EQZ|NEZ) x (SGTU c (MOVVconst [0]))) => (MASK(EQZ|NEZ) x c)
+(MASK(EQZ|NEZ) x (SGTUconst [1] c)) => (MASK(NEZ|EQZ) x c)
 (MASKEQZ x (MOVVconst [c])) && c == 0 => (MOVVconst [0])
 (MASKEQZ x (MOVVconst [c])) && c != 0 => x
 
@@ -796,22 +810,33 @@
 (MOVHUreg (MOVVconst [c])) => (MOVVconst [int64(uint16(c))])
 (MOVWreg  (MOVVconst [c])) => (MOVVconst [int64(int32(c))])
 (MOVWUreg (MOVVconst [c])) => (MOVVconst [int64(uint32(c))])
-(MOVVreg  (MOVVconst [c])) => (MOVVconst [c])
 
 (MOVBUreg (ANDconst [c] x)) => (ANDconst [c&0xff] x)
 
 // Avoid extending when already sufficiently shifted.
-(MOVBUreg x:(SRLconst [c] y)) && c >= 24 => x
-(MOVHUreg x:(SRLconst [c] y)) && c >= 16 => x
-(MOVWUreg x:(SRLconst [c] y)) => x
+(MOVBUreg x:(SRLconst [c] y)) && c >= 24 && ssa.WidenType(x, v.Type) => x
+(MOVHUreg x:(SRLconst [c] y)) && c >= 16 && ssa.WidenType(x, v.Type) => x
+(MOVWUreg x:(SRLconst [c] y)) && c > 0 && ssa.WidenType(x, v.Type) => x
 
 // Avoid extending when already sufficiently masked.
-(MOVBreg  x:(ANDconst [c] y)) && c >= 0 && int64(int8(c)) == c => x
-(MOVHreg  x:(ANDconst [c] y)) && c >= 0 && int64(int16(c)) == c => x
-(MOVWreg  x:(ANDconst [c] y)) && c >= 0 && int64(int32(c)) == c => x
-(MOVBUreg x:(ANDconst [c] y)) && c >= 0 && int64(uint8(c)) == c => x
-(MOVHUreg x:(ANDconst [c] y)) && c >= 0 && int64(uint16(c)) == c => x
-(MOVWUreg x:(ANDconst [c] y)) && c >= 0 && int64(uint32(c)) == c => x
+(MOVBreg  x:(ANDconst [c] y)) && c >= 0 && int64(int8(c)) == c && ssa.WidenType(x, v.Type) => x
+(MOVHreg  x:(ANDconst [c] y)) && c >= 0 && int64(int16(c)) == c && ssa.WidenType(x, v.Type) => x
+(MOVWreg  x:(ANDconst [c] y)) && c >= 0 && int64(int32(c)) == c && ssa.WidenType(x, v.Type) => x
+(MOVBUreg x:(ANDconst [c] y)) && c >= 0 && int64(uint8(c)) == c && ssa.WidenType(x, v.Type) => x
+(MOVHUreg x:(ANDconst [c] y)) && c >= 0 && int64(uint16(c)) == c && ssa.WidenType(x, v.Type) => x
+(MOVWUreg x:(ANDconst [c] y)) && c >= 0 && int64(uint32(c)) == c && ssa.WidenType(x, v.Type) => x
+
+// Avoid sign extension after word shifts/rotates.
+// The .w forms (sll.w/srl.w/sra.w/rotr.w) already sign-extend their
+// 32-bit result to 64 bits. Careful to not omit the sign extension
+// in cases where regalloc might restore without it (see the
+// corresponding RISCV64 rules and issue 80577).
+(MOVWreg x:((SLL|SRL|SRA|ROTR) _ _)) &&
+	(x.Type.Size() == 8 || (x.Type.Size() == 4 && x.Type.IsSigned())) &&
+	ssa.WidenType(x, v.Type) => x
+(MOVWreg x:((SLLconst|SRLconst|SRAconst|ROTRconst) _)) &&
+	(x.Type.Size() == 8 || (x.Type.Size() == 4 && x.Type.IsSigned())) &&
+	ssa.WidenType(x, v.Type) => x
 
 // Don't bother extending if we're not using the higher bits.
 (MOV(B|BU)reg x) && v.Type.Size() <= 1 => x

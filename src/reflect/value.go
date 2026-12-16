@@ -258,7 +258,8 @@ func (f flag) mustBeAssignableSlow() {
 }
 
 // Addr returns a pointer value representing the address of v.
-// It panics if [Value.CanAddr] returns false.
+// It panics if v is not addressable.
+// [Value.CanAddr] can be used to check for an addressable value.
 // Addr is typically used to obtain a pointer to a struct field
 // or slice element in order to call a method that requires a
 // pointer receiver.
@@ -269,7 +270,29 @@ func (v Value) Addr() Value {
 	// Preserve flagRO instead of using v.flag.ro() so that
 	// v.Addr().Elem() is equivalent to v (#32772)
 	fl := v.flag & flagRO
-	return Value{ptrTo(v.typ()), v.ptr, fl | flag(Pointer)}
+	return pointerValue(ptrTo(v.typ()), v.ptr, fl)
+}
+
+// pointerValue returns a Value of pointer type pt whose value is the
+// address p, with the additional flag bits fl. Every pointer Value
+// built from an address rather than from an existing Value or
+// interface must be made here.
+//
+// All "normal" pointer types are direct-iface, but there are uncommon
+// exceptions that aren't. Notably, pointers to not-in-heap types are not
+// direct-iface: they are effectively uintptrs dressed up as pointers, so
+// they are not scanned by the GC (pt.PtrBytes == 0) or touched by the
+// write barrier, and they must not be stored directly in the pointer slot
+// of an interface or a Value. Like any Value whose type is not
+// direct-iface, the result then has flagIndir set and refers to
+// pointer-free memory holding p, stored as a uintptr.
+func pointerValue(pt *abi.Type, p unsafe.Pointer, fl flag) Value {
+	if pt.IsDirectIface() {
+		return Value{pt, p, fl | flag(Pointer)}
+	}
+	box := unsafe_New(pt)
+	*(*uintptr)(box) = uintptr(p)
+	return Value{pt, box, fl | flagIndir | flag(Pointer)}
 }
 
 // Bool returns v's underlying value.
@@ -336,7 +359,13 @@ func (v Value) runes() []rune {
 // Such values are called addressable. A value is addressable if it is
 // an element of a slice, an element of an addressable array,
 // a field of an addressable struct, or the result of dereferencing a pointer.
-// If CanAddr returns false, calling [Value.Addr] will panic.
+// The underlying value of an interface is not addressable,
+// and neither is a map key or value.
+//
+// If CanAddr returns false, then calling the following methods will panic:
+//   - [Value.Addr], [Value.UnsafeAddr], or [Value.Grow],
+//   - [Value.Set] and related methods (see [Value.CanSet]), and
+//   - [Value.Bytes], [Value.Slice] and [Value.Slice3] when v is an array.
 func (v Value) CanAddr() bool {
 	return v.flag&flagAddr != 0
 }
@@ -346,6 +375,7 @@ func (v Value) CanAddr() bool {
 // obtained by the use of unexported struct fields.
 // If CanSet returns false, calling [Value.Set] or any type-specific
 // setter (e.g., [Value.SetBool], [Value.SetInt]) will panic.
+// Calling [Value.Grow] will also panic.
 func (v Value) CanSet() bool {
 	return v.flag&(flagAddr|flagRO) == flagAddr
 }
@@ -899,7 +929,7 @@ func methodReceiver(op string, v Value, methodIndex int) (rcvrtype *abi.Type, t 
 		if !nameOffFor(v.typ(), m.Name).IsExported() {
 			panic("reflect: " + op + " of unexported method")
 		}
-		ifn := textOffFor(v.typ(), m.Ifn)
+		ifn := funcHandle(uintptr(textOffFor(v.typ(), m.Ifn)))
 		fn = unsafe.Pointer(&ifn)
 		t = (*funcType)(unsafe.Pointer(typeOffFor(v.typ(), m.Mtyp)))
 	}
@@ -1212,6 +1242,8 @@ func (v Value) Complex() complex128 {
 
 // Elem returns the value that the interface v contains
 // or that the pointer v points to.
+// If v is a non-nil pointer, the returned Value is addressable.
+// If v is an interface, the returned Value is not addressable.
 // It panics if v's Kind is not [Interface] or [Pointer].
 // It returns the zero Value if v is nil.
 func (v Value) Elem() Value {
@@ -1257,6 +1289,7 @@ func (v Value) Elem() Value {
 }
 
 // Field returns the i'th field of the struct v.
+// The field value of an addressable struct is addressable.
 // It panics if v's Kind is not [Struct] or i is out of range.
 func (v Value) Field(i int) Value {
 	if v.kind() != Struct {
@@ -1301,8 +1334,9 @@ func (v Value) Field(i int) Value {
 }
 
 // FieldByIndex returns the nested field corresponding to index.
-// It panics if evaluation requires stepping through a nil
-// pointer or a field that is not a struct.
+// The field value of an addressable struct is addressable.
+// It panics if evaluation requires stepping through a nil pointer or
+// a field that is not a struct.
 func (v Value) FieldByIndex(index []int) Value {
 	if len(index) == 1 {
 		return v.Field(index[0])
@@ -1323,9 +1357,9 @@ func (v Value) FieldByIndex(index []int) Value {
 }
 
 // FieldByIndexErr returns the nested field corresponding to index.
-// It returns an error if evaluation requires stepping through a nil
-// pointer, but panics if it must step through a field that
-// is not a struct.
+// The field value of an addressable struct is addressable.
+// It returns an error if evaluation requires stepping through a nil pointer,
+// but panics if it must step through a field that is not a struct.
 func (v Value) FieldByIndexErr(index []int) (Value, error) {
 	if len(index) == 1 {
 		return v.Field(index[0]), nil
@@ -1393,6 +1427,7 @@ func (v Value) Float() float64 {
 var uint8Type = rtypeOf(uint8(0))
 
 // Index returns v's i'th element.
+// The element of a slice or an addressable array is addressable.
 // It panics if v's Kind is not [Array], [Slice], or [String] or i is out of range.
 func (v Value) Index(i int) Value {
 	switch v.kind() {
@@ -1473,7 +1508,7 @@ func (v Value) CanInterface() bool {
 	if v.flag == 0 {
 		panic(&ValueError{"reflect.Value.CanInterface", Invalid})
 	}
-	return v.flag&flagRO == 0
+	return v.flag&flagRO == 0 && !v.typ().NotInHeap()
 }
 
 // Interface returns v's current value as an interface{}.
@@ -1497,6 +1532,7 @@ func valueInterface(v Value, safe bool) any {
 		// writable or methods or function that should not be callable.
 		panic("reflect.Value.Interface: cannot return value obtained from unexported field or method")
 	}
+	mustBeAllocatable("conversion to interface of value of type", v.typ())
 
 	if v.kind() == Interface {
 		// Special case: return the element inside the interface.
@@ -1530,6 +1566,7 @@ func TypeAssert[T any](v Value) (T, bool) {
 		// writable or methods or function that should not be callable.
 		panic("reflect.TypeAssert: cannot return value obtained from unexported field or method")
 	}
+	mustBeAllocatable("conversion to interface of value of type", v.typ())
 
 	typ := abi.TypeFor[T]()
 
@@ -2055,7 +2092,7 @@ func (v Value) Pointer() uintptr {
 		if p != nil {
 			p = *(*unsafe.Pointer)(p)
 		}
-		return uintptr(p)
+		return funcValuePC(uintptr(p))
 	case Slice:
 		return uintptr((*unsafeheader.Slice)(v.ptr).Data)
 	case String:
@@ -2422,7 +2459,7 @@ func (v Value) Slice3(i, j, k int) Value {
 // String returns the string v's underlying value, as a string.
 // String is a special case because of Go's String method convention.
 // Unlike the other getters, it does not panic if v's Kind is not [String].
-// Instead, it returns a string of the form "<T value>" where T is v's type.
+// Instead, it returns a string of the form "<T Value>" where T is v's type.
 // The fmt package treats Values specially. It does not call their String
 // method implicitly but instead prints the concrete values they hold.
 func (v Value) String() string {
@@ -2567,7 +2604,7 @@ func (v Value) UnsafePointer() unsafe.Pointer {
 		if p != nil {
 			p = *(*unsafe.Pointer)(p)
 		}
-		return p
+		return unsafe.Pointer(funcValuePC(uintptr(p)))
 	case Slice:
 		return (*unsafeheader.Slice)(v.ptr).Data
 	case String:
@@ -2685,6 +2722,7 @@ func (v Value) grow(n int) {
 		panic("reflect.Value.Grow: slice overflow")
 	case p.Len+n > p.Cap:
 		t := v.typ().Elem()
+		mustBeAllocatable("Grow of slice of type", t)
 		*p = growslice(t, *p, n)
 	}
 }
@@ -3025,7 +3063,15 @@ func MakeSlice(typ Type, len, cap int) Value {
 		panic("reflect.MakeSlice: len > cap")
 	}
 
-	s := unsafeheader.Slice{Data: unsafe_NewArray(&(typ.Elem().(*rtype).t), cap), Len: len, Cap: cap}
+	et := &(typ.Elem().(*rtype).t)
+	if cap > 0 {
+		// A slice with no capacity has no backing array, so making
+		// one allocates no value of the element type and is allowed
+		// whatever that type is. Code that handles slices of any
+		// type makes such empty slices.
+		mustBeAllocatable("MakeSlice of slice of type", et)
+	}
+	s := unsafeheader.Slice{Data: unsafe_NewArray(et, cap), Len: len, Cap: cap}
 	return Value{&typ.(*rtype).t, unsafe.Pointer(&s), flagIndir | flag(Slice)}
 }
 
@@ -3102,6 +3148,20 @@ func Zero(typ Type) Value {
 		panic("reflect: Zero(nil)")
 	}
 	t := &typ.(*rtype).t
+	// Zero is allowed for a not-in-heap type, one that contains
+	// runtime/cgo.Incomplete, although reflect otherwise refuses to copy
+	// values of such a type into memory of its own. The result is not
+	// addressable, so it can only be read or copied in place with Set.
+	// For a type of up to abi.ZeroValSize bytes, which includes the
+	// incomplete C types cgo declares (they have size zero in Go), it
+	// refers to shared zero memory and allocates nothing. A larger zero
+	// value is allocated in the heap, which is safe: the only reference
+	// to it is the Value's own pointer, which the GC traces. The danger
+	// with a not-in-heap value in the heap is a *T referring to it, which
+	// the GC does not trace, and since the result is not addressable, no
+	// *T can be made from it. Generic code such as decoders often resets
+	// a value with v.Set(Zero(v.Type())), so rejecting Zero would break
+	// such code for these types.
 	fl := flag(t.Kind())
 	if !t.IsDirectIface() {
 		var p unsafe.Pointer
@@ -3125,22 +3185,37 @@ func New(typ Type) Value {
 		panic("reflect: New(nil)")
 	}
 	t := &typ.(*rtype).t
+	mustBeAllocatable("New of type", t)
 	pt := ptrTo(t)
-	if !pt.IsDirectIface() {
-		// This is a pointer to a not-in-heap type.
-		panic("reflect: New of type that may not be allocated in heap (possibly undefined cgo C type)")
-	}
 	ptr := unsafe_New(t)
 	fl := flag(Pointer)
 	return Value{pt, ptr, fl}
 }
 
+// mustBeAllocatable panics if t is a not-in-heap type.
+// what describes the operation that would allocate a value of type t.
+//
+// It must guard every allocation of a t that a *t or a []t can come to
+// refer to, because the garbage collector does not trace those and
+// would free the value while it is in use. A not-in-heap type may also
+// not be the key or element type of a map or the element type of a
+// channel, as in the compiler.
+//
+// It must also guard every operation that copies a value of type t
+// into memory that reflect allocates for it, such as storing it in an
+// interface or passing it to a function. A value of such a type can
+// only be used where it is.
+func mustBeAllocatable(what string, t *abi.Type) {
+	if t.NotInHeap() {
+		panic("reflect: " + what + " that may not be allocated in heap (possibly undefined cgo C type)")
+	}
+}
+
 // NewAt returns a Value representing a pointer to a value of the
 // specified type, using p as that pointer.
 func NewAt(typ Type, p unsafe.Pointer) Value {
-	fl := flag(Pointer)
 	t := typ.(*rtype)
-	return Value{t.ptrTo(), p, fl}
+	return pointerValue(t.ptrTo(), p, 0)
 }
 
 // assignTo returns a value v that can be assigned directly to dst.
@@ -3159,10 +3234,10 @@ func (v Value) assignTo(context string, dst *abi.Type, target unsafe.Pointer) Va
 
 	case implements(dst, v.typ()):
 		if v.Kind() == Interface && v.IsNil() {
-			// A nil ReadWriter passed to nil Reader is OK,
+			// A nil ReadWriter assigned to a Reader is OK,
 			// but using ifaceE2I below will panic.
-			// Avoid the panic by returning a nil dst (e.g., Reader) explicitly.
-			return Value{dst, nil, flag(Interface)}
+			// Avoid the panic by returning a nil interface of type dst (e.g., Reader) explicitly.
+			return Value{dst, unsafe.Pointer(&zeroVal), flagIndir | flag(Interface)}
 		}
 		x := valueInterface(v, false)
 		if target == nil {
@@ -3184,11 +3259,14 @@ func (v Value) assignTo(context string, dst *abi.Type, target unsafe.Pointer) Va
 // If the usual Go conversion rules do not allow conversion
 // of the value v to type t, or if converting v to type t panics, Convert panics.
 func (v Value) Convert(t Type) Value {
-	t = toType(t.common())
-	op := convertOp(t.common(), v.typ())
+	tt := t.common()
+	t = toType(tt)
+	op := convertOp(tt, v.typ())
 	if op == nil {
 		panic("reflect.Value.Convert: value of type " + stringFor(v.typ()) + " cannot be converted to type " + t.String())
 	}
+	mustBeAllocatable("Convert of value of type", v.typ())
+	mustBeAllocatable("Convert to type", tt)
 	return op(v, t)
 }
 
@@ -3198,6 +3276,11 @@ func (v Value) CanConvert(t Type) bool {
 	vt := v.Type()
 	t = toType(t.common())
 	if !vt.ConvertibleTo(t) {
+		return false
+	}
+	// Converting from or to a type that may not be allocated in the
+	// heap would copy a value of that type, so Convert panics.
+	if vt.common().NotInHeap() || t.common().NotInHeap() {
 		return false
 	}
 	// Converting from slice to array or to pointer-to-array can panic
@@ -3227,16 +3310,19 @@ func (v Value) Comparable() bool {
 		return false
 
 	case Array:
-		switch v.Type().Elem().Kind() {
+		t := v.Type()
+		if !t.Comparable() {
+			return false
+		}
+		switch t.Elem().Kind() {
 		case Interface, Array, Struct:
-			for i := 0; i < v.Type().Len(); i++ {
+			for i := range t.Len() {
 				if !v.Index(i).Comparable() {
 					return false
 				}
 			}
-			return true
 		}
-		return v.Type().Comparable()
+		return true
 
 	case Interface:
 		return v.IsNil() || v.Elem().Comparable()
@@ -3336,7 +3422,9 @@ func convertOp(dst, src *abi.Type) func(Value, Type) Value {
 		switch Kind(dst.Kind()) {
 		case Int, Int8, Int16, Int32, Int64, Uint, Uint8, Uint16, Uint32, Uint64, Uintptr:
 			return cvtInt
-		case Float32, Float64:
+		case Float32:
+			return cvtIntFloat32
+		case Float64:
 			return cvtIntFloat
 		case String:
 			return cvtIntString
@@ -3346,7 +3434,9 @@ func convertOp(dst, src *abi.Type) func(Value, Type) Value {
 		switch Kind(dst.Kind()) {
 		case Int, Int8, Int16, Int32, Int64, Uint, Uint8, Uint16, Uint32, Uint64, Uintptr:
 			return cvtUint
-		case Float32, Float64:
+		case Float32:
+			return cvtUintFloat32
+		case Float64:
 			return cvtUintFloat
 		case String:
 			return cvtUintString
@@ -3526,14 +3616,25 @@ func cvtFloatUint(v Value, t Type) Value {
 	return makeInt(v.flag.ro(), uint64(v.Float()), t)
 }
 
-// convertOp: intXX -> floatXX
+// convertOp: intXX -> float64
 func cvtIntFloat(v Value, t Type) Value {
 	return makeFloat(v.flag.ro(), float64(v.Int()), t)
 }
 
-// convertOp: uintXX -> floatXX
+// convertOp: uintXX -> float64
 func cvtUintFloat(v Value, t Type) Value {
 	return makeFloat(v.flag.ro(), float64(v.Uint()), t)
+}
+
+// convertOp: intXX -> float32
+func cvtIntFloat32(v Value, t Type) Value {
+	// Convert directly, as converting through float64 rounds twice.
+	return makeFloat32(v.flag.ro(), float32(v.Int()), t)
+}
+
+// convertOp: uintXX -> float32
+func cvtUintFloat32(v Value, t Type) Value {
+	return makeFloat32(v.flag.ro(), float32(v.Uint()), t)
 }
 
 // convertOp: floatXX -> floatXX
@@ -3597,7 +3698,7 @@ func cvtSliceArrayPtr(v Value, t Type) Value {
 		panic("reflect: cannot convert slice with length " + strconv.Itoa(v.Len()) + " to pointer to array with length " + strconv.Itoa(n))
 	}
 	h := (*unsafeheader.Slice)(v.ptr)
-	return Value{t.common(), h.Data, v.flag&^(flagIndir|flagAddr|flagKindMask) | flag(Pointer)}
+	return pointerValue(t.common(), h.Data, v.flag&^(flagIndir|flagAddr|flagKindMask))
 }
 
 // convertOp: []T -> [N]T

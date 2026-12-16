@@ -282,8 +282,10 @@ func TestTrailingZero(t *testing.T) {
 		n int64
 		z struct{}
 	}
-	if unsafe.Sizeof(T2{}) != 8+unsafe.Sizeof(uintptr(0)) {
-		t.Errorf("sizeof(%#v)==%d, want %d", T2{}, unsafe.Sizeof(T2{}), 8+unsafe.Sizeof(uintptr(0)))
+	align := unsafe.Alignof(T2{})
+	wantT2 := (uintptr(9) + align - 1) &^ (align - 1)
+	if unsafe.Sizeof(T2{}) != wantT2 {
+		t.Errorf("sizeof(%#v)==%d, want %d", T2{}, unsafe.Sizeof(T2{}), wantT2)
 	}
 	type T3 struct {
 		n byte
@@ -532,6 +534,18 @@ func BenchmarkUsleep(b *testing.B) {
 	b.Run("3", benchN(3))           // runqgrab
 	b.Run("20", benchN(20))         // sysmon min
 	b.Run("10000", benchN(10*1000)) // sysmon max
+}
+
+func BenchmarkStealRunnextSleep(b *testing.B) {
+	benchN := func(ns int64) func(*testing.B) {
+		return func(b *testing.B) {
+			for b.Loop() {
+				StealRunnextSleep(ns)
+			}
+		}
+	}
+
+	b.Run("3us", benchN(3000))
 }
 
 func BenchmarkNoteTSleep(b *testing.B) {

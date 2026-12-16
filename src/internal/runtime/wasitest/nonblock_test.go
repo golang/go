@@ -3,7 +3,7 @@
 // license that can be found in the LICENSE file.
 
 // Not all systems have syscall.Mkfifo.
-//go:build !aix && !plan9 && !solaris && !wasm && !windows
+//go:build !aix && !plan9 && !solaris && !wasm && !wasm32 && !windows
 
 package wasi_test
 
@@ -33,13 +33,19 @@ type fifo struct {
 }
 
 func TestNonblock(t *testing.T) {
-	if target != "wasip1/wasm" {
+	arch, ok := targetArch()
+	if !ok {
 		t.Skip()
 	}
 
 	switch os.Getenv("GOWASIRUNTIME") {
 	case "wasmer":
 		t.Skip("wasmer does not support non-blocking I/O")
+	case "wasmtime", "":
+		// A bug in the Linux kernel of the builder container image breaks
+		// Wasmtime's FIFO reads.
+		// TODO(go.dev/issue/82862): remove when the infrastructure is upgraded.
+		t.Skip("skipping on wasmtime; see go.dev/issue/82862")
 	}
 
 	testenv.MustHaveGoRun(t)
@@ -67,7 +73,7 @@ func TestNonblock(t *testing.T) {
 
 			subProcess := exec.Command(testenv.GoToolPath(t), args...)
 
-			subProcess.Env = append(os.Environ(), "GOOS=wasip1", "GOARCH=wasm")
+			subProcess.Env = append(os.Environ(), "GOOS=wasip1", "GOARCH="+arch)
 
 			pr, pw := io.Pipe()
 			defer pw.Close()

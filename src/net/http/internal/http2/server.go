@@ -184,8 +184,8 @@ type ServeConnOpts struct {
 	// which is serving this connection.
 	BaseConfig ServerConfig
 
-	// Handler specifies which handler to use for processing requests.
-	Handler Handler
+	// HandleRequest specifies which function to use for processing requests.
+	HandleRequest func(*ResponseWriter, *ServerRequest) error
 
 	// Settings is the decoded contents of the HTTP2-Settings header
 	// in an h2c upgrade request.
@@ -267,7 +267,7 @@ func (s *Server) serveConn(c net.Conn, opts *ServeConnOpts, newf func(*serverCon
 		onClose:                     opts.OnClose,
 		remoteAddrStr:               c.RemoteAddr().String(),
 		bw:                          newBufferedWriter(c, conf.WriteByteTimeout),
-		handler:                     opts.Handler,
+		handleRequest:               opts.HandleRequest,
 		streams:                     make(map[uint32]*stream),
 		readFrameCh:                 make(chan readFrameResult),
 		wantWriteFrameCh:            make(chan FrameWriteRequest, 8),
@@ -440,7 +440,7 @@ type serverConn struct {
 	hs            ServerConfig
 	conn          net.Conn
 	bw            *bufferedWriter // writing to conn
-	handler       Handler
+	handleRequest func(*ResponseWriter, *ServerRequest) error
 	baseCtx       context.Context
 	baseCtxCancel context.CancelFunc
 	onClose       func() // or nil; from ServeConnOpts.OnClose, called by teardown
@@ -539,6 +539,8 @@ type serverConn struct {
 	// Used for RFC 9218 prioritization.
 	hasIntermediary bool // connection is done via an intermediary / proxy
 	priorityAware   bool // the client has sent priority signal, meaning that it is aware of it.
+
+	extendedConnectAllowed bool // server advertised ENABLE_CONNECT_PROTOCOL to this client
 }
 
 func (sc *serverConn) writeSchedIgnoresRFC7540() bool {
@@ -843,7 +845,8 @@ func (sc *serverConn) serve(conf Config) {
 		{SettingHeaderTableSize, uint32(conf.MaxDecoderHeaderTableSize)},
 		{SettingInitialWindowSize, uint32(sc.initialStreamRecvWindowSize)},
 	}
-	if !disableExtendedConnectProtocol {
+	if conf.EnableConnectProtocol || !disableExtendedConnectProtocol {
+		sc.extendedConnectAllowed = true
 		settings = append(settings, Setting{SettingEnableConnectProtocol, 1})
 	}
 	if sc.writeSchedIgnoresRFC7540() {
@@ -2247,19 +2250,19 @@ func (sc *serverConn) processHeaders(f *MetaHeadersFrame) error {
 	st.body = st.reqBody.pipe // may be nil
 	st.declBodyBytes = req.ContentLength
 
-	handler := sc.handler.ServeHTTP
+	handleRequest := sc.handleRequest
 	if f.Truncated {
 		// Their header list was too long. Send a 431 error.
-		handler = handleHeaderListTooLong
+		handleRequest = handleHeaderListTooLong
 	} else if err := checkValidHTTP2RequestHeaders(req.Header); err != nil {
-		handler = serve400Handler{err}.ServeHTTP
+		handleRequest = serve400Handler(err)
 	}
 
 	if sc.hs.ReadTimeout() > 0 {
 		st.readDeadline = time.AfterFunc(sc.hs.ReadTimeout(), st.onReadTimeout)
 	}
 
-	return sc.scheduleHandler(st, rw, req, handler)
+	return sc.scheduleHandler(st, rw, req, handleRequest)
 }
 
 func (sc *serverConn) upgradeRequest(req *ServerRequest) {
@@ -2279,7 +2282,7 @@ func (sc *serverConn) upgradeRequest(req *ServerRequest) {
 	// so start the handler directly rather than going
 	// through scheduleHandler.
 	sc.curHandlers++
-	go sc.runHandler(rw, req, sc.handler.ServeHTTP)
+	go sc.runHandler(rw, req, sc.handleRequest)
 }
 
 func (st *stream) processTrailerHeaders(f *MetaHeadersFrame) error {
@@ -2415,7 +2418,7 @@ func (sc *serverConn) newWriterAndRequest(st *stream, f *MetaHeadersFrame) (*res
 	}
 
 	// extended connect is disabled, so we should not see :protocol
-	if disableExtendedConnectProtocol && rp.Protocol != "" {
+	if !sc.extendedConnectAllowed && rp.Protocol != "" {
 		return nil, nil, sc.countError("bad_connect", streamError(f.StreamID, ErrCodeProtocol))
 	}
 
@@ -2525,32 +2528,32 @@ func (sc *serverConn) newResponseWriter(st *stream) *responseWriter {
 }
 
 type unstartedHandler struct {
-	streamID uint32
-	rw       *responseWriter
-	req      *ServerRequest
-	handler  func(*ResponseWriter, *ServerRequest)
-	body     *pipe
+	streamID      uint32
+	rw            *responseWriter
+	req           *ServerRequest
+	handleRequest func(*ResponseWriter, *ServerRequest) error
+	body          *pipe
 }
 
 // scheduleHandler starts a handler goroutine,
 // or schedules one to start as soon as an existing handler finishes.
-func (sc *serverConn) scheduleHandler(st *stream, rw *responseWriter, req *ServerRequest, handler func(*ResponseWriter, *ServerRequest)) error {
+func (sc *serverConn) scheduleHandler(st *stream, rw *responseWriter, req *ServerRequest, handleRequest func(*ResponseWriter, *ServerRequest) error) error {
 	sc.serveG.check()
 	maxHandlers := sc.advMaxStreams
 	if sc.curHandlers < maxHandlers {
 		sc.curHandlers++
-		go sc.runHandler(rw, req, handler)
+		go sc.runHandler(rw, req, handleRequest)
 		return nil
 	}
 	if len(sc.unstartedHandlers) > int(4*sc.advMaxStreams) {
 		return sc.countError("too_many_early_resets", ConnectionError(ErrCodeEnhanceYourCalm))
 	}
 	sc.unstartedHandlers = append(sc.unstartedHandlers, unstartedHandler{
-		streamID: st.id,
-		rw:       rw,
-		req:      req,
-		handler:  handler,
-		body:     st.body,
+		streamID:      st.id,
+		rw:            rw,
+		req:           req,
+		handleRequest: handleRequest,
+		body:          st.body,
 	})
 	return nil
 }
@@ -2574,7 +2577,7 @@ func (sc *serverConn) handlerDone() {
 			break
 		}
 		sc.curHandlers++
-		go sc.runHandler(u.rw, u.req, u.handler)
+		go sc.runHandler(u.rw, u.req, u.handleRequest)
 		sc.unstartedHandlers[i] = unstartedHandler{} // don't retain references
 	}
 	sc.unstartedHandlers = sc.unstartedHandlers[i:]
@@ -2584,10 +2587,12 @@ func (sc *serverConn) handlerDone() {
 }
 
 // Run on its own goroutine.
-func (sc *serverConn) runHandler(rw *responseWriter, req *ServerRequest, handler func(*ResponseWriter, *ServerRequest)) {
+func (sc *serverConn) runHandler(rw *responseWriter, req *ServerRequest, handleRequest func(*ResponseWriter, *ServerRequest) error) {
 	defer sc.sendServeMsg(handlerDoneMsg)
-	didPanic := true
+	handlerPanic := true // or runtime.Goexit
 	defer func() {
+		// handleRequest will recover panics, but do cleanup in a defer
+		// in case the handler calls runtime.Goexit.
 		rw.rws.stream.cancelCtx()
 		if b := rw.rws.stream.reqBody; b != nil {
 			// Closing the body refunds flow control credit for any unconsumed data.
@@ -2595,28 +2600,21 @@ func (sc *serverConn) runHandler(rw *responseWriter, req *ServerRequest, handler
 			// control for the request body.)
 			b.Close()
 		}
-		if didPanic {
-			e := recover()
+		if handlerPanic {
 			sc.writeFrameFromHandler(FrameWriteRequest{
 				write:  handlerPanicRST{rw.rws.stream.id},
 				stream: rw.rws.stream,
 			})
-			// Same as net/http:
-			if e != nil && e != ErrAbortHandler {
-				const size = 64 << 10
-				buf := make([]byte, size)
-				buf = buf[:runtime.Stack(buf, false)]
-				sc.logf("http2: panic serving %v: %v\n%s", sc.conn.RemoteAddr(), e, buf)
-			}
 			return
 		}
 		rw.handlerDone()
 	}()
-	handler(rw, req)
-	didPanic = false
+	if err := handleRequest(rw, req); err == nil {
+		handlerPanic = false
+	}
 }
 
-func handleHeaderListTooLong(w *ResponseWriter, r *ServerRequest) {
+func handleHeaderListTooLong(w *ResponseWriter, r *ServerRequest) error {
 	// 10.5.1 Limits on Header Block Size:
 	// .. "A server that receives a larger header block than it is
 	// willing to handle can send an HTTP 431 (Request Header Fields Too
@@ -2624,6 +2622,7 @@ func handleHeaderListTooLong(w *ResponseWriter, r *ServerRequest) {
 	const statusRequestHeaderFieldsTooLarge = 431 // only in Go 1.6+
 	w.WriteHeader(statusRequestHeaderFieldsTooLarge)
 	io.WriteString(w, "<h1>HTTP Error 431</h1><p>Request Header Field(s) Too Large</p>")
+	return nil // nil because non-nil error is only used for panic.
 }
 
 // called from handler goroutines.
@@ -2838,9 +2837,7 @@ func (rws *responseWriterState) declareTrailer(k string) {
 		rws.conn.logf("ignoring invalid trailer %q", k)
 		return
 	}
-	if !slices.Contains(rws.trailers, k) {
-		rws.trailers = append(rws.trailers, k)
-	}
+	rws.trailers = append(rws.trailers, k)
 }
 
 const TimeFormat = "Mon, 02 Jan 2006 15:04:05 GMT" // keep in sync with net/http
@@ -2899,10 +2896,9 @@ func (rws *responseWriterState) writeChunk(p []byte) (n int, err error) {
 		// down the TCP connection when idle, like we do for HTTP/1.
 		// TODO: remove more Connection-specific header fields here, in addition
 		// to "Connection".
-		if _, ok := rws.snapHeader["Connection"]; ok {
-			v := rws.snapHeader.Get("Connection")
+		if vv, ok := rws.snapHeader["Connection"]; ok {
 			delete(rws.snapHeader, "Connection")
-			if v == "close" {
+			if httpguts.HeaderValuesContainsToken(vv, "close") {
 				rws.conn.startGracefulShutdown()
 			}
 		}
@@ -2933,7 +2929,7 @@ func (rws *responseWriterState) writeChunk(p []byte) (n int, err error) {
 
 	// only send trailers if they have actually been defined by the
 	// server handler.
-	hasNonemptyTrailers := rws.hasNonemptyTrailers()
+	hasNonemptyTrailers := rws.handlerDone && rws.hasNonemptyTrailers()
 	endStream := rws.handlerDone && !hasNonemptyTrailers
 	if len(p) > 0 || endStream {
 		// only send a 0 byte DATA frame if we're ending the stream.
@@ -2942,7 +2938,11 @@ func (rws *responseWriterState) writeChunk(p []byte) (n int, err error) {
 		}
 	}
 
-	if rws.handlerDone && hasNonemptyTrailers {
+	if hasNonemptyTrailers {
+		if len(rws.trailers) > 1 {
+			slices.Sort(rws.trailers)
+			rws.trailers = slices.Compact(rws.trailers)
+		}
 		err = rws.conn.writeHeaders(rws.stream, &writeResHeaders{
 			streamID:  rws.stream.id,
 			h:         rws.handlerHeader,
@@ -2998,10 +2998,6 @@ func (rws *responseWriterState) promoteUndeclaredTrailers() {
 		trailerKey := strings.TrimPrefix(k, TrailerPrefix)
 		rws.declareTrailer(trailerKey)
 		rws.handlerHeader[textproto.CanonicalMIMEHeaderKey(trailerKey)] = vv
-	}
-
-	if len(rws.trailers) > 1 {
-		slices.Sort(rws.trailers)
 	}
 }
 
@@ -3445,7 +3441,7 @@ func (sc *serverConn) startPush(msg *startPushRequest) {
 		}
 
 		sc.curHandlers++
-		go sc.runHandler(rw, req, sc.handler.ServeHTTP)
+		go sc.runHandler(rw, req, sc.handleRequest)
 		return promisedID, nil
 	}
 
@@ -3505,20 +3501,19 @@ func checkValidHTTP2RequestHeaders(h Header) error {
 	return nil
 }
 
-type serve400Handler struct {
-	err error
-}
+func serve400Handler(err error) func(*ResponseWriter, *ServerRequest) error {
+	return func(w *ResponseWriter, r *ServerRequest) error {
+		const statusBadRequest = 400
 
-func (handler serve400Handler) ServeHTTP(w *ResponseWriter, r *ServerRequest) {
-	const statusBadRequest = 400
-
-	// TODO: Dedup with http.Error?
-	h := w.Header()
-	h.Del("Content-Length")
-	h.Set("Content-Type", "text/plain; charset=utf-8")
-	h.Set("X-Content-Type-Options", "nosniff")
-	w.WriteHeader(statusBadRequest)
-	fmt.Fprintln(w, handler.err.Error())
+		// TODO: Dedup with http.Error?
+		h := w.Header()
+		h.Del("Content-Length")
+		h.Set("Content-Type", "text/plain; charset=utf-8")
+		h.Set("X-Content-Type-Options", "nosniff")
+		w.WriteHeader(statusBadRequest)
+		fmt.Fprintln(w, err.Error())
+		return nil // nil because non-nil error is only used for panic.
+	}
 }
 
 // h1ServerKeepAlivesDisabled reports whether hs has its keep-alives

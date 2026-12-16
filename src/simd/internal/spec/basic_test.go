@@ -6,16 +6,30 @@ package spec
 
 import (
 	"fmt"
+	"math"
+	"reflect"
 	"slices"
 	"testing"
 )
 
-func vecOf[E EltOrMask, W Width](xs ...E) Vec[E, W] {
+func vecOf[E any, W Width](xs ...E) Vec[E, W] {
 	l := lanes[E, W]()
 	if len(xs) != l {
 		panic(fmt.Sprintf("got %d elements, want %d", len(xs), l))
 	}
 	return xs
+}
+
+func vecExact[E Elt, W Width](xs ...E) Vec[Variation[E], W] {
+	l := lanes[E, W]()
+	if len(xs) != l {
+		panic(fmt.Sprintf("got %d elements, want %d", len(xs), l))
+	}
+	z := make(Vec[Variation[E], W], l)
+	for i, x := range xs {
+		z[i] = exact(x)
+	}
+	return z
 }
 
 func TestPreserveTNxL(t *testing.T) {
@@ -51,11 +65,12 @@ func TestAddSubSaturated(t *testing.T) {
 	}
 }
 
-func TestPreserveL(t *testing.T) {
-	// This operation changes T and N
+func TestNarrow(t *testing.T) {
+	// This operation halves the element size, so the results fill the low
+	// half of the result and the high half is zero.
 	x := vecOf[int64, Width256](1, 2, 3, 4)
-	want := vecOf[float32, Width128](1, 2, 3, 4)
-	z := ConvertToZ[int64, Width256, float32, Width128](x)
+	want := vecOf[float32, Width256](1, 2, 3, 4, 0, 0, 0, 0)
+	z := ConvertIntToFloat[int64, Width256, float32](x)
 	if !slices.Equal(z, want) {
 		t.Fatalf("got %v, want %v", z, want)
 	}
@@ -65,18 +80,18 @@ func TestPreserveNxL(t *testing.T) {
 	// This operation changes T
 	x := vecOf[int32, Width128](1, 2, 3, 4)
 	want := vecOf[float32, Width128](1, 2, 3, 4)
-	z := ConvertToZ[int32, Width128, float32, Width128](x)
+	z := ConvertIntToFloat[int32, Width128, float32](x)
 	if !slices.Equal(z, want) {
 		t.Fatalf("got %v, want %v", z, want)
 	}
 }
 
-func TestWidthRounding(t *testing.T) {
-	// The "natural" result of this is only 64 bits, so it gets rounded up to
-	// 128 bits.
-	x := vecOf[int64, Width128](1, 2)
-	want := vecOf[float32, Width128](1, 2, 0, 0)
-	z := ConvertToZ[int64, Width128, float32, Width128](x)
+func TestWiden(t *testing.T) {
+	// This operation doubles the element size, so only the low half of x is
+	// converted.
+	x := vecOf[int32, Width128](1, 2, 3, 4)
+	want := vecOf[float64, Width128](1, 2)
+	z := ConvertIntToFloat[int32, Width128, float64](x)
 	if !slices.Equal(z, want) {
 		t.Fatalf("got %v, want %v", z, want)
 	}
@@ -196,11 +211,100 @@ func TestShifts(t *testing.T) {
 		t.Fatalf("ScaleSaturated unsigned: got %v, want %v", got, want8Unsigned)
 	}
 
-	// Wide range (exponents beyond int8)
+	// Wider elements use the scale element at the low byte of each element
+	// and ignore the others.
 	x16Signed := vecOf[int16, Width128](10, -10, 10, -10, 10, -10, 0, 1)
-	y16Signed := vecOf[int16, Width128](200, 200, -200, -200, 1, -1, 0, 10)
-	want16Signed := vecOf[int16, Width128](32767, -32768, 0, -1, 20, -5, 0, 1024)
+	y16Signed := vecOf[int8, Width128](
+		127, 1, -128, 2, 16, 3, -16, 4,
+		1, 5, -1, 6, 100, 7, 10, 8)
+	want16Signed := vecOf[int16, Width128](
+		math.MaxInt16, -1, math.MaxInt16, -1,
+		20, -5, 0, 1024,
+	)
 	if got := ScaleSaturated(x16Signed, y16Signed); !slices.Equal(got, want16Signed) {
-		t.Fatalf("ScaleSaturated int16 wide range: got %v, want %v", got, want16Signed)
+		t.Fatalf("ScaleSaturated int16: got %v, want %v", got, want16Signed)
+	}
+}
+
+func convertOOB[E Ints | Uints](amd64, sat E) Variation[E] {
+	return perPlatform(map[Platform]E{
+		PlatformAMD64: amd64, // amd64 uses a special "indefinite" value rather than saturating.
+		PlatformARM64: sat,
+		PlatformWASM:  sat,
+	})
+}
+
+func TestConvertFloatToInt(t *testing.T) {
+	// Fractional values outside [min, max] that truncate into range vs
+	// overflow: each pair is the last in-range float64 and the first
+	// out-of-range float64 (1 ULP apart) at the upper (2^31) and lower (-2^31 -
+	// 1) thresholds.
+	//
+	// Since AMD64 doesn't simply saturate, this lets us distinguish between
+	// in-range and out-of-range. (If all platforms saturated, we'd have to back
+	// off more to distinguish.)
+	xI32 := vecOf[float64, Width256](
+		math.Nextafter(0x1p31, 0), 0x1p31,
+		math.Nextafter(-0x1p31-1, 0), -0x1p31-1,
+	)
+	// This narrows, so the results fill the low half of the vector.
+	var zI32 Variation[int32]
+	wantI32 := vecOf[Variation[int32], Width256](
+		exact[int32](math.MaxInt32),
+		convertOOB[int32](math.MinInt32, math.MaxInt32),
+		exact[int32](math.MinInt32),
+		convertOOB[int32](math.MinInt32, math.MinInt32),
+		zI32, zI32, zI32, zI32,
+	)
+	if got := ConvertFloatToInt[float64, Width256, int32](xI32); !reflect.DeepEqual(got, wantI32) {
+		t.Fatalf("got %v, want %v", got, wantI32)
+	}
+
+	// Unsigned lower (-1) and upper (2^32) thresholds with fractional truncation.
+	xU32 := vecOf[float64, Width256](
+		math.Nextafter(-1, 0), -1,
+		math.Nextafter(0x1p32, 0), 0x1p32,
+	)
+	var zU32 Variation[uint32]
+	wantU32 := vecOf[Variation[uint32], Width256](
+		exact[uint32](0),
+		convertOOB[uint32](math.MaxUint32, 0),
+		exact[uint32](math.MaxUint32),
+		convertOOB[uint32](math.MaxUint32, math.MaxUint32),
+		zU32, zU32, zU32, zU32,
+	)
+	if got := ConvertFloatToInt[float64, Width256, uint32](xU32); !reflect.DeepEqual(got, wantU32) {
+		t.Fatalf("got %v, want %v", got, wantU32)
+	}
+
+	// Significand narrower than integer width: float32(MaxInt32) rounds up to 2^31.
+	x32 := vecOf[float32, Width128](
+		math.Nextafter32(0x1p31, 0), 0x1p31,
+		-0x1p31, math.Nextafter32(-0x1p31, -math.MaxFloat32),
+	)
+	want32 := vecOf[Variation[int32], Width128](
+		exact[int32](1<<31-128),
+		convertOOB[int32](math.MinInt32, math.MaxInt32),
+		exact[int32](math.MinInt32),
+		convertOOB[int32](math.MinInt32, math.MinInt32),
+	)
+	if got := ConvertFloatToInt[float32, Width128, int32](x32); !reflect.DeepEqual(got, want32) {
+		t.Fatalf("got %v, want %v", got, want32)
+	}
+}
+
+func TestReduceSumFloats(t *testing.T) {
+	// These values round differently depending on the summation order.
+	x := vecOf[float32, Width256](1, 0x1p24, 1, -0x1p24, 1, 1, 0x1p-30, 3)
+	want := ((x[0] + x[1]) + (x[2] + x[3])) + ((x[4] + x[5]) + (x[6] + x[7]))
+	var seq float32
+	for _, xi := range x {
+		seq += xi
+	}
+	if want == seq {
+		t.Fatalf("test values don't distinguish pairwise from sequential summation")
+	}
+	if got := ReduceSumFloats(x); got != want {
+		t.Errorf("ReduceSumFloats(%v) = %v, want %v", x, got, want)
 	}
 }

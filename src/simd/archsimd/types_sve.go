@@ -4,25 +4,38 @@
 
 package archsimd
 
-import "unsafe"
+import (
+	"simd/internal/simdfmt"
+	"unsafe"
+)
 
 // psve is a tag type that tells the compiler that this is an SVE predicate.
 type psve struct {
-	_sve [0]func() // uncomparable
+	// Only some bits of an SVE predicate are significant, so == can't
+	// compare its fields. Make it uncomparable for now.
+	_sve [0]func()
 }
 
-// v256 is a tag type that tells the compiler that this is really 256-bit SIMD
+// v256 is a tag type that tells the compiler that this is really scalable SIMD
+// of at most 256 bits.
 type v256 struct {
-	_256 [0]func() // uncomparable
+	// The bytes of a scalable vector above the vector length are undefined, so
+	// == can't compare its fields. Make it uncomparable for now.
+	_256 [0]func()
 }
 
 // Float32s is a scalable SIMD vector of float32s.
+//
+// Values of type Float32s are comparable. a == b if a[i] == b[i] for all elements.
+// Like float32 scalars, NaN != NaN, and +0 == -0.
+//
+// CPU Feature: SVE
 type Float32s struct {
 	float32x8 v256
 	vals      [8]float32
 }
 
-// Len returns the number of elements in a Float32s.
+// Len returns the number of elements in x.
 func (x Float32s) Len() int { return vl() / 4 }
 
 // LoadFloat32s loads a slice into a vector. If len(s) < z.Len(), it panics.
@@ -81,17 +94,49 @@ func (x Float32s) StorePart(s []float32) (n int) {
 //go:noescape
 func (x Float32s) storePart(s []float32)
 
-// IfElse returns the elements of x where the corresponding element of mask is
-// true, and the elements of y where it is false.
+// Elem returns the i'th element x. If i >= x.Len(), it panics.
+//
+//	z = x[i]
+//
+// Asm: Emulated (a bounds check that can panic, then ZLASTB), CPU Feature: SVE
+func (x Float32s) Elem(i uint8) (z float32) {
+	if int(i) >= x.Len() {
+		panic("simd: Float32s.Elem: index out of range")
+	}
+	return x.elem(i)
+}
+
+func (x Float32s) elem(i uint8) float32
+
+// SetElem returns x with its i'th element set to y. If i >= x.Len(), it panics.
+//
+//	z = x
+//	z[i] = y
+//
+// Asm: Emulated (a bounds check that can panic, then PNEXT and ZCPY), CPU Feature: SVE
+func (x Float32s) SetElem(i uint8, y float32) (z Float32s) {
+	if int(i) >= x.Len() {
+		panic("simd: Float32s.SetElem: index out of range")
+	}
+	lane := Mask32sAllTrue().Next(Mask32sFromCount(int(i)))
+	return BroadcastFloat32s(y).IfElse(lane, x)
+}
+
+// IfElse returns a vector with elements from x where mask is true, and y where
+// mask is false.
+//
+//	z[i] = if mask[i] { x[i] } else { y[i] }
 //
 // Asm: ZSEL
-func (x Float32s) IfElse(mask Mask32s, y Float32s) Float32s
+func (x Float32s) IfElse(mask Mask32s, y Float32s) (z Float32s)
 
-// Masked returns the elements of x where the corresponding element of mask is
-// true, and zero where it is false.
+// Masked returns a vector with elements from x where mask is true, and zero
+// elsewhere.
+//
+//	z[i] = if mask[i] { x[i] } else { 0 }
 //
 // Asm: Emulated
-func (x Float32s) Masked(mask Mask32s) Float32s {
+func (x Float32s) Masked(mask Mask32s) (z Float32s) {
 	var zero Float32s
 	return x.IfElse(mask, zero)
 }
@@ -102,22 +147,27 @@ func (x Float32s) Masked(mask Mask32s) Float32s {
 // Asm: ZDUP, CPU Feature: SVE
 func BroadcastFloat32s(x float32) (z Float32s)
 
-// String returns a string representation of SIMD vector x. Only the x.Len()
-// elements that exist at the runtime vector length are shown.
+// String returns x in the form "{x[0],x[1],...}". Each element is formatted
+// like the %v format specifier.
 func (x Float32s) String() string {
 	var s [8]float32
 	n := x.Len()
 	x.Store(s[:])
-	return sliceToString(s[:n])
+	return simdfmt.SliceToString(s[:n])
 }
 
 // Float64s is a scalable SIMD vector of float64s.
+//
+// Values of type Float64s are comparable. a == b if a[i] == b[i] for all elements.
+// Like float64 scalars, NaN != NaN, and +0 == -0.
+//
+// CPU Feature: SVE
 type Float64s struct {
 	float64x4 v256
 	vals      [4]float64
 }
 
-// Len returns the number of elements in a Float64s.
+// Len returns the number of elements in x.
 func (x Float64s) Len() int { return vl() / 8 }
 
 // LoadFloat64s loads a slice into a vector. If len(s) < z.Len(), it panics.
@@ -176,17 +226,49 @@ func (x Float64s) StorePart(s []float64) (n int) {
 //go:noescape
 func (x Float64s) storePart(s []float64)
 
-// IfElse returns the elements of x where the corresponding element of mask is
-// true, and the elements of y where it is false.
+// Elem returns the i'th element x. If i >= x.Len(), it panics.
+//
+//	z = x[i]
+//
+// Asm: Emulated (a bounds check that can panic, then ZLASTB), CPU Feature: SVE
+func (x Float64s) Elem(i uint8) (z float64) {
+	if int(i) >= x.Len() {
+		panic("simd: Float64s.Elem: index out of range")
+	}
+	return x.elem(i)
+}
+
+func (x Float64s) elem(i uint8) float64
+
+// SetElem returns x with its i'th element set to y. If i >= x.Len(), it panics.
+//
+//	z = x
+//	z[i] = y
+//
+// Asm: Emulated (a bounds check that can panic, then PNEXT and ZCPY), CPU Feature: SVE
+func (x Float64s) SetElem(i uint8, y float64) (z Float64s) {
+	if int(i) >= x.Len() {
+		panic("simd: Float64s.SetElem: index out of range")
+	}
+	lane := Mask64sAllTrue().Next(Mask64sFromCount(int(i)))
+	return BroadcastFloat64s(y).IfElse(lane, x)
+}
+
+// IfElse returns a vector with elements from x where mask is true, and y where
+// mask is false.
+//
+//	z[i] = if mask[i] { x[i] } else { y[i] }
 //
 // Asm: ZSEL
-func (x Float64s) IfElse(mask Mask64s, y Float64s) Float64s
+func (x Float64s) IfElse(mask Mask64s, y Float64s) (z Float64s)
 
-// Masked returns the elements of x where the corresponding element of mask is
-// true, and zero where it is false.
+// Masked returns a vector with elements from x where mask is true, and zero
+// elsewhere.
+//
+//	z[i] = if mask[i] { x[i] } else { 0 }
 //
 // Asm: Emulated
-func (x Float64s) Masked(mask Mask64s) Float64s {
+func (x Float64s) Masked(mask Mask64s) (z Float64s) {
 	var zero Float64s
 	return x.IfElse(mask, zero)
 }
@@ -197,22 +279,26 @@ func (x Float64s) Masked(mask Mask64s) Float64s {
 // Asm: ZDUP, CPU Feature: SVE
 func BroadcastFloat64s(x float64) (z Float64s)
 
-// String returns a string representation of SIMD vector x. Only the x.Len()
-// elements that exist at the runtime vector length are shown.
+// String returns x in the form "{x[0],x[1],...}". Each element is formatted
+// like the %v format specifier.
 func (x Float64s) String() string {
 	var s [4]float64
 	n := x.Len()
 	x.Store(s[:])
-	return sliceToString(s[:n])
+	return simdfmt.SliceToString(s[:n])
 }
 
 // Int8s is a scalable SIMD vector of int8s.
+//
+// Values of type Int8s are comparable. a == b if a[i] == b[i] for all elements.
+//
+// CPU Feature: SVE
 type Int8s struct {
 	int8x32 v256
 	vals    [32]int8
 }
 
-// Len returns the number of elements in an Int8s.
+// Len returns the number of elements in x.
 func (x Int8s) Len() int { return vl() }
 
 // LoadInt8s loads a slice into a vector. If len(s) < z.Len(), it panics.
@@ -271,17 +357,49 @@ func (x Int8s) StorePart(s []int8) (n int) {
 //go:noescape
 func (x Int8s) storePart(s []int8)
 
-// IfElse returns the elements of x where the corresponding element of mask is
-// true, and the elements of y where it is false.
+// Elem returns the i'th element x. If i >= x.Len(), it panics.
+//
+//	z = x[i]
+//
+// Asm: Emulated (a bounds check that can panic, then ZLASTB), CPU Feature: SVE
+func (x Int8s) Elem(i uint8) (z int8) {
+	if int(i) >= x.Len() {
+		panic("simd: Int8s.Elem: index out of range")
+	}
+	return x.elem(i)
+}
+
+func (x Int8s) elem(i uint8) int8
+
+// SetElem returns x with its i'th element set to y. If i >= x.Len(), it panics.
+//
+//	z = x
+//	z[i] = y
+//
+// Asm: Emulated (a bounds check that can panic, then PNEXT and ZCPY), CPU Feature: SVE
+func (x Int8s) SetElem(i uint8, y int8) (z Int8s) {
+	if int(i) >= x.Len() {
+		panic("simd: Int8s.SetElem: index out of range")
+	}
+	lane := Mask8sAllTrue().Next(Mask8sFromCount(int(i)))
+	return BroadcastInt8s(y).IfElse(lane, x)
+}
+
+// IfElse returns a vector with elements from x where mask is true, and y where
+// mask is false.
+//
+//	z[i] = if mask[i] { x[i] } else { y[i] }
 //
 // Asm: ZSEL
-func (x Int8s) IfElse(mask Mask8s, y Int8s) Int8s
+func (x Int8s) IfElse(mask Mask8s, y Int8s) (z Int8s)
 
-// Masked returns the elements of x where the corresponding element of mask is
-// true, and zero where it is false.
+// Masked returns a vector with elements from x where mask is true, and zero
+// elsewhere.
+//
+//	z[i] = if mask[i] { x[i] } else { 0 }
 //
 // Asm: Emulated
-func (x Int8s) Masked(mask Mask8s) Int8s {
+func (x Int8s) Masked(mask Mask8s) (z Int8s) {
 	var zero Int8s
 	return x.IfElse(mask, zero)
 }
@@ -292,22 +410,35 @@ func (x Int8s) Masked(mask Mask8s) Int8s {
 // Asm: ZDUP, CPU Feature: SVE
 func BroadcastInt8s(x int8) (z Int8s)
 
-// String returns a string representation of SIMD vector x. Only the x.Len()
-// elements that exist at the runtime vector length are shown.
+// ToMask returns a mask indicating which elements of x are non-zero.
+//
+//	z[i] = x[i] != 0
+//
+// Asm: ZCMPNE, CPU Feature: SVE
+func (x Int8s) ToMask() (z Mask8s) {
+	return x.NotEqual(Int8s{})
+}
+
+// String returns x in the form "{x[0],x[1],...}". Each element is formatted
+// like the %v format specifier.
 func (x Int8s) String() string {
 	var s [32]int8
 	n := x.Len()
 	x.Store(s[:])
-	return sliceToString(s[:n])
+	return simdfmt.SliceToString(s[:n])
 }
 
 // Int16s is a scalable SIMD vector of int16s.
+//
+// Values of type Int16s are comparable. a == b if a[i] == b[i] for all elements.
+//
+// CPU Feature: SVE
 type Int16s struct {
 	int16x16 v256
 	vals     [16]int16
 }
 
-// Len returns the number of elements in an Int16s.
+// Len returns the number of elements in x.
 func (x Int16s) Len() int { return vl() / 2 }
 
 // LoadInt16s loads a slice into a vector. If len(s) < z.Len(), it panics.
@@ -366,17 +497,49 @@ func (x Int16s) StorePart(s []int16) (n int) {
 //go:noescape
 func (x Int16s) storePart(s []int16)
 
-// IfElse returns the elements of x where the corresponding element of mask is
-// true, and the elements of y where it is false.
+// Elem returns the i'th element x. If i >= x.Len(), it panics.
+//
+//	z = x[i]
+//
+// Asm: Emulated (a bounds check that can panic, then ZLASTB), CPU Feature: SVE
+func (x Int16s) Elem(i uint8) (z int16) {
+	if int(i) >= x.Len() {
+		panic("simd: Int16s.Elem: index out of range")
+	}
+	return x.elem(i)
+}
+
+func (x Int16s) elem(i uint8) int16
+
+// SetElem returns x with its i'th element set to y. If i >= x.Len(), it panics.
+//
+//	z = x
+//	z[i] = y
+//
+// Asm: Emulated (a bounds check that can panic, then PNEXT and ZCPY), CPU Feature: SVE
+func (x Int16s) SetElem(i uint8, y int16) (z Int16s) {
+	if int(i) >= x.Len() {
+		panic("simd: Int16s.SetElem: index out of range")
+	}
+	lane := Mask16sAllTrue().Next(Mask16sFromCount(int(i)))
+	return BroadcastInt16s(y).IfElse(lane, x)
+}
+
+// IfElse returns a vector with elements from x where mask is true, and y where
+// mask is false.
+//
+//	z[i] = if mask[i] { x[i] } else { y[i] }
 //
 // Asm: ZSEL
-func (x Int16s) IfElse(mask Mask16s, y Int16s) Int16s
+func (x Int16s) IfElse(mask Mask16s, y Int16s) (z Int16s)
 
-// Masked returns the elements of x where the corresponding element of mask is
-// true, and zero where it is false.
+// Masked returns a vector with elements from x where mask is true, and zero
+// elsewhere.
+//
+//	z[i] = if mask[i] { x[i] } else { 0 }
 //
 // Asm: Emulated
-func (x Int16s) Masked(mask Mask16s) Int16s {
+func (x Int16s) Masked(mask Mask16s) (z Int16s) {
 	var zero Int16s
 	return x.IfElse(mask, zero)
 }
@@ -387,22 +550,35 @@ func (x Int16s) Masked(mask Mask16s) Int16s {
 // Asm: ZDUP, CPU Feature: SVE
 func BroadcastInt16s(x int16) (z Int16s)
 
-// String returns a string representation of SIMD vector x. Only the x.Len()
-// elements that exist at the runtime vector length are shown.
+// ToMask returns a mask indicating which elements of x are non-zero.
+//
+//	z[i] = x[i] != 0
+//
+// Asm: ZCMPNE, CPU Feature: SVE
+func (x Int16s) ToMask() (z Mask16s) {
+	return x.NotEqual(Int16s{})
+}
+
+// String returns x in the form "{x[0],x[1],...}". Each element is formatted
+// like the %v format specifier.
 func (x Int16s) String() string {
 	var s [16]int16
 	n := x.Len()
 	x.Store(s[:])
-	return sliceToString(s[:n])
+	return simdfmt.SliceToString(s[:n])
 }
 
 // Int32s is a scalable SIMD vector of int32s.
+//
+// Values of type Int32s are comparable. a == b if a[i] == b[i] for all elements.
+//
+// CPU Feature: SVE
 type Int32s struct {
 	int32x8 v256
 	vals    [8]int32
 }
 
-// Len returns the number of elements in an Int32s.
+// Len returns the number of elements in x.
 func (x Int32s) Len() int { return vl() / 4 }
 
 // LoadInt32s loads a slice into a vector. If len(s) < z.Len(), it panics.
@@ -461,17 +637,49 @@ func (x Int32s) StorePart(s []int32) (n int) {
 //go:noescape
 func (x Int32s) storePart(s []int32)
 
-// IfElse returns the elements of x where the corresponding element of mask is
-// true, and the elements of y where it is false.
+// Elem returns the i'th element x. If i >= x.Len(), it panics.
+//
+//	z = x[i]
+//
+// Asm: Emulated (a bounds check that can panic, then ZLASTB), CPU Feature: SVE
+func (x Int32s) Elem(i uint8) (z int32) {
+	if int(i) >= x.Len() {
+		panic("simd: Int32s.Elem: index out of range")
+	}
+	return x.elem(i)
+}
+
+func (x Int32s) elem(i uint8) int32
+
+// SetElem returns x with its i'th element set to y. If i >= x.Len(), it panics.
+//
+//	z = x
+//	z[i] = y
+//
+// Asm: Emulated (a bounds check that can panic, then PNEXT and ZCPY), CPU Feature: SVE
+func (x Int32s) SetElem(i uint8, y int32) (z Int32s) {
+	if int(i) >= x.Len() {
+		panic("simd: Int32s.SetElem: index out of range")
+	}
+	lane := Mask32sAllTrue().Next(Mask32sFromCount(int(i)))
+	return BroadcastInt32s(y).IfElse(lane, x)
+}
+
+// IfElse returns a vector with elements from x where mask is true, and y where
+// mask is false.
+//
+//	z[i] = if mask[i] { x[i] } else { y[i] }
 //
 // Asm: ZSEL
-func (x Int32s) IfElse(mask Mask32s, y Int32s) Int32s
+func (x Int32s) IfElse(mask Mask32s, y Int32s) (z Int32s)
 
-// Masked returns the elements of x where the corresponding element of mask is
-// true, and zero where it is false.
+// Masked returns a vector with elements from x where mask is true, and zero
+// elsewhere.
+//
+//	z[i] = if mask[i] { x[i] } else { 0 }
 //
 // Asm: Emulated
-func (x Int32s) Masked(mask Mask32s) Int32s {
+func (x Int32s) Masked(mask Mask32s) (z Int32s) {
 	var zero Int32s
 	return x.IfElse(mask, zero)
 }
@@ -482,22 +690,35 @@ func (x Int32s) Masked(mask Mask32s) Int32s {
 // Asm: ZDUP, CPU Feature: SVE
 func BroadcastInt32s(x int32) (z Int32s)
 
-// String returns a string representation of SIMD vector x. Only the x.Len()
-// elements that exist at the runtime vector length are shown.
+// ToMask returns a mask indicating which elements of x are non-zero.
+//
+//	z[i] = x[i] != 0
+//
+// Asm: ZCMPNE, CPU Feature: SVE
+func (x Int32s) ToMask() (z Mask32s) {
+	return x.NotEqual(Int32s{})
+}
+
+// String returns x in the form "{x[0],x[1],...}". Each element is formatted
+// like the %v format specifier.
 func (x Int32s) String() string {
 	var s [8]int32
 	n := x.Len()
 	x.Store(s[:])
-	return sliceToString(s[:n])
+	return simdfmt.SliceToString(s[:n])
 }
 
 // Int64s is a scalable SIMD vector of int64s.
+//
+// Values of type Int64s are comparable. a == b if a[i] == b[i] for all elements.
+//
+// CPU Feature: SVE
 type Int64s struct {
 	int64x4 v256
 	vals    [4]int64
 }
 
-// Len returns the number of elements in an Int64s.
+// Len returns the number of elements in x.
 func (x Int64s) Len() int { return vl() / 8 }
 
 // LoadInt64s loads a slice into a vector. If len(s) < z.Len(), it panics.
@@ -556,17 +777,49 @@ func (x Int64s) StorePart(s []int64) (n int) {
 //go:noescape
 func (x Int64s) storePart(s []int64)
 
-// IfElse returns the elements of x where the corresponding element of mask is
-// true, and the elements of y where it is false.
+// Elem returns the i'th element x. If i >= x.Len(), it panics.
+//
+//	z = x[i]
+//
+// Asm: Emulated (a bounds check that can panic, then ZLASTB), CPU Feature: SVE
+func (x Int64s) Elem(i uint8) (z int64) {
+	if int(i) >= x.Len() {
+		panic("simd: Int64s.Elem: index out of range")
+	}
+	return x.elem(i)
+}
+
+func (x Int64s) elem(i uint8) int64
+
+// SetElem returns x with its i'th element set to y. If i >= x.Len(), it panics.
+//
+//	z = x
+//	z[i] = y
+//
+// Asm: Emulated (a bounds check that can panic, then PNEXT and ZCPY), CPU Feature: SVE
+func (x Int64s) SetElem(i uint8, y int64) (z Int64s) {
+	if int(i) >= x.Len() {
+		panic("simd: Int64s.SetElem: index out of range")
+	}
+	lane := Mask64sAllTrue().Next(Mask64sFromCount(int(i)))
+	return BroadcastInt64s(y).IfElse(lane, x)
+}
+
+// IfElse returns a vector with elements from x where mask is true, and y where
+// mask is false.
+//
+//	z[i] = if mask[i] { x[i] } else { y[i] }
 //
 // Asm: ZSEL
-func (x Int64s) IfElse(mask Mask64s, y Int64s) Int64s
+func (x Int64s) IfElse(mask Mask64s, y Int64s) (z Int64s)
 
-// Masked returns the elements of x where the corresponding element of mask is
-// true, and zero where it is false.
+// Masked returns a vector with elements from x where mask is true, and zero
+// elsewhere.
+//
+//	z[i] = if mask[i] { x[i] } else { 0 }
 //
 // Asm: Emulated
-func (x Int64s) Masked(mask Mask64s) Int64s {
+func (x Int64s) Masked(mask Mask64s) (z Int64s) {
 	var zero Int64s
 	return x.IfElse(mask, zero)
 }
@@ -577,22 +830,35 @@ func (x Int64s) Masked(mask Mask64s) Int64s {
 // Asm: ZDUP, CPU Feature: SVE
 func BroadcastInt64s(x int64) (z Int64s)
 
-// String returns a string representation of SIMD vector x. Only the x.Len()
-// elements that exist at the runtime vector length are shown.
+// ToMask returns a mask indicating which elements of x are non-zero.
+//
+//	z[i] = x[i] != 0
+//
+// Asm: ZCMPNE, CPU Feature: SVE
+func (x Int64s) ToMask() (z Mask64s) {
+	return x.NotEqual(Int64s{})
+}
+
+// String returns x in the form "{x[0],x[1],...}". Each element is formatted
+// like the %v format specifier.
 func (x Int64s) String() string {
 	var s [4]int64
 	n := x.Len()
 	x.Store(s[:])
-	return sliceToString(s[:n])
+	return simdfmt.SliceToString(s[:n])
 }
 
 // Uint8s is a scalable SIMD vector of uint8s.
+//
+// Values of type Uint8s are comparable. a == b if a[i] == b[i] for all elements.
+//
+// CPU Feature: SVE
 type Uint8s struct {
 	uint8x32 v256
 	vals     [32]uint8
 }
 
-// Len returns the number of elements in a Uint8s.
+// Len returns the number of elements in x.
 func (x Uint8s) Len() int { return vl() }
 
 // LoadUint8s loads a slice into a vector. If len(s) < z.Len(), it panics.
@@ -651,17 +917,49 @@ func (x Uint8s) StorePart(s []uint8) (n int) {
 //go:noescape
 func (x Uint8s) storePart(s []uint8)
 
-// IfElse returns the elements of x where the corresponding element of mask is
-// true, and the elements of y where it is false.
+// Elem returns the i'th element x. If i >= x.Len(), it panics.
+//
+//	z = x[i]
+//
+// Asm: Emulated (a bounds check that can panic, then ZLASTB), CPU Feature: SVE
+func (x Uint8s) Elem(i uint8) (z uint8) {
+	if int(i) >= x.Len() {
+		panic("simd: Uint8s.Elem: index out of range")
+	}
+	return x.elem(i)
+}
+
+func (x Uint8s) elem(i uint8) uint8
+
+// SetElem returns x with its i'th element set to y. If i >= x.Len(), it panics.
+//
+//	z = x
+//	z[i] = y
+//
+// Asm: Emulated (a bounds check that can panic, then PNEXT and ZCPY), CPU Feature: SVE
+func (x Uint8s) SetElem(i uint8, y uint8) (z Uint8s) {
+	if int(i) >= x.Len() {
+		panic("simd: Uint8s.SetElem: index out of range")
+	}
+	lane := Mask8sAllTrue().Next(Mask8sFromCount(int(i)))
+	return BroadcastUint8s(y).IfElse(lane, x)
+}
+
+// IfElse returns a vector with elements from x where mask is true, and y where
+// mask is false.
+//
+//	z[i] = if mask[i] { x[i] } else { y[i] }
 //
 // Asm: ZSEL
-func (x Uint8s) IfElse(mask Mask8s, y Uint8s) Uint8s
+func (x Uint8s) IfElse(mask Mask8s, y Uint8s) (z Uint8s)
 
-// Masked returns the elements of x where the corresponding element of mask is
-// true, and zero where it is false.
+// Masked returns a vector with elements from x where mask is true, and zero
+// elsewhere.
+//
+//	z[i] = if mask[i] { x[i] } else { 0 }
 //
 // Asm: Emulated
-func (x Uint8s) Masked(mask Mask8s) Uint8s {
+func (x Uint8s) Masked(mask Mask8s) (z Uint8s) {
 	var zero Uint8s
 	return x.IfElse(mask, zero)
 }
@@ -672,22 +970,26 @@ func (x Uint8s) Masked(mask Mask8s) Uint8s {
 // Asm: ZDUP, CPU Feature: SVE
 func BroadcastUint8s(x uint8) (z Uint8s)
 
-// String returns a string representation of SIMD vector x. Only the x.Len()
-// elements that exist at the runtime vector length are shown.
+// String returns x in the form "{x[0],x[1],...}". Each element is formatted
+// like the %v format specifier.
 func (x Uint8s) String() string {
 	var s [32]uint8
 	n := x.Len()
 	x.Store(s[:])
-	return sliceToString(s[:n])
+	return simdfmt.SliceToString(s[:n])
 }
 
 // Uint16s is a scalable SIMD vector of uint16s.
+//
+// Values of type Uint16s are comparable. a == b if a[i] == b[i] for all elements.
+//
+// CPU Feature: SVE
 type Uint16s struct {
 	uint16x16 v256
 	vals      [16]uint16
 }
 
-// Len returns the number of elements in a Uint16s.
+// Len returns the number of elements in x.
 func (x Uint16s) Len() int { return vl() / 2 }
 
 // LoadUint16s loads a slice into a vector. If len(s) < z.Len(), it panics.
@@ -746,17 +1048,49 @@ func (x Uint16s) StorePart(s []uint16) (n int) {
 //go:noescape
 func (x Uint16s) storePart(s []uint16)
 
-// IfElse returns the elements of x where the corresponding element of mask is
-// true, and the elements of y where it is false.
+// Elem returns the i'th element x. If i >= x.Len(), it panics.
+//
+//	z = x[i]
+//
+// Asm: Emulated (a bounds check that can panic, then ZLASTB), CPU Feature: SVE
+func (x Uint16s) Elem(i uint8) (z uint16) {
+	if int(i) >= x.Len() {
+		panic("simd: Uint16s.Elem: index out of range")
+	}
+	return x.elem(i)
+}
+
+func (x Uint16s) elem(i uint8) uint16
+
+// SetElem returns x with its i'th element set to y. If i >= x.Len(), it panics.
+//
+//	z = x
+//	z[i] = y
+//
+// Asm: Emulated (a bounds check that can panic, then PNEXT and ZCPY), CPU Feature: SVE
+func (x Uint16s) SetElem(i uint8, y uint16) (z Uint16s) {
+	if int(i) >= x.Len() {
+		panic("simd: Uint16s.SetElem: index out of range")
+	}
+	lane := Mask16sAllTrue().Next(Mask16sFromCount(int(i)))
+	return BroadcastUint16s(y).IfElse(lane, x)
+}
+
+// IfElse returns a vector with elements from x where mask is true, and y where
+// mask is false.
+//
+//	z[i] = if mask[i] { x[i] } else { y[i] }
 //
 // Asm: ZSEL
-func (x Uint16s) IfElse(mask Mask16s, y Uint16s) Uint16s
+func (x Uint16s) IfElse(mask Mask16s, y Uint16s) (z Uint16s)
 
-// Masked returns the elements of x where the corresponding element of mask is
-// true, and zero where it is false.
+// Masked returns a vector with elements from x where mask is true, and zero
+// elsewhere.
+//
+//	z[i] = if mask[i] { x[i] } else { 0 }
 //
 // Asm: Emulated
-func (x Uint16s) Masked(mask Mask16s) Uint16s {
+func (x Uint16s) Masked(mask Mask16s) (z Uint16s) {
 	var zero Uint16s
 	return x.IfElse(mask, zero)
 }
@@ -767,22 +1101,26 @@ func (x Uint16s) Masked(mask Mask16s) Uint16s {
 // Asm: ZDUP, CPU Feature: SVE
 func BroadcastUint16s(x uint16) (z Uint16s)
 
-// String returns a string representation of SIMD vector x. Only the x.Len()
-// elements that exist at the runtime vector length are shown.
+// String returns x in the form "{x[0],x[1],...}". Each element is formatted
+// like the %v format specifier.
 func (x Uint16s) String() string {
 	var s [16]uint16
 	n := x.Len()
 	x.Store(s[:])
-	return sliceToString(s[:n])
+	return simdfmt.SliceToString(s[:n])
 }
 
 // Uint32s is a scalable SIMD vector of uint32s.
+//
+// Values of type Uint32s are comparable. a == b if a[i] == b[i] for all elements.
+//
+// CPU Feature: SVE
 type Uint32s struct {
 	uint32x8 v256
 	vals     [8]uint32
 }
 
-// Len returns the number of elements in a Uint32s.
+// Len returns the number of elements in x.
 func (x Uint32s) Len() int { return vl() / 4 }
 
 // LoadUint32s loads a slice into a vector. If len(s) < z.Len(), it panics.
@@ -841,17 +1179,49 @@ func (x Uint32s) StorePart(s []uint32) (n int) {
 //go:noescape
 func (x Uint32s) storePart(s []uint32)
 
-// IfElse returns the elements of x where the corresponding element of mask is
-// true, and the elements of y where it is false.
+// Elem returns the i'th element x. If i >= x.Len(), it panics.
+//
+//	z = x[i]
+//
+// Asm: Emulated (a bounds check that can panic, then ZLASTB), CPU Feature: SVE
+func (x Uint32s) Elem(i uint8) (z uint32) {
+	if int(i) >= x.Len() {
+		panic("simd: Uint32s.Elem: index out of range")
+	}
+	return x.elem(i)
+}
+
+func (x Uint32s) elem(i uint8) uint32
+
+// SetElem returns x with its i'th element set to y. If i >= x.Len(), it panics.
+//
+//	z = x
+//	z[i] = y
+//
+// Asm: Emulated (a bounds check that can panic, then PNEXT and ZCPY), CPU Feature: SVE
+func (x Uint32s) SetElem(i uint8, y uint32) (z Uint32s) {
+	if int(i) >= x.Len() {
+		panic("simd: Uint32s.SetElem: index out of range")
+	}
+	lane := Mask32sAllTrue().Next(Mask32sFromCount(int(i)))
+	return BroadcastUint32s(y).IfElse(lane, x)
+}
+
+// IfElse returns a vector with elements from x where mask is true, and y where
+// mask is false.
+//
+//	z[i] = if mask[i] { x[i] } else { y[i] }
 //
 // Asm: ZSEL
-func (x Uint32s) IfElse(mask Mask32s, y Uint32s) Uint32s
+func (x Uint32s) IfElse(mask Mask32s, y Uint32s) (z Uint32s)
 
-// Masked returns the elements of x where the corresponding element of mask is
-// true, and zero where it is false.
+// Masked returns a vector with elements from x where mask is true, and zero
+// elsewhere.
+//
+//	z[i] = if mask[i] { x[i] } else { 0 }
 //
 // Asm: Emulated
-func (x Uint32s) Masked(mask Mask32s) Uint32s {
+func (x Uint32s) Masked(mask Mask32s) (z Uint32s) {
 	var zero Uint32s
 	return x.IfElse(mask, zero)
 }
@@ -862,22 +1232,26 @@ func (x Uint32s) Masked(mask Mask32s) Uint32s {
 // Asm: ZDUP, CPU Feature: SVE
 func BroadcastUint32s(x uint32) (z Uint32s)
 
-// String returns a string representation of SIMD vector x. Only the x.Len()
-// elements that exist at the runtime vector length are shown.
+// String returns x in the form "{x[0],x[1],...}". Each element is formatted
+// like the %v format specifier.
 func (x Uint32s) String() string {
 	var s [8]uint32
 	n := x.Len()
 	x.Store(s[:])
-	return sliceToString(s[:n])
+	return simdfmt.SliceToString(s[:n])
 }
 
 // Uint64s is a scalable SIMD vector of uint64s.
+//
+// Values of type Uint64s are comparable. a == b if a[i] == b[i] for all elements.
+//
+// CPU Feature: SVE
 type Uint64s struct {
 	uint64x4 v256
 	vals     [4]uint64
 }
 
-// Len returns the number of elements in a Uint64s.
+// Len returns the number of elements in x.
 func (x Uint64s) Len() int { return vl() / 8 }
 
 // LoadUint64s loads a slice into a vector. If len(s) < z.Len(), it panics.
@@ -936,17 +1310,49 @@ func (x Uint64s) StorePart(s []uint64) (n int) {
 //go:noescape
 func (x Uint64s) storePart(s []uint64)
 
-// IfElse returns the elements of x where the corresponding element of mask is
-// true, and the elements of y where it is false.
+// Elem returns the i'th element x. If i >= x.Len(), it panics.
+//
+//	z = x[i]
+//
+// Asm: Emulated (a bounds check that can panic, then ZLASTB), CPU Feature: SVE
+func (x Uint64s) Elem(i uint8) (z uint64) {
+	if int(i) >= x.Len() {
+		panic("simd: Uint64s.Elem: index out of range")
+	}
+	return x.elem(i)
+}
+
+func (x Uint64s) elem(i uint8) uint64
+
+// SetElem returns x with its i'th element set to y. If i >= x.Len(), it panics.
+//
+//	z = x
+//	z[i] = y
+//
+// Asm: Emulated (a bounds check that can panic, then PNEXT and ZCPY), CPU Feature: SVE
+func (x Uint64s) SetElem(i uint8, y uint64) (z Uint64s) {
+	if int(i) >= x.Len() {
+		panic("simd: Uint64s.SetElem: index out of range")
+	}
+	lane := Mask64sAllTrue().Next(Mask64sFromCount(int(i)))
+	return BroadcastUint64s(y).IfElse(lane, x)
+}
+
+// IfElse returns a vector with elements from x where mask is true, and y where
+// mask is false.
+//
+//	z[i] = if mask[i] { x[i] } else { y[i] }
 //
 // Asm: ZSEL
-func (x Uint64s) IfElse(mask Mask64s, y Uint64s) Uint64s
+func (x Uint64s) IfElse(mask Mask64s, y Uint64s) (z Uint64s)
 
-// Masked returns the elements of x where the corresponding element of mask is
-// true, and zero where it is false.
+// Masked returns a vector with elements from x where mask is true, and zero
+// elsewhere.
+//
+//	z[i] = if mask[i] { x[i] } else { 0 }
 //
 // Asm: Emulated
-func (x Uint64s) Masked(mask Mask64s) Uint64s {
+func (x Uint64s) Masked(mask Mask64s) (z Uint64s) {
 	var zero Uint64s
 	return x.IfElse(mask, zero)
 }
@@ -957,67 +1363,155 @@ func (x Uint64s) Masked(mask Mask64s) Uint64s {
 // Asm: ZDUP, CPU Feature: SVE
 func BroadcastUint64s(x uint64) (z Uint64s)
 
-// String returns a string representation of SIMD vector x. Only the x.Len()
-// elements that exist at the runtime vector length are shown.
+// String returns x in the form "{x[0],x[1],...}". Each element is formatted
+// like the %v format specifier.
 func (x Uint64s) String() string {
 	var s [4]uint64
 	n := x.Len()
 	x.Store(s[:])
-	return sliceToString(s[:n])
+	return simdfmt.SliceToString(s[:n])
 }
 
-// Mask8s is a scalable mask for a SIMD vector of 8-bit elements.
+// Mask8s is a mask for a scalable SIMD vector of 8-bit elements.
 //
-// An SVE predicate holds one bit per byte of the vector it governs, so a
+// Values of type Mask8s are comparable.
+//
+// Note: An SVE predicate holds one bit per byte of the vector it governs, so a
 // Mask8s carries one bit for each byte of the runtime vector length, and
 // lane i is governed by bit i.
-//
 // In memory a Mask8s is a uint64 holding those bits, bit 0 first; the bits
 // beyond the runtime vector length are zero. So the bits of m can be read with
 // *(*uint64)(unsafe.Pointer(&m)).
+//
+// CPU Feature: SVE
 type Mask8s struct {
 	mask8s psve
 	vals   uint64
 }
 
-// Mask8sAllTrue returns a mask with every lane true.
+// Mask8sAllTrue returns a mask where every element is true.
 //
 // Asm: PWHILELT, CPU Feature: SVE
-func Mask8sAllTrue() Mask8s
+func Mask8sAllTrue() (z Mask8s)
 
-// First returns a mask with only the first active lane of m active, or no
-// lanes active if m has none.
+// Mask8sFromCount returns a mask whose first count elements are true and the rest
+// false. A count <= 0 gives no true elements, and a count >= z.Len()
+// gives all true elements.
+//
+//	z[i] = i < count
+//
+// Asm: PWHILELT, CPU Feature: SVE
+func Mask8sFromCount(count int) (z Mask8s)
+
+// First returns a one-hot mask with only the lowest true element of x, or an
+// all-false mask if x is all false.
+//
+//	for i, elt := range x {
+//		if elt {
+//			z[i] = true
+//			break
+//		}
+//	}
 //
 // Asm: PNEXT, CPU Feature: SVE
-func (m Mask8s) First() Mask8s
+func (x Mask8s) First() (z Mask8s)
 
-// Next returns a mask with only the lane after the last active lane of m
-// active. If m has no active lanes, lane 0 is active; if its last active lane
-// is the last lane, no lanes are active.
+// Next returns a one-hot mask with the lowest true element of x that is above
+// the highest true element of cursor, or an all-false mask if there is no such
+// element. If cursor has no true elements, it returns a one-hot mask with the
+// first true element of x.
+//
+//	start := 0
+//	for i, c := range cursor {
+//		if c {
+//			start = i + 1
+//		}
+//	}
+//	for i := start; i < x.Len(); i++ {
+//		if x[i] {
+//			z[i] = true
+//			break
+//		}
+//	}
+//
+// Together with [First], this steps through the true elements of a mask one at
+// a time:
+//
+//	for cursor := x.First(); cursor.Any(); cursor = x.Next(cursor) {
+//		...
+//	}
 //
 // Asm: PNEXT, CPU Feature: SVE
-func (m Mask8s) Next() Mask8s
+func (x Mask8s) Next(cursor Mask8s) (z Mask8s)
 
-// All reports whether every lane of m is active.
+// All returns true when all positions in mask x are true.
 //
 // Asm: BICS (predicate), CPU Feature: SVE
-func (m Mask8s) All() bool
+func (x Mask8s) All() bool
 
-// None reports whether no lane of m is active.
+// None returns true when no positions in mask x are set.
 //
 // Asm: PTEST, CPU Feature: SVE
-func (m Mask8s) None() bool
+func (x Mask8s) None() bool
 
-// Any reports whether some lane of m is active.
+// Any returns true when any position in mask x is true.
 //
 // Asm: PTEST, CPU Feature: SVE
-func (m Mask8s) Any() bool
+func (x Mask8s) Any() bool
 
-// String returns a string representation of SIMD mask m: 1 for an active lane,
-// 0 for an inactive one. Only the vl() lanes that exist at the runtime
-// vector length are shown.
-func (m Mask8s) String() string {
-	bits := *(*uint64)(unsafe.Pointer(&m))
+// And returns the bitwise AND of x and y.
+//
+//	z[i] = x[i] & y[i]
+//
+// Asm: AND (predicate), CPU Feature: SVE
+func (x Mask8s) And(y Mask8s) (z Mask8s)
+
+// AndNot returns the bitwise AND NOT of x and y.
+//
+//	z[i] = x[i] &^ y[i]
+//
+// Asm: BIC (predicate), CPU Feature: SVE
+func (x Mask8s) AndNot(y Mask8s) (z Mask8s)
+
+// Or returns the bitwise OR of x and y.
+//
+//	z[i] = x[i] | y[i]
+//
+// Asm: ORR (predicate), CPU Feature: SVE
+func (x Mask8s) Or(y Mask8s) (z Mask8s)
+
+// Xor returns the bitwise XOR of x and y.
+//
+//	z[i] = x[i] ^ y[i]
+//
+// Asm: EOR (predicate), CPU Feature: SVE
+func (x Mask8s) Xor(y Mask8s) (z Mask8s)
+
+// Not returns the bitwise negation of x.
+//
+//	z[i] = ^x[i]
+//
+// Asm: NOT (predicate), CPU Feature: SVE
+func (x Mask8s) Not() (z Mask8s)
+
+// ToInt8s converts the mask to a vector, where element i is set to ^0 (all bits
+// set, e.g., -1) if mask element i is "true", and 0 otherwise.
+//
+// Asm: ZCPY, CPU Feature: SVE
+func (x Mask8s) ToInt8s() (z Int8s) {
+	return BroadcastInt8s(-1).Masked(x)
+}
+
+// TrailingZeros returns the number of low-order false (zero) elements in mask
+// x. If the mask is entirely false, it returns x.Len().
+//
+// Asm: Emulated (BRKB + CNTP), CPU Feature: SVE
+func (x Mask8s) TrailingZeros() int
+
+// String returns x in the form "{x[0],x[1],...}", where 0 means false and 1
+// means true.
+func (x Mask8s) String() string {
+	bits := *(*uint64)(unsafe.Pointer(&x))
 	var s [32]int8
 	n := vl()
 	for i := range n {
@@ -1025,61 +1519,149 @@ func (m Mask8s) String() string {
 			s[i] = 1
 		}
 	}
-	return sliceToString(s[:n])
+	return simdfmt.SliceToString(s[:n])
 }
 
-// Mask16s is a scalable mask for a SIMD vector of 16-bit elements.
+// Mask16s is a mask for a scalable SIMD vector of 16-bit elements.
 //
-// An SVE predicate holds one bit per byte of the vector it governs, so a
+// Values of type Mask16s are comparable.
+//
+// Note: An SVE predicate holds one bit per byte of the vector it governs, so a
 // Mask16s carries one bit for each byte of the runtime vector length, and
 // lane i is governed by bit 2*i. The bits in between are ignored.
-//
 // In memory a Mask16s is a uint64 holding those bits, bit 0 first; the bits
 // beyond the runtime vector length are zero. So the bits of m can be read with
 // *(*uint64)(unsafe.Pointer(&m)).
+//
+// CPU Feature: SVE
 type Mask16s struct {
 	mask16s psve
 	vals    uint64
 }
 
-// Mask16sAllTrue returns a mask with every lane true.
+// Mask16sAllTrue returns a mask where every element is true.
 //
 // Asm: PWHILELT, CPU Feature: SVE
-func Mask16sAllTrue() Mask16s
+func Mask16sAllTrue() (z Mask16s)
 
-// First returns a mask with only the first active lane of m active, or no
-// lanes active if m has none.
+// Mask16sFromCount returns a mask whose first count elements are true and the rest
+// false. A count <= 0 gives no true elements, and a count >= z.Len()
+// gives all true elements.
+//
+//	z[i] = i < count
+//
+// Asm: PWHILELT, CPU Feature: SVE
+func Mask16sFromCount(count int) (z Mask16s)
+
+// First returns a one-hot mask with only the lowest true element of x, or an
+// all-false mask if x is all false.
+//
+//	for i, elt := range x {
+//		if elt {
+//			z[i] = true
+//			break
+//		}
+//	}
 //
 // Asm: PNEXT, CPU Feature: SVE
-func (m Mask16s) First() Mask16s
+func (x Mask16s) First() (z Mask16s)
 
-// Next returns a mask with only the lane after the last active lane of m
-// active. If m has no active lanes, lane 0 is active; if its last active lane
-// is the last lane, no lanes are active.
+// Next returns a one-hot mask with the lowest true element of x that is above
+// the highest true element of cursor, or an all-false mask if there is no such
+// element. If cursor has no true elements, it returns a one-hot mask with the
+// first true element of x.
+//
+//	start := 0
+//	for i, c := range cursor {
+//		if c {
+//			start = i + 1
+//		}
+//	}
+//	for i := start; i < x.Len(); i++ {
+//		if x[i] {
+//			z[i] = true
+//			break
+//		}
+//	}
+//
+// Together with [First], this steps through the true elements of a mask one at
+// a time:
+//
+//	for cursor := x.First(); cursor.Any(); cursor = x.Next(cursor) {
+//		...
+//	}
 //
 // Asm: PNEXT, CPU Feature: SVE
-func (m Mask16s) Next() Mask16s
+func (x Mask16s) Next(cursor Mask16s) (z Mask16s)
 
-// All reports whether every lane of m is active.
+// All returns true when all positions in mask x are true.
 //
 // Asm: BICS (predicate), CPU Feature: SVE
-func (m Mask16s) All() bool
+func (x Mask16s) All() bool
 
-// None reports whether no lane of m is active.
+// None returns true when no positions in mask x are set.
 //
 // Asm: PTEST, CPU Feature: SVE
-func (m Mask16s) None() bool
+func (x Mask16s) None() bool
 
-// Any reports whether some lane of m is active.
+// Any returns true when any position in mask x is true.
 //
 // Asm: PTEST, CPU Feature: SVE
-func (m Mask16s) Any() bool
+func (x Mask16s) Any() bool
 
-// String returns a string representation of SIMD mask m: 1 for an active lane,
-// 0 for an inactive one. Only the vl() / 2 lanes that exist at the runtime
-// vector length are shown.
-func (m Mask16s) String() string {
-	bits := *(*uint64)(unsafe.Pointer(&m))
+// And returns the bitwise AND of x and y.
+//
+//	z[i] = x[i] & y[i]
+//
+// Asm: AND (predicate), CPU Feature: SVE
+func (x Mask16s) And(y Mask16s) (z Mask16s)
+
+// AndNot returns the bitwise AND NOT of x and y.
+//
+//	z[i] = x[i] &^ y[i]
+//
+// Asm: BIC (predicate), CPU Feature: SVE
+func (x Mask16s) AndNot(y Mask16s) (z Mask16s)
+
+// Or returns the bitwise OR of x and y.
+//
+//	z[i] = x[i] | y[i]
+//
+// Asm: ORR (predicate), CPU Feature: SVE
+func (x Mask16s) Or(y Mask16s) (z Mask16s)
+
+// Xor returns the bitwise XOR of x and y.
+//
+//	z[i] = x[i] ^ y[i]
+//
+// Asm: EOR (predicate), CPU Feature: SVE
+func (x Mask16s) Xor(y Mask16s) (z Mask16s)
+
+// Not returns the bitwise negation of x.
+//
+//	z[i] = ^x[i]
+//
+// Asm: NOT (predicate), CPU Feature: SVE
+func (x Mask16s) Not() (z Mask16s)
+
+// ToInt16s converts the mask to a vector, where element i is set to ^0 (all bits
+// set, e.g., -1) if mask element i is "true", and 0 otherwise.
+//
+// Asm: ZCPY, CPU Feature: SVE
+func (x Mask16s) ToInt16s() (z Int16s) {
+	return BroadcastInt16s(-1).Masked(x)
+}
+
+// TrailingZeros returns the number of low-order false (zero) elements in mask
+// x. If the mask is entirely false, it returns x.Len().
+//
+// Asm: Emulated (BRKB + CNTP), CPU Feature: SVE
+func (x Mask16s) TrailingZeros() int
+
+// String returns x in the form "{x[0],x[1],...}", where 0 means false and 1
+// means true.
+func (x Mask16s) String() string {
+	bits := *(*uint64)(unsafe.Pointer(&x))
 	var s [16]int16
 	n := vl() / 2
 	for i := range n {
@@ -1087,61 +1669,149 @@ func (m Mask16s) String() string {
 			s[i] = 1
 		}
 	}
-	return sliceToString(s[:n])
+	return simdfmt.SliceToString(s[:n])
 }
 
-// Mask32s is a scalable mask for a SIMD vector of 32-bit elements.
+// Mask32s is a mask for a scalable SIMD vector of 32-bit elements.
 //
-// An SVE predicate holds one bit per byte of the vector it governs, so a
+// Values of type Mask32s are comparable.
+//
+// Note: An SVE predicate holds one bit per byte of the vector it governs, so a
 // Mask32s carries one bit for each byte of the runtime vector length, and
 // lane i is governed by bit 4*i. The bits in between are ignored.
-//
 // In memory a Mask32s is a uint64 holding those bits, bit 0 first; the bits
 // beyond the runtime vector length are zero. So the bits of m can be read with
 // *(*uint64)(unsafe.Pointer(&m)).
+//
+// CPU Feature: SVE
 type Mask32s struct {
 	mask32s psve
 	vals    uint64
 }
 
-// Mask32sAllTrue returns a mask with every lane true.
+// Mask32sAllTrue returns a mask where every element is true.
 //
 // Asm: PWHILELT, CPU Feature: SVE
-func Mask32sAllTrue() Mask32s
+func Mask32sAllTrue() (z Mask32s)
 
-// First returns a mask with only the first active lane of m active, or no
-// lanes active if m has none.
+// Mask32sFromCount returns a mask whose first count elements are true and the rest
+// false. A count <= 0 gives no true elements, and a count >= z.Len()
+// gives all true elements.
+//
+//	z[i] = i < count
+//
+// Asm: PWHILELT, CPU Feature: SVE
+func Mask32sFromCount(count int) (z Mask32s)
+
+// First returns a one-hot mask with only the lowest true element of x, or an
+// all-false mask if x is all false.
+//
+//	for i, elt := range x {
+//		if elt {
+//			z[i] = true
+//			break
+//		}
+//	}
 //
 // Asm: PNEXT, CPU Feature: SVE
-func (m Mask32s) First() Mask32s
+func (x Mask32s) First() (z Mask32s)
 
-// Next returns a mask with only the lane after the last active lane of m
-// active. If m has no active lanes, lane 0 is active; if its last active lane
-// is the last lane, no lanes are active.
+// Next returns a one-hot mask with the lowest true element of x that is above
+// the highest true element of cursor, or an all-false mask if there is no such
+// element. If cursor has no true elements, it returns a one-hot mask with the
+// first true element of x.
+//
+//	start := 0
+//	for i, c := range cursor {
+//		if c {
+//			start = i + 1
+//		}
+//	}
+//	for i := start; i < x.Len(); i++ {
+//		if x[i] {
+//			z[i] = true
+//			break
+//		}
+//	}
+//
+// Together with [First], this steps through the true elements of a mask one at
+// a time:
+//
+//	for cursor := x.First(); cursor.Any(); cursor = x.Next(cursor) {
+//		...
+//	}
 //
 // Asm: PNEXT, CPU Feature: SVE
-func (m Mask32s) Next() Mask32s
+func (x Mask32s) Next(cursor Mask32s) (z Mask32s)
 
-// All reports whether every lane of m is active.
+// All returns true when all positions in mask x are true.
 //
 // Asm: BICS (predicate), CPU Feature: SVE
-func (m Mask32s) All() bool
+func (x Mask32s) All() bool
 
-// None reports whether no lane of m is active.
+// None returns true when no positions in mask x are set.
 //
 // Asm: PTEST, CPU Feature: SVE
-func (m Mask32s) None() bool
+func (x Mask32s) None() bool
 
-// Any reports whether some lane of m is active.
+// Any returns true when any position in mask x is true.
 //
 // Asm: PTEST, CPU Feature: SVE
-func (m Mask32s) Any() bool
+func (x Mask32s) Any() bool
 
-// String returns a string representation of SIMD mask m: 1 for an active lane,
-// 0 for an inactive one. Only the vl() / 4 lanes that exist at the runtime
-// vector length are shown.
-func (m Mask32s) String() string {
-	bits := *(*uint64)(unsafe.Pointer(&m))
+// And returns the bitwise AND of x and y.
+//
+//	z[i] = x[i] & y[i]
+//
+// Asm: AND (predicate), CPU Feature: SVE
+func (x Mask32s) And(y Mask32s) (z Mask32s)
+
+// AndNot returns the bitwise AND NOT of x and y.
+//
+//	z[i] = x[i] &^ y[i]
+//
+// Asm: BIC (predicate), CPU Feature: SVE
+func (x Mask32s) AndNot(y Mask32s) (z Mask32s)
+
+// Or returns the bitwise OR of x and y.
+//
+//	z[i] = x[i] | y[i]
+//
+// Asm: ORR (predicate), CPU Feature: SVE
+func (x Mask32s) Or(y Mask32s) (z Mask32s)
+
+// Xor returns the bitwise XOR of x and y.
+//
+//	z[i] = x[i] ^ y[i]
+//
+// Asm: EOR (predicate), CPU Feature: SVE
+func (x Mask32s) Xor(y Mask32s) (z Mask32s)
+
+// Not returns the bitwise negation of x.
+//
+//	z[i] = ^x[i]
+//
+// Asm: NOT (predicate), CPU Feature: SVE
+func (x Mask32s) Not() (z Mask32s)
+
+// ToInt32s converts the mask to a vector, where element i is set to ^0 (all bits
+// set, e.g., -1) if mask element i is "true", and 0 otherwise.
+//
+// Asm: ZCPY, CPU Feature: SVE
+func (x Mask32s) ToInt32s() (z Int32s) {
+	return BroadcastInt32s(-1).Masked(x)
+}
+
+// TrailingZeros returns the number of low-order false (zero) elements in mask
+// x. If the mask is entirely false, it returns x.Len().
+//
+// Asm: Emulated (BRKB + CNTP), CPU Feature: SVE
+func (x Mask32s) TrailingZeros() int
+
+// String returns x in the form "{x[0],x[1],...}", where 0 means false and 1
+// means true.
+func (x Mask32s) String() string {
+	bits := *(*uint64)(unsafe.Pointer(&x))
 	var s [8]int32
 	n := vl() / 4
 	for i := range n {
@@ -1149,61 +1819,149 @@ func (m Mask32s) String() string {
 			s[i] = 1
 		}
 	}
-	return sliceToString(s[:n])
+	return simdfmt.SliceToString(s[:n])
 }
 
-// Mask64s is a scalable mask for a SIMD vector of 64-bit elements.
+// Mask64s is a mask for a scalable SIMD vector of 64-bit elements.
 //
-// An SVE predicate holds one bit per byte of the vector it governs, so a
+// Values of type Mask64s are comparable.
+//
+// Note: An SVE predicate holds one bit per byte of the vector it governs, so a
 // Mask64s carries one bit for each byte of the runtime vector length, and
 // lane i is governed by bit 8*i. The bits in between are ignored.
-//
 // In memory a Mask64s is a uint64 holding those bits, bit 0 first; the bits
 // beyond the runtime vector length are zero. So the bits of m can be read with
 // *(*uint64)(unsafe.Pointer(&m)).
+//
+// CPU Feature: SVE
 type Mask64s struct {
 	mask64s psve
 	vals    uint64
 }
 
-// Mask64sAllTrue returns a mask with every lane true.
+// Mask64sAllTrue returns a mask where every element is true.
 //
 // Asm: PWHILELT, CPU Feature: SVE
-func Mask64sAllTrue() Mask64s
+func Mask64sAllTrue() (z Mask64s)
 
-// First returns a mask with only the first active lane of m active, or no
-// lanes active if m has none.
+// Mask64sFromCount returns a mask whose first count elements are true and the rest
+// false. A count <= 0 gives no true elements, and a count >= z.Len()
+// gives all true elements.
+//
+//	z[i] = i < count
+//
+// Asm: PWHILELT, CPU Feature: SVE
+func Mask64sFromCount(count int) (z Mask64s)
+
+// First returns a one-hot mask with only the lowest true element of x, or an
+// all-false mask if x is all false.
+//
+//	for i, elt := range x {
+//		if elt {
+//			z[i] = true
+//			break
+//		}
+//	}
 //
 // Asm: PNEXT, CPU Feature: SVE
-func (m Mask64s) First() Mask64s
+func (x Mask64s) First() (z Mask64s)
 
-// Next returns a mask with only the lane after the last active lane of m
-// active. If m has no active lanes, lane 0 is active; if its last active lane
-// is the last lane, no lanes are active.
+// Next returns a one-hot mask with the lowest true element of x that is above
+// the highest true element of cursor, or an all-false mask if there is no such
+// element. If cursor has no true elements, it returns a one-hot mask with the
+// first true element of x.
+//
+//	start := 0
+//	for i, c := range cursor {
+//		if c {
+//			start = i + 1
+//		}
+//	}
+//	for i := start; i < x.Len(); i++ {
+//		if x[i] {
+//			z[i] = true
+//			break
+//		}
+//	}
+//
+// Together with [First], this steps through the true elements of a mask one at
+// a time:
+//
+//	for cursor := x.First(); cursor.Any(); cursor = x.Next(cursor) {
+//		...
+//	}
 //
 // Asm: PNEXT, CPU Feature: SVE
-func (m Mask64s) Next() Mask64s
+func (x Mask64s) Next(cursor Mask64s) (z Mask64s)
 
-// All reports whether every lane of m is active.
+// All returns true when all positions in mask x are true.
 //
 // Asm: BICS (predicate), CPU Feature: SVE
-func (m Mask64s) All() bool
+func (x Mask64s) All() bool
 
-// None reports whether no lane of m is active.
+// None returns true when no positions in mask x are set.
 //
 // Asm: PTEST, CPU Feature: SVE
-func (m Mask64s) None() bool
+func (x Mask64s) None() bool
 
-// Any reports whether some lane of m is active.
+// Any returns true when any position in mask x is true.
 //
 // Asm: PTEST, CPU Feature: SVE
-func (m Mask64s) Any() bool
+func (x Mask64s) Any() bool
 
-// String returns a string representation of SIMD mask m: 1 for an active lane,
-// 0 for an inactive one. Only the vl() / 8 lanes that exist at the runtime
-// vector length are shown.
-func (m Mask64s) String() string {
-	bits := *(*uint64)(unsafe.Pointer(&m))
+// And returns the bitwise AND of x and y.
+//
+//	z[i] = x[i] & y[i]
+//
+// Asm: AND (predicate), CPU Feature: SVE
+func (x Mask64s) And(y Mask64s) (z Mask64s)
+
+// AndNot returns the bitwise AND NOT of x and y.
+//
+//	z[i] = x[i] &^ y[i]
+//
+// Asm: BIC (predicate), CPU Feature: SVE
+func (x Mask64s) AndNot(y Mask64s) (z Mask64s)
+
+// Or returns the bitwise OR of x and y.
+//
+//	z[i] = x[i] | y[i]
+//
+// Asm: ORR (predicate), CPU Feature: SVE
+func (x Mask64s) Or(y Mask64s) (z Mask64s)
+
+// Xor returns the bitwise XOR of x and y.
+//
+//	z[i] = x[i] ^ y[i]
+//
+// Asm: EOR (predicate), CPU Feature: SVE
+func (x Mask64s) Xor(y Mask64s) (z Mask64s)
+
+// Not returns the bitwise negation of x.
+//
+//	z[i] = ^x[i]
+//
+// Asm: NOT (predicate), CPU Feature: SVE
+func (x Mask64s) Not() (z Mask64s)
+
+// ToInt64s converts the mask to a vector, where element i is set to ^0 (all bits
+// set, e.g., -1) if mask element i is "true", and 0 otherwise.
+//
+// Asm: ZCPY, CPU Feature: SVE
+func (x Mask64s) ToInt64s() (z Int64s) {
+	return BroadcastInt64s(-1).Masked(x)
+}
+
+// TrailingZeros returns the number of low-order false (zero) elements in mask
+// x. If the mask is entirely false, it returns x.Len().
+//
+// Asm: Emulated (BRKB + CNTP), CPU Feature: SVE
+func (x Mask64s) TrailingZeros() int
+
+// String returns x in the form "{x[0],x[1],...}", where 0 means false and 1
+// means true.
+func (x Mask64s) String() string {
+	bits := *(*uint64)(unsafe.Pointer(&x))
 	var s [4]int64
 	n := vl() / 8
 	for i := range n {
@@ -1211,5 +1969,5 @@ func (m Mask64s) String() string {
 			s[i] = 1
 		}
 	}
-	return sliceToString(s[:n])
+	return simdfmt.SliceToString(s[:n])
 }

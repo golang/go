@@ -614,7 +614,7 @@ func (w *walkState) walkCall(n *ir.CallExpr, init *ir.Nodes) ir.Node {
 			// the type. The call itself is no-op. Just walk the
 			// argument.
 			ps := fn.Type().Params()
-			if len(ps) == 2 && ps[1].Type.IsShape() {
+			if len(ps) == 2 && ps[1].Type.HasShape() {
 				return w.walkExpr(n.Args[1], init)
 			}
 		}

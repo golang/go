@@ -103,6 +103,10 @@ var errTests = []struct {
 	{"00gg", "\x00", InvalidByteError('g')},
 	{"0\x01", "", InvalidByteError('\x01')},
 	{"ffeed", "\xff\xee", ErrLength},
+	{"00g1020304", "\x00", InvalidByteError('g')},
+	{"00010g0304", "\x00\x01", InvalidByteError('g')},
+	{"000102g3", "\x00\x01\x02", InvalidByteError('g')},
+	{"00010203040506g7", "\x00\x01\x02\x03\x04\x05\x06", InvalidByteError('g')},
 }
 
 func TestDecodeErr(t *testing.T) {
@@ -296,13 +300,13 @@ func sizeName(n int) string {
 }
 
 func BenchmarkEncode(b *testing.B) {
-	for _, size := range []int{16, 32, 64, 256, 1024, 4096, 16384, 131072} {
+	for _, size := range []int{8, 16, 32, 64, 256, 1024, 4096, 16384, 131072} {
 		src := bytes.Repeat([]byte{2, 3, 5, 7, 9, 11, 13, 17}, size/8)
 		sink = make([]byte, 2*size)
 
 		b.Run(sizeName(size), func(b *testing.B) {
 			b.SetBytes(int64(size))
-			for i := 0; i < b.N; i++ {
+			for b.Loop() {
 				Encode(sink, src)
 			}
 		})
@@ -310,13 +314,13 @@ func BenchmarkEncode(b *testing.B) {
 }
 
 func BenchmarkDecode(b *testing.B) {
-	for _, size := range []int{32, 64, 128, 256, 1024, 4096, 16384, 131072} {
+	for _, size := range []int{8, 16, 32, 64, 128, 256, 1024, 4096, 16384, 131072} {
 		src := bytes.Repeat([]byte{'2', 'b', '7', '4', '4', 'f', 'a', 'a'}, size/8)
 		sink = make([]byte, size/2)
 
 		b.Run(sizeName(size), func(b *testing.B) {
 			b.SetBytes(int64(size))
-			for i := 0; i < b.N; i++ {
+			for b.Loop() {
 				Decode(sink, src)
 			}
 		})
@@ -324,24 +328,24 @@ func BenchmarkDecode(b *testing.B) {
 }
 
 func BenchmarkDecodeString(b *testing.B) {
-	for _, size := range []int{256, 1024, 4096, 16384, 131072} {
+	for _, size := range []int{8, 16, 64, 256, 1024, 4096, 16384, 131072} {
 		src := strings.Repeat("2b744faa", size/8)
 		b.Run(sizeName(size), func(b *testing.B) {
 			b.SetBytes(int64(size))
-			for i := 0; i < b.N; i++ {
-				sink, _ = DecodeString(src)
+			for b.Loop() {
+				DecodeString(src)
 			}
 		})
 	}
 }
 
 func BenchmarkDump(b *testing.B) {
-	for _, size := range []int{256, 1024, 4096, 16384} {
+	for _, size := range []int{8, 16, 64, 256, 1024, 4096, 16384} {
 		src := bytes.Repeat([]byte{2, 3, 5, 7, 9, 11, 13, 17}, size/8)
 
 		b.Run(sizeName(size), func(b *testing.B) {
 			b.SetBytes(int64(size))
-			for i := 0; i < b.N; i++ {
+			for b.Loop() {
 				Dump(src)
 			}
 		})

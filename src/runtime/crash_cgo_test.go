@@ -335,6 +335,7 @@ func TestCgoPprofCallback(t *testing.T) {
 	if runtime.GOOS == "freebsd" && race.Enabled {
 		t.Skipf("race + cgo freebsd not supported. See https://go.dev/issue/73788.")
 	}
+	t.Parallel()
 	got := runTestProg(t, "testprogcgo", "CgoPprofCallback")
 	want := "OK\n"
 	if got != want {
@@ -345,7 +346,10 @@ func TestCgoPprofCallback(t *testing.T) {
 func TestCgoCrashTraceback(t *testing.T) {
 	t.Parallel()
 	switch platform := runtime.GOOS + "/" + runtime.GOARCH; platform {
+	case "android/amd64":
+	case "android/arm64":
 	case "darwin/amd64":
+	case "darwin/arm64":
 	case "linux/amd64":
 	case "linux/arm64":
 	case "linux/loong64":
@@ -368,10 +372,41 @@ func TestCgoCrashTraceback(t *testing.T) {
 	}
 }
 
-func TestCgoCrashTracebackGo(t *testing.T) {
+func TestCgoCrashTracebackUnwind(t *testing.T) {
 	t.Parallel()
 	switch platform := runtime.GOOS + "/" + runtime.GOARCH; platform {
 	case "darwin/amd64":
+	case "darwin/arm64":
+	case "linux/amd64":
+	case "linux/arm64":
+	default:
+		t.Skipf("not yet supported on %s", platform)
+	}
+	if asan.Enabled || msan.Enabled {
+		t.Skip("skipping test on ASAN/MSAN: triggers SIGSEGV in sanitizer runtime")
+	}
+	got := runTestProg(t, "testprogcgo", "CrashTracebackUnwind")
+	var prev int
+	for _, i := range []int{3, 2, 1} {
+		want := fmt.Sprintf("cgo unwind:%d", i)
+		idx := strings.Index(got, want)
+		if idx < 0 {
+			t.Errorf("missing %s in %s", want, got)
+		} else if idx < prev {
+			t.Errorf("out-of-order %s in %s", want, got)
+		} else {
+			prev = idx
+		}
+	}
+}
+
+func TestCgoCrashTracebackGo(t *testing.T) {
+	t.Parallel()
+	switch platform := runtime.GOOS + "/" + runtime.GOARCH; platform {
+	case "android/amd64":
+	case "android/arm64":
+	case "darwin/amd64":
+	case "darwin/arm64":
 	case "linux/amd64":
 	case "linux/arm64":
 	case "linux/loong64":
@@ -398,6 +433,23 @@ func TestCgoTracebackContext(t *testing.T) {
 		t.Skipf("race + cgo freebsd not supported. See https://go.dev/issue/73788.")
 	}
 	got := runTestProg(t, "testprogcgo", "TracebackContext")
+	want := "OK\n"
+	if got != want {
+		t.Errorf("expected %q got %v", want, got)
+	}
+}
+
+func TestCgoTracebackContextUnwind(t *testing.T) {
+	t.Parallel()
+	switch platform := runtime.GOOS + "/" + runtime.GOARCH; platform {
+	case "darwin/amd64":
+	case "darwin/arm64":
+	case "linux/amd64":
+	case "linux/arm64":
+	default:
+		t.Skipf("not yet supported on %s", platform)
+	}
+	got := runTestProg(t, "testprogcgo", "TracebackContextUnwind")
 	want := "OK\n"
 	if got != want {
 		t.Errorf("expected %q got %v", want, got)
@@ -530,6 +582,7 @@ func TestRaceProf(t *testing.T) {
 	}
 
 	testenv.MustHaveGoRun(t)
+	t.Parallel()
 
 	exe, err := buildTestProg(t, "testprogcgo")
 	if err != nil {
@@ -961,6 +1014,7 @@ func TestCgoTracebackGoroutineProfile(t *testing.T) {
 	if runtime.GOOS == "freebsd" && race.Enabled {
 		t.Skipf("race + cgo freebsd not supported. See https://go.dev/issue/73788.")
 	}
+	t.Parallel()
 	output := runTestProg(t, "testprogcgo", "GoroutineProfile")
 	want := "OK\n"
 	if output != want {

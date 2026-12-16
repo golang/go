@@ -5,6 +5,7 @@
 package driver
 
 import (
+	"internal/runtime/sys"
 	"reflect"
 	"testing"
 	"time"
@@ -30,6 +31,15 @@ type (
 	is []int
 )
 
+// notInHeap is a type that may not be allocated in the heap, like a C
+// type whose definition cgo has not seen.
+type notInHeap struct {
+	_ sys.NotInHeap
+	x int
+}
+
+var notInHeapValue notInHeap
+
 var valueConverterTests = []valueConverterTest{
 	{Bool, "true", true, ""},
 	{Bool, "True", true, ""},
@@ -47,6 +57,10 @@ var valueConverterTests = []valueConverterTest{
 	{Bool, uint16(0), false, ""},
 	{c: Bool, in: "foo", err: "sql/driver: couldn't convert \"foo\" into type bool"},
 	{c: Bool, in: 2, err: "sql/driver: couldn't convert 2 into type bool"},
+	{Int32, "2147483647", int64(2147483647), ""},
+	{Int32, "-2147483648", int64(-2147483648), ""},
+	{c: Int32, in: "2147483648", err: "sql/driver: value \"2147483648\" can't be converted to int32"},
+	{c: Int32, in: "-2147483649", err: "sql/driver: value \"-2147483649\" can't be converted to int32"},
 	{DefaultParameterConverter, now, now, ""},
 	{DefaultParameterConverter, (*int64)(nil), nil, ""},
 	{DefaultParameterConverter, &answer, answer, ""},
@@ -58,6 +72,7 @@ var valueConverterTests = []valueConverterTest{
 	{DefaultParameterConverter, s("a"), "a", ""},
 	{DefaultParameterConverter, t(now), nil, "unsupported type driver.t, a struct"},
 	{DefaultParameterConverter, is{1}, nil, "unsupported type driver.is, a slice of int"},
+	{DefaultParameterConverter, &notInHeapValue, nil, "unsupported type driver.notInHeap, a struct"},
 	{DefaultParameterConverter, dec{exponent: -6}, dec{exponent: -6}, ""},
 }
 

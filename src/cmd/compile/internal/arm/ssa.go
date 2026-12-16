@@ -153,7 +153,7 @@ func getBFC(v uint32) (uint32, uint32) {
 
 func ssaGenValue(s *ssagen.State, v *ssa.Value) {
 	switch v.Op {
-	case ssaop.OpCopy, ssaop.OpARMMOVWreg:
+	case ssaop.OpCopy:
 		if v.Type.IsMemory() {
 			return
 		}
@@ -178,8 +178,6 @@ func ssaGenValue(s *ssagen.State, v *ssa.Value) {
 		p.From.Reg = x
 		p.To.Type = obj.TYPE_REG
 		p.To.Reg = y
-	case ssaop.OpARMMOVWnop:
-		// nothing to do
 	case ssaop.OpLoadReg:
 		if v.Type.IsFlags() {
 			v.Fatalf("load flags not implemented: %v", v.LongString())
@@ -232,7 +230,7 @@ func ssaGenValue(s *ssagen.State, v *ssa.Value) {
 		p.To.Reg = r
 	case ssaop.OpARMSRR:
 		genregshift(s, arm.AMOVW, 0, v.Args[0].Reg(), v.Args[1].Reg(), v.Reg(), arm.SHIFT_RR)
-	case ssaop.OpARMMULAF, ssaop.OpARMMULAD, ssaop.OpARMMULSF, ssaop.OpARMMULSD, ssaop.OpARMFMULAD:
+	case ssaop.OpARMMULAF, ssaop.OpARMMULAD, ssaop.OpARMMULSF, ssaop.OpARMMULSD, ssaop.OpARMFMULAF, ssaop.OpARMFMULAD:
 		r := v.Reg()
 		r0 := v.Args[0].Reg()
 		r1 := v.Args[1].Reg()
@@ -627,7 +625,7 @@ func ssaGenValue(s *ssagen.State, v *ssa.Value) {
 		ssaop.OpARMMOVHreg,
 		ssaop.OpARMMOVHUreg:
 		a := v.Args[0]
-		for a.Op == ssaop.OpCopy || a.Op == ssaop.OpARMMOVWreg || a.Op == ssaop.OpARMMOVWnop {
+		for a.Op == ssaop.OpCopy {
 			a = a.Args[0]
 		}
 		if a.Op == ssaop.OpLoadReg {

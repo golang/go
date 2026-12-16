@@ -131,26 +131,14 @@ func runNoSynctest[T TBRun[T]](t T, f func(t T, mode testMode), opts ...any) {
 		}
 	}
 	if t, ok := any(t).(*testing.T); ok && parallel {
-		setParallel(t)
+		t.Parallel()
 	}
 	for _, mode := range modes {
 		t.Run(string(mode), func(t T) {
-			panicking := false
-			defer func() {
-				if err := recover(); err != nil {
-					panicking = true
-					panic(err)
-				}
-			}()
 			t.Helper()
 			if t, ok := any(t).(*testing.T); ok && parallel {
-				setParallel(t)
+				t.Parallel()
 			}
-			t.Cleanup(func() {
-				if !panicking {
-					afterTest(t)
-				}
-			})
 			f(t, mode)
 		})
 	}
@@ -167,6 +155,9 @@ type clientServerTest struct {
 }
 
 func (t *clientServerTest) close() {
+	if c, ok := t.h.(interface{ Cleanup() }); ok {
+		c.Cleanup()
+	}
 	t.tr.CloseIdleConnections()
 	t.ts.Close()
 }
@@ -249,15 +240,17 @@ func newClientServerTest(t testing.TB, mode testMode, h Handler, opts ...any) *c
 		}
 		if fakeNet {
 			pnet := nettest.NewPacketNet()
-			srvAddr := net.UDPAddrFromAddrPort(netip.MustParseAddrPort("127.0.0.1:443"))
+			t.Cleanup(func() {
+				pnet.Close()
+			})
+			srvAddr := net.UDPAddrFromAddrPort(netip.MustParseAddrPort("192.0.2.1:1000"))
 			var cliPort atomic.Uint32
-			cliPort.Store(100)
+			cliPort.Store(10000)
 			pconn, _ := pnet.NewConn(srvAddr)
 			cst.ts.Listener = http3ServeConn{conn: pconn}
 			http3TransportOpts.ListenPacket = func(network, addr string) (net.PacketConn, error) {
 				port := uint16(cliPort.Add(1))
-				cliAddr := net.UDPAddrFromAddrPort(netip.AddrPortFrom(
-					netip.MustParseAddr("127.0.0.1"), port))
+				cliAddr := net.UDPAddrFromAddrPort(netip.AddrPortFrom(netip.MustParseAddr("192.0.2.1"), port))
 				return pnet.NewConn(cliAddr)
 			}
 		} else {
@@ -328,9 +321,21 @@ func newClientServerTest(t testing.TB, mode testMode, h Handler, opts ...any) *c
 		cst.ts.StartTLS()
 
 		tr := cst.ts.Client().Transport.(*Transport)
+		if fakeNet {
+			tr.TLSClientConfig.InsecureSkipVerify = true
+		}
 		if err := http3.RegisterTransport(tr, http3TransportOpts); err != nil {
 			t.Fatal(err)
 		}
+		t.Cleanup(func() {
+			tr.HTTP3Transport().Close()
+		})
+		tr.AddHTTP3TestDialHook(func(addr string) (string, error) {
+			if fakeNet || addr == "example.com:443" || strings.HasSuffix(addr, ".example.com:443") {
+				return cst.ts.Listener.Addr().String(), nil
+			}
+			return addr, nil
+		})
 	default:
 		t.Fatalf("unknown test mode %v", mode)
 	}
@@ -348,9 +353,7 @@ func newClientServerTest(t testing.TB, mode testMode, h Handler, opts ...any) *c
 
 	// Fakenet httptest servers always set the URL scheme to "http".
 	// Override it in https tests.
-	// Exclude HTTP3, which manages its own PacketNet URL, and lacks the
-	// ability to intercept "example.com".
-	if fakeNet && mode != http3Mode {
+	if fakeNet {
 		cst.ts.URL = mode.Scheme() + "://example.com"
 	}
 
@@ -414,6 +417,30 @@ func (cst *clientServerTest) dialNettest() (net.Conn, *nettest.Conn) {
 	return conn, conn.(*nettest.Conn)
 }
 
+func (cst *clientServerTest) setDialHook(f func() error) {
+	if cst.mode == http3Mode {
+		cst.tr.AddHTTP3TestDialHook(func(addr string) (string, error) {
+			return addr, f()
+		})
+		return
+	}
+	for _, dialPtr := range []*func(context.Context, string, string) (net.Conn, error){
+		&cst.tr.DialContext,
+		&cst.tr.DialTLSContext,
+	} {
+		dial := *dialPtr
+		if dial == nil {
+			continue
+		}
+		*dialPtr = func(ctx context.Context, network, address string) (net.Conn, error) {
+			if err := f(); err != nil {
+				return nil, err
+			}
+			return dial(ctx, network, address)
+		}
+	}
+}
+
 func (cst *clientServerTest) setDialNettestHook(f func(*nettest.Conn)) {
 	dialContext := cst.tr.DialContext
 	cst.tr.DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
@@ -444,7 +471,7 @@ func (w testLogWriter) Write(b []byte) (int, error) {
 
 // Testing the newClientServerTest helper itself.
 func TestNewClientServerTest(t *testing.T) {
-	modes := []testMode{http1Mode, https1Mode, http2Mode}
+	modes := []testMode{http1Mode, https1Mode, http2Mode, http3Mode}
 	t.Run("realnet", func(t *testing.T) {
 		runNoSynctest(t, func(t *testing.T, mode testMode) {
 			testNewClientServerTest(t, mode, optRealNet)
@@ -483,6 +510,9 @@ func testNewClientServerTest(t *testing.T, mode testMode, opts ...any) {
 		wantTLS = true
 	case http2Mode:
 		wantProto = "HTTP/2.0"
+		wantTLS = true
+	case http3Mode:
+		wantProto = "HTTP/3.0"
 		wantTLS = true
 	}
 	if got.proto != wantProto {
@@ -545,7 +575,7 @@ func (tt h12Compare) reqFunc() reqFunc {
 }
 
 func (tt h12Compare) run(t *testing.T) {
-	setParallel(t)
+	t.Parallel()
 	// Using a real network because httptest's fake networking mode doesn't (yet)
 	// support multiple servers on the same fake net.
 	opts := append(tt.Opts, optRealNet)
@@ -884,15 +914,14 @@ func h12requestContentLength(t *testing.T, bodyfn func() io.Reader, wantLen int6
 	}.run(t)
 }
 
-// Tests that closing the Request.Cancel channel also while still
-// reading the response body. Issue 13159.
+// Tests canceling a request while still reading the response body. Issue 13159.
 func TestCancelRequestMidBody(t *testing.T) {
-	runSynctest(t, testCancelRequestMidBody, http3SkippedMode)
+	runCancelTest(t, testCancelRequestMidBody)
 }
-func testCancelRequestMidBody(t *testing.T, mode testMode) {
+func testCancelRequestMidBody(t *testing.T, test cancelTest) {
 	unblock := make(chan bool)
 	didFlush := make(chan bool, 1)
-	cst := newClientServerTest(t, mode, HandlerFunc(func(w ResponseWriter, r *Request) {
+	cst := newClientServerTest(t, test.mode, HandlerFunc(func(w ResponseWriter, r *Request) {
 		io.WriteString(w, "Hello")
 		w.(Flusher).Flush()
 		didFlush <- true
@@ -902,8 +931,7 @@ func testCancelRequestMidBody(t *testing.T, mode testMode) {
 	defer close(unblock)
 
 	req, _ := NewRequest("GET", cst.ts.URL, nil)
-	cancel := make(chan struct{})
-	req.Cancel = cancel
+	req = test.newReq(req)
 
 	res, err := cst.c.Do(req)
 	if err != nil {
@@ -921,16 +949,14 @@ func testCancelRequestMidBody(t *testing.T, mode testMode) {
 	}
 	firstRead = firstRead[:n]
 
-	close(cancel)
+	test.cancel(cst.tr, req)
 
 	rest, err := io.ReadAll(res.Body)
 	all := string(firstRead) + string(rest)
 	if all != "Hello" {
 		t.Errorf("Read %q (%q + %q); want Hello", all, firstRead, rest)
 	}
-	if err != ExportErrRequestCanceled {
-		t.Errorf("ReadAll error = %v; want %v", err, ExportErrRequestCanceled)
-	}
+	test.checkErr("ReadAll", err)
 }
 
 // Tests that clients can send trailers to a server and that the server can read them.
@@ -1401,7 +1427,7 @@ func testTransportGCRequest(t *testing.T, mode testMode, body bool) {
 }
 
 func TestTransportRejectsInvalidHeaders(t *testing.T) {
-	runSynctest(t, testTransportRejectsInvalidHeaders, http3SkippedMode)
+	runSynctest(t, testTransportRejectsInvalidHeaders)
 }
 func testTransportRejectsInvalidHeaders(t *testing.T, mode testMode) {
 	cst := newClientServerTest(t, mode, HandlerFunc(func(w ResponseWriter, r *Request) {
@@ -1469,7 +1495,7 @@ func TestInterruptWithPanic(t *testing.T) {
 				testInterruptWithPanic(t, mode, test.panicValue)
 			})
 		}
-	}, testNotParallel, http3SkippedMode)
+	}, testNotParallel)
 }
 func testInterruptWithPanic(t *testing.T, mode testMode, panicValue any) {
 	const msg = "hello"
@@ -1478,14 +1504,14 @@ func testInterruptWithPanic(t *testing.T, mode testMode, panicValue any) {
 	defer close(testDone)
 
 	var errorLog lockedBytesBuffer
-	gotHeaders := make(chan bool, 1)
+	gotMsg := make(chan bool, 1)
 	cst := newClientServerTest(t, mode, nil)
 	cst.ts.Config.Handler = HandlerFunc(func(w ResponseWriter, r *Request) {
 		io.WriteString(w, msg)
 		w.(Flusher).Flush()
 
 		select {
-		case <-gotHeaders:
+		case <-gotMsg:
 		case <-testDone:
 		}
 		panic(panicValue)
@@ -1495,13 +1521,13 @@ func testInterruptWithPanic(t *testing.T, mode testMode, panicValue any) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	gotHeaders <- true
 	defer res.Body.Close()
-	slurp, err := io.ReadAll(res.Body)
-	if string(slurp) != msg {
-		t.Errorf("client read %q; want %q", slurp, msg)
+	slurp := make([]byte, len(msg))
+	if _, err := io.ReadFull(res.Body, slurp); err != nil || string(slurp) != msg {
+		t.Errorf("client read %q, %v; want %q", slurp, err, msg)
 	}
-	if err == nil {
+	gotMsg <- true
+	if _, err := io.ReadAll(res.Body); err == nil {
 		t.Errorf("client read all successfully; want some error")
 	}
 	logOutput := func() string {
@@ -1716,6 +1742,7 @@ func testWriteHeader0(t *testing.T, mode testMode) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer res.Body.Close()
 	if res.StatusCode != 503 {
 		t.Errorf("Response: %v %q; want 503", res.StatusCode, res.Status)
 	}
@@ -1782,7 +1809,7 @@ func testWriteHeaderAfterWrite(t *testing.T, mode testMode, hijack bool) {
 }
 
 func TestBidiStreamReverseProxy(t *testing.T) {
-	runSynctest(t, testBidiStreamReverseProxy, []testMode{http2Mode})
+	runSynctest(t, testBidiStreamReverseProxy, []testMode{http2Mode, http3Mode})
 }
 func testBidiStreamReverseProxy(t *testing.T, mode testMode) {
 	backend := newClientServerTest(t, mode, HandlerFunc(func(w ResponseWriter, r *Request) {

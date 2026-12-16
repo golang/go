@@ -17,7 +17,7 @@ import (
 //go:generate go run . -out ../../aes_amd64.s
 
 func main() {
-	Package("crypto/aes")
+	Package("crypto/internal/fips140/aes")
 	ConstraintExpr("!purego")
 	encryptBlockAsm()
 	decryptBlockAsm()
@@ -36,7 +36,7 @@ func main() {
 		"·_expand_key_256a<>",
 		"·_expand_key_256b<>",
 	}
-	removePeskyUnicodeDot(internalFunctions, "../../asm_amd64.s")
+	removePeskyUnicodeDot(internalFunctions, "../../aes_amd64.s")
 }
 
 func encryptBlockAsm() {

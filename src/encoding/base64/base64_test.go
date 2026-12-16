@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"internal/testenv"
 	"io"
 	"math"
 	"reflect"
@@ -118,6 +119,30 @@ func TestEncode(t *testing.T) {
 			testEqual(t, "Encode(%q) = %q, want %q", p.decoded, got, tt.conv(p.encoded))
 			dst := tt.enc.AppendEncode([]byte("lead"), []byte(p.decoded))
 			testEqual(t, `AppendEncode("lead", %q) = %q, want %q`, p.decoded, string(dst), "lead"+tt.conv(p.encoded))
+		}
+	}
+}
+
+var sink string
+
+func TestEncodeToStringAllocs(t *testing.T) {
+	testenv.SkipIfOptimizationOff(t)
+
+	for _, size := range []int{16, 32, 48} {
+		src := make([]byte, size)
+
+		discarded := testing.AllocsPerRun(100, func() {
+			StdEncoding.EncodeToString(src)
+		})
+		if want := 0.0; discarded != want {
+			t.Errorf("size %d, result discarded: %v allocs, want %v", size, discarded, want)
+		}
+
+		kept := testing.AllocsPerRun(100, func() {
+			sink = StdEncoding.EncodeToString(src)
+		})
+		if want := 1.0; kept != want {
+			t.Errorf("size %d, result kept: %v allocs, want %v", size, kept, want)
 		}
 	}
 }
@@ -453,6 +478,17 @@ func TestNewLineCharacters(t *testing.T) {
 			t.Errorf("Decode(%q) = %q, want %q", e, s, expected)
 		}
 	}
+
+	// The stream decoder strips newlines by a different route.
+	for i := range len(bigtest.encoded) + 1 {
+		for _, nl := range []string{"\r", "\n", "\r\n"} {
+			e := bigtest.encoded[:i] + nl + bigtest.encoded[i:]
+			buf, err := io.ReadAll(NewDecoder(StdEncoding, strings.NewReader(e)))
+			if err != nil || string(buf) != bigtest.decoded {
+				t.Errorf("NewDecoder(%q) = %q, %v; want %q", e, buf, err, bigtest.decoded)
+			}
+		}
+	}
 }
 
 type nextRead struct {
@@ -567,10 +603,19 @@ func TestDecoderIssue15656(t *testing.T) {
 	}
 }
 
+func BenchmarkEncode(b *testing.B) {
+	data := make([]byte, 8192)
+	buf := make([]byte, StdEncoding.EncodedLen(len(data)))
+	b.SetBytes(int64(len(data)))
+	for b.Loop() {
+		StdEncoding.Encode(buf, data)
+	}
+}
+
 func BenchmarkEncodeToString(b *testing.B) {
 	data := make([]byte, 8192)
 	b.SetBytes(int64(len(data)))
-	for i := 0; i < b.N; i++ {
+	for b.Loop() {
 		StdEncoding.EncodeToString(data)
 	}
 }
@@ -588,6 +633,25 @@ func BenchmarkDecodeString(b *testing.B) {
 	for _, size := range sizes {
 		b.Run(fmt.Sprintf("%d", size), func(b *testing.B) {
 			benchFunc(b, size)
+		})
+	}
+}
+
+func BenchmarkDecoder(b *testing.B) {
+	unwrapped := StdEncoding.EncodeToString(make([]byte, 8192))
+	var wrapped strings.Builder
+	for s := unwrapped; len(s) > 0; s = s[min(76, len(s)):] {
+		wrapped.WriteString(s[:min(76, len(s))] + "\r\n")
+	}
+	for _, input := range []struct{ name, data string }{
+		{"Unwrapped", unwrapped},
+		{"Wrapped", wrapped.String()},
+	} {
+		b.Run(input.name, func(b *testing.B) {
+			b.SetBytes(int64(len(input.data)))
+			for b.Loop() {
+				io.Copy(io.Discard, NewDecoder(StdEncoding, strings.NewReader(input.data)))
+			}
 		})
 	}
 }

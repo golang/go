@@ -7,6 +7,7 @@ package asn1
 import (
 	"bytes"
 	"encoding/hex"
+	"internal/runtime/sys"
 	"math/big"
 	"reflect"
 	"slices"
@@ -423,5 +424,42 @@ func BenchmarkUnmarshal(b *testing.B) {
 		for _, testCase := range testData {
 			_, _ = Unmarshal(testCase.in, testCase.out)
 		}
+	}
+}
+
+// notInHeap is a type that may not be allocated in the heap, like a C
+// type whose definition cgo has not seen.
+type notInHeap struct {
+	_ sys.NotInHeap
+	X int
+}
+
+type optionalNotInHeapTest struct {
+	A int
+	B notInHeap `asn1:"optional"`
+}
+
+var optionalNotInHeapValues [1]optionalNotInHeapTest
+
+// TestMarshalOptionalNotInterfaceable tests that an optional field whose
+// value may not be stored in an interface is omitted if it is zero, and
+// is otherwise marshaled like any other field, without a panic.
+func TestMarshalOptionalNotInterfaceable(t *testing.T) {
+	vals := optionalNotInHeapValues[:]
+	defer func() { vals[0].B.X = 0 }()
+
+	want, err := Marshal([]intStruct{{A: 0}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := Marshal(vals)
+	if err != nil || !bytes.Equal(got, want) {
+		t.Errorf("with zero optional field: got %x, %v, want %x", got, err, want)
+	}
+
+	// A value of this type has an unexported field, so it cannot be marshaled.
+	vals[0].B.X = 1
+	if got, err := Marshal(vals); err == nil {
+		t.Errorf("with nonzero optional field: got %x, want an error", got)
 	}
 }

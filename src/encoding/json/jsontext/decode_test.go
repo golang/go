@@ -8,6 +8,7 @@ package jsontext
 
 import (
 	"bytes"
+	"cmp"
 	"errors"
 	"fmt"
 	"io"
@@ -1143,6 +1144,33 @@ func TestResumableDecoder(t *testing.T) {
 	}
 }
 
+// TestTruncatedRuneDecoder verifies that an invalid character is reported
+// the same regardless of whether the io.Reader splits it across reads.
+func TestTruncatedRuneDecoder(t *testing.T) {
+	for _, in := range []string{
+		"😂", "n😂", "-😂", "0.😂", "{😂", `{"k"😂`, `{"k":0😂`, "[0😂", "[0,😂", "\xf0\x9f",
+	} {
+		for _, read := range []func(*Decoder) error{
+			func(d *Decoder) error { _, err := d.ReadToken(); return err },
+			func(d *Decoder) error { _, err := d.ReadValue(); return err },
+			func(d *Decoder) error { _, err := d.ReadValue(); return cmp.Or(err, d.s.CheckEOF()) },
+		} {
+			readAll := func(r io.Reader) error {
+				for d := NewDecoder(r); ; {
+					if err := read(d); err != nil {
+						return err
+					}
+				}
+			}
+			got := readAll(iotest.OneByteReader(strings.NewReader(in)))
+			want := readAll(strings.NewReader(in))
+			if !equalError(got, want) {
+				t.Errorf("%q: error mismatch:\n\tgot  %v\n\twant %v", in, got, want)
+			}
+		}
+	}
+}
+
 // TestBlockingDecoder verifies that JSON values except numbers can be
 // synchronously sent and received on a blocking pipe without a deadlock.
 // Numbers are the exception since termination cannot be determined until
@@ -1384,11 +1412,29 @@ func TestDecoderReset(t *testing.T) {
 	})
 
 	t.Run("Test ability to reset nil reader", func(t *testing.T) {
-		defer func() {
-			if recover() != nil {
-				t.Fatalf("decoder.Reset(nil) shouldn`t panic")
-			}
-		}()
-		dec.Reset(nil)
+		checkPanic := func(want any, f func()) {
+			defer func() {
+				got := recover()
+				if got != want {
+					t.Errorf("panic: got %v, want %v", got, want)
+				}
+			}()
+			f()
+		}
+
+		// NewDecoder on a nil Writer should not panic.
+		checkPanic(nil, func() { NewDecoder(nil) })
+
+		// Reset(nil) on an Decoder with an internal io.Reader should not panic.
+		checkPanic(nil, func() {
+			dec.Reset(new(bytes.Buffer))
+			dec.Reset(nil)
+			dec.Reset(nil) // should be idempotent
+		})
+
+		// Subsequent Decoder method calls after Reset(nil) must panic.
+		checkPanic("nil io.Reader", func() { dec.ReadToken() })
+
+		// TODO: Calling methods on zero Decoder should also panic.
 	})
 }

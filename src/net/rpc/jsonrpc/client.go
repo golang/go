@@ -5,6 +5,13 @@
 // Package jsonrpc implements a JSON-RPC 1.0 ClientCodec and ServerCodec
 // for the rpc package.
 // For JSON-RPC 2.0 support, see https://godoc.org/?q=json-rpc+2.0
+//
+// # Security Considerations
+//
+// This package is not hardened against adversarial peers and is
+// out of scope for the [Go Security Policy].
+//
+// [Go Security Policy]: https://go.dev/security/policy.
 package jsonrpc
 
 import (

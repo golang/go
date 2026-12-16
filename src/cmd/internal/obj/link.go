@@ -41,6 +41,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"internal/abi"
+	"strings"
 	"sync"
 	"sync/atomic"
 )
@@ -815,6 +816,12 @@ type InlMark struct {
 	id int32
 }
 
+// Prog returns the instruction anchoring the inline call site.
+func (m InlMark) Prog() *Prog { return m.p }
+
+// Index returns the inline tree index of the callee.
+func (m InlMark) Index() int32 { return m.id }
+
 // Mark p as the instruction to set as the pc when
 // "unwinding" the inlining global frame id. Usually it should be
 // instruction with a file:line at the callsite, and occur
@@ -1120,6 +1127,17 @@ func (s *LSym) TextAttrString() string {
 
 func (s *LSym) String() string {
 	return s.Name
+}
+
+// IsGoType reports whether s is a Go type descriptor symbol, based on its name.
+//
+// Other kinds of symbol share the "type:" prefix, in particular the closures
+// for the generated equality and hash functions, type:.eqfunc.* and
+// type:.hashfunc.*. Those are not type descriptors; what tells them apart is
+// the "." that follows the prefix.
+func (s *LSym) IsGoType() bool {
+	const prefix = "type:"
+	return len(s.Name) > len(prefix) && strings.HasPrefix(s.Name, prefix) && s.Name[len(prefix)] != '.'
 }
 
 // The compiler needs *LSym to be assignable to cmd/compile/internal/ssa.Sym.

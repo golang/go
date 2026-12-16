@@ -627,6 +627,193 @@ func TestDecodeFlexSubsampling(t *testing.T) {
 	}
 }
 
+func TestDecodeScans(t *testing.T) {
+	type scanSpec struct {
+		ss, se, ah, al byte
+		data           []byte // nil means default single 0x00 byte
+	}
+
+	buildJPEG := func(progressive bool, scans []scanSpec) []byte {
+		var out bytes.Buffer
+		seg := func(m byte, p ...byte) {
+			out.Write([]byte{0xff, m, byte((len(p) + 2) >> 8), byte(len(p) + 2)})
+			out.Write(p)
+		}
+		out.Write([]byte{0xff, 0xd8}) // SOI
+		// DQT: table 0, all 1s.
+		seg(0xdb, append([]byte{0}, bytes.Repeat([]byte{1}, 64)...)...)
+		// SOF0 (baseline) or SOF2 (progressive): 8x8 grayscale (1 block).
+		sof := byte(0xc0)
+		if progressive {
+			sof = 0xc2
+		}
+		seg(sof, 8, 0, 8, 0, 8, 1, 1, 0x11, 0)
+		// DHT DC table 0: 1-bit code 0 -> category 0.
+		seg(0xc4, append([]byte{0x00, 1}, append(make([]byte, 15), 0x00)...)...)
+		// DHT AC table 0: 1-bit code 0 -> 0x00 (EOB1), 2-bit code 10 -> 0x10 (EOB2..3).
+		dhtAC := append([]byte{0x10, 1, 1}, make([]byte, 14)...)
+		dhtAC = append(dhtAC, 0x00, 0x10)
+		seg(0xc4, dhtAC...)
+		for _, s := range scans {
+			seg(0xda, 1, 1, 0x00, s.ss, s.se, (s.ah<<4)|s.al)
+			if s.data == nil {
+				out.WriteByte(0x00)
+			} else {
+				out.Write(s.data)
+			}
+		}
+		out.Write([]byte{0xff, 0xd9}) // EOI
+		return out.Bytes()
+	}
+
+	manyValidScans := func(n int) []scanSpec {
+		scans := make([]scanSpec, 0, n)
+		scans = append(scans, scanSpec{0, 0, 0, 0, nil})
+		for k := byte(1); k <= 63 && len(scans) < n; k++ {
+			scans = append(scans, scanSpec{k, k, 0, 1, nil})
+		}
+		for k := byte(1); k <= 63 && len(scans) < n; k++ {
+			scans = append(scans, scanSpec{k, k, 1, 0, nil})
+		}
+		return scans
+	}
+
+	testCases := []struct {
+		name        string
+		progressive bool
+		scans       []scanSpec
+		wantErr     error
+	}{
+		{
+			name:        "valid split then merged refinement",
+			progressive: true,
+			scans: []scanSpec{
+				{0, 0, 0, 1, nil},
+				{0, 0, 1, 0, nil},
+				{1, 5, 0, 1, nil},
+				{6, 63, 0, 1, nil},
+				{1, 63, 1, 0, nil},
+			},
+		},
+		{
+			name:        "valid merged then split refinement",
+			progressive: true,
+			scans: []scanSpec{
+				{0, 0, 0, 0, nil},
+				{1, 63, 0, 1, nil},
+				{1, 5, 1, 0, nil},
+				{6, 63, 1, 0, nil},
+			},
+		},
+		{
+			name:        "valid at max scans",
+			progressive: true,
+			scans:       manyValidScans(100),
+		},
+		{
+			name:        "too many valid scans",
+			progressive: true,
+			scans:       manyValidScans(101),
+			wantErr:     UnsupportedError("too many scans"),
+		},
+		{
+			name:        "repeated AC initial scan",
+			progressive: true,
+			scans: []scanSpec{
+				{0, 0, 0, 0, nil},
+				{1, 63, 0, 0, nil},
+				{1, 63, 0, 0, nil},
+			},
+			wantErr: FormatError("inconsistent progressive scan"),
+		},
+		{
+			name:        "repeated AC refinement scan",
+			progressive: true,
+			scans: []scanSpec{
+				{0, 0, 0, 0, nil},
+				{1, 63, 0, 1, nil},
+				{1, 63, 1, 0, nil},
+				{1, 63, 1, 0, nil},
+			},
+			wantErr: FormatError("inconsistent progressive scan"),
+		},
+		{
+			name:        "refinement without initial scan",
+			progressive: true,
+			scans: []scanSpec{
+				{0, 0, 0, 0, nil},
+				{1, 63, 1, 0, nil},
+			},
+			wantErr: FormatError("inconsistent progressive scan"),
+		},
+		{
+			name:        "overlapping spectral band",
+			progressive: true,
+			scans: []scanSpec{
+				{0, 0, 0, 0, nil},
+				{1, 10, 0, 0, nil},
+				{5, 63, 0, 0, nil},
+			},
+			wantErr: FormatError("inconsistent progressive scan"),
+		},
+		{
+			name:        "refinement skipping bit plane",
+			progressive: true,
+			scans: []scanSpec{
+				{0, 0, 0, 0, nil},
+				{1, 63, 0, 2, nil},
+				{1, 63, 1, 0, nil},
+			},
+			wantErr: FormatError("inconsistent progressive scan"),
+		},
+		{
+			name:        "Al out of range",
+			progressive: true,
+			scans: []scanSpec{
+				{0, 0, 0, 14, nil},
+			},
+			wantErr: FormatError("bad successive approximation values"),
+		},
+		{
+			name:        "Ah out of range",
+			progressive: true,
+			scans: []scanSpec{
+				{0, 0, 14, 13, nil},
+			},
+			wantErr: FormatError("bad successive approximation values"),
+		},
+		{
+			name:        "eobRun reset between scans",
+			progressive: true,
+			scans: []scanSpec{
+				{0, 0, 0, 0, nil},
+				{1, 5, 0, 0, []byte{0x80}}, // EOB run of 2 blocks on 1-block image
+				{6, 63, 0, 0, []byte{}},    // empty scan data must fail, not inherit eobRun
+			},
+			wantErr: FormatError("missing 0xff00 sequence"),
+		},
+		{
+			name:        "duplicate sequential scan",
+			progressive: false,
+			scans: []scanSpec{
+				{0, 63, 0, 0, nil},
+				{0, 63, 0, 0, nil},
+			},
+			wantErr: FormatError("duplicate component scan"),
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			data := buildJPEG(tc.progressive, tc.scans)
+			_, err := Decode(bytes.NewReader(data))
+			if err != tc.wantErr {
+				t.Errorf("Decode: got err %v, want %v", err, tc.wantErr)
+			}
+		})
+	}
+}
+
 func benchmarkDecode(b *testing.B, filename string) {
 	data, err := os.ReadFile(filename)
 	if err != nil {

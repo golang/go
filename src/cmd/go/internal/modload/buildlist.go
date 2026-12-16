@@ -670,7 +670,7 @@ func overrideRoots(ld *Loader, ctx context.Context, rs *Requirements, replace []
 
 // A ConstraintError describes inconsistent constraints in EditBuildList
 type ConstraintError struct {
-	// Conflict lists the source of the conflict for each version in mustSelect
+	// Conflicts lists the source of the conflict for each version in mustSelect
 	// that could not be selected due to the requirements of some other version in
 	// mustSelect.
 	Conflicts []Conflict

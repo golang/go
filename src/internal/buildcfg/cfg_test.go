@@ -6,6 +6,9 @@ package buildcfg
 
 import (
 	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
 	"testing"
 )
 
@@ -135,6 +138,55 @@ func TestGogoarchTags(t *testing.T) {
 
 	GOARCH = old_goarch
 	GOARM64 = old_goarm64
+
+	// GogoarchTags uses its arguments, not the current configuration.
+	for _, tt := range []struct {
+		goarch, archEnv string
+		want            []string
+	}{
+		{"amd64", "v3", []string{"amd64.v1", "amd64.v2", "amd64.v3"}},
+		{"arm", "6", []string{"arm.5", "arm.6"}},
+		{"arm", "7", []string{"arm.5", "arm.6", "arm.7"}},
+		{"ppc64le", "power9", []string{"ppc64le.power8", "ppc64le.power9"}},
+		{"riscv64", "rva22u64", []string{"riscv64.rva20u64", "riscv64.rva22u64"}},
+	} {
+		if got := GogoarchTags(tt.goarch, tt.archEnv); strings.Join(got, ",") != strings.Join(tt.want, ",") {
+			t.Errorf("GogoarchTags(%s, %s) = %v, want %v", tt.goarch, tt.archEnv, got, tt.want)
+		}
+	}
+
+	if got, want := GogoarchTags("wasm", "satconv,stackswitch"), []string{"wasm.satconv", "wasm.signext", "wasm.stackswitch"}; strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Errorf("GogoarchTags(wasm, satconv,stackswitch) = %v, want %v", got, want)
+	}
+}
+
+func TestParseGowasm(t *testing.T) {
+	tests := []struct {
+		in      string
+		want    GowasmFeatures
+		wantErr string
+	}{
+		{"", GowasmFeatures{}, ""},
+		{"stackswitch", GowasmFeatures{StackSwitch: true}, ""},
+		{"satconv,stackswitch", GowasmFeatures{StackSwitch: true}, ""},
+		{",stackswitch,", GowasmFeatures{StackSwitch: true}, ""},
+		{"bogus", GowasmFeatures{}, `invalid GOWASM: no such feature "bogus"`},
+		{"stackswitch,bogus", GowasmFeatures{StackSwitch: true}, `invalid GOWASM: no such feature "bogus"`},
+		{"first,second", GowasmFeatures{}, `invalid GOWASM: no such feature "first"`},
+	}
+	for _, tt := range tests {
+		got, err := ParseGowasm(tt.in)
+		if got != tt.want {
+			t.Errorf("ParseGowasm(%q) = %+v, want %+v", tt.in, got, tt.want)
+		}
+		if tt.wantErr == "" {
+			if err != nil {
+				t.Errorf("ParseGowasm(%q) unexpected error: %v", tt.in, err)
+			}
+		} else if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+			t.Errorf("ParseGowasm(%q) error = %v, want %q", tt.in, err, tt.wantErr)
+		}
+	}
 }
 
 var goodFIPS = []string{
@@ -169,6 +221,25 @@ func TestIsFIPSVersion(t *testing.T) {
 	for _, s := range badFIPS {
 		if isFIPSVersion(s) {
 			t.Errorf("isFIPSVersion(%q) = true, want false", s)
+		}
+	}
+	// all snapshots and aliases in lib/fips140
+	entries, err := os.ReadDir(filepath.Join(runtime.GOROOT(), "lib/fips140"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		name := e.Name()
+		if v, ok := strings.CutSuffix(name, ".zip"); ok {
+			t.Setenv("GOFIPS140", v)
+			if Error = nil; gofips140() != v || Error != nil {
+				t.Errorf("gofips140(%q): Error = %v", v, Error)
+			}
+		} else if v, ok := strings.CutSuffix(name, ".txt"); ok {
+			t.Setenv("GOFIPS140", v)
+			if Error = nil; gofips140() != v || Error != nil {
+				t.Errorf("gofips140(%q): Error = %v", v, Error)
+			}
 		}
 	}
 }

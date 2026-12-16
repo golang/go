@@ -63,7 +63,14 @@ func (s *Server) setHTTP2Config(conf http2ExternalServerConfig) {
 	}
 	s.h2Config = conf
 	s.h2Config.ServeConnFunc(func(ctx context.Context, nc net.Conn, h Handler, sawClientPreface bool, upgradeReq *Request, settings []byte) {
-		s.serveHTTP2Conn(ctx, nc, h, sawClientPreface, upgradeReq, settings, nil)
+		s.serveHTTP2Conn(ctx, {
+			conn:                  nc,
+			handler:               h,
+			disableOptionsHandler: true, // historical behavior
+			sawClientPreface:      sawClientPreface,
+			upgradeReq:            upgradeReq,
+			settings:              settings,
+		})
 	})
 	s.configureHTTP2()
 }
@@ -72,22 +79,39 @@ func (s *Server) setHTTP2Config(conf http2ExternalServerConfig) {
 // connection is done being served (an idle HTTP/2 connection doesn't hold
 // onto a goroutine); onClose, if non-nil, runs once the connection is done
 // and has been closed.
-func (s *Server) serveHTTP2Conn(ctx context.Context, nc net.Conn, h Handler, sawClientPreface bool, upgradeReq *Request, settings []byte, onClose func()) {
+func (s *Server) serveHTTP2Conn(ctx context.Context, opts serveHTTP2ConnOpts) {
 	s.setupHTTP2_ServeTLS()
 	var serverUpgradeReq *http2.ServerRequest
-	if upgradeReq != nil {
-		serverUpgradeReq = http2ServerRequestFromRequest(upgradeReq)
+	if opts.upgradeReq != nil {
+		serverUpgradeReq = http2ServerRequestFromRequest(opts.upgradeReq)
 	}
-	nc.SetReadDeadline(time.Time{})
-	nc.SetWriteDeadline(time.Time{})
-	s.h2.ServeConn(nc, &http2.ServeConnOpts{
-		Context:          ctx,
-		Handler:          http2Handler{h},
+	opts.conn.SetReadDeadline(time.Time{})
+	opts.conn.SetWriteDeadline(time.Time{})
+	s.h2.ServeConn(opts.conn, &http2.ServeConnOpts{
+		Context: ctx,
+		HandleRequest: func(w *http2.ResponseWriter, req *http2.ServerRequest) error {
+			return s.handleRequest(http2ResponseWriter{w}, &Request{
+				ctx:           req.Context,
+				Proto:         "HTTP/2.0",
+				ProtoMajor:    2,
+				ProtoMinor:    0,
+				Method:        req.Method,
+				URL:           req.URL,
+				Header:        Header(req.Header),
+				RequestURI:    req.RequestURI,
+				Trailer:       Header(req.Trailer),
+				Body:          req.Body,
+				Host:          req.Host,
+				ContentLength: req.ContentLength,
+				RemoteAddr:    req.RemoteAddr,
+				TLS:           req.TLS,
+			}, opts.disableOptionsHandler, opts.handler)
+		},
 		BaseConfig:       http2ServerConfig{s},
-		SawClientPreface: sawClientPreface,
+		SawClientPreface: opts.sawClientPreface,
 		UpgradeRequest:   serverUpgradeReq,
-		Settings:         settings,
-		OnClose:          onClose,
+		Settings:         opts.settings,
+		OnClose:          opts.onClose,
 	})
 }
 
@@ -108,29 +132,6 @@ func http2ServerRequestFromRequest(req *Request) *http2.ServerRequest {
 		RequestURI:    req.RequestURI,
 		TLS:           req.TLS,
 	}
-}
-
-type http2Handler struct {
-	h Handler
-}
-
-func (h http2Handler) ServeHTTP(w *http2.ResponseWriter, req *http2.ServerRequest) {
-	h.h.ServeHTTP(http2ResponseWriter{w}, &Request{
-		ctx:           req.Context,
-		Proto:         "HTTP/2.0",
-		ProtoMajor:    2,
-		ProtoMinor:    0,
-		Method:        req.Method,
-		URL:           req.URL,
-		Header:        Header(req.Header),
-		RequestURI:    req.RequestURI,
-		Trailer:       Header(req.Trailer),
-		Body:          req.Body,
-		Host:          req.Host,
-		ContentLength: req.ContentLength,
-		RemoteAddr:    req.RemoteAddr,
-		TLS:           req.TLS,
-	})
 }
 
 type http2ResponseWriter struct {

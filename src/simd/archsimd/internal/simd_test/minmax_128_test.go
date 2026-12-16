@@ -2,7 +2,7 @@
 // Use of this source code is governed by a BSD-style
 // license that can be found in the LICENSE file.
 
-//go:build goexperiment.simd && (arm64 || wasm)
+//go:build goexperiment.simdstable && (arm64 || wasm || wasm32)
 
 package simd_test
 
@@ -12,7 +12,7 @@ import (
 )
 
 func floatMinMaxPlatformConfig() floatMinMaxConfig {
-	return floatMinMaxConfig{allowMasked: true, allowAnyNaN: runtime.GOARCH == "wasm"}
+	return floatMinMaxConfig{allowMasked: true, allowAnyNaN: runtime.GOARCH == "wasm" || runtime.GOARCH == "wasm32"}
 }
 
 func floatMinMaxMask32x4() archsimd.Mask32x4 {

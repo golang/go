@@ -6,6 +6,8 @@ package x509
 
 import (
 	"bytes"
+	"crypto/x509/pkix"
+	"encoding/asn1"
 	"encoding/hex"
 	"strings"
 	"testing"
@@ -62,5 +64,58 @@ func TestECMismatchKeyFormat(t *testing.T) {
 		if !strings.Contains(err.Error(), test.errorContains) {
 			t.Errorf("#%d: expected error containing %q, got %s", i, test.errorContains, err)
 		}
+	}
+}
+
+func TestParseECPrivateKeyTrailingData(t *testing.T) {
+	der, err := hex.DecodeString(ecKeyTests[0].derHex)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ParseECPrivateKey(der); err != nil {
+		t.Fatalf("valid key: unexpected error: %v", err)
+	}
+
+	der = append(der, 0x05, 0x00) // an extra NULL element
+	_, err = ParseECPrivateKey(der)
+	want := "asn1: syntax error: trailing data"
+	if err == nil || err.Error() != want {
+		t.Errorf("ParseECPrivateKey with trailing data: got error %v, want %q", err, want)
+	}
+}
+
+func TestParsePKCS8ECPrivateKeyTrailingData(t *testing.T) {
+	sec1, err := hex.DecodeString(ecKeyTests[0].derHex)
+	if err != nil {
+		t.Fatal(err)
+	}
+	curve, err := asn1.Marshal(oidNamedCurveP384)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wrap := func(privateKey []byte) []byte {
+		der, err := asn1.Marshal(pkcs8{
+			Algo: pkix.AlgorithmIdentifier{
+				Algorithm:  oidPublicKeyECDSA,
+				Parameters: asn1.RawValue{FullBytes: curve},
+			},
+			PrivateKey: privateKey,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return der
+	}
+
+	if _, err := ParsePKCS8PrivateKey(wrap(sec1)); err != nil {
+		t.Fatalf("valid key: unexpected error: %v", err)
+	}
+
+	// Trailing data inside the privateKey OCTET STRING, after the ECPrivateKey.
+	der := wrap(append(sec1, 0x05, 0x00))
+	_, err = ParsePKCS8PrivateKey(der)
+	want := "x509: failed to parse EC private key embedded in PKCS#8: asn1: syntax error: trailing data"
+	if err == nil || err.Error() != want {
+		t.Errorf("ParsePKCS8PrivateKey with trailing data: got error %v, want %q", err, want)
 	}
 }

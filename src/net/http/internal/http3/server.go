@@ -18,17 +18,22 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
-	"golang.org/x/net/http/httpguts"
+	"net/http/internal"
 	"net/http/internal/httpcommon"
+
+	"golang.org/x/net/http/httpguts"
 	"golang.org/x/net/quic"
 )
 
 // A server is an HTTP/3 server.
 // The zero value for server is a valid server.
 type server struct {
-	srv1 *http.Server
+	srv1              *http.Server
+	disableKeepAlives atomic.Bool // reflects srv1's unexported disableKeepAlives
+
 	opts ServerOpts
 
 	initOnce sync.Once
@@ -36,9 +41,10 @@ type server struct {
 	// connClosed is used to signal that a connection has been unregistered
 	// from activeConns. That way, when shutting down gracefully, the server
 	// can avoid busy-waiting for activeConns to be empty.
-	connClosed  chan any
-	mu          sync.Mutex // Guards fields below.
-	activeConns map[*serverConn]struct{}
+	connClosed   chan any
+	mu           sync.Mutex // Guards fields below.
+	activeConns  map[*serverConn]struct{}
+	shuttingDown bool
 }
 
 // netHTTPServer implements the net/http.http3Server interface,
@@ -56,19 +62,24 @@ func (netHTTPServer) Addr() net.Addr            { return nil }
 //
 // The ctx parameter is used as the base context for request handlers
 // for requests receieved via this port.
-func (s netHTTPServer) ServeHTTP3(ctx context.Context, conn net.PacketConn, tlsConfig *tls.Config, h http.Handler) error {
+func (s netHTTPServer) ServeHTTP3(ctx context.Context, conn net.PacketConn, tlsConfig *tls.Config) error {
 	s.init()
 	e, err := quic.NewEndpoint(conn, newQUICConfig(s.opts.QUICConfig, tlsConfig))
 	if err != nil {
 		return err
 	}
-	return s.serve(ctx, e, h)
+	return s.serve(ctx, e)
 }
 
 // Shutdown shuts down the server.
 func (s netHTTPServer) Shutdown(ctx context.Context) error {
 	s.shutdown(ctx)
 	return nil
+}
+
+// SetKeepAlivesEnabled controls whether HTTP keep-alives are enabled.
+func (s netHTTPServer) SetKeepAlivesEnabled(v bool) {
+	s.disableKeepAlives.Store(!v)
 }
 
 type ServerOpts struct {
@@ -103,7 +114,7 @@ func (s *server) init() {
 
 // serve accepts incoming connections on the QUIC endpoint e,
 // and handles requests from those connections.
-func (s *server) serve(ctx context.Context, e *quic.Endpoint, h http.Handler) error {
+func (s *server) serve(ctx context.Context, e *quic.Endpoint) error {
 	s.init()
 	defer e.Close(canceledCtx)
 	for {
@@ -111,7 +122,9 @@ func (s *server) serve(ctx context.Context, e *quic.Endpoint, h http.Handler) er
 		if err != nil {
 			return err
 		}
-		go s.newServerConn(ctx, qconn, h)
+		connCtx := s.connContext(ctx, qconn)
+		s.connState(qconn, http.StateNew) // before serve can return
+		go s.newServerConn(connCtx, qconn)
 	}
 }
 
@@ -127,6 +140,7 @@ func (s *server) shutdown(ctx context.Context) {
 	// Send GOAWAY frames to all active connections to give a chance for them
 	// to gracefully terminate.
 	s.mu.Lock()
+	s.shuttingDown = true
 	for sc := range s.activeConns {
 		// TODO: Modify x/net/quic stream API so that write errors from context
 		// deadline are sticky.
@@ -166,6 +180,13 @@ func (s *server) shutdown(ctx context.Context) {
 func (s *server) registerConn(sc *serverConn) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.shuttingDown {
+		sc.abort(&connectionError{
+			code:    errH3NoError,
+			message: "server is shutting down",
+		})
+		return
+	}
 	s.activeConns[sc] = struct{}{}
 }
 
@@ -210,11 +231,24 @@ func (s *server) idleTimeout() time.Duration {
 	return s.srv1.IdleTimeout
 }
 
+func (s *server) connContext(ctx context.Context, qconn *quic.Conn) context.Context {
+	if s.srv1 == nil || s.srv1.ConnContext == nil {
+		return ctx
+	}
+	return s.srv1.ConnContext(ctx, quicNetConn{qconn})
+}
+
+func (s *server) connState(qconn *quic.Conn, state http.ConnState) {
+	if s.srv1 != nil && s.srv1.ConnState != nil {
+		s.srv1.ConnState(quicNetConn{qconn}, state)
+	}
+}
+
 type serverConn struct {
-	qconn   *quic.Conn
-	srv     *server
-	baseCtx context.Context
-	handler http.Handler
+	qconn    *quic.Conn
+	srv      *server
+	baseCtx  context.Context
+	tlsState *tls.ConnectionState
 
 	genericConn // for handleUnidirectionalStream
 	enc         qpackEncoder
@@ -223,34 +257,43 @@ type serverConn struct {
 	maxHeaderBytes      int64
 	maxHeaderValueCount int64
 
+	mu sync.Mutex
+
 	// For handling shutdown.
-	controlStream      *stream
-	mu                 sync.Mutex // Guards everything below.
-	maxRequestStreamID int64
-	goawaySent         bool
+	controlStream       *stream
+	nextRequestStreamID int64 // Guarded by mu here and below.
+	goawaySent          bool
+
+	activeRequests int // Guarded by mu here and below.
+	state          http.ConnState
 }
 
 // newServerConn handles a new connection.
 // The baseCtx parameter is the base context for request handlers on this connection.
-func (s *server) newServerConn(baseCtx context.Context, qconn *quic.Conn, h http.Handler) {
-	sc := &serverConn{
-		qconn:          qconn,
-		srv:            s,
-		baseCtx:        baseCtx,
-		handler:        h,
-		maxHeaderBytes: int64(s.srv1.MaxHeaderBytes),
-		// TODO: When we only support go1.27.
-		//maxHeaderValueCount: int64(s.srv1.MaxHeaderValueCount),
+func (s *server) newServerConn(baseCtx context.Context, qconn *quic.Conn) {
+	if localAddr := qconn.LocalAddr(); localAddr.IsValid() {
+		baseCtx = context.WithValue(baseCtx, http.LocalAddrContextKey, net.UDPAddrFromAddrPort(localAddr))
 	}
+	baseCtx, cancel := context.WithCancel(baseCtx)
+	defer cancel()
+
+	sc := &serverConn{
+		qconn:               qconn,
+		srv:                 s,
+		baseCtx:             baseCtx,
+		tlsState:            new(qconn.ConnectionState()),
+		maxHeaderBytes:      int64(s.srv1.MaxHeaderBytes),
+		maxHeaderValueCount: int64(s.srv1.MaxHeaderValueCount),
+	}
+	defer sc.setState(http.StateClosed)
 
 	// Should we permit disabling these limits? For now, we do not.
 	if sc.maxHeaderBytes <= 0 {
 		sc.maxHeaderBytes = int64(http.DefaultMaxHeaderBytes)
 	}
-	// TODO: When we only support go1.27.
-	// if sc.maxHeaderValueCount <= 0 {
-	// 	sc.maxHeaderValueCount = int64(http.DefaultMaxHeaderValueCount)
-	// }
+	if sc.maxHeaderValueCount <= 0 {
+		sc.maxHeaderValueCount = int64(http.DefaultMaxHeaderValueCount)
+	}
 
 	s.registerConn(sc)
 	defer s.unregisterConn(sc)
@@ -336,8 +379,8 @@ func (sc *serverConn) handlePushStream(*stream) error {
 	}
 }
 
-// hasDisallowedConnectionHeader reports whether h contains connection headers
-// that are not allowed in HTTP/3:
+// isDisallowedConnectionHeader reports whether a header field is a
+// connection-specific header that is not allowed in HTTP/3:
 //
 // "An endpoint MUST NOT generate an HTTP/3 field section containing
 // connection-specific fields; any message containing connection-specific
@@ -346,23 +389,15 @@ func (sc *serverConn) handlePushStream(*stream) error {
 // "The only exception to this is the TE header field, which MAY be present in
 // an HTTP/3 request header; when it is, it MUST NOT contain any value other
 // than "trailers"."
-func hasDisallowedConnectionHeader(h http.Header) bool {
-	neverAllowed := []string{
-		"Connection",
-		"Keep-Alive",
-		"Proxy-Connection",
-		"Transfer-Encoding",
-		"Upgrade",
-	}
-	for _, k := range neverAllowed {
-		if _, ok := h[k]; ok {
-			return true
-		}
-	}
-	if te, ok := h["Te"]; ok && (len(te) != 1 || te[0] != "trailers") {
+func isDisallowedConnectionHeader(name string, values []string, allowTE bool) bool {
+	switch name {
+	case "Connection", "Keep-Alive", "Proxy-Connection", "Transfer-Encoding", "Upgrade":
 		return true
+	case "Te":
+		return !allowTE || len(values) != 1 || values[0] != "trailers"
+	default:
+		return false
 	}
-	return false
 }
 
 type pseudoHeader struct {
@@ -371,6 +406,10 @@ type pseudoHeader struct {
 	path      string
 	authority string
 }
+
+var errHeadersTooLarge = &streamError{errH3MessageError, "headers too large"}
+
+const headerFieldOverhead = 32 // RFC 9114 Section 4.2.2
 
 func (sc *serverConn) parseHeader(st *stream) (http.Header, pseudoHeader, error) {
 	ftype, err := st.readFrameHeader()
@@ -384,24 +423,39 @@ func (sc *serverConn) parseHeader(st *stream) (http.Header, pseudoHeader, error)
 		// If the encoded headers exceed the limit, just reject the request out of hand.
 		// This lets us safely check limits in the dec.decode callback below,
 		// since the maximum Huffman expansion factor is only ~1.6x.
-		return nil, pseudoHeader{}, &streamError{errH3RequestRejected, "headers too large"}
+		return nil, pseudoHeader{}, errHeadersTooLarge
 	}
+
+	type headerBudget struct {
+		size  int64 // Checked against MaxHeaderBytes
+		count int64 // Checked against MaxHeaderValueCount
+	}
+	var headers, trailers headerBudget
+
 	header := make(http.Header)
-	valueCount := int64(0)
-	totalSize := int64(0)
 	var pHeader pseudoHeader
 	var dec qpackDecoder
 	var hasMethod, hasScheme, hasPath, hasAuthority bool
 	if err := dec.decode(st, func(_ indexType, name, value string) error {
-		totalSize += int64(len(name)) + int64(len(value)) + 32 // RFC 9114 Section 4.2.2
-		valueCount++
-		if totalSize > sc.maxHeaderBytes {
-			return &streamError{errH3RequestRejected, "headers too large"}
+		var budget *headerBudget
+		if name == "trailer" {
+			budget = &trailers
+			fieldCount := int64(strings.Count(value, ",") + 1)
+			budget.count += fieldCount
+			// Just do the math instead of parsing the declared trailers.
+			// This does make us count whitespace against MaxHeaderBytes, but that's fine.
+			budget.size += int64(len(value)) - fieldCount + 1 + fieldCount*headerFieldOverhead
+		} else {
+			budget = &headers
+			budget.count++
+			budget.size += int64(len(name)) + int64(len(value)) + headerFieldOverhead
 		}
-		// TODO: When we only support go1.27.
-		//if valueCount > sc.maxHeaderValueCount {
-		//	return &streamError{errH3RequestRejected, "headers too large"}
-		//}
+		if budget.size > sc.maxHeaderBytes {
+			return errHeadersTooLarge
+		}
+		if budget.count > sc.maxHeaderValueCount {
+			return errHeadersTooLarge
+		}
 		if !httpguts.ValidHeaderFieldValue(value) {
 			return &streamError{errH3MessageError, "invalid field value"}
 		}
@@ -449,8 +503,10 @@ func (sc *serverConn) parseHeader(st *stream) (http.Header, pseudoHeader, error)
 	if err := st.endFrame(); err != nil {
 		return nil, pseudoHeader{}, err
 	}
-	if hasDisallowedConnectionHeader(header) {
-		return nil, pseudoHeader{}, &streamError{errH3MessageError, "invalid connection-related header"}
+	for name, values := range header {
+		if isDisallowedConnectionHeader(name, values, true) {
+			return nil, pseudoHeader{}, &streamError{errH3MessageError, "invalid connection-related header"}
+		}
 	}
 
 	// "All HTTP/3 requests MUST include exactly one value for the :method,
@@ -485,10 +541,10 @@ func (sc *serverConn) sendGoaway() {
 	sc.mu.Unlock()
 
 	// No lock in this section in case writing to stream blocks. This is safe
-	// since sc.maxRequestStreamID is only updated when sc.goawaySent is false.
+	// since sc.nextRequestStreamID is only updated when sc.goawaySent is false.
 	sc.controlStream.writeVarint(int64(frameTypeGoaway))
-	sc.controlStream.writeVarint(int64(sizeVarint(uint64(sc.maxRequestStreamID))))
-	sc.controlStream.writeVarint(sc.maxRequestStreamID)
+	sc.controlStream.writeVarint(int64(sizeVarint(uint64(sc.nextRequestStreamID))))
+	sc.controlStream.writeVarint(sc.nextRequestStreamID)
 	sc.controlStream.Flush()
 }
 
@@ -498,10 +554,73 @@ func (sc *serverConn) requestShouldGoaway(st *stream) bool {
 	sc.mu.Lock()
 	defer sc.mu.Unlock()
 	if sc.goawaySent {
-		return st.stream.ID() >= sc.maxRequestStreamID
+		return st.stream.ID() >= sc.nextRequestStreamID
 	} else {
-		sc.maxRequestStreamID = max(sc.maxRequestStreamID, st.stream.ID())
+		sc.nextRequestStreamID = max(sc.nextRequestStreamID, st.stream.ID()+4)
 		return false
+	}
+}
+
+// startRequest and endRequest keep track of the requests being handled,
+// and update the connection state accordingly.
+func (sc *serverConn) startRequest() {
+	sc.mu.Lock()
+	defer sc.mu.Unlock()
+	sc.activeRequests++
+	if sc.activeRequests == 1 {
+		sc.setStateLocked(http.StateActive)
+	}
+}
+
+func (sc *serverConn) endRequest() {
+	sc.mu.Lock()
+	defer sc.mu.Unlock()
+	sc.activeRequests--
+	if sc.activeRequests > 0 {
+		return
+	}
+	sc.setStateLocked(http.StateIdle)
+	// The connection is now idle. Send GOAWAY to indicate to client that it
+	// should close the connection.
+	if sc.srv.disableKeepAlives.Load() {
+		go sc.sendGoaway()
+	}
+}
+
+// setState sets the state of the connection, and reports it to the
+// Server.ConnState hook.
+func (sc *serverConn) setState(state http.ConnState) {
+	sc.mu.Lock()
+	defer sc.mu.Unlock()
+	sc.setStateLocked(state)
+}
+
+// setStateLocked is like setState, but sc.mu must be held.
+func (sc *serverConn) setStateLocked(state http.ConnState) {
+	if sc.state == http.StateClosed {
+		// Request handlers can still be running after the connection
+		// has closed, but StateClosed is final.
+		return
+	}
+	sc.state = state
+	sc.srv.connState(sc.qconn, state)
+}
+
+func (sc *serverConn) newResponseWriter(st *stream, hasBody bool) *responseWriter {
+	return &responseWriter{
+		sc:             sc,
+		st:             st,
+		headers:        make(http.Header),
+		trailer:        make(http.Header),
+		bb:             make(bodyBuffer, 0, defaultBodyBufferCap),
+		cannotHaveBody: !hasBody,
+		bw: &bodyWriter{
+			st:     st,
+			remain: -1,
+			flush:  false,
+			name:   "response",
+			enc:    &sc.enc,
+		},
 	}
 }
 
@@ -512,6 +631,8 @@ func (sc *serverConn) handleRequestStream(st *stream) error {
 			message: "GOAWAY request with equal or lower ID than the stream has been sent",
 		}
 	}
+	sc.startRequest()
+	defer sc.endRequest()
 
 	readStartTime := time.Now()
 	if t := sc.srv.readHeaderTimeout(); t > 0 {
@@ -524,6 +645,16 @@ func (sc *serverConn) handleRequestStream(st *stream) error {
 				code:    errH3RequestRejected,
 				message: "exceeded deadline while parsing header",
 			}
+		}
+		// To be consistent with HTTP/1 and HTTP/2, send status 431 when
+		// headers are too large, rather than just resetting the stream.
+		if err == errHeadersTooLarge {
+			if t := sc.srv.writeTimeout(); t > 0 {
+				st.writeDeadline.set(time.Now().Add(t))
+			}
+			rw := sc.newResponseWriter(st, false)
+			rw.WriteHeader(http.StatusRequestHeaderFieldsTooLarge)
+			return rw.close()
 		}
 		return err
 	}
@@ -552,6 +683,11 @@ func (sc *serverConn) handleRequestStream(st *stream) error {
 		contentLength = int64(n)
 	}
 
+	// TODO: Similar to HTTP/2, we probably should also cancel the ctx when the
+	// peer cancels the request stream (STOP_SENDING). This is not yet possible
+	// with the current API of the quic package.
+	ctx, cancel := context.WithCancel(sc.baseCtx)
+	defer cancel()
 	req := (&http.Request{
 		Proto:         "HTTP/3.0",
 		Method:        pHeader.method,
@@ -563,31 +699,21 @@ func (sc *serverConn) handleRequestStream(st *stream) error {
 		RemoteAddr:    sc.qconn.RemoteAddr().String(),
 		Header:        header,
 		ContentLength: contentLength,
-	}).WithContext(sc.baseCtx)
+		TLS:           sc.tlsState,
+	}).WithContext(ctx)
 
-	rw := &responseWriter{
-		st:             st,
-		headers:        make(http.Header),
-		trailer:        make(http.Header),
-		bb:             make(bodyBuffer, 0, defaultBodyBufferCap),
-		cannotHaveBody: req.Method == "HEAD",
-		bw: &bodyWriter{
-			st:     st,
-			remain: -1,
-			flush:  false,
-			name:   "response",
-			enc:    &sc.enc,
-		},
-	}
+	rw := sc.newResponseWriter(st, req.Method != "HEAD")
 
 	if contentLength != 0 || len(reqInfo.Trailer) != 0 {
 		req.Body = &serverRequestReader{
 			rw: rw,
 			br: bodyReader{
-				st:            st,
-				remain:        contentLength,
-				trailer:       reqInfo.Trailer,
-				filterTrailer: true,
+				st:                  st,
+				remain:              contentLength,
+				trailer:             reqInfo.Trailer,
+				filterTrailer:       true,
+				maxHeaderBytes:      sc.maxHeaderBytes,
+				maxHeaderValueCount: sc.maxHeaderValueCount,
 			},
 			needsContinue: reqInfo.NeedsContinue,
 		}
@@ -596,11 +722,13 @@ func (sc *serverConn) handleRequestStream(st *stream) error {
 		req.Body = http.NoBody
 	}
 
-	// TODO: handle panic coming from the HTTP handler.
 	if t := sc.srv.writeTimeout(); t > 0 {
 		st.writeDeadline.set(time.Now().Add(t))
 	}
-	sc.handler.ServeHTTP(rw, req)
+	if err := sc.srv.srv1.HandleRequest(rw, req); err != nil {
+		return err
+	}
+	cancel()
 	return rw.close()
 }
 
@@ -616,20 +744,6 @@ func (sc *serverConn) abort(err error) {
 	}
 }
 
-// responseCanHaveBody reports whether a given response status code permits a
-// body. See RFC 7230, section 3.3.
-func responseCanHaveBody(status int) bool {
-	switch {
-	case status >= 100 && status <= 199:
-		return false
-	case status == 204:
-		return false
-	case status == 304:
-		return false
-	}
-	return true
-}
-
 // trailerPrefix is a magic prefix for [responseWriter.Header] map keys that,
 // if present, signals that the map entry is actually for the response
 // trailers, and not the response headers. See [net/http.TrailerPrefix] for
@@ -637,6 +751,7 @@ func responseCanHaveBody(status int) bool {
 const trailerPrefix = "Trailer:"
 
 type responseWriter struct {
+	sc             *serverConn
 	st             *stream
 	bw             *bodyWriter
 	mu             sync.Mutex
@@ -685,7 +800,7 @@ func (rw *responseWriter) writeHeaderLockedOnce() {
 	if rw.wroteHeader {
 		return
 	}
-	if !responseCanHaveBody(rw.statusCode) {
+	if !internal.BodyAllowedForStatus(rw.statusCode) {
 		rw.cannotHaveBody = true
 	}
 	// If there is any Trailer declared, save them so we know which trailers
@@ -696,10 +811,20 @@ func (rw *responseWriter) writeHeaderLockedOnce() {
 		rw.snapHeaders.Set("Trailer", strings.Join(slices.Sorted(maps.Keys(rw.trailer)), ", "))
 	}
 
+	// Connection-specific headers aren't allowed in HTTP/3 nor HTTP/2.
+	// However, we have historically let handlers set "Connection: close" as a
+	// way to request that a client close the connection (go.dev/issue/20977).
+	if v, ok := rw.snapHeaders["Connection"]; ok && httpguts.HeaderValuesContainsToken(v, "close") {
+		rw.sc.sendGoaway()
+	}
+
 	rw.bb.inferHeader(rw.snapHeaders, rw.statusCode)
 	encHeaders := rw.bw.enc.encode(func(f func(itype indexType, name, value string)) {
 		f(mayIndex, ":status", strconv.Itoa(rw.statusCode))
 		for name, values := range rw.snapHeaders {
+			if isDisallowedConnectionHeader(name, values, false) {
+				continue
+			}
 			if !httpguts.ValidHeaderFieldName(name) {
 				continue
 			}
@@ -736,7 +861,10 @@ func (rw *responseWriter) writeHeaderLocked(statusCode int) {
 	encHeaders := rw.bw.enc.encode(func(f func(itype indexType, name, value string)) {
 		f(mayIndex, ":status", strconv.Itoa(statusCode))
 		for name, values := range rw.headers {
-			if name == "Content-Length" || name == "Transfer-Encoding" {
+			if name == "Content-Length" {
+				continue
+			}
+			if isDisallowedConnectionHeader(name, values, false) {
 				continue
 			}
 			if !httpguts.ValidHeaderFieldName(name) {
@@ -891,11 +1019,10 @@ func (rw *responseWriter) FlushError() error {
 	defer rw.mu.Unlock()
 	rw.writeHeaderLockedOnce()
 	if !rw.cannotHaveBody {
-		_, err := rw.bw.Write(rw.bb)
-		rw.bb.discard()
-		if err != nil {
+		if _, err := rw.bw.Write(rw.bb); err != nil {
 			return err
 		}
+		rw.bb.discard()
 	}
 	return rw.st.Flush()
 }
@@ -959,7 +1086,7 @@ func (bb *bodyBuffer) inferHeader(h http.Header, status int) {
 	// sniff the body. See Issue golang.org/issue/31753.
 	hasCE := len(h.Get("Content-Encoding")) > 0
 	_, hasCT := h["Content-Type"]
-	if !hasCE && !hasCT && responseCanHaveBody(status) && len(*bb) > 0 {
+	if !hasCE && !hasCT && internal.BodyAllowedForStatus(status) && len(*bb) > 0 {
 		h.Set("Content-Type", http.DetectContentType(*bb))
 	}
 	// We can technically infer Content-Length too here, as long as the entire

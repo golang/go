@@ -63,6 +63,9 @@ func testDataBuffer(t *testing.T, wantBytes []byte, setup func(t *testing.T) *da
 			if got, want := gotRead.Bytes(), wantBytes; !bytes.Equal(got, want) {
 				t.Errorf("FinalRead=%q, want %q", fmtDataChunk(got), fmtDataChunk(want))
 			}
+			if len(b.chunks) != 0 {
+				t.Errorf("after draining, len(b.chunks) = %d, want 0", len(b.chunks))
+			}
 		})
 	}
 }
@@ -150,6 +153,30 @@ func TestDataBufferWriteAfterPartialRead(t *testing.T) {
 		}
 		if n, err := b.Write([]byte("xyz")); n != 3 || err != nil {
 			t.Fatalf("Write(\"xyz\")=%v,%v want 3,nil", n, err)
+		}
+		return b
+	})
+}
+
+func TestDataBufferWriteAfterDrain(t *testing.T) {
+	testDataBuffer(t, []byte("hello"), func(t *testing.T) *dataBuffer {
+		b := &dataBuffer{}
+		first := bytes.Repeat([]byte("a"), 10<<10)
+		if n, err := b.Write(first); n != len(first) || err != nil {
+			t.Fatalf("Write = %v, %v; want %v, nil", n, err, len(first))
+		}
+		got := make([]byte, len(first))
+		if n, err := b.Read(got); n != len(first) || err != nil {
+			t.Fatalf("Read = %v, %v; want %v, nil", n, err, len(first))
+		}
+		if !bytes.Equal(got, first) {
+			t.Fatalf("Read data = %q, want %q", fmtDataChunk(got), fmtDataChunk(first))
+		}
+		if len(b.chunks) != 0 {
+			t.Fatalf("after drain, len(b.chunks) = %d, want 0", len(b.chunks))
+		}
+		if n, err := b.Write([]byte("hello")); n != 5 || err != nil {
+			t.Fatalf("Write(\"hello\") = %v, %v; want 5, nil", n, err)
 		}
 		return b
 	})

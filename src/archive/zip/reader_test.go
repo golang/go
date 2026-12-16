@@ -1876,6 +1876,37 @@ func TestBaseOffsetPlusOverflow(t *testing.T) {
 	NewReader(bytes.NewReader(data), int64(len(data))+1875)
 }
 
+func TestIssue83052(t *testing.T) {
+	// An end of central directory record that overstates the position of
+	// the central directory gives a negative base offset, which used to
+	// make File.Open read at a negative offset and return the ReaderAt's
+	// error instead of ErrFormat.
+	var buf bytes.Buffer
+	zw := NewWriter(&buf)
+	if _, err := zw.Create("a.txt"); err != nil {
+		t.Fatal(err)
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	data := buf.Bytes()
+	if _, err := NewReader(bytes.NewReader(data), int64(len(data))); err != nil {
+		t.Fatalf("NewReader of unmodified archive: %v", err)
+	}
+
+	end := bytes.LastIndex(data, []byte("PK\x05\x06"))
+	if end < 0 {
+		t.Fatal("archive has no directory end record")
+	}
+	off := binary.LittleEndian.Uint32(data[end+16:])
+	binary.LittleEndian.PutUint32(data[end+16:], off+1000)
+
+	if _, err := NewReader(bytes.NewReader(data), int64(len(data))); err != ErrFormat {
+		t.Fatalf("NewReader of archive with overstated directory offset: got %v, want %v", err, ErrFormat)
+	}
+}
+
 func BenchmarkReaderOneDeepDir(b *testing.B) {
 	var buf bytes.Buffer
 	zw := NewWriter(&buf)

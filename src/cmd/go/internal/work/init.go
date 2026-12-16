@@ -9,11 +9,14 @@ package work
 import (
 	"bytes"
 	"cmd/go/internal/base"
+	"cmd/go/internal/build"
 	"cmd/go/internal/cfg"
 	"cmd/go/internal/fsys"
 	"cmd/go/internal/modload"
 	"cmd/internal/quoted"
+	"errors"
 	"fmt"
+	"internal/buildcfg"
 	"internal/platform"
 	"os"
 	"os/exec"
@@ -57,7 +60,54 @@ func BuildInit(ld *modload.Loader) {
 	buildInitStarted = true
 	base.AtExit(closeBuilders)
 
+	if cfg.GORESTRICTEDBUILD != "0" && cfg.GORESTRICTEDBUILD != "1" {
+		base.Fatalf("go: invalid GORESTRICTEDBUILD value %q (must be 0 or 1)", cfg.GORESTRICTEDBUILD)
+	}
+	if cfg.RestrictedBuild() {
+		if cfg.BuildContext.CgoEnabled == build.CgoEnabled {
+			cfg.BuildContext.CgoEnabled = build.CgoDisabled
+		}
+		if cfg.BuildBuildvcs == "true" {
+			base.Fatalf("go: -buildvcs=true is not allowed when GORESTRICTEDBUILD=1")
+		}
+		cfg.BuildBuildvcs = "false"
+		if cfg.BuildToolchainName == "gccgo" {
+			base.Fatalf("go: -compiler=gccgo is not allowed when GORESTRICTEDBUILD=1")
+		}
+		if cfg.BuildASan {
+			base.Fatalf("go: -asan is not allowed when GORESTRICTEDBUILD=1")
+		}
+		if cfg.BuildMSan {
+			base.Fatalf("go: -msan is not allowed when GORESTRICTEDBUILD=1")
+		}
+		if cfg.BuildLinkshared {
+			base.Fatalf("go: -linkshared is not allowed when GORESTRICTEDBUILD=1")
+		}
+		switch cfg.BuildBuildmode {
+		case "c-archive", "c-shared", "shared", "plugin":
+			base.Fatalf("go: -buildmode=%s is not allowed when GORESTRICTEDBUILD=1", cfg.BuildBuildmode)
+		}
+	}
+
+	// Check CGO_ENABLED=bindings here rather than at startup, so that
+	// commands like go env, go version, and go help keep working with a
+	// saved CGO_ENABLED=bindings setting.
+	if cfg.BuildContext.CgoEnabled == build.CgoBindings {
+		if !platform.CgoSupported(cfg.Goos, cfg.Goarch) {
+			base.Fatalf("go: CGO_ENABLED=bindings is not supported on %s/%s", cfg.Goos, cfg.Goarch)
+		}
+		if cfg.Experiment != nil && !cfg.Experiment.CgoBindings {
+			base.Fatalf("go: CGO_ENABLED=bindings requires GOEXPERIMENT=cgobindings")
+		}
+		if cfg.BuildContext.Compiler != "gc" {
+			base.Fatalf("go: CGO_ENABLED=bindings is not supported with -compiler=%s", cfg.BuildContext.Compiler)
+		}
+	}
+
 	modload.Init(ld)
+	if _, err := buildcfg.ParseGowasm(cfg.GOWASM); err != nil {
+		base.Fatal(err)
+	}
 	instrumentInit()
 	buildModeInit()
 	initCompilerConcurrencyPool()
@@ -192,9 +242,13 @@ func instrumentInit() {
 
 	// Check that cgo is enabled.
 	// Note: On macOS, -race does not require cgo. -asan and -msan still do.
-	if !cfg.BuildContext.CgoEnabled && (cfg.Goos != "darwin" || cfg.BuildASan || cfg.BuildMSan) {
+	// With CGO_ENABLED=bindings, -race imports the race runtime's C library
+	// dependencies dynamically and does not require a C toolchain.
+	if cfg.BuildContext.CgoEnabled != build.CgoEnabled && !(cfg.BuildContext.CgoEnabled == build.CgoBindings && cfg.BuildRace) && (cfg.Goos != "darwin" || cfg.BuildASan || cfg.BuildMSan) {
 		if runtime.GOOS != cfg.Goos || runtime.GOARCH != cfg.Goarch {
 			fmt.Fprintf(os.Stderr, "go: %s requires cgo\n", modeFlag)
+		} else if cfg.BuildRace && cfg.Experiment != nil && cfg.Experiment.CgoBindings {
+			fmt.Fprintf(os.Stderr, "go: %s requires cgo; enable cgo by setting CGO_ENABLED=1 or CGO_ENABLED=bindings\n", modeFlag)
 		} else {
 			fmt.Fprintf(os.Stderr, "go: %s requires cgo; enable cgo by setting CGO_ENABLED=1\n", modeFlag)
 		}
@@ -383,6 +437,9 @@ var compiler struct {
 // It returns a non-nil error if the compiler matches a known version schema but
 // the version could not be parsed, or if $(go env CC) could not be determined.
 func compilerVersion() (version, error) {
+	if cfg.RestrictedBuild() {
+		return version{}, errors.New("C compiler invocation is not allowed when GORESTRICTEDBUILD=1")
+	}
 	compiler.Once.Do(func() {
 		compiler.err = func() error {
 			compiler.name = "unknown"

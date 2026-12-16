@@ -1,0 +1,200 @@
+# Tests of go.vet files in go test for the standard library,
+# whose go.vet files are always read.
+# An overlay adds a go.vet file to GOROOT/src/fmt, and two
+# analyzers: zzcheck, in a top-level internal package of std
+# (internal/zzcheck), visible throughout std but not to user code,
+# and zzpublic, in a public package (fmt/zzpublic).
+
+[short] skip 'builds and runs an analysis tool'
+
+env GOEXPERIMENT=vetfiles
+
+echo {"Replace":{"$GOROOT/src/fmt/go.vet":"$WORK/gopath/src/fmt_go.vet","$GOROOT/src/internal/zzcheck/zzcheck.go":"$WORK/gopath/src/zzcheck.go","$GOROOT/src/fmt/zzpublic/zzpublic.go":"$WORK/gopath/src/zzpublic.go"}}
+cp stdout overlay.json
+replace '\\' '\\\\' overlay.json # escape Windows backslashes
+
+# A "." declaration in std applies to the std package itself.
+# (The analyzer is in an internal package of std, which fmt can see.)
+# Its diagnostics are followed by the declaration that enabled it,
+# as it is not in the vet suite.
+! go test -overlay=overlay.json -run=^$ fmt
+stderr 'fmt[/\\]doc.go:\d+:1: zzcheck$'
+stderr 'fmt[/\\]go.vet:1:1: \tfrom analyzer "zzcheck" \(internal/zzcheck.Analyzer\), enabled here$'
+
+# An "importers" declaration in std applies to user packages that
+# import it, even if they cannot see the analyzer: both zzpublic and
+# zzcheck (internal to std) apply. The declarations are reported as
+# provenance, as their analyzers are not in the vet suite; zzcheck,
+# which d cannot see, is identified only by its Name.
+! go test -overlay=overlay.json ./d
+stderr 'd.go:1:1: zzpublic$'
+stderr 'd.go:1:1: zzcheck$'
+stderr 'fmt[/\\]go.vet:2:1: \tfrom analyzer "zzcheck", enabled here$'
+stderr 'fmt[/\\]go.vet:3:1: \tfrom analyzer "zzpublic" \(fmt/zzpublic.Analyzer\), enabled here$'
+
+# The standard library's go.vet files are not special: -vet=all
+# changes nothing, and the names of -vet=names select among the
+# analyzers they enable, whether in the vet suite or not.
+! go test -overlay=overlay.json -vet=all ./d
+stderr 'd.go:1:1: zzpublic$'
+stderr 'd.go:1:1: zzcheck$'
+! go test -overlay=overlay.json -vet=zzpublic ./d
+stderr 'd.go:1:1: zzpublic$'
+! stderr ': zzcheck$'
+
+# The go.vet files of user packages are read too: a user package can
+# disable the internal analyzer by name.
+! go test -overlay=overlay.json ./dquiet
+stderr 'dquiet.go:1:1: zzpublic$'
+! stderr ': zzcheck$'
+
+# The internal analyzer does apply to std importers of fmt.
+! go test -overlay=overlay.json -run=^$ log
+stderr 'log[/\\]log.go:\d+:1: zzcheck$'
+stderr 'log[/\\]log.go:\d+:1: zzpublic$'
+
+# Without the overlay, fmt's own declarations (printf) find nothing.
+go test ./d
+
+# The declarations of the standard library apply also to packages that
+# belong to no module.
+env GO111MODULE=off
+cd e
+! go test -overlay=$WORK/gopath/src/overlay.json .
+stderr 'e.go:1:1: zzpublic$'
+stderr 'e.go:1:1: zzcheck$'
+cd $WORK/gopath/src
+env GO111MODULE=
+
+# Std packages, including those that use cgo, are analyzed as
+# dependencies of user packages: helper's facts are computed for
+# os/user and net and their dependencies.
+! go test ./c
+stderr 'c.go:1:1: beta: 2 imports analyzed$'
+
+-- go.mod --
+module example.com/m
+
+go 1.26
+-- fmt_go.vet --
+enable . internal/zzcheck.Analyzer
+enable importers internal/zzcheck.Analyzer
+enable importers fmt/zzpublic.Analyzer
+
+// The declarations are not imports: zzcheck (which imports fmt)
+// is not linked into fmt.
+-- zzcheck.go --
+// Package zzcheck defines a test analyzer in the standard library.
+package zzcheck
+
+import "go/analysis"
+
+var Analyzer = &analysis.Analyzer{
+	Name: "zzcheck",
+	Doc:  "report the analyzer name",
+	Run: func(pass *analysis.Pass) (any, error) {
+		pass.Reportf(pass.Files[0].Package, "%s", pass.Analyzer.Name)
+		return nil, nil
+	},
+}
+-- zzpublic.go --
+// Package zzpublic defines a public test analyzer in the standard library.
+package zzpublic
+
+import "go/analysis"
+
+var Analyzer = &analysis.Analyzer{
+	Name: "zzpublic",
+	Doc:  "report the analyzer name",
+	Run: func(pass *analysis.Pass) (any, error) {
+		pass.Reportf(pass.Files[0].Package, "%s", pass.Analyzer.Name)
+		return nil, nil
+	},
+}
+-- e/e.go --
+package e
+
+import "fmt"
+
+func F() { fmt.Println() }
+-- e/e_test.go --
+package e
+-- dquiet/dquiet.go --
+package dquiet
+
+import "fmt"
+
+func F() { fmt.Println() }
+-- dquiet/go.vet --
+disable . "zzcheck"
+-- d/d.go --
+package d
+
+import "fmt"
+
+func F() { fmt.Println() }
+-- d/d_test.go --
+package d
+-- c/c.go --
+package c
+
+import (
+	"net"
+	"os/user"
+)
+
+var _ = net.Dial
+var _ = user.Current
+-- c/c_test.go --
+package c
+-- c/go.vet --
+enable . example.com/m/beta.Analyzer
+-- helper/helper.go --
+// Package helper defines an analyzer that uses facts.
+// Its result is the number of direct imports that have its fact.
+package helper
+
+import (
+	"go/analysis"
+	"reflect"
+)
+
+type seen struct{ Path string }
+
+func (*seen) AFact() {}
+
+var Analyzer = &analysis.Analyzer{
+	Name:       "helper",
+	Doc:        "count the imports analyzed by helper",
+	FactTypes:  []analysis.Fact{new(seen)},
+	ResultType: reflect.TypeFor[int](),
+	Run: func(pass *analysis.Pass) (any, error) {
+		pass.ExportPackageFact(&seen{pass.Pkg.Path()})
+		n := 0
+		for _, imp := range pass.Pkg.Imports() {
+			if pass.ImportPackageFact(imp, new(seen)) {
+				n++
+			}
+		}
+		return n, nil
+	},
+}
+-- beta/beta.go --
+// Package beta defines an analyzer that requires helper.
+package beta
+
+import (
+	"go/analysis"
+
+	"example.com/m/helper"
+)
+
+var Analyzer = &analysis.Analyzer{
+	Name:     "beta",
+	Doc:      "report the analyzer name and the result of helper",
+	Requires: []*analysis.Analyzer{helper.Analyzer},
+	Run: func(pass *analysis.Pass) (any, error) {
+		pass.Reportf(pass.Files[0].Package, "%s: %d imports analyzed", pass.Analyzer.Name, pass.ResultOf[helper.Analyzer].(int))
+		return nil, nil
+	},
+}

@@ -55,14 +55,18 @@ func TestTransportInitEndpointError(t *testing.T) {
 		activeConns: make(map[*clientConn]struct{}),
 	}
 
-	if err := tr.initEndpoint(); err == nil {
-		t.Fatal("initEndpoint() = nil, want error")
+	endpoint, err := tr.endpoint()
+	if err == nil {
+		t.Fatal("tr.endpoint() = nil, want error")
 	}
-	if tr.endpoint != nil {
-		t.Errorf("after failed initEndpoint, transport.endpoint = %v, want nil", tr.endpoint)
+	if endpoint != nil {
+		t.Errorf("after failed tr.endpoint(), returned endpoint = %v, want nil", endpoint)
+	}
+	if tr.lazyEndpoint != nil {
+		t.Errorf("after failed tr.endpoint(), transport.lazyEndpoint = %v, want nil", tr.lazyEndpoint)
 	}
 	if !conn.closed {
-		t.Errorf("after failed initEndpoint, the net.PacketConn was not closed")
+		t.Errorf("after failed tr.endpoint(), the net.PacketConn was not closed")
 	}
 
 	// dial must report the error rather than panicking on the nil endpoint.
@@ -89,13 +93,16 @@ func TestTransportServerCreatesBidirectionalStream(t *testing.T) {
 func TestClientConnMethods(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var called bool
-		hook := func() {
+		hook := func() error {
+			t.Helper()
 			if called {
 				t.Error("state hook was unexpectedly called")
 			}
 			called = true
+			return nil
 		}
 		verifyHookWasCalled := func() {
+			t.Helper()
 			if !called {
 				t.Error("state hook was unexpectedly not called")
 			}
@@ -172,6 +179,23 @@ func TestClientConnMethods(t *testing.T) {
 			verifyHookWasCalled()
 		}
 
+		// RoundTrip with NoBody response.
+		{
+			req, _ := http.NewRequest("HEAD", "https://example.com/", nil)
+			rt := tc.roundTrip(req)
+			st := tc.wantStream(streamTypeRequest)
+			st.wantHeaders(nil)
+			st.writeHeaders(http.Header{":status": []string{"200"}})
+			resp := rt.response()
+			if resp.StatusCode != 200 {
+				t.Errorf("resp.StatusCode = %v, want 200", resp.StatusCode)
+			}
+			if inFlight := tc.cc.InFlight(); inFlight != 0 {
+				t.Errorf("after RoundTrip with no response body, cc.InFlight() = %v, want 0", inFlight)
+			}
+			verifyHookWasCalled()
+		}
+
 		// Connection closure.
 		if err := tc.cc.Reserve(); err != nil {
 			t.Fatalf("cc.Reserve() failed: %v", err)
@@ -187,6 +211,125 @@ func TestClientConnMethods(t *testing.T) {
 		}
 		if inFlight := tc.cc.InFlight(); inFlight != 0 {
 			t.Errorf("after connection is closed, cc.InFlight() = %v, want 0", inFlight)
+		}
+	})
+}
+
+func TestClientConnGoaway(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		hookCalled := false
+		tc := newTestClientConnWithHook(t, func() error {
+			hookCalled = true
+			return nil
+		})
+		tc.greet()
+
+		req1, _ := http.NewRequest("GET", "https://example.com/1", nil)
+		rt1 := tc.roundTrip(req1)
+		st1 := tc.wantStream(streamTypeRequest)
+		st1.wantHeaders(nil)
+
+		req2, _ := http.NewRequest("GET", "https://example.com/2", nil)
+		rt2 := tc.roundTrip(req2)
+		st2 := tc.wantStream(streamTypeRequest)
+		st2.wantHeaders(nil)
+
+		// Server processes the first request (stream 0), but not the second one (stream 4).
+		tc.control.writeGoaway(4)
+		synctest.Wait()
+		if !hookCalled {
+			t.Errorf("state hook was not called after GOAWAY")
+		}
+		if err := tc.cc.Err(); err == nil {
+			t.Errorf("after GOAWAY, cc.Err() = nil, want error")
+		}
+		if avail := tc.cc.Available(); avail != 0 {
+			t.Errorf("after GOAWAY, cc.Available() = %v, want 0", avail)
+		}
+		req3, _ := http.NewRequest("GET", "https://example.com/3", nil)
+		if _, err := tc.cc.RoundTrip(req3); !errors.Is(err, errGoaway) {
+			t.Errorf("after GOAWAY, cc.RoundTrip() = %v, want %v", err, errGoaway)
+		}
+
+		st2.Reset(uint64(errH3RequestRejected))
+		if err := rt2.err(); !errors.Is(err, errRequestRejected) {
+			t.Errorf("rejected request: RoundTrip error = %v, want %v", err, errRequestRejected)
+		}
+
+		st1.writeHeaders(http.Header{":status": {"200"}})
+		rt1.wantStatus(200)
+	})
+}
+
+func TestClientConnGoawayInvalidID(t *testing.T) {
+	for _, tt := range []struct {
+		name       string
+		streamIDs  []int64
+		wantClosed bool
+	}{{
+		name:       "server-initiated stream",
+		streamIDs:  []int64{1},
+		wantClosed: true,
+	}, {
+		name:       "unidirectional stream",
+		streamIDs:  []int64{2},
+		wantClosed: true,
+	}, {
+		name:      "decreasing ID",
+		streamIDs: []int64{8, 4},
+	}, {
+		name:       "increasing ID",
+		streamIDs:  []int64{4, 8},
+		wantClosed: true,
+	}} {
+		synctest.Subtest(t, tt.name, func(t *testing.T) {
+			tc := newTestClientConn(t)
+			tc.greet()
+			for _, id := range tt.streamIDs {
+				tc.control.writeGoaway(id)
+			}
+			if tt.wantClosed {
+				tc.wantClosed("after GOAWAY with invalid stream ID", errH3IDError)
+			} else {
+				tc.wantNotClosed("after GOAWAY with valid stream IDs")
+			}
+		})
+	}
+}
+
+func TestClientConnGoawayConsumesReservation(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		called := false
+		tc := newTestClientConnWithHook(t, func() error {
+			called = true
+			return nil
+		})
+		tc.greet()
+
+		// The pool reserves the conn, then GOAWAY arrives before RoundTrip.
+		if err := tc.cc.Reserve(); err != nil {
+			t.Fatalf("cc.Reserve() = %v", err)
+		}
+		tc.control.writeGoaway(0)
+		synctest.Wait()
+		if !called {
+			t.Fatalf("state hook not called after GOAWAY")
+		}
+		if got := tc.cc.InFlight(); got != 1 {
+			t.Fatalf("after GOAWAY, cc.InFlight() = %v, want 1", got)
+		}
+
+		called = false
+		req, _ := http.NewRequest("GET", "https://example.com/", nil)
+		if _, err := tc.cc.RoundTrip(req); !errors.Is(err, errGoaway) {
+			t.Fatalf("cc.RoundTrip() = %v, want %v", err, errGoaway)
+		}
+		if got := tc.cc.InFlight(); got != 0 {
+			t.Fatalf("after RoundTrip, cc.InFlight() = %v, want 0", got)
+		}
+		// The pool must learn that the drained conn is now idle.
+		if !called {
+			t.Errorf("state hook not called after RoundTrip consumed the reservation and returned errGoaway")
 		}
 	})
 }
@@ -553,6 +696,14 @@ func (ts *testQUICStream) wantGoaway(wantID int64) {
 	}
 }
 
+func (ts *testQUICStream) writeGoaway(id int64) {
+	ts.t.Helper()
+	ts.writeVarint(int64(frameTypeGoaway))
+	ts.writeVarint(int64(sizeVarint(uint64(id))))
+	ts.writeVarint(id)
+	ts.Flush()
+}
+
 func (ts *testQUICStream) writePushPromise(pushID int64, h http.Header) {
 	ts.t.Helper()
 	headers := ts.encodeHeaders(h)
@@ -597,12 +748,12 @@ type testClientConn struct {
 	control *testQUICStream
 }
 
-func newTestClientConnWithHook(t testing.TB, stateHook func()) *testClientConn {
+func newTestClientConnWithHook(t testing.TB, stateHook func() error) *testClientConn {
 	e1, e2 := newQUICEndpointPair(t)
 	tr := &transport{
-		endpoint:    e1,
-		tr1:         new(http.Transport),
-		activeConns: make(map[*clientConn]struct{}),
+		lazyEndpoint: e1,
+		tr1:          new(http.Transport),
+		activeConns:  make(map[*clientConn]struct{}),
 	}
 
 	cc, err := tr.dial(t.Context(), e2.LocalAddr().String(), testTLSConfig, stateHook)
@@ -650,13 +801,19 @@ func (tc *testClientConn) greet() {
 
 type testRoundTrip struct {
 	t       testing.TB
+	donec   chan struct{}
 	resp    *http.Response
 	respErr error
 }
 
 func (rt *testRoundTrip) done() bool {
 	synctest.Wait()
-	return rt.resp != nil || rt.respErr != nil
+	select {
+	case <-rt.donec:
+		return true
+	default:
+		return false
+	}
 }
 
 func (rt *testRoundTrip) result() (*http.Response, error) {
@@ -739,8 +896,12 @@ func (rt *testRoundTrip) wantBody(want []byte) {
 }
 
 func (tc *testClientConn) roundTrip(req *http.Request) *testRoundTrip {
-	rt := &testRoundTrip{t: tc.t}
+	rt := &testRoundTrip{
+		t:     tc.t,
+		donec: make(chan struct{}),
+	}
 	go func() {
+		defer close(rt.donec)
 		rt.resp, rt.respErr = tc.cc.RoundTrip(req)
 	}()
 	return rt

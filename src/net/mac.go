@@ -103,21 +103,35 @@ error:
 }
 
 // MarshalText implements the [encoding.TextMarshaler] interface.
-// The encoding is the same as the one returned by [HardwareAddr.String].
-// This will be enabled in a future Go release; see issue #29678.
+// With 'GODEBUG=netmarshal=1', default starting in Go 1.30, the output
+// is the same as [HardwareAddr.String].
+// With 'GODEBUG=netmarshal=0', default in Go 1.28, the output
+// is the base64 encoding of underlying bytes.
+// When len(a) is zero, it returns an empty slice.
+// Invalid HardwareAddr values are always encoded as base64 strings
+// with no error.
 func (a HardwareAddr) MarshalText() ([]byte, error) {
 	// For backward compatibility, marshal as plain []byte.
 	if netmarshalOld() {
 		return base64Encode(a), nil
 	}
 
-	return []byte(a.String()), nil
+	switch len(a) {
+	case 0, 6, 8, 20:
+		return []byte(a.String()), nil
+	default:
+		// ParseMAC only accepts 6, 8, or 20 byte addresses,
+		// so for backward compatibility fall back to the old
+		// marshaling for any other length.
+		return base64Encode(a), nil
+	}
 }
 
 // UnmarshalText implements the [encoding.TextUnmarshaler] interface.
-// In older Go versions the JSON encoding of HardwareAddr was
-// that of a []byte. In order to support new Go programs reading JSON
-// encodings produced by old Go programs, we support the []byte encoding.
+// See [ParseMAC] for supported formats.
+// For backwards compatibility, UnmarshalText additionally supports
+// the base64 encoding of the underlying HardwareAddr bytes,
+// See [HardwareAddr.MarshalText] for details.
 func (a *HardwareAddr) UnmarshalText(text []byte) error {
 	hw, err := ParseMAC(string(text))
 	if err == nil {

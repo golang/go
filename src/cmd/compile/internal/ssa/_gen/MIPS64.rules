@@ -193,14 +193,14 @@
 (SignExt32to64 ...) => (MOVWreg ...)
 
 // float <=> int conversion
-(Cvt32to32F ...) => (MOVWF ...)
-(Cvt32to64F ...) => (MOVWD ...)
-(Cvt64to32F ...) => (MOVVF ...)
-(Cvt64to64F ...) => (MOVVD ...)
-(Cvt32Fto32 ...) => (TRUNCFW ...)
-(Cvt64Fto32 ...) => (TRUNCDW ...)
-(Cvt32Fto64 ...) => (TRUNCFV ...)
-(Cvt64Fto64 ...) => (TRUNCDV ...)
+(Cvt32to32F <t> x) => (MOVWF (MOVWgpfp <t> x))
+(Cvt32to64F <t> x) => (MOVWD (MOVWgpfp <t> x))
+(Cvt64to32F <t> x) => (MOVVF (MOVVgpfp <t> x))
+(Cvt64to64F <t> x) => (MOVVD (MOVVgpfp <t> x))
+(Cvt32Fto32 <t> x) => (MOVWfpgp (TRUNCFW <t> x))
+(Cvt64Fto32 <t> x) => (MOVWfpgp (TRUNCDW <t> x))
+(Cvt32Fto64 <t> x) => (MOVVfpgp (TRUNCFV <t> x))
+(Cvt64Fto64 <t> x) => (MOVVfpgp (TRUNCDV <t> x))
 (Cvt32Fto64F ...) => (MOVFD ...)
 (Cvt64Fto32F ...) => (MOVDF ...)
 
@@ -217,7 +217,7 @@
 (Eq(32|64)F x y) => (FPFlagTrue (CMPEQ(F|D) x y))
 
 (Neq8 x y)  => (SGTU (XOR (ZeroExt8to64 x) (ZeroExt8to64 y)) (MOVVconst [0]))
-(Neq16 x y) => (SGTU (XOR (ZeroExt16to32 x) (ZeroExt16to64 y)) (MOVVconst [0]))
+(Neq16 x y) => (SGTU (XOR (ZeroExt16to64 x) (ZeroExt16to64 y)) (MOVVconst [0]))
 (Neq32 x y) => (SGTU (XOR (ZeroExt32to64 x) (ZeroExt32to64 y)) (MOVVconst [0]))
 (Neq64 x y) => (SGTU (XOR x y) (MOVVconst [0]))
 (NeqPtr x y) => (SGTU (XOR x y) (MOVVconst [0]))
@@ -394,8 +394,10 @@
 (MOVFload  [off] {sym} ptr (MOVWstore [off] {sym} ptr val _)) => (MOVWgpfp val)
 
 // If the memory load and store operations use the same ptr, they are combined into a direct move operation between registers.
-(MOV(V|W|H|B)load [off] {sym} ptr (MOV(V|W|H|B)store [off] {sym} ptr x _)) => (MOV(V|W|H|B)reg x)
-(MOV(W|H|B)Uload  [off] {sym} ptr (MOV(W|H|B)store   [off] {sym} ptr x _)) => (MOV(W|H|B)Ureg  x)
+(MOVVload [off] {sym} ptr (MOVVstore [off] {sym} ptr x _)) && v.Type.HasPointers() == x.Type.HasPointers() => x
+(MOVVload [off] {sym} ptr (MOVVstore [off] {sym} ptr x mem)) && v.Type.HasPointers() != x.Type.HasPointers() => @v.Args[1].Block (Convert <v.Type> x mem)
+(MOV(W|H|B)load  [off] {sym} ptr (MOV(W|H|B)store [off] {sym} ptr x _)) => (MOV(W|H|B)reg  x)
+(MOV(W|H|B)Uload [off] {sym} ptr (MOV(W|H|B)store [off] {sym} ptr x _)) => (MOV(W|H|B)Ureg x)
 
 // Similarly for stores, if we see a store after FPR <=> GPR move, then redirect store to use the other register set.
 (MOVVstore [off] {sym} ptr (MOVVfpgp val) mem) => (MOVDstore [off] {sym} ptr val mem)
@@ -484,6 +486,11 @@
 
 (AtomicAnd32 ...) => (LoweredAtomicAnd32 ...)
 (AtomicOr32  ...) => (LoweredAtomicOr32  ...)
+
+(AtomicAnd32value ...) => (LoweredAtomicAnd32value ...)
+(AtomicAnd64value ...) => (LoweredAtomicAnd64value ...)
+(AtomicOr32value ...) => (LoweredAtomicOr32value ...)
+(AtomicOr64value ...) => (LoweredAtomicOr64value ...)
 
 // checks
 (NilCheck ...) => (LoweredNilCheck ...)
@@ -635,37 +642,37 @@
 	(MOVDstore [off1+int32(off2)] {ssa.MergeSym(sym1,sym2)} ptr val mem)
 
 // don't extend after proper load
-(MOVBreg x:(MOVBload _ _)) => (MOVVreg x)
-(MOVBUreg x:(MOVBUload _ _)) => (MOVVreg x)
-(MOVHreg x:(MOVBload _ _)) => (MOVVreg x)
-(MOVHreg x:(MOVBUload _ _)) => (MOVVreg x)
-(MOVHreg x:(MOVHload _ _)) => (MOVVreg x)
-(MOVHUreg x:(MOVBUload _ _)) => (MOVVreg x)
-(MOVHUreg x:(MOVHUload _ _)) => (MOVVreg x)
-(MOVWreg x:(MOVBload _ _)) => (MOVVreg x)
-(MOVWreg x:(MOVBUload _ _)) => (MOVVreg x)
-(MOVWreg x:(MOVHload _ _)) => (MOVVreg x)
-(MOVWreg x:(MOVHUload _ _)) => (MOVVreg x)
-(MOVWreg x:(MOVWload _ _)) => (MOVVreg x)
-(MOVWUreg x:(MOVBUload _ _)) => (MOVVreg x)
-(MOVWUreg x:(MOVHUload _ _)) => (MOVVreg x)
-(MOVWUreg x:(MOVWUload _ _)) => (MOVVreg x)
+(MOVBreg x:(MOVBload _ _)) && ssa.WidenType(x, v.Type) => x
+(MOVBUreg x:(MOVBUload _ _)) && ssa.WidenType(x, v.Type) => x
+(MOVHreg x:(MOVBload _ _)) && ssa.WidenType(x, v.Type) => x
+(MOVHreg x:(MOVBUload _ _)) && ssa.WidenType(x, v.Type) => x
+(MOVHreg x:(MOVHload _ _)) && ssa.WidenType(x, v.Type) => x
+(MOVHUreg x:(MOVBUload _ _)) && ssa.WidenType(x, v.Type) => x
+(MOVHUreg x:(MOVHUload _ _)) && ssa.WidenType(x, v.Type) => x
+(MOVWreg x:(MOVBload _ _)) && ssa.WidenType(x, v.Type) => x
+(MOVWreg x:(MOVBUload _ _)) && ssa.WidenType(x, v.Type) => x
+(MOVWreg x:(MOVHload _ _)) && ssa.WidenType(x, v.Type) => x
+(MOVWreg x:(MOVHUload _ _)) && ssa.WidenType(x, v.Type) => x
+(MOVWreg x:(MOVWload _ _)) && ssa.WidenType(x, v.Type) => x
+(MOVWUreg x:(MOVBUload _ _)) && ssa.WidenType(x, v.Type) => x
+(MOVWUreg x:(MOVHUload _ _)) && ssa.WidenType(x, v.Type) => x
+(MOVWUreg x:(MOVWUload _ _)) && ssa.WidenType(x, v.Type) => x
 
 // fold double extensions
-(MOVBreg x:(MOVBreg _)) => (MOVVreg x)
-(MOVBUreg x:(MOVBUreg _)) => (MOVVreg x)
-(MOVHreg x:(MOVBreg _)) => (MOVVreg x)
-(MOVHreg x:(MOVBUreg _)) => (MOVVreg x)
-(MOVHreg x:(MOVHreg _)) => (MOVVreg x)
-(MOVHUreg x:(MOVBUreg _)) => (MOVVreg x)
-(MOVHUreg x:(MOVHUreg _)) => (MOVVreg x)
-(MOVWreg x:(MOVBreg _)) => (MOVVreg x)
-(MOVWreg x:(MOVBUreg _)) => (MOVVreg x)
-(MOVWreg x:(MOVHreg _)) => (MOVVreg x)
-(MOVWreg x:(MOVWreg _)) => (MOVVreg x)
-(MOVWUreg x:(MOVBUreg _)) => (MOVVreg x)
-(MOVWUreg x:(MOVHUreg _)) => (MOVVreg x)
-(MOVWUreg x:(MOVWUreg _)) => (MOVVreg x)
+(MOVBreg x:(MOVBreg _)) && ssa.WidenType(x, v.Type) => x
+(MOVBUreg x:(MOVBUreg _)) && ssa.WidenType(x, v.Type) => x
+(MOVHreg x:(MOVBreg _)) && ssa.WidenType(x, v.Type) => x
+(MOVHreg x:(MOVBUreg _)) && ssa.WidenType(x, v.Type) => x
+(MOVHreg x:(MOVHreg _)) && ssa.WidenType(x, v.Type) => x
+(MOVHUreg x:(MOVBUreg _)) && ssa.WidenType(x, v.Type) => x
+(MOVHUreg x:(MOVHUreg _)) && ssa.WidenType(x, v.Type) => x
+(MOVWreg x:(MOVBreg _)) && ssa.WidenType(x, v.Type) => x
+(MOVWreg x:(MOVBUreg _)) && ssa.WidenType(x, v.Type) => x
+(MOVWreg x:(MOVHreg _)) && ssa.WidenType(x, v.Type) => x
+(MOVWreg x:(MOVWreg _)) && ssa.WidenType(x, v.Type) => x
+(MOVWUreg x:(MOVBUreg _)) && ssa.WidenType(x, v.Type) => x
+(MOVWUreg x:(MOVHUreg _)) && ssa.WidenType(x, v.Type) => x
+(MOVWUreg x:(MOVWUreg _)) && ssa.WidenType(x, v.Type) => x
 
 // don't extend before store
 (MOVBstore [off] {sym} ptr (MOVBreg x) mem) => (MOVBstore [off] {sym} ptr x mem)
@@ -680,14 +687,6 @@
 (MOVHstore [off] {sym} ptr (MOVWUreg x) mem) => (MOVHstore [off] {sym} ptr x mem)
 (MOVWstore [off] {sym} ptr (MOVWreg x) mem) => (MOVWstore [off] {sym} ptr x mem)
 (MOVWstore [off] {sym} ptr (MOVWUreg x) mem) => (MOVWstore [off] {sym} ptr x mem)
-
-// if a register move has only 1 use, just use the same register without emitting instruction
-// MOVVnop doesn't emit instruction, only for ensuring the type.
-(MOVVreg x) && x.Uses == 1 => (MOVVnop x)
-
-// TODO: we should be able to get rid of MOVVnop all together.
-// But for now, this is enough to get rid of lots of them.
-(MOVVnop (MOVVconst [c])) => (MOVVconst [c])
 
 // fold constant into arithmetic ops
 (ADDV x (MOVVconst <t> [c])) && ssa.Is32Bit(c) && !t.IsPtr() => (ADDVconst [c] x)
@@ -769,7 +768,6 @@
 (MOVHUreg (MOVVconst [c])) => (MOVVconst [int64(uint16(c))])
 (MOVWreg  (MOVVconst [c])) => (MOVVconst [int64(int32(c))])
 (MOVWUreg (MOVVconst [c])) => (MOVVconst [int64(uint32(c))])
-(MOVVreg  (MOVVconst [c])) => (MOVVconst [c])
 (LoweredAtomicStore(32|64) ptr (MOVVconst [0]) mem) => (LoweredAtomicStorezero(32|64) ptr mem)
 (LoweredAtomicAdd32 ptr (MOVVconst [c]) mem) && ssa.Is32Bit(c) => (LoweredAtomicAddconst32 [int32(c)] ptr mem)
 (LoweredAtomicAdd64 ptr (MOVVconst [c]) mem) && ssa.Is32Bit(c) => (LoweredAtomicAddconst64 [c] ptr mem)

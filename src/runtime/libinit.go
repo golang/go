@@ -8,6 +8,7 @@ package runtime
 
 import (
 	"internal/abi"
+	"internal/goexperiment"
 	"unsafe"
 )
 
@@ -26,6 +27,13 @@ var rt0LibGoFn uintptr
 //go:nowritebarrierrec
 //go:nosplit
 func libInit() {
+	// On Darwin, Mach-O __mod_init_func runs go.o's _rt0_*_darwin_lib
+	// before host object constructors such as _cgo_sanitizer_init. Probe
+	// for C/C++ TSAN synchronously before libpreinit and runtime startup.
+	if goexperiment.RuntimeCgoPurego && cgoInitTSan != nil {
+		cgoInitTSan()
+	}
+
 	// Synchronous initialization.
 	libpreinit()
 
@@ -38,7 +46,12 @@ func libInit() {
 
 	// Asynchronous initialization.
 	// Prefer creating a thread via cgo if it is available.
-	if _cgo_sys_thread_create != nil {
+	if goexperiment.RuntimeCgoPurego && cgoSysThreadCreate != nil {
+		if cgoSysThreadCreate(noescape(fn)) != 0 {
+			writeErrStr(failthreadcreate)
+			exit(1)
+		}
+	} else if _cgo_sys_thread_create != nil {
 		// No g because the TLS is not set up until later in rt0_go.
 		asmcgocall_no_g(_cgo_sys_thread_create, fn)
 	} else {

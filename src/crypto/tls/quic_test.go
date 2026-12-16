@@ -7,6 +7,7 @@ package tls
 import (
 	"bytes"
 	"context"
+	"crypto/tls/internal/fips140tls"
 	"errors"
 	"fmt"
 	"net"
@@ -358,7 +359,7 @@ func TestQUICPostHandshakeClientAuthentication(t *testing.T) {
 	certReq := new(certificateRequestMsgTLS13)
 	certReq.ocspStapling = true
 	certReq.scts = true
-	certReq.supportedSignatureAlgorithms = supportedSignatureAlgorithms(VersionTLS13, VersionTLS13)
+	certReq.supportedSignatureAlgorithms = supportedSignatureAlgorithms(VersionTLS13, VersionTLS13, fips140tls.Required())
 	certReqBytes, err := certReq.marshal()
 	if err != nil {
 		t.Fatal(err)
@@ -467,22 +468,26 @@ func TestQUICECHKeyError(t *testing.T) {
 	cli := newTestQUICClient(t, clientConfig)
 	cli.conn.SetTransportParameters(nil)
 	srv := newTestQUICServer(t, serverConfig)
-
-	if err := runTestQUICConnection(context.Background(), cli, srv, nil); err != errTransportParametersRequired {
-		t.Fatalf("handshake with no client parameters: %v; want errTransportParametersRequired", err)
-	}
 	srv.conn.SetTransportParameters(nil)
-	if err := runTestQUICConnection(context.Background(), cli, srv, nil); err == nil {
+	// Since adding ECH GREASE the client sends a GREASE'd ECH extension on every
+	// TLS 1.3 ClientHello, so the server invokes GetEncryptedClientHelloKeys
+	// during readClientHello and aborts before EncryptedExtensions are built.
+	//
+	// runTestQUICConnection short-circuits the event loop when HandleData errors,
+	// so the server-side gotError is never polled. Instead, we assert against
+	// the returned error directly (it is wrapped with AlertError by quicError).
+	//
+	// Ordering against transport-parameter signalling is covered by
+	// TestQUICDelayedTransportParameters.
+	err := runTestQUICConnection(context.Background(), cli, srv, nil)
+	if err == nil {
 		t.Fatalf("handshake with GetEncryptedClientHelloKeys errors: nil, want error")
 	}
-	if srv.gotError == nil {
-		t.Fatalf("after GetEncryptedClientHelloKeys error, server did not see QUICErrorEvent")
+	if _, ok := errors.AsType[AlertError](err); !ok {
+		t.Errorf("connection handshake terminated with error %T (%v), want AlertError", err, err)
 	}
-	if _, ok := errors.AsType[AlertError](srv.gotError); !ok {
-		t.Errorf("connection handshake terminated with error %T, want AlertError", srv.gotError)
-	}
-	if !errors.Is(srv.gotError, getECHKeysError) {
-		t.Errorf("connection handshake terminated with error %v, want error returned by GetEncryptedClientHelloKeys", srv.gotError)
+	if !errors.Is(err, getECHKeysError) {
+		t.Errorf("connection handshake terminated with error %v, want error returned by GetEncryptedClientHelloKeys", err)
 	}
 }
 
@@ -804,5 +809,53 @@ func testQUICEarlyDataDeclined(t *testing.T, server bool) {
 	}
 	if _, srvEarlyData := srv2.readSecret[QUICEncryptionLevelEarly]; srvEarlyData {
 		t.Errorf("server received early data read secret")
+	}
+}
+
+func TestQUICEarlyDataVerifyConnectionFailed(t *testing.T) {
+	clientConfig := &QUICConfig{TLSConfig: testConfigClient()}
+	clientConfig.TLSConfig.MinVersion = VersionTLS13
+	clientConfig.TLSConfig.ClientSessionCache = NewLRUClientSessionCache(1)
+	clientConfig.TLSConfig.NextProtos = []string{"h3"}
+
+	serverConfig := &QUICConfig{TLSConfig: testConfigServer()}
+	serverConfig.TLSConfig.MinVersion = VersionTLS13
+	serverConfig.TLSConfig.NextProtos = []string{"h3"}
+
+	cli := newTestQUICClient(t, clientConfig)
+	cli.conn.SetTransportParameters(nil)
+	srv := newTestQUICServer(t, serverConfig)
+	srv.conn.SetTransportParameters(nil)
+	srv.ticketOpts.EarlyData = true
+	if err := runTestQUICConnection(context.Background(), cli, srv, nil); err != nil {
+		t.Fatalf("error during first connection handshake: %v", err)
+	}
+	if cli.conn.ConnectionState().DidResume {
+		t.Errorf("first connection unexpectedly used session resumption")
+	}
+
+	verifyErr := errors.New("verify connection failed")
+	serverConfig.TLSConfig.VerifyConnection = func(cs ConnectionState) error {
+		return verifyErr
+	}
+
+	cli2 := newTestQUICClient(t, clientConfig)
+	cli2.conn.SetTransportParameters(nil)
+	srv2 := newTestQUICServer(t, serverConfig)
+	// Delay setting server transport parameters until QUICTransportParametersRequired,
+	// so server events are drained before VerifyConnection runs.
+	if err := runTestQUICConnection(context.Background(), cli2, srv2, nil); err != errTransportParametersRequired {
+		t.Fatalf("handshake with no server parameters: %v; want errTransportParametersRequired", err)
+	}
+	if _, srvEarlyData := srv2.readSecret[QUICEncryptionLevelEarly]; srvEarlyData {
+		t.Errorf("server received early data read secret before transport parameters were provided")
+	}
+	srv2.conn.SetTransportParameters(nil)
+	runTestQUICConnection(context.Background(), cli2, srv2, nil)
+	if !errors.Is(srv2.gotError, verifyErr) {
+		t.Errorf("server error = %v; want %v", srv2.gotError, verifyErr)
+	}
+	if _, srvEarlyData := srv2.readSecret[QUICEncryptionLevelEarly]; srvEarlyData {
+		t.Errorf("server received early data read secret despite VerifyConnection failure")
 	}
 }

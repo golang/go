@@ -12,7 +12,7 @@ import "unsafe"
 // CovMetaBlob is a container for holding the meta-data symbol (an
 // RODATA variable) for an instrumented Go package. Here "p" points to
 // the symbol itself, "len" is the length of the sym in bytes, and
-// "hash" is an md5sum for the sym computed by the compiler. When
+// "hash" is an FNV-1a hash for the sym computed by the compiler. When
 // the init function for a coverage-instrumented package executes, it
 // will make a call into the runtime which will create a covMetaBlob
 // object for the package and chain it onto a global list.
@@ -53,7 +53,7 @@ var Meta struct {
 // AddMeta is invoked during package "init" functions by the
 // compiler when compiling for coverage instrumentation; here 'p' is a
 // meta-data blob of length 'dlen' for the package in question, 'hash'
-// is a compiler-computed md5.sum for the blob, 'pkpath' is the
+// is a compiler-computed FNV-1a hash for the blob, 'pkpath' is the
 // package path, 'pkid' is the hard-coded ID that the compiler is
 // using for the package (or -1 if the compiler doesn't think a
 // hard-coded ID is needed), and 'cmode'/'cgran' are the coverage

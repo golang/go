@@ -16,6 +16,7 @@ import (
 	"go/parser"
 	"go/scanner"
 	"go/token"
+	"go/types/internal/validate"
 	"internal/testenv"
 	"os"
 	"path/filepath"
@@ -45,6 +46,7 @@ func TestStdlib(t *testing.T) {
 	}
 
 	testenv.MustHaveGoBuild(t)
+	t.Parallel()
 
 	// Collect non-test files.
 	dirFiles := make(map[string][]string)
@@ -369,7 +371,7 @@ func isExcluded(pkgPath string) bool {
 
 	// Submodules where not all dependencies are available.
 	// See go.dev/issue/46027.
-	if strings.HasPrefix(pkgPath, "simd/archsimd/_gen") {
+	if strings.HasPrefix(pkgPath, "simd/internal/_gen") {
 		return true
 	}
 	if slices.Contains(strings.Split(pkgPath, "/"), "_asm") {
@@ -418,7 +420,13 @@ func typecheckFiles(path string, filenames []string, importer Importer) (*Packag
 		},
 		Importer: importer,
 	}
-	info := Info{Uses: make(map[*ast.Ident]Object)}
+	info := Info{
+		Defs:      make(map[*ast.Ident]Object),
+		Uses:      make(map[*ast.Ident]Object),
+		Implicits: make(map[ast.Node]Object),
+		Types:     make(map[ast.Expr]TypeAndValue),
+		Scopes:    make(map[ast.Node]*Scope),
+	}
 	pkg, _ := conf.Check(path, fset, files, &info)
 	err := errors.Join(errs...)
 	if err != nil {
@@ -426,6 +434,13 @@ func typecheckFiles(path string, filenames []string, importer Importer) (*Packag
 	}
 
 	// Perform checks of API invariants.
+	if vs := validate.CheckInvariants(pkg, &info, false); len(vs) > 0 {
+		errs := make([]error, len(vs))
+		for i, v := range vs {
+			errs[i] = v.Err
+		}
+		return pkg, fmt.Errorf("invariant failure: %v", errors.Join(errs...))
+	}
 
 	// All Objects have a package, except predeclared ones.
 	errorError := Universe.Lookup("error").Type().Underlying().(*Interface).ExplicitMethod(0) // (error).Error

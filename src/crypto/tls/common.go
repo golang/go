@@ -283,7 +283,8 @@ type ConnectionState struct {
 
 	// PeerCertificates are the parsed certificates sent by the peer, in the
 	// order in which they were sent. The first element is the leaf certificate
-	// that the connection is verified against.
+	// that the connection is verified against, the rest are unverified
+	// certificates that can be used as intermediates to build a chain.
 	//
 	// On the client side, it can't be empty. On the server side, it can be
 	// empty if Config.ClientAuth is not RequireAnyClientCert or
@@ -531,6 +532,10 @@ type CertificateRequestInfo struct {
 	// Version is the TLS version that was negotiated for this connection.
 	Version uint16
 
+	// noFIPS140Restrictions mirrors Config.noFIPS140Restrictions for use with
+	// SupportsCertificate.
+	noFIPS140Restrictions bool
+
 	// ctx is the context of the handshake that is in progress.
 	ctx context.Context
 }
@@ -657,11 +662,28 @@ type Config struct {
 	// value of the returned Config.
 	GetConfigForClient func(*ClientHelloInfo) (*Config, error)
 
+	// UPKIRevocation controls checking server certificates against a local
+	// UPKI revocation cache.
+	//
+	// With the zero value, a platform-default cache is automatically used, if
+	// one is available. It rejects certificates reported as revoked, but
+	// permits certificates that are not covered by the cache data or contain no
+	// embedded SCTs. The GODEBUG setting tlsupki=0 disables checking for
+	// configurations that rely on the platform-default cache. This is the
+	// default for programs targeting Go 1.27 or earlier.
+	//
+	// UPKIRevocation applies only to client-side verification of server
+	// certificates.
+	UPKIRevocation UPKIRevocationConfig
+
 	// VerifyPeerCertificate, if not nil, is called after normal
 	// certificate verification by either a TLS client or server. It
 	// receives the raw ASN.1 certificates provided by the peer and also
-	// any verified chains that normal processing found. If it returns a
-	// non-nil error, the handshake is aborted and that error results.
+	// any verified chains that normal processing found. The first element of
+	// rawCerts is the leaf certificate that the connection is verified against,
+	// the rest are unverified certificates that can be used as intermediates to
+	// build a chain. If it returns a non-nil error, the handshake is aborted
+	// and that error results.
 	//
 	// If normal verification fails then the handshake will abort before
 	// considering this callback. If normal verification is disabled (on the
@@ -818,6 +840,13 @@ type Config struct {
 	// [SecP384r1MLKEM1024] hybrid post-quantum key exchanges, too. To disable
 	// them, set CurvePreferences explicitly or use either the
 	// GODEBUG=tlsmlkem=0 or the GODEBUG=tlssecpmlkem=0 environment variable.
+	//
+	// The default order for classical curves is [CurveP384], [CurveP521],
+	// [X25519], then [CurveP256].
+	// In the initial TLS 1.3 ClientHello, clients using the default
+	// CurvePreferences send a [CurveP384] key share alongside [X25519MLKEM768],
+	// or on its own if post-quantum key exchanges are disabled.
+	// Set GODEBUG=tlsdemote256ecc=0 to restore the previous order and key shares.
 	CurvePreferences []CurveID
 
 	// DynamicRecordSizingDisabled disables adaptive sizing of TLS records.
@@ -919,6 +948,10 @@ type Config struct {
 	// autoSessionTicketKeys is like sessionTicketKeys but is owned by the
 	// auto-rotation logic. See Config.ticketKeys.
 	autoSessionTicketKeys []ticketKey
+	// noFIPS140Restrictions disables the FIPS 140-3 TLS algorithm and certificate
+	// restrictions applied when GODEBUG=fips140=on is set. It does not override
+	// restrictions forced by importing crypto/tls/fipsonly.
+	noFIPS140Restrictions bool
 }
 
 // EncryptedClientHelloKey holds a private key that is associated
@@ -1021,6 +1054,7 @@ func (c *Config) Clone() *Config {
 		GetClientCertificate:                c.GetClientCertificate,
 		GetConfigForClient:                  c.GetConfigForClient,
 		GetEncryptedClientHelloKeys:         c.GetEncryptedClientHelloKeys,
+		UPKIRevocation:                      c.UPKIRevocation,
 		VerifyPeerCertificate:               c.VerifyPeerCertificate,
 		VerifyConnection:                    c.VerifyConnection,
 		RootCAs:                             c.RootCAs,
@@ -1047,6 +1081,7 @@ func (c *Config) Clone() *Config {
 		EncryptedClientHelloKeys:            c.EncryptedClientHelloKeys,
 		sessionTicketKeys:                   c.sessionTicketKeys,
 		autoSessionTicketKeys:               c.autoSessionTicketKeys,
+		noFIPS140Restrictions:               c.noFIPS140Restrictions,
 	}
 }
 
@@ -1192,6 +1227,15 @@ func (c *Config) time() time.Time {
 	return t()
 }
 
+// fips140Restrictions reports whether FIPS 140-3 TLS restrictions should be
+// enforced given a per-Config opt-out.
+func fips140Restrictions(noFIPS140Restrictions bool) bool {
+	if fips140tls.Forced() {
+		return true
+	}
+	return fips140tls.Required() && !noFIPS140Restrictions
+}
+
 func (c *Config) cipherSuites(aesGCMPreferred bool) []uint16 {
 	var cipherSuites []uint16
 	if c.CipherSuites == nil {
@@ -1202,7 +1246,7 @@ func (c *Config) cipherSuites(aesGCMPreferred bool) []uint16 {
 			return !slices.Contains(c.CipherSuites, id)
 		})
 	}
-	if fips140tls.Required() {
+	if fips140Restrictions(c.noFIPS140Restrictions) {
 		cipherSuites = slices.DeleteFunc(cipherSuites, func(id uint16) bool {
 			return !slices.Contains(allowedCipherSuitesFIPS, id)
 		})
@@ -1233,7 +1277,11 @@ const roleServer = false
 func (c *Config) supportedVersions(isClient, isQUIC bool) []uint16 {
 	versions := make([]uint16, 0, len(supportedVersions))
 	for _, v := range supportedVersions {
-		if fips140tls.Required() && !slices.Contains(allowedSupportedVersionsFIPS, v) {
+		if fips140Restrictions(c != nil && c.noFIPS140Restrictions) && !slices.Contains(allowedSupportedVersionsFIPS, v) {
+			continue
+		}
+		if (kexPolicy == "pq" || authPolicy == "pq") && v < VersionTLS13 {
+			// Post-quantum algorithms are only available in TLS 1.3.
 			continue
 		}
 		if (c == nil || c.MinVersion == 0) && v < VersionTLS12 {
@@ -1285,6 +1333,11 @@ func (c *Config) curvePreferences(version uint16) []CurveID {
 }
 
 func (c *Config) supportsCurve(version uint16, x CurveID) bool {
+	return kexPolicyAllowsCurve(x) && c.curveEnabled(version, x)
+}
+
+// curveEnabled checks the configured curves without applying tlskex.
+func (c *Config) curveEnabled(version uint16, x CurveID) bool {
 	if c != nil && len(c.CurvePreferences) != 0 {
 		if !slices.Contains(c.CurvePreferences, x) {
 			return false
@@ -1298,7 +1351,7 @@ func (c *Config) supportsCurve(version uint16, x CurveID) bool {
 			return false
 		}
 	}
-	if fips140tls.Required() && !slices.Contains(allowedCurvePreferencesFIPS, x) {
+	if fips140Restrictions(c != nil && c.noFIPS140Restrictions) && !slices.Contains(allowedCurvePreferencesFIPS, x) {
 		return false
 	}
 	if version < VersionTLS13 && isTLS13OnlyKeyExchange(x) {
@@ -1452,7 +1505,7 @@ func (chi *ClientHelloInfo) SupportsCertificate(c *Certificate) error {
 	// If the client sent the signature_algorithms extension, ensure it supports
 	// schemes we can use with this certificate and TLS version.
 	if len(chi.SignatureSchemes) > 0 {
-		if _, err := selectSignatureScheme(vers, c, chi.SignatureSchemes); err != nil {
+		if _, err := selectSignatureScheme(vers, c, chi.SignatureSchemes, fips140Restrictions(config.noFIPS140Restrictions)); err != nil {
 			return supportsRSAFallback(err)
 		}
 	}
@@ -1475,6 +1528,12 @@ func (chi *ClientHelloInfo) SupportsCertificate(c *Certificate) error {
 
 	var ecdsaCipherSuite bool
 	if priv, ok := c.PrivateKey.(crypto.Signer); ok {
+		// Clients that don't send signature_algorithms, like before TLS 1.2,
+		// skip selectSignatureScheme above, so apply the tlsauth GODEBUG
+		// setting here.
+		if !authPolicyAllowsPublicKey(priv.Public()) {
+			return &policyError{setting: "tlsauth", value: authPolicy, msg: "tls: certificate"}
+		}
 		switch pub := priv.Public().(type) {
 		case *ecdsa.PublicKey:
 			var curve CurveID
@@ -1490,7 +1549,7 @@ func (chi *ClientHelloInfo) SupportsCertificate(c *Certificate) error {
 			}
 			var curveOk bool
 			for _, c := range chi.SupportedCurves {
-				if c == curve && config.supportsCurve(vers, c) {
+				if c == curve && config.curveEnabled(vers, c) {
 					curveOk = true
 					break
 				}
@@ -1547,7 +1606,7 @@ func (chi *ClientHelloInfo) SupportsCertificate(c *Certificate) error {
 // the server that sent the CertificateRequest. Otherwise, it returns an error
 // describing the reason for the incompatibility.
 func (cri *CertificateRequestInfo) SupportsCertificate(c *Certificate) error {
-	if _, err := selectSignatureScheme(cri.Version, c, cri.SignatureSchemes); err != nil {
+	if _, err := selectSignatureScheme(cri.Version, c, cri.SignatureSchemes, fips140Restrictions(cri.noFIPS140Restrictions)); err != nil {
 		return err
 	}
 
@@ -1774,18 +1833,29 @@ func unexpectedMessageError(wanted, got any) error {
 
 var testingOnlySupportedSignatureAlgorithms []SignatureScheme
 
-// supportedSignatureAlgorithms returns the supported signature algorithms for
-// the given range of TLS versions, to advertise in ClientHello and
-// CertificateRequest messages. An algorithm is included if it is enabled at any
-// version in the range.
-func supportedSignatureAlgorithms(minVers, maxVers uint16) []SignatureScheme {
+// supportedSignatureAlgorithms returns the signature algorithms supported in
+// handshake messages for the given range of TLS versions. An algorithm is
+// included if it is enabled at any version in the range and allowed by tlsauth
+// at the highest version offered.
+func supportedSignatureAlgorithms(minVers, maxVers uint16, fips140Restrictions bool) []SignatureScheme {
+	return enabledSignatureAlgorithms(minVers, maxVers, sigAlgHandshake, fips140Restrictions)
+}
+
+// enabledSignatureAlgorithms returns the signature algorithms enabled for the
+// given use at any TLS version in the range, subject to tlsauth at maxVers.
+func enabledSignatureAlgorithms(minVers, maxVers uint16, use sigAlgUse, fips140Restrictions bool) []SignatureScheme {
 	sigAlgs := defaultSupportedSignatureAlgorithms()
 	if testingOnlySupportedSignatureAlgorithms != nil {
 		sigAlgs = slices.Clone(testingOnlySupportedSignatureAlgorithms)
 	}
 	return slices.DeleteFunc(sigAlgs, func(s SignatureScheme) bool {
+		// In TLS 1.2, ECDSA/SHA-256 can use P-384. In TLS 1.3, the
+		// same codepoint specifically offers P-256.
+		if !authPolicyAllowsSignatureAlgorithm(maxVers, s) {
+			return true
+		}
 		for v := minVers; v <= maxVers; v++ {
-			if !isDisabledSignatureAlgorithm(v, s, false) {
+			if !isDisabledSignatureAlgorithm(v, s, use, fips140Restrictions) {
 				return false
 			}
 		}
@@ -1793,15 +1863,37 @@ func supportedSignatureAlgorithms(minVers, maxVers uint16) []SignatureScheme {
 	})
 }
 
+// A sigAlgUse is a purpose a signature algorithm can be enabled for.
+type sigAlgUse int
+
+const (
+	// sigAlgHandshake is a signature in a handshake message.
+	sigAlgHandshake sigAlgUse = iota
+	// sigAlgCertificate is a signature in a certificate. Every algorithm
+	// enabled for handshake messages is also enabled for certificates.
+	sigAlgCertificate
+	// sigAlgLegacyCertificate is a signature in a certificate, as advertised
+	// in the signature_algorithms_cert extension if GODEBUG=tlssigalgscert=1.
+	sigAlgLegacyCertificate
+)
+
 var tlssha1 = godebug.New("tlssha1")
 
-func isDisabledSignatureAlgorithm(version uint16, s SignatureScheme, isCert bool) bool {
-	if fips140tls.Required() && !slices.Contains(allowedSignatureAlgorithmsFIPS, s) {
+func isDisabledSignatureAlgorithm(version uint16, s SignatureScheme, use sigAlgUse, fips140Restrictions bool) bool {
+	if fips140Restrictions && !slices.Contains(allowedSignatureAlgorithmsFIPS, s) {
+		return true
+	}
+	if !authPolicyAllowsSignatureAlgorithm(version, s) {
 		return true
 	}
 
 	switch s {
 	case MLDSA44, MLDSA65, MLDSA87:
+		// Omit ML-DSA from signature_algorithms_cert to work around
+		// non-compliant middleboxes. See go.dev/issue/81199.
+		if use == sigAlgLegacyCertificate {
+			return true
+		}
 		// ML-DSA is not available in FIPS 140-3 module v1.0.0.
 		if fips140.Version() == "v1.0.0" {
 			return true
@@ -1812,14 +1904,24 @@ func isDisabledSignatureAlgorithm(version uint16, s SignatureScheme, isCert bool
 		}
 	}
 
-	// For the _cert extension we include all algorithms, including SHA-1 and
-	// PKCS#1 v1.5, because it's more likely that something on our side will be
-	// willing to accept a *-with-SHA1 certificate (e.g. with a custom
-	// VerifyConnection or by a direct match with the CertPool), than that the
-	// peer would have a better certificate but is just choosing not to send it.
-	// crypto/x509 will refuse to verify important SHA-1 signatures anyway.
-	if isCert {
+	// The signature_algorithms_cert extension, only sent if
+	// GODEBUG=tlssigalgscert=1 is set, lists every remaining algorithm at any
+	// TLS version, including SHA-1 and PKCS#1 v1.5, in case something on our
+	// side accepts such a certificate (e.g. a custom VerifyConnection or a
+	// direct match with the CertPool).
+	if use == sigAlgLegacyCertificate {
 		return false
+	}
+
+	// In certificates, PKCS#1 v1.5 with SHA-2 is enabled at any TLS version,
+	// since crypto/x509 verifies it. TLS 1.3 only bars it from handshake
+	// messages (RFC 9846, Section 4.3.3). Every other algorithm is enabled in
+	// certificates only where it is enabled in handshake messages.
+	if use == sigAlgCertificate {
+		sigType, sigHash, _ := typeAndHashFromSignatureScheme(s)
+		if sigType == signaturePKCS1v15 && sigHash != crypto.SHA1 {
+			return false
+		}
 	}
 
 	// TLS 1.3 removed support for PKCS#1 v1.5 and SHA-1 signatures,
@@ -1839,18 +1941,28 @@ func isDisabledSignatureAlgorithm(version uint16, s SignatureScheme, isCert bool
 	return false
 }
 
-// supportedSignatureAlgorithmsCert returns the supported algorithms for
-// signatures in certificates.
-func supportedSignatureAlgorithmsCert(minVers, maxVers uint16) []SignatureScheme {
-	sigAlgs := defaultSupportedSignatureAlgorithms()
-	return slices.DeleteFunc(sigAlgs, func(s SignatureScheme) bool {
-		for v := minVers; v <= maxVers; v++ {
-			if !isDisabledSignatureAlgorithm(v, s, true) {
-				return false
-			}
-		}
-		return true
-	})
+// tlssigalgscert=1 restores the pre-Go 1.28 behavior of sending a separate
+// signature_algorithms_cert extension.
+var tlssigalgscert = godebug.New("tlssigalgscert")
+
+// advertisedSignatureAlgorithms returns the contents of the
+// signature_algorithms and signature_algorithms_cert extensions to send in a
+// ClientHello or CertificateRequest for the given range of TLS versions. If
+// sigAlgsCert is nil, the signature_algorithms_cert extension is not sent.
+func advertisedSignatureAlgorithms(minVers, maxVers uint16, fips140Restrictions bool) (sigAlgs, sigAlgsCert []SignatureScheme) {
+	if tlssigalgscert.Value() == "1" {
+		tlssigalgscert.IncNonDefault()
+		return enabledSignatureAlgorithms(minVers, maxVers, sigAlgHandshake, fips140Restrictions),
+			enabledSignatureAlgorithms(minVers, maxVers, sigAlgLegacyCertificate, fips140Restrictions)
+	}
+
+	// Some middleboxes reject signature_algorithms_cert if it lists algorithms
+	// they don't recognize, such as ML-DSA, and leaving ML-DSA out would tell
+	// peers we don't accept certificates signed with it. Without the extension,
+	// signature_algorithms also applies to certificates (RFC 9846, Section
+	// 4.3.3), so it lists the certificate algorithms, which include the
+	// handshake ones. See go.dev/issue/81199.
+	return enabledSignatureAlgorithms(minVers, maxVers, sigAlgCertificate, fips140Restrictions), nil
 }
 
 func isSupportedSignatureAlgorithm(sigAlg SignatureScheme, supportedSignatureAlgorithms []SignatureScheme) bool {
@@ -1872,14 +1984,25 @@ func (e *CertificateVerificationError) Unwrap() error {
 	return e.Err
 }
 
+// allowedChains returns chains that are allowed to be used in a TLS connection
+// based on fips140Restrictions and on the tlsauth GODEBUG setting. If this
+// results in no chains it returns an error.
+func allowedChains(chains [][]*x509.Certificate, fips140Restrictions bool) ([][]*x509.Certificate, error) {
+	chains, err := fipsAllowedChains(chains, fips140Restrictions)
+	if err != nil {
+		return nil, err
+	}
+	return authPolicyAllowedChains(chains)
+}
+
 // fipsAllowedChains returns chains that are allowed to be used in a TLS connection
-// based on the current fips140tls enforcement setting.
+// based on fips140Restrictions.
 //
-// If fips140tls is not required, the chains are returned as-is with no processing.
+// If fips140Restrictions is false, the chains are returned as-is with no processing.
 // Otherwise, the returned chains are filtered to only those allowed by FIPS 140-3.
 // If this results in no chains it returns an error.
-func fipsAllowedChains(chains [][]*x509.Certificate) ([][]*x509.Certificate, error) {
-	if !fips140tls.Required() {
+func fipsAllowedChains(chains [][]*x509.Certificate, fips140Restrictions bool) ([][]*x509.Certificate, error) {
+	if !fips140Restrictions {
 		return chains, nil
 	}
 
@@ -1932,18 +2055,25 @@ func anyValidVerifiedChain(verifiedChains [][]*x509.Certificate, opts x509.Verif
 		// root. On other platforms, we have to do full verification again,
 		// because EKU handling might differ. We will want to replace this with
 		// CertPool.Contains if/once that is available. See go.dev/issue/77376.
+		suffix := chain[len(chain)-1:]
 		if runtime.GOOS == "windows" || runtime.GOOS == "darwin" || runtime.GOOS == "ios" {
 			opts.Intermediates = x509.NewCertPool()
 			for _, cert := range chain[1:max(1, len(chain)-1)] {
 				opts.Intermediates.AddCert(cert)
 			}
-			leaf := chain[0]
-			if _, err := leaf.Verify(opts); err == nil {
-				return true
-			}
-		} else {
-			root := chain[len(chain)-1]
-			if _, err := root.Verify(opts); err == nil {
+			suffix = chain
+		}
+		paths, err := suffix[0].Verify(opts)
+		if err != nil {
+			continue
+		}
+		if authPolicy == "all" {
+			return true
+		}
+		// Verify may have found a different path, with certificates not
+		// checked against tlsauth. Only accept the path we checked.
+		for _, path := range paths {
+			if slices.EqualFunc(path, suffix, (*x509.Certificate).Equal) {
 				return true
 			}
 		}

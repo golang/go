@@ -830,13 +830,13 @@ func (u *URL) String() string {
 	if u.Opaque != "" {
 		buf.WriteString(u.Opaque)
 	} else {
-		authority := false
 		if u.Scheme != "" || u.Host != "" || u.User != nil {
 			if u.OmitHost && u.Host == "" && u.User == nil {
 				// omit empty host
-			} else if u.Host != "" || u.Path != "" || u.User != nil {
-				buf.WriteString("//")
-				authority = true
+			} else {
+				if u.Host != "" || u.Path != "" || u.User != nil {
+					buf.WriteString("//")
+				}
 				if ui := u.User; ui != nil {
 					buf.WriteString(ui.String())
 					buf.WriteByte('@')
@@ -847,21 +847,15 @@ func (u *URL) String() string {
 			}
 		}
 		path := u.EscapedPath()
-		if authority && path != "" && path[0] != '/' {
-			// When an authority is present (we have written some subset
-			// of "scheme://user@host"), the path must begin with a /.
-			buf.WriteByte('/')
-		}
-		if !authority && strings.HasPrefix(path, "//") {
-			// "If a URI does not contain an authority component,
-			// then the path cannot begin with two slash characters."
-			// https://www.rfc-editor.org/info/rfc3986/#section-3
-			//
+		if u.OmitHost && u.Host == "" && u.User == nil && strings.HasPrefix(path, "//") {
 			// Escape the first / in a path starting with "//" and no authority
 			// so that re-parsing the URL doesn't turn the path into an authority
-			// (e.g., Path="//host/p" producing "%2F/host/p").
+			// (e.g., Path="//host/p" producing "http://host/p").
 			buf.WriteString("%2F")
 			path = path[1:]
+		}
+		if path != "" && path[0] != '/' && u.Host != "" {
+			buf.WriteByte('/')
 		}
 		if buf.Len() == 0 {
 			// RFC 3986 §4.2
@@ -955,6 +949,16 @@ func (vs Values) Clone() Values {
 	return newVals
 }
 
+// QueryLimits sets limits on the size of parsed URL query parameters.
+type QueryLimits struct {
+	// MaxValueCount controls the maximum number of URL query parameter
+	// values that may be parsed.
+	//
+	// If zero, the limit is the urlmaxqueryparams GODEBUG setting (10000 by default).
+	// If negative, parsing always fails.
+	MaxValueCount int
+}
+
 // ParseQuery parses the URL-encoded query string and returns
 // a map listing the values specified for each key.
 // ParseQuery always returns a non-nil map containing all the
@@ -966,8 +970,14 @@ func (vs Values) Clone() Values {
 // value.
 // Settings containing a non-URL-encoded semicolon are considered invalid.
 func ParseQuery(query string) (Values, error) {
+	return ParseQueryWithLimits(query, {})
+}
+
+// ParseQueryWithLimits is like [ParseQuery], but permits specifying
+// a limit on the number of parsed query values.
+func ParseQueryWithLimits(query string, limits QueryLimits) (Values, error) {
 	m := make(Values)
-	err := parseQuery(m, query)
+	err := parseQuery(m, query, limits.MaxValueCount)
 	return m, err
 }
 
@@ -976,7 +986,10 @@ var urlmaxqueryparams = godebug.New("urlmaxqueryparams")
 // Keep this in sync with net/http/httputil.
 const defaultMaxParams = 10000
 
-func urlParamsWithinMax(params int) bool {
+func urlParamsWithinMax(params, maxValueCount int) bool {
+	if maxValueCount != 0 {
+		return params <= maxValueCount
+	}
 	withinDefaultMax := params <= defaultMaxParams
 	if urlmaxqueryparams.Value() == "" {
 		return withinDefaultMax
@@ -985,15 +998,15 @@ func urlParamsWithinMax(params int) bool {
 	if err != nil {
 		return withinDefaultMax
 	}
-	withinCustomMax := customMax == 0 || params < customMax
+	withinCustomMax := customMax == 0 || params <= customMax
 	if withinDefaultMax != withinCustomMax {
 		urlmaxqueryparams.IncNonDefault()
 	}
 	return withinCustomMax
 }
 
-func parseQuery(m Values, query string) (err error) {
-	if !urlParamsWithinMax(strings.Count(query, "&") + 1) {
+func parseQuery(m Values, query string, maxValueCount int) (err error) {
+	if !urlParamsWithinMax(strings.Count(query, "&")+1, maxValueCount) {
 		return errors.New("number of URL query parameters exceeded limit")
 	}
 	for query != "" {

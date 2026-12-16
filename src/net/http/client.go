@@ -326,8 +326,6 @@ func knownRoundTripperImpl(rt RoundTripper, req *Request) bool {
 			return knownRoundTripperImpl(altRT, req)
 		}
 		return true
-	case http2RoundTripper:
-		return true
 	}
 	// There's a very minor chance of a false positive with this.
 	// Instead of detecting our golang.org/x/net/http2.Transport,
@@ -663,7 +661,7 @@ func (c *Client) do(req *Request) (retres *Response, reterr error) {
 				// If the caller specified a custom Host header and the
 				// redirect location is relative, preserve the Host header
 				// through the redirect. See issue #22233.
-				if u, _ := url.Parse(loc); u != nil && !u.IsAbs() {
+				if u, _ := url.Parse(loc); u != nil && !u.IsAbs() && u.Host == "" {
 					host = req.Host
 				}
 			}

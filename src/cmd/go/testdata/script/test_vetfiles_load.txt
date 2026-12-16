@@ -1,0 +1,165 @@
+# Tests that go test loads the packages of the analyzers declared by
+# go.vet files along with the packages under test
+# (GOEXPERIMENT=vetfiles), so that loading them affects nothing else.
+
+[short] skip 'builds and runs an analysis tool'
+
+env GOEXPERIMENT=vetfiles
+
+# An error in another go.vet file, and a package that fails setup,
+# do not stop go test from testing the other packages, including one
+# that uses an analyzer outside std.
+! go test ./a ./b ./c
+stderr '^go: b[/\\]go.vet:1: unknown directive: nonsense'
+stdout '^FAIL\s+example.com/m/c \[setup failed\]$'
+stderr 'a[/\\]a.go:1:1: alpha$'
+stdout '^FAIL\s+example.com/m/a \[build failed\]$'
+stdout '^ok\s+example.com/m/b\s'
+
+# A pattern-less -gcflags applies to the package under test, but not
+# to its dependency alpha, although a go.vet file refers to it.
+go test -n -a -gcflags=-N ./a
+stderr '-p example.com/m/a .* -N '
+stderr '-p example.com/m/alpha '
+! stderr '-p example.com/m/alpha .* -N '
+
+# A negation that matches nothing has no effect, even if its package
+# does not exist.
+go test ./d
+stdout '^ok\s+example.com/m/d\s'
+
+# The package of an analyzer whose module is missing does not load...
+! go test ./e
+stderr '^e[/\\]go.vet:1:1: enable example.com/other/x.Analyzer: cannot load package example.com/other/x: '
+
+# ...but with -vet=off it is not loaded at all.
+go test -vet=off ./e
+stdout '^ok\s+example.com/m/e\s'
+
+# The packages of the analyzers enabled by a main module's go.vet file
+# are dependencies of its tests, just like their imports, so they are
+# in "all": go test all tests them (unless -vet=off), and go mod tidy
+# keeps their modules. go list all, which does not follow the go.vet
+# edges, does not list them. (We use go test -n all, as testing them
+# for real would also test go/analysis and its dependencies in std.)
+cd $WORK/gopath/src/all
+go list all
+stdout '^example.com/all/a$'
+! stdout 'example.com/ext'
+! go test ./a
+stderr 'a[/\\]a.go:1:1: x$'
+stdout '^FAIL\s+example.com/all/a \[build failed\]$'
+go test -n all
+stderr '^# example.com/ext/x.test$'
+stdout '^\?\s+go/analysis\s+\[no test files\]$'
+go test -n -vet=off all
+stderr '^# example.com/all/a.test$'
+! stderr 'example.com/ext'
+! stdout 'go/analysis'
+go mod tidy -diff
+
+-- go.mod --
+module example.com/m
+
+go 1.26
+-- alpha/alpha.go --
+// Package alpha defines a test analyzer that reports its name.
+package alpha
+
+import "go/analysis"
+
+var Analyzer = &analysis.Analyzer{
+	Name: "alpha",
+	Doc:  "report the analyzer name",
+	Run: func(pass *analysis.Pass) (any, error) {
+		pass.Reportf(pass.Files[0].Package, "%s", pass.Analyzer.Name)
+		return nil, nil
+	},
+}
+-- a/a.go --
+package a
+
+import _ "example.com/m/alpha"
+-- a/a_test.go --
+package a
+
+import "testing"
+
+func TestA(t *testing.T) {}
+-- a/go.vet --
+enable . example.com/m/alpha.Analyzer
+-- b/b.go --
+package b
+-- b/b_test.go --
+package b
+
+import "testing"
+
+func TestB(t *testing.T) {}
+-- b/go.vet --
+nonsense
+-- c/c.go --
+package c
+
+import _ "example.com/m/nonesuch"
+-- c/c_test.go --
+package c
+-- d/d.go --
+package d
+-- d/d_test.go --
+package d
+
+import "testing"
+
+func TestD(t *testing.T) {}
+-- d/go.vet --
+disable . example.com/nonesuch.Analyzer
+-- e/e.go --
+package e
+-- e/e_test.go --
+package e
+
+import "testing"
+
+func TestE(t *testing.T) {}
+-- e/go.vet --
+enable . example.com/other/x.Analyzer
+-- all/go.mod --
+module example.com/all
+
+go 1.26
+
+require example.com/ext v0.0.0
+
+replace example.com/ext => ../ext
+-- all/a/a.go --
+package a
+-- all/a/a_test.go --
+package a
+-- all/a/go.vet --
+enable . example.com/ext/x.Analyzer
+-- ext/go.mod --
+module example.com/ext
+
+go 1.26
+-- ext/x/x.go --
+// Package x defines a test analyzer, in a module that the main
+// module requires only for it.
+package x
+
+import "go/analysis"
+
+var Analyzer = &analysis.Analyzer{
+	Name: "x",
+	Doc:  "report the analyzer name",
+	Run: func(pass *analysis.Pass) (any, error) {
+		pass.Reportf(pass.Files[0].Package, "%s", pass.Analyzer.Name)
+		return nil, nil
+	},
+}
+-- ext/x/x_test.go --
+package x
+
+import "testing"
+
+func TestX(t *testing.T) {}

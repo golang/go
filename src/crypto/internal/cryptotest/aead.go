@@ -32,13 +32,13 @@ func TestAEAD(t *testing.T, mAEAD MakeAEAD) {
 		// Test all combinations of plaintext and additional data lengths.
 		for _, ptLen := range lengths {
 			for _, adLen := range lengths {
-				t.Run(fmt.Sprintf("Plaintext-Length=%d,AddData-Length=%d", ptLen, adLen), func(t *testing.T) {
+				runCase(t, fmt.Sprintf("Plaintext-Length=%d,AddData-Length=%d", ptLen, adLen), func(t *testing.T) {
 					rng := newRandReader(t)
 
 					nonce := make([]byte, aead.NonceSize())
 					rng.Read(nonce)
 
-					before, addData := make([]byte, adLen), make([]byte, ptLen)
+					before, addData := make([]byte, ptLen), make([]byte, adLen)
 					rng.Read(before)
 					rng.Read(addData)
 
@@ -53,6 +53,44 @@ func TestAEAD(t *testing.T, mAEAD MakeAEAD) {
 		}
 	})
 
+	t.Run("InPlace", func(t *testing.T) {
+		for _, ptLen := range lengths {
+			for _, adLen := range lengths {
+				runCase(t, fmt.Sprintf("Plaintext-Length=%d,AddData-Length=%d", ptLen, adLen), func(t *testing.T) {
+					rng := newRandReader(t)
+
+					nonce := make([]byte, aead.NonceSize())
+					rng.Read(nonce)
+
+					before, addData := make([]byte, ptLen), make([]byte, adLen)
+					rng.Read(before)
+					rng.Read(addData)
+
+					// Reuse the plaintext's storage for the encrypted output,
+					// using the documented plaintext[:0] pattern, with the
+					// overhead landing in the spare capacity.
+					buf := make([]byte, ptLen, ptLen+aead.Overhead())
+					copy(buf, before)
+					ciphertext := sealMsg(t, aead, buf[:0], nonce, buf, addData)
+
+					if isDeterministic(aead) {
+						if expected := sealMsg(t, aead, nil, nonce, before, addData); !bytes.Equal(ciphertext, expected) {
+							t.Errorf("in-place Seal is different from Seal into a separate buffer; got %s, want %s", truncateHex(ciphertext), truncateHex(expected))
+						}
+					}
+
+					// Reuse the ciphertext's storage for the decrypted output,
+					// using the documented ciphertext[:0] pattern.
+					after := openWithoutError(t, aead, ciphertext[:0], nonce, ciphertext, addData)
+
+					if !bytes.Equal(after, before) {
+						t.Errorf("plaintext is different after an in-place seal/open cycle; got %s, want %s", truncateHex(after), truncateHex(before))
+					}
+				})
+			}
+		}
+	})
+
 	t.Run("OutOfBounds", func(t *testing.T) {
 		// v1.26.0 and earlier have a harmless ciphertext overread/write in
 		// short-tag (not FIPS 140 Approved) AES-GCM.
@@ -60,18 +98,37 @@ func TestAEAD(t *testing.T, mAEAD MakeAEAD) {
 		// boundaryLengths covers every offset within an AES block, as well as the tail
 		// of a multi-block message, since that's where implementations handle partial
 		// blocks, and are most likely to access memory past the end of a buffer.
+		// Lengths around multiples of 64 target ChaCha20 block boundaries and the
+		// specialized short-input paths of chacha20poly1305 assembly.
 		var boundaryLengths = []int{
 			0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15,
-			16, 17, 18, 127, 128, 129, 130, 131, 156, 8193,
+			16, 17, 18, 63, 64, 65, 127, 128, 129, 130, 131, 156,
+			191, 192, 193, 255, 256, 257, 319, 320, 321, 8193,
 		}
+		// Sweep the plaintext length with a fixed additional data length, and
+		// vice versa. The sealed message always ends with the tag, so the
+		// ciphertext processed by the authenticator can never be placed flush
+		// against a guard page; the additional data can, making its sweep the
+		// one that catches authenticator overreads at every length.
+		type boundarySizes struct{ ptLen, adLen int }
+		var sizes []boundarySizes
 		for _, ptLen := range boundaryLengths {
-			t.Run(fmt.Sprintf("Plaintext-Length=%d", ptLen), func(t *testing.T) {
+			sizes = append(sizes, boundarySizes{ptLen, 16})
+		}
+		for _, adLen := range boundaryLengths {
+			if adLen == 16 {
+				continue // covered by the plaintext length sweep
+			}
+			sizes = append(sizes, boundarySizes{156, adLen})
+		}
+		for _, size := range sizes {
+			runCase(t, fmt.Sprintf("Plaintext-Length=%d,AddData-Length=%d", size.ptLen, size.adLen), func(t *testing.T) {
 				rng := newRandReader(t)
 
 				nonce := make([]byte, aead.NonceSize())
 				rng.Read(nonce)
 
-				plaintext, addData := make([]byte, ptLen), make([]byte, 16)
+				plaintext, addData := make([]byte, size.ptLen), make([]byte, size.adLen)
 				rng.Read(plaintext)
 				rng.Read(addData)
 
@@ -80,7 +137,7 @@ func TestAEAD(t *testing.T, mAEAD MakeAEAD) {
 				// buffer (Boundary=End) or before its start (Boundary=Start)
 				// faults, rather than silently landing in adjacent memory.
 				for _, boundary := range []string{"Start", "End"} {
-					t.Run("Boundary="+boundary, func(t *testing.T) {
+					runCase(t, "Boundary="+boundary, func(t *testing.T) {
 						guarded := func(b []byte) []byte {
 							start, end := BoundarySlices(t, len(b))
 							if boundary == "Start" {
@@ -92,7 +149,7 @@ func TestAEAD(t *testing.T, mAEAD MakeAEAD) {
 						}
 
 						src, ad := guarded(plaintext), guarded(addData)
-						dst := guarded(make([]byte, ptLen+aead.Overhead()))
+						dst := guarded(make([]byte, size.ptLen+aead.Overhead()))
 
 						ciphertext := sealMsg(t, aead, dst[:0], nonce, src, ad)
 
@@ -109,10 +166,10 @@ func TestAEAD(t *testing.T, mAEAD MakeAEAD) {
 	t.Run("InputNotModified", func(t *testing.T) {
 
 		// Test all combinations of plaintext and additional data lengths.
-		for _, ptLen := range lengths {
-			for _, adLen := range lengths {
-				t.Run(fmt.Sprintf("Plaintext-Length=%d,AddData-Length=%d", ptLen, adLen), func(t *testing.T) {
-					t.Run("Seal", func(t *testing.T) {
+		t.Run("Seal", func(t *testing.T) {
+			for _, ptLen := range lengths {
+				for _, adLen := range lengths {
+					runCase(t, fmt.Sprintf("Plaintext-Length=%d,AddData-Length=%d", ptLen, adLen), func(t *testing.T) {
 						rng := newRandReader(t)
 
 						nonce := make([]byte, aead.NonceSize())
@@ -130,8 +187,14 @@ func TestAEAD(t *testing.T, mAEAD MakeAEAD) {
 							t.Errorf("Seal modified src; got %s, want %s", truncateHex(src), truncateHex(before))
 						}
 					})
+				}
+			}
+		})
 
-					t.Run("Open", func(t *testing.T) {
+		t.Run("Open", func(t *testing.T) {
+			for _, ptLen := range lengths {
+				for _, adLen := range lengths {
+					runCase(t, fmt.Sprintf("Plaintext-Length=%d,AddData-Length=%d", ptLen, adLen), func(t *testing.T) {
 						rng := newRandReader(t)
 
 						nonce := make([]byte, aead.NonceSize())
@@ -152,21 +215,21 @@ func TestAEAD(t *testing.T, mAEAD MakeAEAD) {
 							t.Errorf("Open modified src; got %s, want %s", truncateHex(ciphertext), truncateHex(before))
 						}
 					})
-				})
+				}
 			}
-		}
+		})
 	})
 
 	t.Run("BufferOverlap", func(t *testing.T) {
 
 		// Test all combinations of plaintext and additional data lengths.
-		for _, ptLen := range lengths {
-			if ptLen <= 1 { // We need enough room for an inexact overlap to occur.
-				continue
-			}
-			for _, adLen := range lengths {
-				t.Run(fmt.Sprintf("Plaintext-Length=%d,AddData-Length=%d", ptLen, adLen), func(t *testing.T) {
-					t.Run("Seal", func(t *testing.T) {
+		t.Run("Seal", func(t *testing.T) {
+			for _, ptLen := range lengths {
+				if ptLen <= 1 { // We need enough room for an inexact overlap to occur.
+					continue
+				}
+				for _, adLen := range lengths {
+					runCase(t, fmt.Sprintf("Plaintext-Length=%d,AddData-Length=%d", ptLen, adLen), func(t *testing.T) {
 						rng := newRandReader(t)
 
 						nonce := make([]byte, aead.NonceSize())
@@ -191,8 +254,17 @@ func TestAEAD(t *testing.T, mAEAD MakeAEAD) {
 						dst = buff[ptLen-1 : ptLen-1]
 						mustPanic(t, "invalid buffer overlap", func() { sealMsg(t, aead, dst, nonce, plaintext, addData) })
 					})
+				}
+			}
+		})
 
-					t.Run("Open", func(t *testing.T) {
+		t.Run("Open", func(t *testing.T) {
+			for _, ptLen := range lengths {
+				if ptLen <= 1 { // We need enough room for an inexact overlap to occur.
+					continue
+				}
+				for _, adLen := range lengths {
+					runCase(t, fmt.Sprintf("Plaintext-Length=%d,AddData-Length=%d", ptLen, adLen), func(t *testing.T) {
 						rng := newRandReader(t)
 
 						nonce := make([]byte, aead.NonceSize())
@@ -226,19 +298,18 @@ func TestAEAD(t *testing.T, mAEAD MakeAEAD) {
 						dst = buff[beforeTag-1 : beforeTag-1]
 						mustPanic(t, "invalid buffer overlap", func() { aead.Open(dst, nonce, ciphertext, addData) })
 					})
-				})
+				}
 			}
-		}
+		})
 	})
 
 	t.Run("AppendDst", func(t *testing.T) {
 
 		// Test all combinations of plaintext and additional data lengths.
-		for _, ptLen := range lengths {
-			for _, adLen := range lengths {
-				t.Run(fmt.Sprintf("Plaintext-Length=%d,AddData-Length=%d", ptLen, adLen), func(t *testing.T) {
-
-					t.Run("Seal", func(t *testing.T) {
+		t.Run("Seal", func(t *testing.T) {
+			for _, ptLen := range lengths {
+				for _, adLen := range lengths {
+					runCase(t, fmt.Sprintf("Plaintext-Length=%d,AddData-Length=%d", ptLen, adLen), func(t *testing.T) {
 						rng := newRandReader(t)
 
 						nonce := make([]byte, aead.NonceSize())
@@ -270,8 +341,14 @@ func TestAEAD(t *testing.T, mAEAD MakeAEAD) {
 							}
 						}
 					})
+				}
+			}
+		})
 
-					t.Run("Open", func(t *testing.T) {
+		t.Run("Open", func(t *testing.T) {
+			for _, ptLen := range lengths {
+				for _, adLen := range lengths {
+					runCase(t, fmt.Sprintf("Plaintext-Length=%d,AddData-Length=%d", ptLen, adLen), func(t *testing.T) {
 						rng := newRandReader(t)
 
 						nonce := make([]byte, aead.NonceSize())
@@ -284,7 +361,7 @@ func TestAEAD(t *testing.T, mAEAD MakeAEAD) {
 
 						// Check each prefix gets appended to by Open without altering them.
 						for _, prefix := range prefixes {
-							before, addData := make([]byte, adLen), make([]byte, ptLen)
+							before, addData := make([]byte, ptLen), make([]byte, adLen)
 							rng.Read(before)
 							rng.Read(addData)
 							ciphertext := sealMsg(t, aead, nil, nonce, before, addData)
@@ -303,9 +380,9 @@ func TestAEAD(t *testing.T, mAEAD MakeAEAD) {
 							}
 						}
 					})
-				})
+				}
 			}
-		}
+		})
 	})
 
 	t.Run("WrongNonce", func(t *testing.T) {
@@ -315,7 +392,7 @@ func TestAEAD(t *testing.T, mAEAD MakeAEAD) {
 		// Test all combinations of plaintext and additional data lengths.
 		for _, ptLen := range lengths {
 			for _, adLen := range lengths {
-				t.Run(fmt.Sprintf("Plaintext-Length=%d,AddData-Length=%d", ptLen, adLen), func(t *testing.T) {
+				runCase(t, fmt.Sprintf("Plaintext-Length=%d,AddData-Length=%d", ptLen, adLen), func(t *testing.T) {
 					rng := newRandReader(t)
 
 					nonce := make([]byte, aead.NonceSize())
@@ -350,7 +427,7 @@ func TestAEAD(t *testing.T, mAEAD MakeAEAD) {
 					continue
 				}
 
-				t.Run(fmt.Sprintf("Plaintext-Length=%d,AddData-Length=%d", ptLen, adLen), func(t *testing.T) {
+				runCase(t, fmt.Sprintf("Plaintext-Length=%d,AddData-Length=%d", ptLen, adLen), func(t *testing.T) {
 					rng := newRandReader(t)
 
 					nonce := make([]byte, aead.NonceSize())
@@ -382,7 +459,7 @@ func TestAEAD(t *testing.T, mAEAD MakeAEAD) {
 		for _, ptLen := range lengths {
 			for _, adLen := range lengths {
 
-				t.Run(fmt.Sprintf("Plaintext-Length=%d,AddData-Length=%d", ptLen, adLen), func(t *testing.T) {
+				runCase(t, fmt.Sprintf("Plaintext-Length=%d,AddData-Length=%d", ptLen, adLen), func(t *testing.T) {
 					rng := newRandReader(t)
 
 					nonce := make([]byte, aead.NonceSize())
@@ -407,6 +484,21 @@ func TestAEAD(t *testing.T, mAEAD MakeAEAD) {
 			}
 		}
 	})
+}
+
+// runCase runs f as a named case of the test t, rather than as a subtest of it.
+//
+// TestAEAD covers a large matrix of cases, and callers usually invoke it for
+// several variants of an AEAD across several implementations. If every case
+// were a subtest, a single package could produce tens of thousands of test
+// results, which is more than the test infrastructure handles gracefully.
+// Instead, runCase logs the name of the case, so that any failure reported
+// after it can be attributed to it. Note that a fatal failure in f stops the
+// remaining cases of t.
+func runCase(t *testing.T, name string, f func(t *testing.T)) {
+	t.Helper()
+	t.Logf("case %s", name)
+	f(t)
 }
 
 // Helper function to Seal a plaintext with additional data. Checks that

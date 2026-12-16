@@ -58,6 +58,7 @@ func testMain(m *testing.M) (err error) {
 	if err := os.Mkdir(cfg.GOMODCACHE, 0o755); err != nil {
 		return err
 	}
+	cfg.SumdbDir = filepath.Join(dir, "sumdb")
 
 	srv, err := vcstest.NewServer()
 	if err != nil {

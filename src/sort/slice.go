@@ -51,6 +51,9 @@ func SliceStable(x any, less func(i, j int) bool) {
 // ergonomic and runs faster.
 func SliceIsSorted(x any, less func(i, j int) bool) bool {
 	rv := reflectlite.ValueOf(x)
+	if rv.Kind() != reflectlite.Slice {
+		panic(&reflectlite.ValueError{Method: "sort.SliceIsSorted", Kind: rv.Kind()})
+	}
 	n := rv.Len()
 	for i := n - 1; i > 0; i-- {
 		if less(i, i-1) {

@@ -119,8 +119,7 @@ func RewriteValue(v *ssa.Value) bool {
 	case ssaop.OpCtz16:
 		return rewriteValue_OpCtz16(v)
 	case ssaop.OpCtz16NonZero:
-		v.Op = ssaop.OpCtz32
-		return true
+		return rewriteValue_OpCtz16NonZero(v)
 	case ssaop.OpCtz32:
 		return rewriteValue_OpCtz32(v)
 	case ssaop.OpCtz32NonZero:
@@ -129,23 +128,18 @@ func RewriteValue(v *ssa.Value) bool {
 	case ssaop.OpCtz8:
 		return rewriteValue_OpCtz8(v)
 	case ssaop.OpCtz8NonZero:
-		v.Op = ssaop.OpCtz32
-		return true
+		return rewriteValue_OpCtz8NonZero(v)
 	case ssaop.OpCvt32Fto32:
-		v.Op = ssaop.OpMIPSTRUNCFW
-		return true
+		return rewriteValue_OpCvt32Fto32(v)
 	case ssaop.OpCvt32Fto64F:
 		v.Op = ssaop.OpMIPSMOVFD
 		return true
 	case ssaop.OpCvt32to32F:
-		v.Op = ssaop.OpMIPSMOVWF
-		return true
+		return rewriteValue_OpCvt32to32F(v)
 	case ssaop.OpCvt32to64F:
-		v.Op = ssaop.OpMIPSMOVWD
-		return true
+		return rewriteValue_OpCvt32to64F(v)
 	case ssaop.OpCvt64Fto32:
-		v.Op = ssaop.OpMIPSTRUNCDW
-		return true
+		return rewriteValue_OpCvt64Fto32(v)
 	case ssaop.OpCvt64Fto32F:
 		v.Op = ssaop.OpMIPSMOVDF
 		return true
@@ -324,10 +318,6 @@ func RewriteValue(v *ssa.Value) bool {
 		return rewriteValue_OpMIPSMOVHstorezero(v)
 	case ssaop.OpMIPSMOVWload:
 		return rewriteValue_OpMIPSMOVWload(v)
-	case ssaop.OpMIPSMOVWnop:
-		return rewriteValue_OpMIPSMOVWnop(v)
-	case ssaop.OpMIPSMOVWreg:
-		return rewriteValue_OpMIPSMOVWreg(v)
 	case ssaop.OpMIPSMOVWstore:
 		return rewriteValue_OpMIPSMOVWstore(v)
 	case ssaop.OpMIPSMOVWstorezero:
@@ -621,16 +611,18 @@ func rewriteValue_OpAdd32withcarry(v *ssa.Value) bool {
 	v_0 := v.Args[0]
 	b := v.Block
 	// match: (Add32withcarry <t> x y c)
-	// result: (ADD c (ADD <t> x y))
+	// result: (ADD (MOVBUreg <t> c) (ADD <t> x y))
 	for {
 		t := v.Type
 		x := v_0
 		y := v_1
 		c := v_2
 		v.Reset(ssaop.OpMIPSADD)
-		v0 := b.NewValue0(v.Pos, ssaop.OpMIPSADD, t)
-		v0.AddArg2(x, y)
-		v.AddArg2(c, v0)
+		v0 := b.NewValue0(v.Pos, ssaop.OpMIPSMOVBUreg, t)
+		v0.AddArg(c)
+		v1 := b.NewValue0(v.Pos, ssaop.OpMIPSADD, t)
+		v1.AddArg2(x, y)
+		v.AddArg2(v0, v1)
 		return true
 	}
 }
@@ -982,6 +974,21 @@ func rewriteValue_OpCtz16(v *ssa.Value) bool {
 		return true
 	}
 }
+func rewriteValue_OpCtz16NonZero(v *ssa.Value) bool {
+	v_0 := v.Args[0]
+	b := v.Block
+	typ := &b.Func.Config.Types
+	// match: (Ctz16NonZero x)
+	// result: (Ctz32 (ZeroExt16to32 x))
+	for {
+		x := v_0
+		v.Reset(ssaop.OpCtz32)
+		v0 := b.NewValue0(v.Pos, ssaop.OpZeroExt16to32, typ.UInt32)
+		v0.AddArg(x)
+		v.AddArg(v0)
+		return true
+	}
+}
 func rewriteValue_OpCtz32(v *ssa.Value) bool {
 	v_0 := v.Args[0]
 	b := v.Block
@@ -1020,6 +1027,81 @@ func rewriteValue_OpCtz8(v *ssa.Value) bool {
 		v1 := b.NewValue0(v.Pos, ssaop.OpMIPSMOVWconst, typ.UInt32)
 		v1.AuxInt = ssa.Int32ToAuxInt(1 << 8)
 		v0.AddArg2(x, v1)
+		v.AddArg(v0)
+		return true
+	}
+}
+func rewriteValue_OpCtz8NonZero(v *ssa.Value) bool {
+	v_0 := v.Args[0]
+	b := v.Block
+	typ := &b.Func.Config.Types
+	// match: (Ctz8NonZero x)
+	// result: (Ctz32 (ZeroExt8to32 x))
+	for {
+		x := v_0
+		v.Reset(ssaop.OpCtz32)
+		v0 := b.NewValue0(v.Pos, ssaop.OpZeroExt8to32, typ.UInt32)
+		v0.AddArg(x)
+		v.AddArg(v0)
+		return true
+	}
+}
+func rewriteValue_OpCvt32Fto32(v *ssa.Value) bool {
+	v_0 := v.Args[0]
+	b := v.Block
+	// match: (Cvt32Fto32 <t> x)
+	// result: (MOVWfpgp (TRUNCFW <t> x))
+	for {
+		t := v.Type
+		x := v_0
+		v.Reset(ssaop.OpMIPSMOVWfpgp)
+		v0 := b.NewValue0(v.Pos, ssaop.OpMIPSTRUNCFW, t)
+		v0.AddArg(x)
+		v.AddArg(v0)
+		return true
+	}
+}
+func rewriteValue_OpCvt32to32F(v *ssa.Value) bool {
+	v_0 := v.Args[0]
+	b := v.Block
+	// match: (Cvt32to32F <t> x)
+	// result: (MOVWF (MOVWgpfp <t> x))
+	for {
+		t := v.Type
+		x := v_0
+		v.Reset(ssaop.OpMIPSMOVWF)
+		v0 := b.NewValue0(v.Pos, ssaop.OpMIPSMOVWgpfp, t)
+		v0.AddArg(x)
+		v.AddArg(v0)
+		return true
+	}
+}
+func rewriteValue_OpCvt32to64F(v *ssa.Value) bool {
+	v_0 := v.Args[0]
+	b := v.Block
+	// match: (Cvt32to64F <t> x)
+	// result: (MOVWD (MOVWgpfp <t> x))
+	for {
+		t := v.Type
+		x := v_0
+		v.Reset(ssaop.OpMIPSMOVWD)
+		v0 := b.NewValue0(v.Pos, ssaop.OpMIPSMOVWgpfp, t)
+		v0.AddArg(x)
+		v.AddArg(v0)
+		return true
+	}
+}
+func rewriteValue_OpCvt64Fto32(v *ssa.Value) bool {
+	v_0 := v.Args[0]
+	b := v.Block
+	// match: (Cvt64Fto32 <t> x)
+	// result: (MOVWfpgp (TRUNCDW <t> x))
+	for {
+		t := v.Type
+		x := v_0
+		v.Reset(ssaop.OpMIPSMOVWfpgp)
+		v0 := b.NewValue0(v.Pos, ssaop.OpMIPSTRUNCDW, t)
+		v0.AddArg(x)
 		v.AddArg(v0)
 		return true
 	}
@@ -1851,7 +1933,7 @@ func rewriteValue_OpLsh16x64(v *ssa.Value) bool {
 	v_1 := v.Args[1]
 	v_0 := v.Args[0]
 	// match: (Lsh16x64 x (Const64 [c]))
-	// cond: uint32(c) < 16
+	// cond: uint64(c) < 16
 	// result: (SLLconst x [int32(c)])
 	for {
 		x := v_0
@@ -1859,7 +1941,7 @@ func rewriteValue_OpLsh16x64(v *ssa.Value) bool {
 			break
 		}
 		c := ssa.AuxIntToInt64(v_1.AuxInt)
-		if !(uint32(c) < 16) {
+		if !(uint64(c) < 16) {
 			break
 		}
 		v.Reset(ssaop.OpMIPSSLLconst)
@@ -1868,14 +1950,14 @@ func rewriteValue_OpLsh16x64(v *ssa.Value) bool {
 		return true
 	}
 	// match: (Lsh16x64 _ (Const64 [c]))
-	// cond: uint32(c) >= 16
+	// cond: uint64(c) >= 16
 	// result: (MOVWconst [0])
 	for {
 		if v_1.Op != ssaop.OpConst64 {
 			break
 		}
 		c := ssa.AuxIntToInt64(v_1.AuxInt)
-		if !(uint32(c) >= 16) {
+		if !(uint64(c) >= 16) {
 			break
 		}
 		v.Reset(ssaop.OpMIPSMOVWconst)
@@ -1961,7 +2043,7 @@ func rewriteValue_OpLsh32x64(v *ssa.Value) bool {
 	v_1 := v.Args[1]
 	v_0 := v.Args[0]
 	// match: (Lsh32x64 x (Const64 [c]))
-	// cond: uint32(c) < 32
+	// cond: uint64(c) < 32
 	// result: (SLLconst x [int32(c)])
 	for {
 		x := v_0
@@ -1969,7 +2051,7 @@ func rewriteValue_OpLsh32x64(v *ssa.Value) bool {
 			break
 		}
 		c := ssa.AuxIntToInt64(v_1.AuxInt)
-		if !(uint32(c) < 32) {
+		if !(uint64(c) < 32) {
 			break
 		}
 		v.Reset(ssaop.OpMIPSSLLconst)
@@ -1978,14 +2060,14 @@ func rewriteValue_OpLsh32x64(v *ssa.Value) bool {
 		return true
 	}
 	// match: (Lsh32x64 _ (Const64 [c]))
-	// cond: uint32(c) >= 32
+	// cond: uint64(c) >= 32
 	// result: (MOVWconst [0])
 	for {
 		if v_1.Op != ssaop.OpConst64 {
 			break
 		}
 		c := ssa.AuxIntToInt64(v_1.AuxInt)
-		if !(uint32(c) >= 32) {
+		if !(uint64(c) >= 32) {
 			break
 		}
 		v.Reset(ssaop.OpMIPSMOVWconst)
@@ -2071,7 +2153,7 @@ func rewriteValue_OpLsh8x64(v *ssa.Value) bool {
 	v_1 := v.Args[1]
 	v_0 := v.Args[0]
 	// match: (Lsh8x64 x (Const64 [c]))
-	// cond: uint32(c) < 8
+	// cond: uint64(c) < 8
 	// result: (SLLconst x [int32(c)])
 	for {
 		x := v_0
@@ -2079,7 +2161,7 @@ func rewriteValue_OpLsh8x64(v *ssa.Value) bool {
 			break
 		}
 		c := ssa.AuxIntToInt64(v_1.AuxInt)
-		if !(uint32(c) < 8) {
+		if !(uint64(c) < 8) {
 			break
 		}
 		v.Reset(ssaop.OpMIPSSLLconst)
@@ -2088,14 +2170,14 @@ func rewriteValue_OpLsh8x64(v *ssa.Value) bool {
 		return true
 	}
 	// match: (Lsh8x64 _ (Const64 [c]))
-	// cond: uint32(c) >= 8
+	// cond: uint64(c) >= 8
 	// result: (MOVWconst [0])
 	for {
 		if v_1.Op != ssaop.OpConst64 {
 			break
 		}
 		c := ssa.AuxIntToInt64(v_1.AuxInt)
-		if !(uint32(c) >= 8) {
+		if !(uint64(c) >= 8) {
 			break
 		}
 		v.Reset(ssaop.OpMIPSMOVWconst)
@@ -2195,7 +2277,11 @@ func rewriteValue_OpMIPSADDconst(v *ssa.Value) bool {
 			break
 		}
 		x := v_0
-		v.CopyOf(x)
+		r := x
+		if v.Type.IsInteger() && v.Type.Size() > r.Type.Size() {
+			v.Fatalf("rewrite result not wide enough. Need %d bytes but result is only %d bytes. Rewrite result: %v", v.Type.Size(), r.Type.Size(), r.LongString())
+		}
+		v.CopyOf(r)
 		return true
 	}
 	// match: (ADDconst [c] (MOVWconst [d]))
@@ -2267,7 +2353,11 @@ func rewriteValue_OpMIPSAND(v *ssa.Value) bool {
 		if x != v_1 {
 			break
 		}
-		v.CopyOf(x)
+		r := x
+		if v.Type.IsInteger() && v.Type.Size() > r.Type.Size() {
+			v.Fatalf("rewrite result not wide enough. Need %d bytes but result is only %d bytes. Rewrite result: %v", v.Type.Size(), r.Type.Size(), r.LongString())
+		}
+		v.CopyOf(r)
 		return true
 	}
 	// match: (AND (SGTUconst [1] x) (SGTUconst [1] y))
@@ -2312,7 +2402,11 @@ func rewriteValue_OpMIPSANDconst(v *ssa.Value) bool {
 			break
 		}
 		x := v_0
-		v.CopyOf(x)
+		r := x
+		if v.Type.IsInteger() && v.Type.Size() > r.Type.Size() {
+			v.Fatalf("rewrite result not wide enough. Need %d bytes but result is only %d bytes. Rewrite result: %v", v.Type.Size(), r.Type.Size(), r.LongString())
+		}
+		v.CopyOf(r)
 		return true
 	}
 	// match: (ANDconst [c] (MOVWconst [d]))
@@ -2354,7 +2448,11 @@ func rewriteValue_OpMIPSCMOVZ(v *ssa.Value) bool {
 		if v_2.Op != ssaop.OpMIPSMOVWconst || ssa.AuxIntToInt32(v_2.AuxInt) != 0 {
 			break
 		}
-		v.CopyOf(f)
+		r := f
+		if v.Type.IsInteger() && v.Type.Size() > r.Type.Size() {
+			v.Fatalf("rewrite result not wide enough. Need %d bytes but result is only %d bytes. Rewrite result: %v", v.Type.Size(), r.Type.Size(), r.LongString())
+		}
+		v.CopyOf(r)
 		return true
 	}
 	// match: (CMOVZ a _ (MOVWconst [c]))
@@ -2369,7 +2467,11 @@ func rewriteValue_OpMIPSCMOVZ(v *ssa.Value) bool {
 		if !(c != 0) {
 			break
 		}
-		v.CopyOf(a)
+		r := a
+		if v.Type.IsInteger() && v.Type.Size() > r.Type.Size() {
+			v.Fatalf("rewrite result not wide enough. Need %d bytes but result is only %d bytes. Rewrite result: %v", v.Type.Size(), r.Type.Size(), r.LongString())
+		}
+		v.CopyOf(r)
 		return true
 	}
 	// match: (CMOVZ a (MOVWconst [0]) c)
@@ -2411,7 +2513,11 @@ func rewriteValue_OpMIPSCMOVZzero(v *ssa.Value) bool {
 		if !(c != 0) {
 			break
 		}
-		v.CopyOf(a)
+		r := a
+		if v.Type.IsInteger() && v.Type.Size() > r.Type.Size() {
+			v.Fatalf("rewrite result not wide enough. Need %d bytes but result is only %d bytes. Rewrite result: %v", v.Type.Size(), r.Type.Size(), r.LongString())
+		}
+		v.CopyOf(r)
 		return true
 	}
 	return false
@@ -2678,25 +2784,33 @@ func rewriteValue_OpMIPSMOVBUreg(v *ssa.Value) bool {
 	v_0 := v.Args[0]
 	b := v.Block
 	// match: (MOVBUreg x:(MOVBUload _ _))
-	// result: (MOVWreg x)
+	// cond: ssa.WidenType(x, v.Type)
+	// result: x
 	for {
 		x := v_0
-		if x.Op != ssaop.OpMIPSMOVBUload {
+		if x.Op != ssaop.OpMIPSMOVBUload || !(ssa.WidenType(x, v.Type)) {
 			break
 		}
-		v.Reset(ssaop.OpMIPSMOVWreg)
-		v.AddArg(x)
+		r := x
+		if v.Type.IsInteger() && v.Type.Size() > r.Type.Size() {
+			v.Fatalf("rewrite result not wide enough. Need %d bytes but result is only %d bytes. Rewrite result: %v", v.Type.Size(), r.Type.Size(), r.LongString())
+		}
+		v.CopyOf(r)
 		return true
 	}
 	// match: (MOVBUreg x:(MOVBUreg _))
-	// result: (MOVWreg x)
+	// cond: ssa.WidenType(x, v.Type)
+	// result: x
 	for {
 		x := v_0
-		if x.Op != ssaop.OpMIPSMOVBUreg {
+		if x.Op != ssaop.OpMIPSMOVBUreg || !(ssa.WidenType(x, v.Type)) {
 			break
 		}
-		v.Reset(ssaop.OpMIPSMOVWreg)
-		v.AddArg(x)
+		r := x
+		if v.Type.IsInteger() && v.Type.Size() > r.Type.Size() {
+			v.Fatalf("rewrite result not wide enough. Need %d bytes but result is only %d bytes. Rewrite result: %v", v.Type.Size(), r.Type.Size(), r.LongString())
+		}
+		v.CopyOf(r)
 		return true
 	}
 	// match: (MOVBUreg <t> x:(MOVBload [off] {sym} ptr mem))
@@ -2840,25 +2954,33 @@ func rewriteValue_OpMIPSMOVBreg(v *ssa.Value) bool {
 	v_0 := v.Args[0]
 	b := v.Block
 	// match: (MOVBreg x:(MOVBload _ _))
-	// result: (MOVWreg x)
+	// cond: ssa.WidenType(x, v.Type)
+	// result: x
 	for {
 		x := v_0
-		if x.Op != ssaop.OpMIPSMOVBload {
+		if x.Op != ssaop.OpMIPSMOVBload || !(ssa.WidenType(x, v.Type)) {
 			break
 		}
-		v.Reset(ssaop.OpMIPSMOVWreg)
-		v.AddArg(x)
+		r := x
+		if v.Type.IsInteger() && v.Type.Size() > r.Type.Size() {
+			v.Fatalf("rewrite result not wide enough. Need %d bytes but result is only %d bytes. Rewrite result: %v", v.Type.Size(), r.Type.Size(), r.LongString())
+		}
+		v.CopyOf(r)
 		return true
 	}
 	// match: (MOVBreg x:(MOVBreg _))
-	// result: (MOVWreg x)
+	// cond: ssa.WidenType(x, v.Type)
+	// result: x
 	for {
 		x := v_0
-		if x.Op != ssaop.OpMIPSMOVBreg {
+		if x.Op != ssaop.OpMIPSMOVBreg || !(ssa.WidenType(x, v.Type)) {
 			break
 		}
-		v.Reset(ssaop.OpMIPSMOVWreg)
-		v.AddArg(x)
+		r := x
+		if v.Type.IsInteger() && v.Type.Size() > r.Type.Size() {
+			v.Fatalf("rewrite result not wide enough. Need %d bytes but result is only %d bytes. Rewrite result: %v", v.Type.Size(), r.Type.Size(), r.LongString())
+		}
+		v.CopyOf(r)
 		return true
 	}
 	// match: (MOVBreg <t> x:(MOVBUload [off] {sym} ptr mem))
@@ -3049,23 +3171,6 @@ func rewriteValue_OpMIPSMOVBstore(v *ssa.Value) bool {
 		v.AddArg3(ptr, x, mem)
 		return true
 	}
-	// match: (MOVBstore [off] {sym} ptr (MOVWreg x) mem)
-	// result: (MOVBstore [off] {sym} ptr x mem)
-	for {
-		off := ssa.AuxIntToInt32(v.AuxInt)
-		sym := ssa.AuxToSym(v.Aux)
-		ptr := v_0
-		if v_1.Op != ssaop.OpMIPSMOVWreg {
-			break
-		}
-		x := v_1.Args[0]
-		mem := v_2
-		v.Reset(ssaop.OpMIPSMOVBstore)
-		v.AuxInt = ssa.Int32ToAuxInt(off)
-		v.Aux = ssa.SymToAux(sym)
-		v.AddArg3(ptr, x, mem)
-		return true
-	}
 	return false
 }
 func rewriteValue_OpMIPSMOVBstorezero(v *ssa.Value) bool {
@@ -3181,7 +3286,11 @@ func rewriteValue_OpMIPSMOVDload(v *ssa.Value) bool {
 		if !(sym == sym2 && off == off2 && ssa.IsSamePtr(ptr, ptr2)) {
 			break
 		}
-		v.CopyOf(x)
+		r := x
+		if v.Type.IsInteger() && v.Type.Size() > r.Type.Size() {
+			v.Fatalf("rewrite result not wide enough. Need %d bytes but result is only %d bytes. Rewrite result: %v", v.Type.Size(), r.Type.Size(), r.LongString())
+		}
+		v.CopyOf(r)
 		return true
 	}
 	return false
@@ -3319,7 +3428,11 @@ func rewriteValue_OpMIPSMOVFload(v *ssa.Value) bool {
 		if !(sym == sym2 && off == off2 && ssa.IsSamePtr(ptr, ptr2)) {
 			break
 		}
-		v.CopyOf(x)
+		r := x
+		if v.Type.IsInteger() && v.Type.Size() > r.Type.Size() {
+			v.Fatalf("rewrite result not wide enough. Need %d bytes but result is only %d bytes. Rewrite result: %v", v.Type.Size(), r.Type.Size(), r.LongString())
+		}
+		v.CopyOf(r)
 		return true
 	}
 	return false
@@ -3484,47 +3597,63 @@ func rewriteValue_OpMIPSMOVHUreg(v *ssa.Value) bool {
 	v_0 := v.Args[0]
 	b := v.Block
 	// match: (MOVHUreg x:(MOVBUload _ _))
-	// result: (MOVWreg x)
+	// cond: ssa.WidenType(x, v.Type)
+	// result: x
 	for {
 		x := v_0
-		if x.Op != ssaop.OpMIPSMOVBUload {
+		if x.Op != ssaop.OpMIPSMOVBUload || !(ssa.WidenType(x, v.Type)) {
 			break
 		}
-		v.Reset(ssaop.OpMIPSMOVWreg)
-		v.AddArg(x)
+		r := x
+		if v.Type.IsInteger() && v.Type.Size() > r.Type.Size() {
+			v.Fatalf("rewrite result not wide enough. Need %d bytes but result is only %d bytes. Rewrite result: %v", v.Type.Size(), r.Type.Size(), r.LongString())
+		}
+		v.CopyOf(r)
 		return true
 	}
 	// match: (MOVHUreg x:(MOVHUload _ _))
-	// result: (MOVWreg x)
+	// cond: ssa.WidenType(x, v.Type)
+	// result: x
 	for {
 		x := v_0
-		if x.Op != ssaop.OpMIPSMOVHUload {
+		if x.Op != ssaop.OpMIPSMOVHUload || !(ssa.WidenType(x, v.Type)) {
 			break
 		}
-		v.Reset(ssaop.OpMIPSMOVWreg)
-		v.AddArg(x)
+		r := x
+		if v.Type.IsInteger() && v.Type.Size() > r.Type.Size() {
+			v.Fatalf("rewrite result not wide enough. Need %d bytes but result is only %d bytes. Rewrite result: %v", v.Type.Size(), r.Type.Size(), r.LongString())
+		}
+		v.CopyOf(r)
 		return true
 	}
 	// match: (MOVHUreg x:(MOVBUreg _))
-	// result: (MOVWreg x)
+	// cond: ssa.WidenType(x, v.Type)
+	// result: x
 	for {
 		x := v_0
-		if x.Op != ssaop.OpMIPSMOVBUreg {
+		if x.Op != ssaop.OpMIPSMOVBUreg || !(ssa.WidenType(x, v.Type)) {
 			break
 		}
-		v.Reset(ssaop.OpMIPSMOVWreg)
-		v.AddArg(x)
+		r := x
+		if v.Type.IsInteger() && v.Type.Size() > r.Type.Size() {
+			v.Fatalf("rewrite result not wide enough. Need %d bytes but result is only %d bytes. Rewrite result: %v", v.Type.Size(), r.Type.Size(), r.LongString())
+		}
+		v.CopyOf(r)
 		return true
 	}
 	// match: (MOVHUreg x:(MOVHUreg _))
-	// result: (MOVWreg x)
+	// cond: ssa.WidenType(x, v.Type)
+	// result: x
 	for {
 		x := v_0
-		if x.Op != ssaop.OpMIPSMOVHUreg {
+		if x.Op != ssaop.OpMIPSMOVHUreg || !(ssa.WidenType(x, v.Type)) {
 			break
 		}
-		v.Reset(ssaop.OpMIPSMOVWreg)
-		v.AddArg(x)
+		r := x
+		if v.Type.IsInteger() && v.Type.Size() > r.Type.Size() {
+			v.Fatalf("rewrite result not wide enough. Need %d bytes but result is only %d bytes. Rewrite result: %v", v.Type.Size(), r.Type.Size(), r.LongString())
+		}
+		v.CopyOf(r)
 		return true
 	}
 	// match: (MOVHUreg <t> x:(MOVHload [off] {sym} ptr mem))
@@ -3668,69 +3797,93 @@ func rewriteValue_OpMIPSMOVHreg(v *ssa.Value) bool {
 	v_0 := v.Args[0]
 	b := v.Block
 	// match: (MOVHreg x:(MOVBload _ _))
-	// result: (MOVWreg x)
+	// cond: ssa.WidenType(x, v.Type)
+	// result: x
 	for {
 		x := v_0
-		if x.Op != ssaop.OpMIPSMOVBload {
+		if x.Op != ssaop.OpMIPSMOVBload || !(ssa.WidenType(x, v.Type)) {
 			break
 		}
-		v.Reset(ssaop.OpMIPSMOVWreg)
-		v.AddArg(x)
+		r := x
+		if v.Type.IsInteger() && v.Type.Size() > r.Type.Size() {
+			v.Fatalf("rewrite result not wide enough. Need %d bytes but result is only %d bytes. Rewrite result: %v", v.Type.Size(), r.Type.Size(), r.LongString())
+		}
+		v.CopyOf(r)
 		return true
 	}
 	// match: (MOVHreg x:(MOVBUload _ _))
-	// result: (MOVWreg x)
+	// cond: ssa.WidenType(x, v.Type)
+	// result: x
 	for {
 		x := v_0
-		if x.Op != ssaop.OpMIPSMOVBUload {
+		if x.Op != ssaop.OpMIPSMOVBUload || !(ssa.WidenType(x, v.Type)) {
 			break
 		}
-		v.Reset(ssaop.OpMIPSMOVWreg)
-		v.AddArg(x)
+		r := x
+		if v.Type.IsInteger() && v.Type.Size() > r.Type.Size() {
+			v.Fatalf("rewrite result not wide enough. Need %d bytes but result is only %d bytes. Rewrite result: %v", v.Type.Size(), r.Type.Size(), r.LongString())
+		}
+		v.CopyOf(r)
 		return true
 	}
 	// match: (MOVHreg x:(MOVHload _ _))
-	// result: (MOVWreg x)
+	// cond: ssa.WidenType(x, v.Type)
+	// result: x
 	for {
 		x := v_0
-		if x.Op != ssaop.OpMIPSMOVHload {
+		if x.Op != ssaop.OpMIPSMOVHload || !(ssa.WidenType(x, v.Type)) {
 			break
 		}
-		v.Reset(ssaop.OpMIPSMOVWreg)
-		v.AddArg(x)
+		r := x
+		if v.Type.IsInteger() && v.Type.Size() > r.Type.Size() {
+			v.Fatalf("rewrite result not wide enough. Need %d bytes but result is only %d bytes. Rewrite result: %v", v.Type.Size(), r.Type.Size(), r.LongString())
+		}
+		v.CopyOf(r)
 		return true
 	}
 	// match: (MOVHreg x:(MOVBreg _))
-	// result: (MOVWreg x)
+	// cond: ssa.WidenType(x, v.Type)
+	// result: x
 	for {
 		x := v_0
-		if x.Op != ssaop.OpMIPSMOVBreg {
+		if x.Op != ssaop.OpMIPSMOVBreg || !(ssa.WidenType(x, v.Type)) {
 			break
 		}
-		v.Reset(ssaop.OpMIPSMOVWreg)
-		v.AddArg(x)
+		r := x
+		if v.Type.IsInteger() && v.Type.Size() > r.Type.Size() {
+			v.Fatalf("rewrite result not wide enough. Need %d bytes but result is only %d bytes. Rewrite result: %v", v.Type.Size(), r.Type.Size(), r.LongString())
+		}
+		v.CopyOf(r)
 		return true
 	}
 	// match: (MOVHreg x:(MOVBUreg _))
-	// result: (MOVWreg x)
+	// cond: ssa.WidenType(x, v.Type)
+	// result: x
 	for {
 		x := v_0
-		if x.Op != ssaop.OpMIPSMOVBUreg {
+		if x.Op != ssaop.OpMIPSMOVBUreg || !(ssa.WidenType(x, v.Type)) {
 			break
 		}
-		v.Reset(ssaop.OpMIPSMOVWreg)
-		v.AddArg(x)
+		r := x
+		if v.Type.IsInteger() && v.Type.Size() > r.Type.Size() {
+			v.Fatalf("rewrite result not wide enough. Need %d bytes but result is only %d bytes. Rewrite result: %v", v.Type.Size(), r.Type.Size(), r.LongString())
+		}
+		v.CopyOf(r)
 		return true
 	}
 	// match: (MOVHreg x:(MOVHreg _))
-	// result: (MOVWreg x)
+	// cond: ssa.WidenType(x, v.Type)
+	// result: x
 	for {
 		x := v_0
-		if x.Op != ssaop.OpMIPSMOVHreg {
+		if x.Op != ssaop.OpMIPSMOVHreg || !(ssa.WidenType(x, v.Type)) {
 			break
 		}
-		v.Reset(ssaop.OpMIPSMOVWreg)
-		v.AddArg(x)
+		r := x
+		if v.Type.IsInteger() && v.Type.Size() > r.Type.Size() {
+			v.Fatalf("rewrite result not wide enough. Need %d bytes but result is only %d bytes. Rewrite result: %v", v.Type.Size(), r.Type.Size(), r.LongString())
+		}
+		v.CopyOf(r)
 		return true
 	}
 	// match: (MOVHreg <t> x:(MOVHUload [off] {sym} ptr mem))
@@ -3887,23 +4040,6 @@ func rewriteValue_OpMIPSMOVHstore(v *ssa.Value) bool {
 		v.AddArg3(ptr, x, mem)
 		return true
 	}
-	// match: (MOVHstore [off] {sym} ptr (MOVWreg x) mem)
-	// result: (MOVHstore [off] {sym} ptr x mem)
-	for {
-		off := ssa.AuxIntToInt32(v.AuxInt)
-		sym := ssa.AuxToSym(v.Aux)
-		ptr := v_0
-		if v_1.Op != ssaop.OpMIPSMOVWreg {
-			break
-		}
-		x := v_1.Args[0]
-		mem := v_2
-		v.Reset(ssaop.OpMIPSMOVHstore)
-		v.AuxInt = ssa.Int32ToAuxInt(off)
-		v.Aux = ssa.SymToAux(sym)
-		v.AddArg3(ptr, x, mem)
-		return true
-	}
 	return false
 }
 func rewriteValue_OpMIPSMOVHstorezero(v *ssa.Value) bool {
@@ -3958,6 +4094,7 @@ func rewriteValue_OpMIPSMOVHstorezero(v *ssa.Value) bool {
 func rewriteValue_OpMIPSMOVWload(v *ssa.Value) bool {
 	v_1 := v.Args[1]
 	v_0 := v.Args[0]
+	b := v.Block
 	// match: (MOVWload [off] {sym} ptr (MOVFstore [off] {sym} ptr val _))
 	// result: (MOVWfpgp val)
 	for {
@@ -3976,7 +4113,8 @@ func rewriteValue_OpMIPSMOVWload(v *ssa.Value) bool {
 		return true
 	}
 	// match: (MOVWload [off] {sym} ptr (MOVWstore [off] {sym} ptr x _))
-	// result: (MOVWreg x)
+	// cond: v.Type.HasPointers() == x.Type.HasPointers()
+	// result: x
 	for {
 		off := ssa.AuxIntToInt32(v.AuxInt)
 		sym := ssa.AuxToSym(v.Aux)
@@ -3985,11 +4123,38 @@ func rewriteValue_OpMIPSMOVWload(v *ssa.Value) bool {
 			break
 		}
 		x := v_1.Args[1]
+		if ptr != v_1.Args[0] || !(v.Type.HasPointers() == x.Type.HasPointers()) {
+			break
+		}
+		r := x
+		if v.Type.IsInteger() && v.Type.Size() > r.Type.Size() {
+			v.Fatalf("rewrite result not wide enough. Need %d bytes but result is only %d bytes. Rewrite result: %v", v.Type.Size(), r.Type.Size(), r.LongString())
+		}
+		v.CopyOf(r)
+		return true
+	}
+	// match: (MOVWload [off] {sym} ptr (MOVWstore [off] {sym} ptr x mem))
+	// cond: v.Type.HasPointers() != x.Type.HasPointers()
+	// result: @v.Args[1].Block (Convert <v.Type> x mem)
+	for {
+		off := ssa.AuxIntToInt32(v.AuxInt)
+		sym := ssa.AuxToSym(v.Aux)
+		ptr := v_0
+		if v_1.Op != ssaop.OpMIPSMOVWstore || ssa.AuxIntToInt32(v_1.AuxInt) != off || ssa.AuxToSym(v_1.Aux) != sym {
+			break
+		}
+		mem := v_1.Args[2]
 		if ptr != v_1.Args[0] {
 			break
 		}
-		v.Reset(ssaop.OpMIPSMOVWreg)
-		v.AddArg(x)
+		x := v_1.Args[1]
+		if !(v.Type.HasPointers() != x.Type.HasPointers()) {
+			break
+		}
+		b = v.Args[1].Block
+		v0 := b.NewValue0(v_1.Pos, ssaop.OpConvert, v.Type)
+		v.CopyOf(v0)
+		v0.AddArg2(x, mem)
 		return true
 	}
 	// match: (MOVWload [off1] {sym} x:(ADDconst [off2] ptr) mem)
@@ -4053,49 +4218,11 @@ func rewriteValue_OpMIPSMOVWload(v *ssa.Value) bool {
 		if !(sym == sym2 && off == off2 && ssa.IsSamePtr(ptr, ptr2)) {
 			break
 		}
-		v.CopyOf(x)
-		return true
-	}
-	return false
-}
-func rewriteValue_OpMIPSMOVWnop(v *ssa.Value) bool {
-	v_0 := v.Args[0]
-	// match: (MOVWnop (MOVWconst [c]))
-	// result: (MOVWconst [c])
-	for {
-		if v_0.Op != ssaop.OpMIPSMOVWconst {
-			break
+		r := x
+		if v.Type.IsInteger() && v.Type.Size() > r.Type.Size() {
+			v.Fatalf("rewrite result not wide enough. Need %d bytes but result is only %d bytes. Rewrite result: %v", v.Type.Size(), r.Type.Size(), r.LongString())
 		}
-		c := ssa.AuxIntToInt32(v_0.AuxInt)
-		v.Reset(ssaop.OpMIPSMOVWconst)
-		v.AuxInt = ssa.Int32ToAuxInt(c)
-		return true
-	}
-	return false
-}
-func rewriteValue_OpMIPSMOVWreg(v *ssa.Value) bool {
-	v_0 := v.Args[0]
-	// match: (MOVWreg x)
-	// cond: x.Uses == 1
-	// result: (MOVWnop x)
-	for {
-		x := v_0
-		if !(x.Uses == 1) {
-			break
-		}
-		v.Reset(ssaop.OpMIPSMOVWnop)
-		v.AddArg(x)
-		return true
-	}
-	// match: (MOVWreg (MOVWconst [c]))
-	// result: (MOVWconst [c])
-	for {
-		if v_0.Op != ssaop.OpMIPSMOVWconst {
-			break
-		}
-		c := ssa.AuxIntToInt32(v_0.AuxInt)
-		v.Reset(ssaop.OpMIPSMOVWconst)
-		v.AuxInt = ssa.Int32ToAuxInt(c)
+		v.CopyOf(r)
 		return true
 	}
 	return false
@@ -4183,23 +4310,6 @@ func rewriteValue_OpMIPSMOVWstore(v *ssa.Value) bool {
 		v.AddArg2(ptr, mem)
 		return true
 	}
-	// match: (MOVWstore [off] {sym} ptr (MOVWreg x) mem)
-	// result: (MOVWstore [off] {sym} ptr x mem)
-	for {
-		off := ssa.AuxIntToInt32(v.AuxInt)
-		sym := ssa.AuxToSym(v.Aux)
-		ptr := v_0
-		if v_1.Op != ssaop.OpMIPSMOVWreg {
-			break
-		}
-		x := v_1.Args[0]
-		mem := v_2
-		v.Reset(ssaop.OpMIPSMOVWstore)
-		v.AuxInt = ssa.Int32ToAuxInt(off)
-		v.Aux = ssa.SymToAux(sym)
-		v.AddArg3(ptr, x, mem)
-		return true
-	}
 	return false
 }
 func rewriteValue_OpMIPSMOVWstorezero(v *ssa.Value) bool {
@@ -4275,7 +4385,11 @@ func rewriteValue_OpMIPSMUL(v *ssa.Value) bool {
 				continue
 			}
 			x := v_1
-			v.CopyOf(x)
+			r := x
+			if v.Type.IsInteger() && v.Type.Size() > r.Type.Size() {
+				v.Fatalf("rewrite result not wide enough. Need %d bytes but result is only %d bytes. Rewrite result: %v", v.Type.Size(), r.Type.Size(), r.LongString())
+			}
+			v.CopyOf(r)
 			return true
 		}
 		break
@@ -4355,7 +4469,11 @@ func rewriteValue_OpMIPSNEG(v *ssa.Value) bool {
 			break
 		}
 		x := v_0.Args[0]
-		v.CopyOf(x)
+		r := x
+		if v.Type.IsInteger() && v.Type.Size() > r.Type.Size() {
+			v.Fatalf("rewrite result not wide enough. Need %d bytes but result is only %d bytes. Rewrite result: %v", v.Type.Size(), r.Type.Size(), r.LongString())
+		}
+		v.CopyOf(r)
 		return true
 	}
 	// match: (NEG (MOVWconst [c]))
@@ -4398,7 +4516,11 @@ func rewriteValue_OpMIPSOR(v *ssa.Value) bool {
 		if x != v_1 {
 			break
 		}
-		v.CopyOf(x)
+		r := x
+		if v.Type.IsInteger() && v.Type.Size() > r.Type.Size() {
+			v.Fatalf("rewrite result not wide enough. Need %d bytes but result is only %d bytes. Rewrite result: %v", v.Type.Size(), r.Type.Size(), r.LongString())
+		}
+		v.CopyOf(r)
 		return true
 	}
 	// match: (OR (SGTUzero x) (SGTUzero y))
@@ -4432,7 +4554,11 @@ func rewriteValue_OpMIPSORconst(v *ssa.Value) bool {
 			break
 		}
 		x := v_0
-		v.CopyOf(x)
+		r := x
+		if v.Type.IsInteger() && v.Type.Size() > r.Type.Size() {
+			v.Fatalf("rewrite result not wide enough. Need %d bytes but result is only %d bytes. Rewrite result: %v", v.Type.Size(), r.Type.Size(), r.LongString())
+		}
+		v.CopyOf(r)
 		return true
 	}
 	// match: (ORconst [-1] _)
@@ -5018,7 +5144,11 @@ func rewriteValue_OpMIPSSUBconst(v *ssa.Value) bool {
 			break
 		}
 		x := v_0
-		v.CopyOf(x)
+		r := x
+		if v.Type.IsInteger() && v.Type.Size() > r.Type.Size() {
+			v.Fatalf("rewrite result not wide enough. Need %d bytes but result is only %d bytes. Rewrite result: %v", v.Type.Size(), r.Type.Size(), r.LongString())
+		}
+		v.CopyOf(r)
 		return true
 	}
 	// match: (SUBconst [c] (MOVWconst [d]))
@@ -5104,7 +5234,11 @@ func rewriteValue_OpMIPSXORconst(v *ssa.Value) bool {
 			break
 		}
 		x := v_0
-		v.CopyOf(x)
+		r := x
+		if v.Type.IsInteger() && v.Type.Size() > r.Type.Size() {
+			v.Fatalf("rewrite result not wide enough. Need %d bytes but result is only %d bytes. Rewrite result: %v", v.Type.Size(), r.Type.Size(), r.LongString())
+		}
+		v.CopyOf(r)
 		return true
 	}
 	// match: (XORconst [c] (MOVWconst [d]))
@@ -5267,7 +5401,11 @@ func rewriteValue_OpMove(v *ssa.Value) bool {
 			break
 		}
 		mem := v_2
-		v.CopyOf(mem)
+		r := mem
+		if v.Type.IsInteger() && v.Type.Size() > r.Type.Size() {
+			v.Fatalf("rewrite result not wide enough. Need %d bytes but result is only %d bytes. Rewrite result: %v", v.Type.Size(), r.Type.Size(), r.LongString())
+		}
+		v.CopyOf(r)
 		return true
 	}
 	// match: (Move [1] dst src mem)
@@ -5944,7 +6082,7 @@ func rewriteValue_OpRsh16Ux64(v *ssa.Value) bool {
 	b := v.Block
 	typ := &b.Func.Config.Types
 	// match: (Rsh16Ux64 x (Const64 [c]))
-	// cond: uint32(c) < 16
+	// cond: uint64(c) < 16
 	// result: (SRLconst (SLLconst <typ.UInt32> x [16]) [int32(c+16)])
 	for {
 		x := v_0
@@ -5952,7 +6090,7 @@ func rewriteValue_OpRsh16Ux64(v *ssa.Value) bool {
 			break
 		}
 		c := ssa.AuxIntToInt64(v_1.AuxInt)
-		if !(uint32(c) < 16) {
+		if !(uint64(c) < 16) {
 			break
 		}
 		v.Reset(ssaop.OpMIPSSRLconst)
@@ -5964,14 +6102,14 @@ func rewriteValue_OpRsh16Ux64(v *ssa.Value) bool {
 		return true
 	}
 	// match: (Rsh16Ux64 _ (Const64 [c]))
-	// cond: uint32(c) >= 16
+	// cond: uint64(c) >= 16
 	// result: (MOVWconst [0])
 	for {
 		if v_1.Op != ssaop.OpConst64 {
 			break
 		}
 		c := ssa.AuxIntToInt64(v_1.AuxInt)
-		if !(uint32(c) >= 16) {
+		if !(uint64(c) >= 16) {
 			break
 		}
 		v.Reset(ssaop.OpMIPSMOVWconst)
@@ -6063,7 +6201,7 @@ func rewriteValue_OpRsh16x64(v *ssa.Value) bool {
 	b := v.Block
 	typ := &b.Func.Config.Types
 	// match: (Rsh16x64 x (Const64 [c]))
-	// cond: uint32(c) < 16
+	// cond: uint64(c) < 16
 	// result: (SRAconst (SLLconst <typ.UInt32> x [16]) [int32(c+16)])
 	for {
 		x := v_0
@@ -6071,7 +6209,7 @@ func rewriteValue_OpRsh16x64(v *ssa.Value) bool {
 			break
 		}
 		c := ssa.AuxIntToInt64(v_1.AuxInt)
-		if !(uint32(c) < 16) {
+		if !(uint64(c) < 16) {
 			break
 		}
 		v.Reset(ssaop.OpMIPSSRAconst)
@@ -6083,7 +6221,7 @@ func rewriteValue_OpRsh16x64(v *ssa.Value) bool {
 		return true
 	}
 	// match: (Rsh16x64 x (Const64 [c]))
-	// cond: uint32(c) >= 16
+	// cond: uint64(c) >= 16
 	// result: (SRAconst (SLLconst <typ.UInt32> x [16]) [31])
 	for {
 		x := v_0
@@ -6091,7 +6229,7 @@ func rewriteValue_OpRsh16x64(v *ssa.Value) bool {
 			break
 		}
 		c := ssa.AuxIntToInt64(v_1.AuxInt)
-		if !(uint32(c) >= 16) {
+		if !(uint64(c) >= 16) {
 			break
 		}
 		v.Reset(ssaop.OpMIPSSRAconst)
@@ -6182,7 +6320,7 @@ func rewriteValue_OpRsh32Ux64(v *ssa.Value) bool {
 	v_1 := v.Args[1]
 	v_0 := v.Args[0]
 	// match: (Rsh32Ux64 x (Const64 [c]))
-	// cond: uint32(c) < 32
+	// cond: uint64(c) < 32
 	// result: (SRLconst x [int32(c)])
 	for {
 		x := v_0
@@ -6190,7 +6328,7 @@ func rewriteValue_OpRsh32Ux64(v *ssa.Value) bool {
 			break
 		}
 		c := ssa.AuxIntToInt64(v_1.AuxInt)
-		if !(uint32(c) < 32) {
+		if !(uint64(c) < 32) {
 			break
 		}
 		v.Reset(ssaop.OpMIPSSRLconst)
@@ -6199,14 +6337,14 @@ func rewriteValue_OpRsh32Ux64(v *ssa.Value) bool {
 		return true
 	}
 	// match: (Rsh32Ux64 _ (Const64 [c]))
-	// cond: uint32(c) >= 32
+	// cond: uint64(c) >= 32
 	// result: (MOVWconst [0])
 	for {
 		if v_1.Op != ssaop.OpConst64 {
 			break
 		}
 		c := ssa.AuxIntToInt64(v_1.AuxInt)
-		if !(uint32(c) >= 32) {
+		if !(uint64(c) >= 32) {
 			break
 		}
 		v.Reset(ssaop.OpMIPSMOVWconst)
@@ -6290,7 +6428,7 @@ func rewriteValue_OpRsh32x64(v *ssa.Value) bool {
 	v_1 := v.Args[1]
 	v_0 := v.Args[0]
 	// match: (Rsh32x64 x (Const64 [c]))
-	// cond: uint32(c) < 32
+	// cond: uint64(c) < 32
 	// result: (SRAconst x [int32(c)])
 	for {
 		x := v_0
@@ -6298,7 +6436,7 @@ func rewriteValue_OpRsh32x64(v *ssa.Value) bool {
 			break
 		}
 		c := ssa.AuxIntToInt64(v_1.AuxInt)
-		if !(uint32(c) < 32) {
+		if !(uint64(c) < 32) {
 			break
 		}
 		v.Reset(ssaop.OpMIPSSRAconst)
@@ -6307,7 +6445,7 @@ func rewriteValue_OpRsh32x64(v *ssa.Value) bool {
 		return true
 	}
 	// match: (Rsh32x64 x (Const64 [c]))
-	// cond: uint32(c) >= 32
+	// cond: uint64(c) >= 32
 	// result: (SRAconst x [31])
 	for {
 		x := v_0
@@ -6315,7 +6453,7 @@ func rewriteValue_OpRsh32x64(v *ssa.Value) bool {
 			break
 		}
 		c := ssa.AuxIntToInt64(v_1.AuxInt)
-		if !(uint32(c) >= 32) {
+		if !(uint64(c) >= 32) {
 			break
 		}
 		v.Reset(ssaop.OpMIPSSRAconst)
@@ -6407,7 +6545,7 @@ func rewriteValue_OpRsh8Ux64(v *ssa.Value) bool {
 	b := v.Block
 	typ := &b.Func.Config.Types
 	// match: (Rsh8Ux64 x (Const64 [c]))
-	// cond: uint32(c) < 8
+	// cond: uint64(c) < 8
 	// result: (SRLconst (SLLconst <typ.UInt32> x [24]) [int32(c+24)])
 	for {
 		x := v_0
@@ -6415,7 +6553,7 @@ func rewriteValue_OpRsh8Ux64(v *ssa.Value) bool {
 			break
 		}
 		c := ssa.AuxIntToInt64(v_1.AuxInt)
-		if !(uint32(c) < 8) {
+		if !(uint64(c) < 8) {
 			break
 		}
 		v.Reset(ssaop.OpMIPSSRLconst)
@@ -6427,14 +6565,14 @@ func rewriteValue_OpRsh8Ux64(v *ssa.Value) bool {
 		return true
 	}
 	// match: (Rsh8Ux64 _ (Const64 [c]))
-	// cond: uint32(c) >= 8
+	// cond: uint64(c) >= 8
 	// result: (MOVWconst [0])
 	for {
 		if v_1.Op != ssaop.OpConst64 {
 			break
 		}
 		c := ssa.AuxIntToInt64(v_1.AuxInt)
-		if !(uint32(c) >= 8) {
+		if !(uint64(c) >= 8) {
 			break
 		}
 		v.Reset(ssaop.OpMIPSMOVWconst)
@@ -6476,12 +6614,12 @@ func rewriteValue_OpRsh8x16(v *ssa.Value) bool {
 	b := v.Block
 	typ := &b.Func.Config.Types
 	// match: (Rsh8x16 x y)
-	// result: (SRA (SignExt16to32 x) ( CMOVZ <typ.UInt32> (ZeroExt16to32 y) (MOVWconst [31]) (SGTUconst [32] (ZeroExt16to32 y))))
+	// result: (SRA (SignExt8to32 x) ( CMOVZ <typ.UInt32> (ZeroExt16to32 y) (MOVWconst [31]) (SGTUconst [32] (ZeroExt16to32 y))))
 	for {
 		x := v_0
 		y := v_1
 		v.Reset(ssaop.OpMIPSSRA)
-		v0 := b.NewValue0(v.Pos, ssaop.OpSignExt16to32, typ.Int32)
+		v0 := b.NewValue0(v.Pos, ssaop.OpSignExt8to32, typ.Int32)
 		v0.AddArg(x)
 		v1 := b.NewValue0(v.Pos, ssaop.OpMIPSCMOVZ, typ.UInt32)
 		v2 := b.NewValue0(v.Pos, ssaop.OpZeroExt16to32, typ.UInt32)
@@ -6502,12 +6640,12 @@ func rewriteValue_OpRsh8x32(v *ssa.Value) bool {
 	b := v.Block
 	typ := &b.Func.Config.Types
 	// match: (Rsh8x32 x y)
-	// result: (SRA (SignExt16to32 x) ( CMOVZ <typ.UInt32> y (MOVWconst [31]) (SGTUconst [32] y)))
+	// result: (SRA (SignExt8to32 x) ( CMOVZ <typ.UInt32> y (MOVWconst [31]) (SGTUconst [32] y)))
 	for {
 		x := v_0
 		y := v_1
 		v.Reset(ssaop.OpMIPSSRA)
-		v0 := b.NewValue0(v.Pos, ssaop.OpSignExt16to32, typ.Int32)
+		v0 := b.NewValue0(v.Pos, ssaop.OpSignExt8to32, typ.Int32)
 		v0.AddArg(x)
 		v1 := b.NewValue0(v.Pos, ssaop.OpMIPSCMOVZ, typ.UInt32)
 		v2 := b.NewValue0(v.Pos, ssaop.OpMIPSMOVWconst, typ.UInt32)
@@ -6526,7 +6664,7 @@ func rewriteValue_OpRsh8x64(v *ssa.Value) bool {
 	b := v.Block
 	typ := &b.Func.Config.Types
 	// match: (Rsh8x64 x (Const64 [c]))
-	// cond: uint32(c) < 8
+	// cond: uint64(c) < 8
 	// result: (SRAconst (SLLconst <typ.UInt32> x [24]) [int32(c+24)])
 	for {
 		x := v_0
@@ -6534,7 +6672,7 @@ func rewriteValue_OpRsh8x64(v *ssa.Value) bool {
 			break
 		}
 		c := ssa.AuxIntToInt64(v_1.AuxInt)
-		if !(uint32(c) < 8) {
+		if !(uint64(c) < 8) {
 			break
 		}
 		v.Reset(ssaop.OpMIPSSRAconst)
@@ -6546,7 +6684,7 @@ func rewriteValue_OpRsh8x64(v *ssa.Value) bool {
 		return true
 	}
 	// match: (Rsh8x64 x (Const64 [c]))
-	// cond: uint32(c) >= 8
+	// cond: uint64(c) >= 8
 	// result: (SRAconst (SLLconst <typ.UInt32> x [24]) [31])
 	for {
 		x := v_0
@@ -6554,7 +6692,7 @@ func rewriteValue_OpRsh8x64(v *ssa.Value) bool {
 			break
 		}
 		c := ssa.AuxIntToInt64(v_1.AuxInt)
-		if !(uint32(c) >= 8) {
+		if !(uint64(c) >= 8) {
 			break
 		}
 		v.Reset(ssaop.OpMIPSSRAconst)
@@ -6573,12 +6711,12 @@ func rewriteValue_OpRsh8x8(v *ssa.Value) bool {
 	b := v.Block
 	typ := &b.Func.Config.Types
 	// match: (Rsh8x8 x y)
-	// result: (SRA (SignExt16to32 x) ( CMOVZ <typ.UInt32> (ZeroExt8to32 y) (MOVWconst [31]) (SGTUconst [32] (ZeroExt8to32 y))))
+	// result: (SRA (SignExt8to32 x) ( CMOVZ <typ.UInt32> (ZeroExt8to32 y) (MOVWconst [31]) (SGTUconst [32] (ZeroExt8to32 y))))
 	for {
 		x := v_0
 		y := v_1
 		v.Reset(ssaop.OpMIPSSRA)
-		v0 := b.NewValue0(v.Pos, ssaop.OpSignExt16to32, typ.Int32)
+		v0 := b.NewValue0(v.Pos, ssaop.OpSignExt8to32, typ.Int32)
 		v0.AddArg(x)
 		v1 := b.NewValue0(v.Pos, ssaop.OpMIPSCMOVZ, typ.UInt32)
 		v2 := b.NewValue0(v.Pos, ssaop.OpZeroExt8to32, typ.UInt32)
@@ -6612,7 +6750,7 @@ func rewriteValue_OpSelect0(v *ssa.Value) bool {
 		return true
 	}
 	// match: (Select0 (Add32carrywithcarry <t> x y c))
-	// result: (ADD <t.FieldType(0)> c (ADD <t.FieldType(0)> x y))
+	// result: (ADD <t.FieldType(0)> (MOVBUreg <t.FieldType(0)> c) (ADD <t.FieldType(0)> x y))
 	for {
 		if v_0.Op != ssaop.OpAdd32carrywithcarry {
 			break
@@ -6623,9 +6761,11 @@ func rewriteValue_OpSelect0(v *ssa.Value) bool {
 		y := v_0.Args[1]
 		v.Reset(ssaop.OpMIPSADD)
 		v.Type = t.FieldType(0)
-		v0 := b.NewValue0(v.Pos, ssaop.OpMIPSADD, t.FieldType(0))
-		v0.AddArg2(x, y)
-		v.AddArg2(c, v0)
+		v0 := b.NewValue0(v.Pos, ssaop.OpMIPSMOVBUreg, t.FieldType(0))
+		v0.AddArg(c)
+		v1 := b.NewValue0(v.Pos, ssaop.OpMIPSADD, t.FieldType(0))
+		v1.AddArg2(x, y)
+		v.AddArg2(v0, v1)
 		return true
 	}
 	// match: (Select0 (Sub32carry <t> x y))
@@ -6826,7 +6966,7 @@ func rewriteValue_OpSelect1(v *ssa.Value) bool {
 		return true
 	}
 	// match: (Select1 (Add32carrywithcarry <t> x y c))
-	// result: (OR <typ.Bool> (SGTU <typ.Bool> x xy:(ADD <t.FieldType(0)> x y)) (SGTU <typ.Bool> xy (ADD <t.FieldType(0)> c xy)))
+	// result: (OR <typ.Bool> (SGTU <typ.Bool> x xy:(ADD <t.FieldType(0)> x y)) (SGTU <typ.Bool> xy (ADD <t.FieldType(0)> (MOVBUreg <t.FieldType(0)> c) xy)))
 	for {
 		if v_0.Op != ssaop.OpAdd32carrywithcarry {
 			break
@@ -6843,7 +6983,9 @@ func rewriteValue_OpSelect1(v *ssa.Value) bool {
 		v0.AddArg2(x, xy)
 		v2 := b.NewValue0(v.Pos, ssaop.OpMIPSSGTU, typ.Bool)
 		v3 := b.NewValue0(v.Pos, ssaop.OpMIPSADD, t.FieldType(0))
-		v3.AddArg2(c, xy)
+		v4 := b.NewValue0(v.Pos, ssaop.OpMIPSMOVBUreg, t.FieldType(0))
+		v4.AddArg(c)
+		v3.AddArg2(v4, xy)
 		v2.AddArg2(xy, v3)
 		v.AddArg2(v0, v2)
 		return true
@@ -6896,7 +7038,11 @@ func rewriteValue_OpSelect1(v *ssa.Value) bool {
 				continue
 			}
 			x := v_0_1
-			v.CopyOf(x)
+			r := x
+			if v.Type.IsInteger() && v.Type.Size() > r.Type.Size() {
+				v.Fatalf("rewrite result not wide enough. Need %d bytes but result is only %d bytes. Rewrite result: %v", v.Type.Size(), r.Type.Size(), r.LongString())
+			}
+			v.CopyOf(r)
 			return true
 		}
 		break
@@ -7139,7 +7285,7 @@ func rewriteValue_OpSub32withcarry(v *ssa.Value) bool {
 	v_0 := v.Args[0]
 	b := v.Block
 	// match: (Sub32withcarry <t> x y c)
-	// result: (SUB (SUB <t> x y) c)
+	// result: (SUB (SUB <t> x y) (MOVBUreg <t> c))
 	for {
 		t := v.Type
 		x := v_0
@@ -7148,7 +7294,9 @@ func rewriteValue_OpSub32withcarry(v *ssa.Value) bool {
 		v.Reset(ssaop.OpMIPSSUB)
 		v0 := b.NewValue0(v.Pos, ssaop.OpMIPSSUB, t)
 		v0.AddArg2(x, y)
-		v.AddArg2(v0, c)
+		v1 := b.NewValue0(v.Pos, ssaop.OpMIPSMOVBUreg, t)
+		v1.AddArg(c)
+		v.AddArg2(v0, v1)
 		return true
 	}
 }
@@ -7165,7 +7313,11 @@ func rewriteValue_OpZero(v *ssa.Value) bool {
 			break
 		}
 		mem := v_1
-		v.CopyOf(mem)
+		r := mem
+		if v.Type.IsInteger() && v.Type.Size() > r.Type.Size() {
+			v.Fatalf("rewrite result not wide enough. Need %d bytes but result is only %d bytes. Rewrite result: %v", v.Type.Size(), r.Type.Size(), r.LongString())
+		}
+		v.CopyOf(r)
 		return true
 	}
 	// match: (Zero [1] ptr mem)
@@ -7436,11 +7588,11 @@ func rewriteValue_OpZeromask(v *ssa.Value) bool {
 	b := v.Block
 	typ := &b.Func.Config.Types
 	// match: (Zeromask x)
-	// result: (NEG (SGTU x (MOVWconst [0])))
+	// result: (NEG (SGTU <v.Type> x (MOVWconst [0])))
 	for {
 		x := v_0
 		v.Reset(ssaop.OpMIPSNEG)
-		v0 := b.NewValue0(v.Pos, ssaop.OpMIPSSGTU, typ.Bool)
+		v0 := b.NewValue0(v.Pos, ssaop.OpMIPSSGTU, v.Type)
 		v1 := b.NewValue0(v.Pos, ssaop.OpMIPSMOVWconst, typ.UInt32)
 		v1.AuxInt = ssa.Int32ToAuxInt(0)
 		v0.AddArg2(x, v1)

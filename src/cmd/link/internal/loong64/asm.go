@@ -51,7 +51,7 @@ func gentext(ctxt *ld.Link, ldr *loader.Loader) {
 
 	//	8:	50000000	b	0
 	//				8: R_LARCH_B26	runtime.addmoduledata
-	o(OP_B_BL(OpCodeIRR(AJMP), 0))
+	o(OP_B_BL(OpCodeI(AJMP), 0))
 	rel3, _ := initfunc.AddRel(objabi.R_CALLLOONG64)
 	rel3.SetOff(8)
 	rel3.SetSiz(4)
@@ -218,7 +218,7 @@ func adddynrel(target *ld.Target, ldr *loader.Loader, syms *ld.ArchSyms, s loade
 		return true
 
 	case objabi.R_ADDR:
-		if ldr.SymType(s) == sym.STEXT && target.IsElf() {
+		if ldr.SymType(s).IsText() && target.IsElf() {
 			// The code is asking for the address of an external
 			// function. We provide it with the address of the
 			// correspondent GOT symbol.
@@ -273,37 +273,13 @@ func adddynrel(target *ld.Target, ldr *loader.Loader, syms *ld.ArchSyms, s loade
 			// linking, in which case the relocation will be
 			// prepared in the 'reloc' phase and passed to the
 			// external linker in the 'asmb' phase.
-			if ldr.SymType(s) != sym.SDATA && ldr.SymType(s) != sym.SRODATA {
+			if t := ldr.SymType(s); !t.IsDATA() && !t.IsNOPTRDATA() && !t.IsRODATA() {
 				break
 			}
 		}
 
 		if target.IsElf() {
-			// Generate R_LARCH_RELATIVE relocations for best
-			// efficiency in the dynamic linker.
-			//
-			// As noted above, symbol addresses have not been
-			// assigned yet, so we can't generate the final reloc
-			// entry yet. We ultimately want:
-			//
-			// r_offset = s + r.Off
-			// r_info = R_LARCH_RELATIVE
-			// r_addend = targ + r.Add
-			//
-			// The dynamic linker will set *offset = base address +
-			// addend.
-			//
-			// AddAddrPlus is used for r_offset and r_addend to
-			// generate new R_ADDR relocations that will update
-			// these fields in the 'reloc' phase.
-			rela := ldr.MakeSymbolUpdater(syms.Rela)
-			rela.AddAddrPlus(target.Arch, s, int64(r.Off()))
-			if r.Siz() == 8 {
-				rela.AddUint64(target.Arch, elf.R_INFO(0, uint32(elf.R_LARCH_RELATIVE)))
-			} else {
-				ldr.Errorf(s, "unexpected relocation for dynamic symbol %s", ldr.SymName(targ))
-			}
-			rela.AddAddrPlus(target.Arch, targ, r.Add())
+			ld.ElfAddDynAddrReloc(target, ldr, syms, s, r, rIdx, uint32(elf.R_LARCH_64), uint32(elf.R_LARCH_RELATIVE))
 			return true
 		}
 
@@ -370,7 +346,7 @@ func elfsetupplt(ctxt *ld.Link, ldr *loader.Loader, plt, gotplt *loader.SymbolBu
 		plt.AddUint32(ctxt.Arch, t)
 
 		// jirl $r0, $r15, 0
-		t = OP_16IRR(OpCodeIRR(AJIRL), 0, REG_R15, REG_R0)
+		t = OP_16IRR(OpCodeIRR(AJAL), 0, REG_R15, REG_R0)
 		plt.AddUint32(ctxt.Arch, t)
 
 		// check gotplt.size == 0
@@ -418,7 +394,7 @@ func addpltsym(target *ld.Target, ldr *loader.Loader, syms *ld.ArchSyms, s loade
 		plt.AddUint32(target.Arch, t)
 
 		// jirl r0, r15, 0
-		t = OP_16IRR(OpCodeIRR(AJIRL), 0, REG_R15, REG_R0)
+		t = OP_16IRR(OpCodeIRR(AJAL), 0, REG_R15, REG_R0)
 		plt.AddUint32(target.Arch, t)
 
 		// add to got.plt: pointer to plt[0]
@@ -880,7 +856,7 @@ func gentramp(ctxt *ld.Link, ldr *loader.Loader, tramp *loader.SymbolBuilder, ta
 	r2.SetSym(target)
 	r2.SetAdd(offset)
 
-	o3 := OP_16IRR(OpCodeIRR(AJIRL), 0, REGRT1, REG_R0) // jirl $r0, $r20, 0
+	o3 := OP_16IRR(OpCodeIRR(AJAL), 0, REGRT1, REG_R0) // jirl $r0, $r20, 0
 	ctxt.Arch.ByteOrder.PutUint32(P[8:], o3)
 
 	tramp.SetData(P)
@@ -904,7 +880,7 @@ func gentrampgot(ctxt *ld.Link, ldr *loader.Loader, tramp *loader.SymbolBuilder,
 	r2.SetSiz(4)
 	r2.SetSym(target)
 
-	o3 := OP_16IRR(OpCodeIRR(AJIRL), 0, REGRT1, REG_R0) // jirl $r0, $r20, 0
+	o3 := OP_16IRR(OpCodeIRR(AJAL), 0, REGRT1, REG_R0) // jirl $r0, $r20, 0
 	ctxt.Arch.ByteOrder.PutUint32(P[8:], o3)
 
 	tramp.SetData(P)

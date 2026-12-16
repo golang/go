@@ -144,7 +144,7 @@ func indirectToJSONMarshaler(a any) any {
 	}
 
 	v := reflect.ValueOf(a)
-	for !v.Type().Implements(jsonMarshalType) && v.Kind() == reflect.Pointer && !v.IsNil() {
+	for !v.Type().Implements(jsonMarshalType) && v.Kind() == reflect.Pointer && !v.IsNil() && v.Elem().CanInterface() {
 		v = v.Elem()
 	}
 	return v.Interface()

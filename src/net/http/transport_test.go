@@ -204,22 +204,38 @@ func testTransportKeepAlives(t *testing.T, mode testMode) {
 }
 
 func TestTransportConnectionCloseOnResponse(t *testing.T) {
-	runNoSynctest(t, testTransportConnectionCloseOnResponse, http3SkippedMode)
+	runSynctest(t, testTransportConnectionCloseOnResponse)
 }
 func testTransportConnectionCloseOnResponse(t *testing.T, mode testMode) {
-	ts := newClientServerTest(t, mode, hostPortHandler, optRealNet).ts
+	var mu sync.Mutex
+	openConns := map[net.Conn]bool{}
+	cst := newClientServerTest(t, mode, hostPortHandler, func(s *Server) {
+		s.ConnState = func(c net.Conn, state ConnState) {
+			mu.Lock()
+			defer mu.Unlock()
+			switch state {
+			case StateNew:
+				openConns[c] = true
+			case StateClosed:
+				delete(openConns, c)
+			}
+		}
+	})
+	var dials atomic.Int32
+	cst.setDialHook(func() error {
+		dials.Add(1)
+		return nil
+	})
 
-	connSet, testDial := makeTestDial(t)
-
-	c := ts.Client()
-	tr := c.Transport.(*Transport)
-	tr.Dial = testDial
+	c := cst.c
+	tr := cst.tr
 
 	for _, connectionClose := range []bool{false, true} {
-		fetch := func(n int) string {
+		dials.Store(0)
+		fetch := func(n int) {
 			req := new(Request)
 			var err error
-			req.URL, err = url.Parse(ts.URL + fmt.Sprintf("/?close=%v", connectionClose))
+			req.URL, err = url.Parse(cst.ts.URL + fmt.Sprintf("/?close=%v", connectionClose))
 			if err != nil {
 				t.Fatalf("URL parse error: %v", err)
 			}
@@ -233,25 +249,30 @@ func testTransportConnectionCloseOnResponse(t *testing.T, mode testMode) {
 				t.Fatalf("error in connectionClose=%v, req #%d, Do: %v", connectionClose, n, err)
 			}
 			defer res.Body.Close()
-			body, err := io.ReadAll(res.Body)
-			if err != nil {
+			if _, err := io.ReadAll(res.Body); err != nil {
 				t.Fatalf("error in connectionClose=%v, req #%d, ReadAll: %v", connectionClose, n, err)
 			}
-			return string(body)
 		}
 
-		body1 := fetch(1)
-		body2 := fetch(2)
-		bodiesDiffer := body1 != body2
-		if bodiesDiffer != connectionClose {
-			t.Errorf("error in connectionClose=%v. unexpected bodiesDiffer=%v; body1=%q; body2=%q",
-				connectionClose, bodiesDiffer, body1, body2)
+		fetch(1)
+		fetch(2)
+		wantDials := 1
+		if connectionClose {
+			wantDials++
+		}
+		if got := int(dials.Load()); got != wantDials {
+			t.Errorf("connectionClose=%v: got %d dials, want %d", connectionClose, got, wantDials)
 		}
 
 		tr.CloseIdleConnections()
+		synctest.Wait()
 	}
 
-	connSet.check(t)
+	mu.Lock()
+	defer mu.Unlock()
+	if len(openConns) != 0 {
+		t.Errorf("%d connections were not closed", len(openConns))
+	}
 }
 
 // TestTransportConnectionCloseOnRequest tests that the Transport's doesn't reuse
@@ -395,39 +416,6 @@ func testTransportRespectRequestWantsClose(t *testing.T, mode testMode) {
 			})
 	}
 
-}
-
-func TestTransportIdleCacheKeys(t *testing.T) {
-	runNoSynctest(t, testTransportIdleCacheKeys, []testMode{http1Mode})
-}
-func testTransportIdleCacheKeys(t *testing.T, mode testMode) {
-	ts := newClientServerTest(t, mode, hostPortHandler, optRealNet).ts
-	c := ts.Client()
-	tr := c.Transport.(*Transport)
-
-	if e, g := 0, len(tr.IdleConnKeysForTesting()); e != g {
-		t.Errorf("After CloseIdleConnections expected %d idle conn cache keys; got %d", e, g)
-	}
-
-	resp, err := c.Get(ts.URL)
-	if err != nil {
-		t.Error(err)
-	}
-	io.ReadAll(resp.Body)
-
-	keys := tr.IdleConnKeysForTesting()
-	if e, g := 1, len(keys); e != g {
-		t.Fatalf("After Get expected %d idle conn cache keys; got %d", e, g)
-	}
-
-	if e := "|http|" + ts.Listener.Addr().String(); keys[0] != e {
-		t.Errorf("Expected idle cache key %q; got %q", e, keys[0])
-	}
-
-	tr.CloseIdleConnections()
-	if e, g := 0, len(tr.IdleConnKeysForTesting()); e != g {
-		t.Errorf("After CloseIdleConnections expected %d idle conn cache keys; got %d", e, g)
-	}
 }
 
 // Tests that the HTTP transport re-uses connections when a client
@@ -584,114 +572,25 @@ func testTransportNotReadToEndConnectionReuse(t *testing.T, mode testMode) {
 	}
 }
 
-func TestTransportMaxPerHostIdleConns(t *testing.T) {
-	runNoSynctest(t, testTransportMaxPerHostIdleConns, []testMode{http1Mode})
-}
-func testTransportMaxPerHostIdleConns(t *testing.T, mode testMode) {
-	stop := make(chan struct{}) // stop marks the exit of main Test goroutine
-	defer close(stop)
-
-	resch := make(chan string)
-	gotReq := make(chan bool)
-	ts := newClientServerTest(t, mode, HandlerFunc(func(w ResponseWriter, r *Request) {
-		gotReq <- true
-		var msg string
-		select {
-		case <-stop:
-			return
-		case msg = <-resch:
-		}
-		_, err := w.Write([]byte(msg))
-		if err != nil {
-			t.Errorf("Write: %v", err)
-			return
-		}
-	}), optRealNet).ts
-
-	c := ts.Client()
-	tr := c.Transport.(*Transport)
-	maxIdleConnsPerHost := 2
-	tr.MaxIdleConnsPerHost = maxIdleConnsPerHost
-
-	// Start 3 outstanding requests and wait for the server to get them.
-	// Their responses will hang until we write to resch, though.
-	donech := make(chan bool)
-	doReq := func() {
-		defer func() {
-			select {
-			case <-stop:
-				return
-			case donech <- t.Failed():
-			}
-		}()
-		resp, err := c.Get(ts.URL)
-		if err != nil {
-			t.Error(err)
-			return
-		}
-		if _, err := io.ReadAll(resp.Body); err != nil {
-			t.Errorf("ReadAll: %v", err)
-			return
-		}
-	}
-	go doReq()
-	<-gotReq
-	go doReq()
-	<-gotReq
-	go doReq()
-	<-gotReq
-
-	if e, g := 0, len(tr.IdleConnKeysForTesting()); e != g {
-		t.Fatalf("Before writes, expected %d idle conn cache keys; got %d", e, g)
-	}
-
-	resch <- "res1"
-	<-donech
-	keys := tr.IdleConnKeysForTesting()
-	if e, g := 1, len(keys); e != g {
-		t.Fatalf("after first response, expected %d idle conn cache keys; got %d", e, g)
-	}
-	addr := ts.Listener.Addr().String()
-	cacheKey := "|http|" + addr
-	if keys[0] != cacheKey {
-		t.Fatalf("Expected idle cache key %q; got %q", cacheKey, keys[0])
-	}
-	if e, g := 1, tr.IdleConnCountForTesting("http", addr); e != g {
-		t.Errorf("after first response, expected %d idle conns; got %d", e, g)
-	}
-
-	resch <- "res2"
-	<-donech
-	if g, w := tr.IdleConnCountForTesting("http", addr), 2; g != w {
-		t.Errorf("after second response, idle conns = %d; want %d", g, w)
-	}
-
-	resch <- "res3"
-	<-donech
-	if g, w := tr.IdleConnCountForTesting("http", addr), maxIdleConnsPerHost; g != w {
-		t.Errorf("after third response, idle conns = %d; want %d", g, w)
-	}
-}
-
 func TestTransportMaxConnsPerHostIncludeDialInProgress(t *testing.T) {
-	runNoSynctest(t, testTransportMaxConnsPerHostIncludeDialInProgress, http3SkippedMode)
+	runNoSynctest(t, testTransportMaxConnsPerHostIncludeDialInProgress)
 }
 func testTransportMaxConnsPerHostIncludeDialInProgress(t *testing.T, mode testMode) {
-	ts := newClientServerTest(t, mode, HandlerFunc(func(w ResponseWriter, r *Request) {
+	cst := newClientServerTest(t, mode, HandlerFunc(func(w ResponseWriter, r *Request) {
 		_, err := w.Write([]byte("foo"))
 		if err != nil {
 			t.Fatalf("Write: %v", err)
 		}
-	}), optRealNet).ts
-	c := ts.Client()
-	tr := c.Transport.(*Transport)
+	}), optRealNet)
+	ts := cst.ts
+	tr := cst.tr
 	dialStarted := make(chan struct{})
 	stallDial := make(chan struct{})
-	tr.Dial = func(network, addr string) (net.Conn, error) {
+	cst.setDialHook(func() error {
 		dialStarted <- struct{}{}
 		<-stallDial
-		return net.Dial(network, addr)
-	}
+		return nil
+	})
 
 	tr.DisableKeepAlives = true
 	tr.MaxConnsPerHost = 1
@@ -840,105 +739,6 @@ func testTransportMaxConnsPerHost(t *testing.T, mode testMode) {
 	if ts.TLS != nil && tlsHandshakeCnt != expected {
 		t.Errorf("round 2: too many tls handshakes: %d != %d", tlsHandshakeCnt, expected)
 	}
-}
-
-func TestTransportMaxConnsPerHostDialCancellation(t *testing.T) {
-	runSynctest(t, testTransportMaxConnsPerHostDialCancellation,
-		testNotParallel, // because test uses SetPendingDialHooks
-		[]testMode{http1Mode, https1Mode, http2Mode},
-	)
-}
-
-func testTransportMaxConnsPerHostDialCancellation(t *testing.T, mode testMode) {
-	CondSkipHTTP2(t)
-
-	h := HandlerFunc(func(w ResponseWriter, r *Request) {
-		_, err := w.Write([]byte("foo"))
-		if err != nil {
-			t.Fatalf("Write: %v", err)
-		}
-	})
-
-	cst := newClientServerTest(t, mode, h)
-	defer cst.close()
-	ts := cst.ts
-	c := ts.Client()
-	tr := c.Transport.(*Transport)
-	tr.MaxConnsPerHost = 1
-
-	// This request is canceled when dial is queued, which preempts dialing.
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	SetPendingDialHooks(cancel, nil)
-	defer SetPendingDialHooks(nil, nil)
-
-	req, _ := NewRequestWithContext(ctx, "GET", ts.URL, nil)
-	_, err := c.Do(req)
-	if !errors.Is(err, context.Canceled) {
-		t.Errorf("expected error %v, got %v", context.Canceled, err)
-	}
-
-	// This request should succeed.
-	SetPendingDialHooks(nil, nil)
-	req, _ = NewRequest("GET", ts.URL, nil)
-	resp, err := c.Do(req)
-	if err != nil {
-		t.Fatalf("request failed: %v", err)
-	}
-	defer resp.Body.Close()
-	_, err = io.ReadAll(resp.Body)
-	if err != nil {
-		t.Fatalf("read body failed: %v", err)
-	}
-}
-
-func TestTransportRemovesDeadIdleConnections(t *testing.T) {
-	runSynctest(t, testTransportRemovesDeadIdleConnections, []testMode{http1Mode})
-}
-func testTransportRemovesDeadIdleConnections(t *testing.T, mode testMode) {
-	ts := newClientServerTest(t, mode, HandlerFunc(func(w ResponseWriter, r *Request) {
-		io.WriteString(w, r.RemoteAddr)
-	})).ts
-
-	c := ts.Client()
-	tr := c.Transport.(*Transport)
-
-	doReq := func(name string) {
-		// Do a POST instead of a GET to prevent the Transport's
-		// idempotent request retry logic from kicking in...
-		res, err := c.Post(ts.URL, "", nil)
-		if err != nil {
-			t.Fatalf("%s: %v", name, err)
-		}
-		if res.StatusCode != 200 {
-			t.Fatalf("%s: %v", name, res.Status)
-		}
-		defer res.Body.Close()
-		slurp, err := io.ReadAll(res.Body)
-		if err != nil {
-			t.Fatalf("%s: %v", name, err)
-		}
-		t.Logf("%s: ok (%q)", name, slurp)
-	}
-
-	doReq("first")
-	keys1 := tr.IdleConnKeysForTesting()
-
-	ts.CloseClientConnections()
-
-	var keys2 []string
-	waitCondition(t, 10*time.Millisecond, func(d time.Duration) bool {
-		keys2 = tr.IdleConnKeysForTesting()
-		if len(keys2) != 0 {
-			if d > 0 {
-				t.Logf("Transport hasn't noticed idle connection's death in %v.\nbefore: %q\n after: %q\n", d, keys1, keys2)
-			}
-			return false
-		}
-		return true
-	})
-
-	doReq("second")
 }
 
 // Test that the Transport notices when a server hangs up on its
@@ -1216,6 +1016,14 @@ func testTransportGzip(t *testing.T, mode testMode) {
 			t.Errorf("Accept-Encoding = %q, want %q", g, e)
 		}
 		rw.Header().Set("Content-Encoding", "gzip")
+		if status := req.FormValue("status"); status != "" {
+			code, err := strconv.Atoi(status)
+			if err != nil {
+				t.Error(err)
+			}
+			rw.WriteHeader(code)
+			return
+		}
 
 		var w io.Writer = rw
 		var buf bytes.Buffer
@@ -1291,6 +1099,21 @@ func testTransportGzip(t *testing.T, mode testMode) {
 	}
 	if res.StatusCode != 200 {
 		t.Errorf("Head status=%d; want=200", res.StatusCode)
+	}
+	if res.Body != http.NoBody {
+		t.Errorf("Head response body is %T, want http.NoBody", res.Body)
+	}
+
+	// And a 304 response with no response body.
+	res, err = c.Get(ts.URL + "/?status=304")
+	if err != nil {
+		t.Fatalf("304 get: %v", err)
+	}
+	if res.StatusCode != 304 {
+		t.Fatalf("got status %v, want 304", res.StatusCode)
+	}
+	if res.Body != http.NoBody {
+		t.Errorf("304 response body is %T, want http.NoBody", res.Body)
 	}
 }
 
@@ -1541,7 +1364,6 @@ func testSOCKS5Proxy(t *testing.T, mode testMode) {
 }
 
 func TestTransportProxy(t *testing.T) {
-	defer afterTest(t)
 	testCases := []struct{ siteMode, proxyMode testMode }{
 		{http1Mode, http1Mode},
 		{http1Mode, https1Mode},
@@ -1657,12 +1479,99 @@ func TestTransportProxy(t *testing.T) {
 	}
 }
 
+// TestTransportHTTPSProxyHTTP2PoolPoisoning validates the fix for #83349.
+// It used to be possible for us to negotiate HTTP/2 with an https:// proxy,
+// and then add that proxy into the connection pool under the address of the
+// target host (the one we're proxying *to*).
+func TestTransportHTTPSProxyHTTP2PoolPoisoning(t *testing.T) {
+	CondSkipHTTP2(t)
+	synctest.Test(t, func(t *testing.T) {
+		// We don't use the usual test infrastructure here, because we need a bit more
+		// control over the server's connections than usual.
+		protocols := new(Protocols)
+		protocols.SetHTTP1(true)
+		protocols.SetHTTP2(true)
+
+		cert, err := tls.X509KeyPair(testcert.LocalhostCert, testcert.LocalhostKey)
+		if err != nil {
+			t.Fatal(err)
+		}
+		serverTLSConf := &tls.Config{
+			Certificates: []tls.Certificate{cert},
+		}
+
+		// Proxy server, willing to accept HTTP/1 and HTTP/2.
+		var gotConnect atomic.Bool
+		li := nettest.NewListener()
+		defer li.Close()
+		proxy := &Server{
+			Handler: HandlerFunc(func(w ResponseWriter, r *Request) {
+				if r.ProtoMajor != 1 {
+					t.Errorf("proxy received ProtoMajor=%v; want 1", r.ProtoMajor)
+				}
+				if r.Method == "CONNECT" {
+					gotConnect.Store(true)
+					w.WriteHeader(StatusForbidden)
+					return
+				}
+				if r.URL.Path == "/https" {
+					t.Errorf("proxy received HTTPS request")
+				}
+			}),
+			TLSConfig: serverTLSConf,
+			Protocols: protocols,
+		}
+		go proxy.ServeTLS(li, "", "")
+		defer proxy.Close()
+
+		// Transport, configured to use the proxy and willing to use HTTP/1 and HTTP/2.
+		proxyURL := url.MustParse("https://proxy.example.tld")
+		tr := &Transport{
+			DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
+				return li.NewConn(), nil
+			},
+			TLSClientConfig: &tls.Config{
+				InsecureSkipVerify: true,
+			},
+			Protocols: protocols,
+			Proxy:     ProxyURL(proxyURL),
+		}
+		defer tr.CloseIdleConnections()
+
+		// Make a non-TLS HTTP request through the HTTPS proxy.
+		// The client must not negotiate HTTP/2 with the proxy,
+		// and definitely must not put the proxy in the connection pool
+		// for this destination (see issue #83349).
+		//
+		// (Note that while this request is a weird HTTP-to-port-443
+		// that no client would intentionally send, a malicious proxy
+		// could trigger this by redirecting a more innocent request to
+		// this destination.)
+		req1, _ := NewRequest("GET", "http://target.tld:443/http", nil)
+		resp1, err := tr.RoundTrip(req1)
+		if err != nil {
+			t.Fatalf("%v: %v", req1.URL, err)
+		}
+		resp1.Body.Close()
+
+		// Make a TLS request, which fails when our proxy refuses to create
+		// a CONNECT tunnel.
+		req2, _ := NewRequest("GET", "https://target.tld:443/https", nil)
+		resp2, err := tr.RoundTrip(req2)
+		if err == nil {
+			resp2.Body.Close()
+			t.Fatalf("%v: unexpected success (want proxy error)", req2.URL)
+		}
+		if !gotConnect.Load() {
+			t.Errorf("expected proxy to receive CONNECT; did not")
+		}
+	})
+}
+
 // Issue 74633: verify that a client will not indefinitely read a response from
 // a proxy server that writes an infinite byte of stream, rather than
 // responding with 200 OK.
 func TestProxyWithInfiniteHeader(t *testing.T) {
-	defer afterTest(t)
-
 	ln := newLocalListener(t)
 	defer ln.Close()
 	cancelc := make(chan struct{})
@@ -1862,8 +1771,6 @@ func TestTransportProxyHTTPSConnectLeak(t *testing.T) {
 		return ctx, cancel
 	})
 
-	defer afterTest(t)
-
 	ln := newLocalListener(t)
 	defer ln.Close()
 	listenerDone := make(chan struct{})
@@ -1923,8 +1830,6 @@ func TestTransportProxyHTTPSConnectLeak(t *testing.T) {
 
 // Issue 16997: test transport dial preserves typed errors
 func TestTransportDialPreservesNetOpProxyError(t *testing.T) {
-	defer afterTest(t)
-
 	var errDial = errors.New("some dial error")
 
 	tr := &Transport{
@@ -1968,7 +1873,7 @@ func TestTransportDialPreservesNetOpProxyError(t *testing.T) {
 // (A bug caused dialConn to instead write the per-request Proxy-Authorization
 // header through to the shared Header instance, introducing a data race.)
 func TestTransportProxyDialDoesNotMutateProxyConnectHeader(t *testing.T) {
-	runSynctest(t, testTransportProxyDialDoesNotMutateProxyConnectHeader, http3SkippedMode)
+	runSynctest(t, testTransportProxyDialDoesNotMutateProxyConnectHeader)
 }
 func testTransportProxyDialDoesNotMutateProxyConnectHeader(t *testing.T, mode testMode) {
 	proxy := newClientServerTest(t, mode, NotFoundHandler()).ts
@@ -2296,13 +2201,9 @@ func (cc *contextCounter) Read() (live int64) {
 }
 
 func TestTransportPersistConnContextLeakMaxConnsPerHost(t *testing.T) {
-	runSynctest(t, testTransportPersistConnContextLeakMaxConnsPerHost, http3SkippedMode)
+	runSynctest(t, testTransportPersistConnContextLeakMaxConnsPerHost)
 }
 func testTransportPersistConnContextLeakMaxConnsPerHost(t *testing.T, mode testMode) {
-	if mode == http2Mode {
-		t.Skip("https://go.dev/issue/56021")
-	}
-
 	ts := newClientServerTest(t, mode, HandlerFunc(func(w ResponseWriter, r *Request) {
 		runtime.Gosched()
 		w.WriteHeader(StatusOK)
@@ -2326,10 +2227,12 @@ func testTransportPersistConnContextLeakMaxConnsPerHost(t *testing.T, mode testM
 					t.Error(err)
 				}
 
-				_, err = c.Do(req.WithContext(ctx))
+				res, err := c.Do(req.WithContext(ctx))
 				if err != nil {
 					t.Errorf("Do failed with error: %v", err)
+					return
 				}
+				res.Body.Close()
 			}()
 		}
 		wg.Wait()
@@ -2357,7 +2260,7 @@ func testTransportPersistConnContextLeakMaxConnsPerHost(t *testing.T, mode testM
 
 // This used to crash; https://golang.org/issue/3266
 func TestTransportIdleConnCrash(t *testing.T) {
-	runSynctest(t, testTransportIdleConnCrash, http3SkippedMode)
+	runSynctest(t, testTransportIdleConnCrash)
 }
 func testTransportIdleConnCrash(t *testing.T, mode testMode) {
 	var tr *Transport
@@ -2431,6 +2334,7 @@ func testIssue3595(t *testing.T, mode testMode) {
 	if err != nil {
 		t.Fatalf("Post: %v", err)
 	}
+	defer res.Body.Close()
 	got, err := io.ReadAll(res.Body)
 	if err != nil {
 		t.Fatalf("Body ReadAll: %v", err)
@@ -2469,7 +2373,7 @@ func TestTransportConcurrency(t *testing.T) {
 	runSynctest(t, testTransportConcurrency, testNotParallel, []testMode{http1Mode})
 }
 func testTransportConcurrency(t *testing.T, mode testMode) {
-	// Not parallel: uses global test hooks.
+	// Not parallel: changes GOMAXPROCS.
 	maxProcs, numReqs := 16, 500
 	if testing.Short() {
 		maxProcs, numReqs = 4, 50
@@ -2481,15 +2385,6 @@ func testTransportConcurrency(t *testing.T, mode testMode) {
 
 	var wg sync.WaitGroup
 	wg.Add(numReqs)
-
-	// Due to the Transport's "socket late binding" (see
-	// idleConnCh in transport.go), the numReqs HTTP requests
-	// below can finish with a dial still outstanding. To keep
-	// the leak checker happy, keep track of pending dials and
-	// wait for them to finish (and be closed or returned to the
-	// idle pool) before we close idle connections.
-	SetPendingDialHooks(func() { wg.Add(1) }, wg.Done)
-	defer SetPendingDialHooks(nil, nil)
 
 	c := ts.Client()
 	reqs := make(chan string)
@@ -2529,7 +2424,7 @@ func testTransportConcurrency(t *testing.T, mode testMode) {
 }
 
 func TestIssue4191_InfiniteGetTimeout(t *testing.T) {
-	runSynctest(t, testIssue4191_InfiniteGetTimeout, http3SkippedMode)
+	runSynctest(t, testIssue4191_InfiniteGetTimeout, testSkipMode{http3Mode})
 }
 func testIssue4191_InfiniteGetTimeout(t *testing.T, mode testMode) {
 	mux := NewServeMux()
@@ -2599,7 +2494,7 @@ func testIssue4191_InfiniteGetToPutTimeout(t *testing.T, mode testMode) {
 }
 
 func TestTransportResponseHeaderTimeout(t *testing.T) {
-	runSynctest(t, testTransportResponseHeaderTimeout, http3SkippedMode)
+	runSynctest(t, testTransportResponseHeaderTimeout)
 }
 func testTransportResponseHeaderTimeout(t *testing.T, mode testMode) {
 	timeout := 2 * time.Millisecond
@@ -2687,6 +2582,25 @@ type cancelTest struct {
 	checkErr func(when string, err error)      // verify the expected error
 }
 
+// runCancelTestTransport uses Transport.CancelRequest.
+func runCancelTestTransport(t *testing.T, mode testMode, f func(t *testing.T, test cancelTest)) {
+	t.Setenv("GODEBUG", "httptransportcancelrequest=1")
+	f(t, cancelTest{
+		mode: mode,
+		newReq: func(req *Request) *Request {
+			return req
+		},
+		cancel: func(tr *Transport, req *Request) {
+			tr.CancelRequest(req)
+		},
+		checkErr: func(when string, err error) {
+			if !errors.Is(err, ExportErrRequestCanceled) && !errors.Is(err, ExportErrRequestCanceledConn) {
+				t.Errorf("%v error = %v, want errRequestCanceled or errRequestCanceledConn", when, err)
+			}
+		},
+	})
+}
+
 // runCancelTestChannel uses Request.Cancel.
 func runCancelTestChannel(t *testing.T, mode testMode, f func(t *testing.T, test cancelTest)) {
 	cancelc := make(chan struct{})
@@ -2727,8 +2641,25 @@ func runCancelTestContext(t *testing.T, mode testMode, f func(t *testing.T, test
 	})
 }
 
+var optNoTransportCancel = "optNoTransportCancel"
+
 func runCancelTest(t *testing.T, f func(t *testing.T, test cancelTest), opts ...any) {
+	noTransportCancel := false
+	opts = slices.DeleteFunc(opts, func(v any) bool {
+		if v == optNoTransportCancel {
+			noTransportCancel = true
+			return true
+		}
+		return false
+	})
+
+	opts = append([]any{testNotParallel}, opts...)
 	runNoSynctest(t, func(t *testing.T, mode testMode) {
+		if mode == http1Mode && !noTransportCancel {
+			synctest.Subtest(t, "TransportCancel", func(t *testing.T) {
+				runCancelTestTransport(t, mode, f)
+			})
+		}
 		synctest.Subtest(t, "RequestCancel", func(t *testing.T) {
 			if mode == http3Mode {
 				t.Skip("Request.Cancel not supported for HTTP/3")
@@ -2742,9 +2673,44 @@ func runCancelTest(t *testing.T, f func(t *testing.T, test cancelTest), opts ...
 }
 
 func TestTransportCancelRequest(t *testing.T) {
-	runCancelTest(t, testTransportCancelRequest, http3SkippedMode)
+	runCancelTest(t, testTransportCancelRequest)
 }
 func testTransportCancelRequest(t *testing.T, test cancelTest) {
+	const msg = "Hello"
+	unblockc := make(chan bool)
+	cst := newClientServerTest(t, test.mode, HandlerFunc(func(w ResponseWriter, r *Request) {
+		io.WriteString(w, msg)
+		w.(Flusher).Flush() // send headers and some body
+		<-unblockc
+	}))
+	defer close(unblockc)
+
+	req, _ := NewRequest("GET", cst.ts.URL, nil)
+	req = test.newReq(req)
+	res, err := cst.tr.RoundTrip(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := make([]byte, len(msg))
+	n, _ := io.ReadFull(res.Body, body)
+	if n != len(body) || !bytes.Equal(body, []byte(msg)) {
+		t.Errorf("Body = %q; want %q", body[:n], msg)
+	}
+	synctest.Wait()
+	test.cancel(cst.tr, req)
+
+	tail, err := io.ReadAll(res.Body)
+	res.Body.Close()
+	test.checkErr("Body.Read", err)
+	if len(tail) > 0 {
+		t.Errorf("Spurious bytes from Body.Read: %q", tail)
+	}
+}
+
+func TestClientConnCancelRequest(t *testing.T) {
+	runCancelTest(t, testClientConnCancelRequest, optNoTransportCancel)
+}
+func testClientConnCancelRequest(t *testing.T, test cancelTest) {
 	const msg = "Hello"
 	unblockc := make(chan bool)
 	cst := newClientServerTest(t, test.mode, HandlerFunc(func(w ResponseWriter, r *Request) {
@@ -2758,6 +2724,7 @@ func testTransportCancelRequest(t *testing.T, test cancelTest) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer conn.Close()
 
 	req, _ := NewRequest("GET", cst.ts.URL, nil)
 	req = test.newReq(req)
@@ -2830,7 +2797,6 @@ func TestTransportCancelRequestInDial(t *testing.T) {
 	runCancelTest(t, testTransportCancelRequestInDial)
 }
 func testTransportCancelRequestInDial(t *testing.T, test cancelTest) {
-	defer afterTest(t)
 	var logbuf strings.Builder
 	eventLog := log.New(&logbuf, "", 0)
 
@@ -2881,9 +2847,45 @@ Get error = true
 
 // Issue 51354
 func TestTransportCancelRequestWithBody(t *testing.T) {
-	runCancelTest(t, testTransportCancelRequestWithBody, http3SkippedMode)
+	runCancelTest(t, testTransportCancelRequestWithBody)
 }
 func testTransportCancelRequestWithBody(t *testing.T, test cancelTest) {
+	const msg = "Hello"
+	unblockc := make(chan struct{})
+	cst := newClientServerTest(t, test.mode, HandlerFunc(func(w ResponseWriter, r *Request) {
+		io.WriteString(w, msg)
+		w.(Flusher).Flush() // send headers and some body
+		<-unblockc
+	}))
+	defer close(unblockc)
+
+	req, _ := NewRequest("POST", cst.ts.URL, strings.NewReader("withbody"))
+	req = test.newReq(req)
+
+	res, err := cst.tr.RoundTrip(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := make([]byte, len(msg))
+	n, _ := io.ReadFull(res.Body, body)
+	if n != len(body) || !bytes.Equal(body, []byte(msg)) {
+		t.Errorf("Body = %q; want %q", body[:n], msg)
+	}
+	synctest.Wait()
+	test.cancel(cst.tr, req)
+
+	tail, err := io.ReadAll(res.Body)
+	res.Body.Close()
+	test.checkErr("Body.Read", err)
+	if len(tail) > 0 {
+		t.Errorf("Spurious bytes from Body.Read: %q", tail)
+	}
+}
+
+func TestClientConnCancelRequestWithBody(t *testing.T) {
+	runCancelTest(t, testClientConnCancelRequestWithBody, optNoTransportCancel)
+}
+func testClientConnCancelRequestWithBody(t *testing.T, test cancelTest) {
 	const msg = "Hello"
 	unblockc := make(chan struct{})
 	cst := newClientServerTest(t, test.mode, HandlerFunc(func(w ResponseWriter, r *Request) {
@@ -2897,6 +2899,7 @@ func testTransportCancelRequestWithBody(t *testing.T, test cancelTest) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer conn.Close()
 
 	req, _ := NewRequest("POST", cst.ts.URL, strings.NewReader("withbody"))
 	req = test.newReq(req)
@@ -2930,7 +2933,8 @@ func testTransportCancelRequestWithBody(t *testing.T, test cancelTest) {
 }
 
 func TestTransportCancelRequestBeforeDo(t *testing.T) {
-	runCancelTest(t, testTransportCancelRequestBeforeDo, http3SkippedMode)
+	// Transport.CancelRequest does not support canceling a request before RoundTrip is called.
+	runCancelTest(t, testTransportCancelRequestBeforeDo, optNoTransportCancel)
 }
 func testTransportCancelRequestBeforeDo(t *testing.T, test cancelTest) {
 	unblockc := make(chan bool)
@@ -2954,8 +2958,6 @@ func TestTransportCancelRequestBeforeResponseHeaders(t *testing.T) {
 	runCancelTest(t, testTransportCancelRequestBeforeResponseHeaders, []testMode{http1Mode})
 }
 func testTransportCancelRequestBeforeResponseHeaders(t *testing.T, test cancelTest) {
-	defer afterTest(t)
-
 	serverConnCh := make(chan net.Conn, 1)
 	tr := &Transport{
 		Dial: func(network, addr string) (net.Conn, error) {
@@ -2996,7 +2998,7 @@ func testTransportCancelRequestBeforeResponseHeaders(t *testing.T, test cancelTe
 // Calling Close on a Response.Body used to just read until EOF.
 // Now it actually closes the TCP connection.
 func TestTransportCloseResponseBody(t *testing.T) {
-	runSynctest(t, testTransportCloseResponseBody, http3SkippedMode)
+	runSynctest(t, testTransportCloseResponseBody)
 }
 func testTransportCloseResponseBody(t *testing.T, mode testMode) {
 	writeErr := make(chan error, 1)
@@ -3057,7 +3059,6 @@ func (fooProto) RoundTrip(req *Request) (*Response, error) {
 }
 
 func TestTransportAltProto(t *testing.T) {
-	defer afterTest(t)
 	tr := &Transport{}
 	c := &Client{Transport: tr}
 	tr.RegisterProtocol("foo", fooProto{})
@@ -3076,7 +3077,6 @@ func TestTransportAltProto(t *testing.T) {
 }
 
 func TestTransportNoHost(t *testing.T) {
-	defer afterTest(t)
 	tr := &Transport{}
 	_, err := tr.RoundTrip(&Request{
 		Header: make(Header),
@@ -3104,7 +3104,7 @@ func TestTransportEmptyMethod(t *testing.T) {
 }
 
 func TestTransportSocketLateBinding(t *testing.T) {
-	runNoSynctest(t, testTransportSocketLateBinding, http3SkippedMode)
+	runNoSynctest(t, testTransportSocketLateBinding)
 }
 func testTransportSocketLateBinding(t *testing.T, mode testMode) {
 	mux := NewServeMux()
@@ -3117,23 +3117,24 @@ func testTransportSocketLateBinding(t *testing.T, mode testMode) {
 	mux.HandleFunc("/bar", func(w ResponseWriter, r *Request) {
 		w.Header().Set("bar-ipport", r.RemoteAddr)
 	})
-	ts := newClientServerTest(t, mode, mux, optRealNet).ts
+	cst := newClientServerTest(t, mode, mux, optRealNet)
+	ts := cst.ts
 
 	dialGate := make(chan bool, 1)
 	dialing := make(chan bool)
-	c := ts.Client()
-	c.Transport.(*Transport).Dial = func(n, addr string) (net.Conn, error) {
+	c := cst.c
+	cst.setDialHook(func() error {
 		for {
 			select {
 			case ok := <-dialGate:
 				if !ok {
-					return nil, errors.New("manually closed")
+					return errors.New("manually closed")
 				}
-				return net.Dial(n, addr)
+				return nil
 			case dialing <- true:
 			}
 		}
-	}
+	})
 	defer close(dialGate)
 
 	dialGate <- true // only allow one dial
@@ -3152,14 +3153,14 @@ func testTransportSocketLateBinding(t *testing.T, mode testMode) {
 		// read its header. Wait for the bar request to block in Dial, then
 		// let the foo response finish so we can use its connection for /bar.
 
-		if mode == http2Mode {
-			// In HTTP/2 mode, the second Dial won't happen because the protocol
-			// multiplexes the streams by default. Just sleep for an arbitrary time;
+		if mode == http2Mode || mode == http3Mode {
+			// In HTTP/2 and HTTP/3 modes, the second Dial won't happen because the
+			// protocol multiplexes the streams by default. Just sleep for an arbitrary time;
 			// the test should pass regardless of how far the bar request gets by this
 			// point.
 			select {
 			case <-dialing:
-				t.Errorf("unexpected second Dial in HTTP/2 mode")
+				t.Errorf("unexpected second Dial in %s mode", mode)
 			case <-time.After(10 * time.Millisecond):
 			}
 		} else {
@@ -3187,8 +3188,6 @@ func testTransportSocketLateBinding(t *testing.T, mode testMode) {
 
 // Issue 2184
 func TestTransportReading100Continue(t *testing.T) {
-	defer afterTest(t)
-
 	const numReqs = 5
 	reqBody := func(n int) string { return fmt.Sprintf("request body %d", n) }
 	reqID := func(n int) string { return fmt.Sprintf("REQ-ID-%d", n) }
@@ -3323,7 +3322,7 @@ func testTransportIgnore1xxResponses(t *testing.T, mode testMode) {
 }
 
 func TestTransportLimits1xxResponses(t *testing.T) {
-	runSynctest(t, testTransportLimits1xxResponses, http3SkippedMode)
+	runSynctest(t, testTransportLimits1xxResponses)
 }
 func testTransportLimits1xxResponses(t *testing.T, mode testMode) {
 	cst := newClientServerTest(t, mode, HandlerFunc(func(w ResponseWriter, r *Request) {
@@ -3341,20 +3340,22 @@ func testTransportLimits1xxResponses(t *testing.T, mode testMode) {
 		res.Body.Close()
 		t.Fatalf("RoundTrip succeeded; want error")
 	}
-	for _, want := range []string{
+	wants := []string{
 		"response headers exceeded",
 		"too many 1xx",
 		"header list too large",
-	} {
+		"headers too large",
+	}
+	for _, want := range wants {
 		if strings.Contains(err.Error(), want) {
 			return
 		}
 	}
-	t.Errorf(`got error %q; want "response headers exceeded" or "too many 1xx"`, err)
+	t.Errorf("got error %q; want one of %q", err, wants)
 }
 
 func TestTransportDoesNotLimitDelivered1xxResponses(t *testing.T) {
-	runSynctest(t, testTransportDoesNotLimitDelivered1xxResponses, http3SkippedMode)
+	runSynctest(t, testTransportDoesNotLimitDelivered1xxResponses)
 }
 func testTransportDoesNotLimitDelivered1xxResponses(t *testing.T, mode testMode) {
 	if mode == http2Mode {
@@ -3530,62 +3531,6 @@ func TestProxyFromEnvironmentLowerCase(t *testing.T) {
 			ResetCachedEnvironment()
 			return ProxyFromEnvironment(req)
 		})
-	}
-}
-
-func TestIdleConnChannelLeak(t *testing.T) {
-	runNoSynctest(t, testIdleConnChannelLeak, []testMode{http1Mode}, testNotParallel)
-}
-func testIdleConnChannelLeak(t *testing.T, mode testMode) {
-	// Not parallel: uses global test hooks.
-	var mu sync.Mutex
-	var n int
-
-	ts := newClientServerTest(t, mode, HandlerFunc(func(w ResponseWriter, r *Request) {
-		mu.Lock()
-		n++
-		mu.Unlock()
-	}), optRealNet).ts
-
-	const nReqs = 5
-	didRead := make(chan bool, nReqs)
-	SetReadLoopBeforeNextReadHook(func() { didRead <- true })
-	defer SetReadLoopBeforeNextReadHook(nil)
-
-	c := ts.Client()
-	tr := c.Transport.(*Transport)
-	tr.Dial = func(netw, addr string) (net.Conn, error) {
-		return net.Dial(netw, ts.Listener.Addr().String())
-	}
-
-	// First, without keep-alives.
-	for _, disableKeep := range []bool{true, false} {
-		tr.DisableKeepAlives = disableKeep
-		for i := 0; i < nReqs; i++ {
-			_, err := c.Get(fmt.Sprintf("http://foo-host-%d.tld/", i))
-			if err != nil {
-				t.Fatal(err)
-			}
-			// Note: no res.Body.Close is needed here, since the
-			// response Content-Length is zero. Perhaps the test
-			// should be more explicit and use a HEAD, but tests
-			// elsewhere guarantee that zero byte responses generate
-			// a "Content-Length: 0" instead of chunking.
-		}
-
-		// At this point, each of the 5 Transport.readLoop goroutines
-		// are scheduling noting that there are no response bodies (see
-		// earlier comment), and are then calling putIdleConn, which
-		// decrements this count. Usually that happens quickly, which is
-		// why this test has seemed to work for ages. But it's still
-		// racey: we have wait for them to finish first. See Issue 10427
-		for i := 0; i < nReqs; i++ {
-			<-didRead
-		}
-
-		if got := tr.IdleConnWaitMapSizeForTesting(); got != 0 {
-			t.Fatalf("for DisableKeepAlives = %v, map size = %d; want 0", disableKeep, got)
-		}
 	}
 }
 
@@ -3824,7 +3769,7 @@ func testTransportIssue10457(t *testing.T, mode testMode) {
 	defer res.Body.Close()
 
 	// Just a sanity check that we at least get the response. The real
-	// test here is that the "defer afterTest" above doesn't find any
+	// test here is that the synctest bubble doesn't find any
 	// leaked goroutines.
 	if got, want := res.Header.Get("Foo"), "Bar"; got != want {
 		t.Errorf("Foo header = %q; want %q", got, want)
@@ -4110,7 +4055,7 @@ func testTransportDialTLS(t *testing.T, mode testMode) {
 }
 
 func TestTransportDialContext(t *testing.T) {
-	runNoSynctest(t, testTransportDialContext, http3SkippedMode)
+	runNoSynctest(t, testTransportDialContext, testSkipMode{http3Mode})
 }
 func testTransportDialContext(t *testing.T, mode testMode) {
 	ctxKey := "some-key"
@@ -4219,77 +4164,6 @@ func TestRoundTripReturnsProxyError(t *testing.T) {
 	}
 }
 
-// tests that putting an idle conn after a call to CloseIdleConns does return it
-func TestTransportCloseIdleConnsThenReturn(t *testing.T) {
-	tr := &Transport{}
-	wantIdle := func(when string, n int) bool {
-		got := tr.IdleConnCountForTesting("http", "example.com") // key used by PutIdleTestConn
-		if got == n {
-			return true
-		}
-		t.Errorf("%s: idle conns = %d; want %d", when, got, n)
-		return false
-	}
-	wantIdle("start", 0)
-	if !tr.PutIdleTestConn("http", "example.com") {
-		t.Fatal("put failed")
-	}
-	if !tr.PutIdleTestConn("http", "example.com") {
-		t.Fatal("second put failed")
-	}
-	wantIdle("after put", 2)
-	tr.CloseIdleConnections()
-	if !tr.IsIdleForTesting() {
-		t.Error("should be idle after CloseIdleConnections")
-	}
-	wantIdle("after close idle", 0)
-	if tr.PutIdleTestConn("http", "example.com") {
-		t.Fatal("put didn't fail")
-	}
-	wantIdle("after second put", 0)
-
-	tr.QueueForIdleConnForTesting() // should toggle the transport out of idle mode
-	if tr.IsIdleForTesting() {
-		t.Error("shouldn't be idle after QueueForIdleConnForTesting")
-	}
-	if !tr.PutIdleTestConn("http", "example.com") {
-		t.Fatal("after re-activation")
-	}
-	wantIdle("after final put", 1)
-}
-
-// Test for issue 34282
-// Ensure that getConn doesn't call the GotConn trace hook on an HTTP/2 idle conn
-func TestTransportTraceGotConnH2IdleConns(t *testing.T) {
-	tr := &Transport{}
-	wantIdle := func(when string, n int) bool {
-		got := tr.IdleConnCountForTesting("https", "example.com:443") // key used by PutIdleTestConnH2
-		if got == n {
-			return true
-		}
-		t.Errorf("%s: idle conns = %d; want %d", when, got, n)
-		return false
-	}
-	wantIdle("start", 0)
-	alt := funcRoundTripper(func() {})
-	if !tr.PutIdleTestConnH2("https", "example.com:443", alt) {
-		t.Fatal("put failed")
-	}
-	wantIdle("after put", 1)
-	ctx := httptrace.WithClientTrace(context.Background(), &httptrace.ClientTrace{
-		GotConn: func(httptrace.GotConnInfo) {
-			// tr.getConn should leave it for the HTTP/2 alt to call GotConn.
-			t.Error("GotConn called")
-		},
-	})
-	req, _ := NewRequestWithContext(ctx, MethodGet, "https://example.com", nil)
-	_, err := tr.RoundTrip(req)
-	if err != errFakeRoundTrip {
-		t.Errorf("got error: %v; want %q", err, errFakeRoundTrip)
-	}
-	wantIdle("after round trip", 1)
-}
-
 // https://go.dev/issue/70515
 //
 // When the first request on a new connection fails, we do not retry the request.
@@ -4377,7 +4251,7 @@ func (c *blockCloseConn) Close() error {
 }
 
 func TestTransportRemovesConnsAfterIdle(t *testing.T) {
-	runSynctest(t, testTransportRemovesConnsAfterIdle, http3SkippedMode)
+	runSynctest(t, testTransportRemovesConnsAfterIdle)
 }
 func testTransportRemovesConnsAfterIdle(t *testing.T, mode testMode) {
 	timeout := 1 * time.Second
@@ -4387,39 +4261,43 @@ func testTransportRemovesConnsAfterIdle(t *testing.T, mode testMode) {
 		tr.IdleConnTimeout = timeout
 	}
 	cst := newClientServerTest(t, mode, HandlerFunc(func(w ResponseWriter, r *Request) {
-		w.Header().Set("X-Addr", r.RemoteAddr)
+		w.WriteHeader(200)
 	}), trFunc)
 
-	// makeRequest returns the local address a request was made from
-	// (unique for each connection).
-	makeRequest := func() string {
+	var dialed atomic.Bool
+	cst.setDialHook(func() error {
+		dialed.Store(true)
+		return nil
+	})
+	requestUsesNewConn := func() bool {
+		dialed.Store(false)
 		resp, err := cst.c.Get(cst.ts.URL)
 		if err != nil {
 			t.Fatalf("got error: %s", err)
 		}
 		resp.Body.Close()
-		return resp.Header.Get("X-Addr")
+		return dialed.Load()
 	}
 
-	addr1 := makeRequest()
+	if !requestUsesNewConn() {
+		t.Fatalf("first request did not use a new conn")
+	}
 
 	time.Sleep(timeout / 2)
 	synctest.Wait()
-	addr2 := makeRequest()
-	if addr1 != addr2 {
-		t.Fatalf("two requests made within IdleConnTimeout should have used the same conn, but used %v, %v", addr1, addr2)
+	if requestUsesNewConn() {
+		t.Fatalf("two requests made within IdleConnTimeout should have used the same conn")
 	}
 
 	time.Sleep(timeout)
 	synctest.Wait()
-	addr3 := makeRequest()
-	if addr1 == addr3 {
-		t.Fatalf("two requests made more than IdleConnTimeout apart should have used different conns, but used %v, %v", addr1, addr3)
+	if !requestUsesNewConn() {
+		t.Fatalf("two requests made more than IdleConnTimeout apart should have used different conns")
 	}
 }
 
 func TestTransportRemovesConnsAfterBroken(t *testing.T) {
-	runSynctest(t, testTransportRemovesConnsAfterBroken, http3SkippedMode)
+	runSynctest(t, testTransportRemovesConnsAfterBroken)
 }
 func testTransportRemovesConnsAfterBroken(t *testing.T, mode testMode) {
 	trFunc := func(tr *Transport) {
@@ -4427,38 +4305,38 @@ func testTransportRemovesConnsAfterBroken(t *testing.T, mode testMode) {
 		tr.MaxIdleConnsPerHost = 1
 	}
 	cst := newClientServerTest(t, mode, HandlerFunc(func(w ResponseWriter, r *Request) {
-		w.Header().Set("X-Addr", r.RemoteAddr)
+		w.WriteHeader(StatusOK)
 	}), trFunc)
 
-	var conns []*nettest.Conn
-	cst.setDialNettestHook(func(c *nettest.Conn) {
-		conns = append(conns, c)
+	var dialed atomic.Bool
+	cst.setDialHook(func() error {
+		dialed.Store(true)
+		return nil
 	})
 
-	// makeRequest returns the local address a request was made from
-	// (unique for each connection).
-	makeRequest := func() string {
+	requestUsesNewConn := func() bool {
+		dialed.Store(false)
 		resp, err := cst.c.Get(cst.ts.URL)
 		if err != nil {
 			t.Fatalf("got error: %s", err)
 		}
 		resp.Body.Close()
-		return resp.Header.Get("X-Addr")
+		return dialed.Load()
 	}
 
-	addr1 := makeRequest()
-	addr2 := makeRequest()
-	if addr1 != addr2 {
-		t.Fatalf("successive requests should have used the same conn, but used %v, %v", addr1, addr2)
+	if !requestUsesNewConn() {
+		t.Fatalf("first request did not use a new conn")
+	}
+	if requestUsesNewConn() {
+		t.Fatalf("successive requests should have used the same conn")
 	}
 
 	// The connection breaks.
 	synctest.Wait()
-	conns[0].Peer().Close()
+	ExportCloseTransportConnsAbruptly(cst.tr)
 	synctest.Wait()
-	addr3 := makeRequest()
-	if addr1 == addr3 {
-		t.Fatalf("successive requests made with conn broken between should have used different conns, but used %v, %v", addr1, addr3)
+	if !requestUsesNewConn() {
+		t.Fatalf("successive requests made with conn broken between should have used different conns")
 	}
 }
 
@@ -4630,7 +4508,6 @@ func (c *logWritesConn) Close() error { return nil }
 
 // Issue 6574
 func TestTransportFlushesBodyChunks(t *testing.T) {
-	defer afterTest(t)
 	resBody := make(chan io.Reader, 1)
 	connr, connw := io.Pipe() // connection pipe pair
 	lw := &logWritesConn{
@@ -4927,38 +4804,26 @@ func testTransportReuseConnEmptyResponseBody(t *testing.T, mode testMode) {
 
 // Issue 13839
 func TestNoCrashReturningTransportAltConn(t *testing.T) {
+	synctest.Test(t, testNoCrashReturningTransportAltConn)
+}
+func testNoCrashReturningTransportAltConn(t *testing.T) {
 	cert, err := tls.X509KeyPair(testcert.LocalhostCert, testcert.LocalhostKey)
 	if err != nil {
 		t.Fatal(err)
 	}
-	ln := newLocalListener(t)
-	defer ln.Close()
+	clientConn, serverConn := nettest.NewConnPair()
 
-	var wg sync.WaitGroup
-	SetPendingDialHooks(func() { wg.Add(1) }, wg.Done)
-	defer SetPendingDialHooks(nil, nil)
-
-	testDone := make(chan struct{})
-	defer close(testDone)
 	go func() {
-		tln := tls.NewListener(ln, &tls.Config{
+		sc := tls.Server(serverConn, &tls.Config{
 			NextProtos:   []string{"foo"},
 			Certificates: []tls.Certificate{cert},
 		})
-		sc, err := tln.Accept()
-		if err != nil {
+		defer sc.Close()
+		if err := sc.Handshake(); err != nil {
 			t.Error(err)
 			return
 		}
-		if err := sc.(*tls.Conn).Handshake(); err != nil {
-			t.Error(err)
-			return
-		}
-		<-testDone
-		sc.Close()
 	}()
-
-	addr := ln.Addr().String()
 
 	req, _ := NewRequest("GET", "https://fake.tld/", nil)
 	cancel := make(chan struct{})
@@ -4981,13 +4846,10 @@ func TestNoCrashReturningTransportAltConn(t *testing.T) {
 			panic("shouldn't be called")
 		},
 		DialTLS: func(_, _ string) (net.Conn, error) {
-			tc, err := tls.Dial("tcp", addr, &tls.Config{
+			tc := tls.Client(clientConn, &tls.Config{
 				InsecureSkipVerify: true,
 				NextProtos:         []string{"foo"},
 			})
-			if err != nil {
-				return nil, err
-			}
 			if err := tc.Handshake(); err != nil {
 				return nil, err
 			}
@@ -5005,7 +4867,6 @@ func TestNoCrashReturningTransportAltConn(t *testing.T) {
 
 	doReturned <- true
 	<-madeRoundTripper
-	wg.Wait()
 }
 
 func TestTransportReuseConnection_Gzip_Chunked(t *testing.T) {
@@ -5064,12 +4925,9 @@ func testTransportReuseConnection_Gzip(t *testing.T, mode testMode, chunked bool
 }
 
 func TestTransportResponseHeaderLength(t *testing.T) {
-	runSynctest(t, testTransportResponseHeaderLength, http3SkippedMode)
+	runSynctest(t, testTransportResponseHeaderLength)
 }
 func testTransportResponseHeaderLength(t *testing.T, mode testMode) {
-	if mode == http2Mode {
-		t.Skip("HTTP/2 Transport doesn't support MaxResponseHeaderBytes")
-	}
 	ts := newClientServerTest(t, mode, HandlerFunc(func(w ResponseWriter, r *Request) {
 		if r.URL.Path == "/long" {
 			w.Header().Set("Long", strings.Repeat("a", 1<<20))
@@ -5094,9 +4952,6 @@ func testTransportResponseHeaderLength(t *testing.T, mode testMode) {
 			}
 		}
 		t.Fatalf("Unexpected success. Got %v and %d bytes of response headers", res.Status, n)
-	}
-	if want := "server response headers exceeded 524288 bytes"; !strings.Contains(err.Error(), want) {
-		t.Errorf("got error: %v; want %q", err, want)
 	}
 }
 
@@ -5376,7 +5231,6 @@ func skipIfDNSHijacked(t *testing.T) {
 
 func TestTransportEventTraceRealDNS(t *testing.T) {
 	skipIfDNSHijacked(t)
-	defer afterTest(t)
 	tr := &Transport{}
 	defer tr.CloseIdleConnections()
 	c := &Client{Transport: tr}
@@ -5488,201 +5342,6 @@ func testTLSHandshakeTrace(t *testing.T, mode testMode) {
 	if !done {
 		t.Fatal("Expected TLSHandshakeDone to be called, but wasn't")
 	}
-}
-
-func TestTransportMaxIdleConns(t *testing.T) {
-	runNoSynctest(t, testTransportMaxIdleConns, []testMode{http1Mode})
-}
-func testTransportMaxIdleConns(t *testing.T, mode testMode) {
-	ts := newClientServerTest(t, mode, HandlerFunc(func(w ResponseWriter, r *Request) {
-		// No body for convenience.
-	}), optRealNet).ts
-	c := ts.Client()
-	tr := c.Transport.(*Transport)
-	tr.MaxIdleConns = 4
-
-	ip, port, err := net.SplitHostPort(ts.Listener.Addr().String())
-	if err != nil {
-		t.Fatal(err)
-	}
-	ctx := context.WithValue(context.Background(), nettrace.LookupIPAltResolverKey{}, func(ctx context.Context, _, host string) ([]net.IPAddr, error) {
-		return []net.IPAddr{{IP: net.ParseIP(ip)}}, nil
-	})
-
-	hitHost := func(n int) {
-		req, _ := NewRequest("GET", fmt.Sprintf("http://host-%d.dns-is-faked.golang:"+port, n), nil)
-		req = req.WithContext(ctx)
-		res, err := c.Do(req)
-		if err != nil {
-			t.Fatal(err)
-		}
-		res.Body.Close()
-	}
-	for i := 0; i < 4; i++ {
-		hitHost(i)
-	}
-	want := []string{
-		"|http|host-0.dns-is-faked.golang:" + port,
-		"|http|host-1.dns-is-faked.golang:" + port,
-		"|http|host-2.dns-is-faked.golang:" + port,
-		"|http|host-3.dns-is-faked.golang:" + port,
-	}
-	if got := tr.IdleConnKeysForTesting(); !slices.Equal(got, want) {
-		t.Fatalf("idle conn keys mismatch.\n got: %q\nwant: %q\n", got, want)
-	}
-
-	// Now hitting the 5th host should kick out the first host:
-	hitHost(4)
-	want = []string{
-		"|http|host-1.dns-is-faked.golang:" + port,
-		"|http|host-2.dns-is-faked.golang:" + port,
-		"|http|host-3.dns-is-faked.golang:" + port,
-		"|http|host-4.dns-is-faked.golang:" + port,
-	}
-	if got := tr.IdleConnKeysForTesting(); !slices.Equal(got, want) {
-		t.Fatalf("idle conn keys mismatch after 5th host.\n got: %q\nwant: %q\n", got, want)
-	}
-}
-
-func TestTransportIdleConnTimeout(t *testing.T) {
-	runSynctest(t, testTransportIdleConnTimeout, http3SkippedMode)
-}
-func testTransportIdleConnTimeout(t *testing.T, mode testMode) {
-	timeout := 1 * time.Millisecond
-timeoutLoop:
-	for {
-		cst := newClientServerTest(t, mode, HandlerFunc(func(w ResponseWriter, r *Request) {
-			// No body for convenience.
-		}))
-		tr := cst.tr
-		tr.IdleConnTimeout = timeout
-		defer tr.CloseIdleConnections()
-		c := &Client{Transport: tr}
-
-		idleConns := func() []string {
-			return tr.IdleConnStrsForTesting()
-		}
-
-		var conn string
-		doReq := func(n int) (timeoutOk bool) {
-			req, _ := NewRequest("GET", cst.ts.URL, nil)
-			req = req.WithContext(httptrace.WithClientTrace(context.Background(), &httptrace.ClientTrace{
-				PutIdleConn: func(err error) {
-					if err != nil {
-						t.Errorf("failed to keep idle conn: %v", err)
-					}
-				},
-			}))
-			res, err := c.Do(req)
-			if err != nil {
-				if strings.Contains(err.Error(), "use of closed network connection") {
-					t.Logf("req %v: connection closed prematurely", n)
-					return false
-				}
-			}
-			if err == nil {
-				res.Body.Close()
-			}
-			conns := idleConns()
-			if len(conns) != 1 {
-				if len(conns) == 0 {
-					t.Logf("req %v: no idle conns", n)
-					return false
-				}
-				t.Fatalf("req %v: unexpected number of idle conns: %q", n, conns)
-			}
-			if conn == "" {
-				conn = conns[0]
-			}
-			if conn != conns[0] {
-				t.Logf("req %v: cached connection changed; expected the same one throughout the test", n)
-				return false
-			}
-			return true
-		}
-		for i := 0; i < 3; i++ {
-			if !doReq(i) {
-				t.Logf("idle conn timeout %v appears to be too short; retrying with longer", timeout)
-				timeout *= 2
-				cst.close()
-				continue timeoutLoop
-			}
-			time.Sleep(timeout / 2)
-		}
-
-		waitCondition(t, timeout/2, func(d time.Duration) bool {
-			if got := idleConns(); len(got) != 0 {
-				if d >= timeout*3/2 {
-					t.Logf("after %v, idle conns = %q", d, got)
-				}
-				return false
-			}
-			return true
-		})
-		break
-	}
-}
-
-// Issue 16208: Go 1.7 crashed after Transport.IdleConnTimeout if an
-// HTTP/2 connection was established but its caller no longer
-// wanted it. (Assuming the connection cache was enabled, which it is
-// by default)
-//
-// This test reproduced the crash by setting the IdleConnTimeout low
-// (to make the test reasonable) and then making a request which is
-// canceled by the DialTLS hook, which then also waits to return the
-// real connection until after the RoundTrip saw the error.  Then we
-// know the successful tls.Dial from DialTLS will need to go into the
-// idle pool. Then we give it a of time to explode.
-func TestIdleConnH2Crash(t *testing.T) { runNoSynctest(t, testIdleConnH2Crash, []testMode{http2Mode}) }
-func testIdleConnH2Crash(t *testing.T, mode testMode) {
-	cst := newClientServerTest(t, mode, HandlerFunc(func(w ResponseWriter, r *Request) {
-		// nothing
-	}), optRealNet)
-
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-
-	sawDoErr := make(chan bool, 1)
-	testDone := make(chan struct{})
-	defer close(testDone)
-
-	cst.tr.IdleConnTimeout = 5 * time.Millisecond
-	cst.tr.DialTLS = func(network, addr string) (net.Conn, error) {
-		c, err := tls.Dial(network, addr, &tls.Config{
-			InsecureSkipVerify: true,
-			NextProtos:         []string{"h2"},
-		})
-		if err != nil {
-			t.Error(err)
-			return nil, err
-		}
-		if cs := c.ConnectionState(); cs.NegotiatedProtocol != "h2" {
-			t.Errorf("protocol = %q; want %q", cs.NegotiatedProtocol, "h2")
-			c.Close()
-			return nil, errors.New("bogus")
-		}
-
-		cancel()
-
-		select {
-		case <-sawDoErr:
-		case <-testDone:
-		}
-		return c, nil
-	}
-
-	req, _ := NewRequest("GET", cst.ts.URL, nil)
-	req = req.WithContext(ctx)
-	res, err := cst.c.Do(req)
-	if err == nil {
-		res.Body.Close()
-		t.Fatal("unexpected success")
-	}
-	sawDoErr <- true
-
-	// Wait for the explosion.
-	time.Sleep(cst.tr.IdleConnTimeout * 10)
 }
 
 type funcConn struct {
@@ -6278,6 +5937,30 @@ func testTransportResponseBodyWritableOnProtocolSwitch(t *testing.T, mode testMo
 	}
 }
 
+func TestTransportUnsolicitedProtocolSwitch(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		tt := newHTTP1TransportTest(t)
+
+		sentReq, _ := http.NewRequest("GET", "http://example.tld/request/path", nil)
+		rt := tt.roundTrip(sentReq)
+
+		dial := tt.wantDial("tcp", "example.tld:80")
+		conn := dial.connect()
+
+		_ = conn.readRequest()
+		conn.writeMessage(
+			"HTTP/1.1 101 Switching Protocols",
+			"Connection: Upgrade",
+			"Upgrade: foo",
+			"",
+			"data",
+		)
+		rt.wantStatus(101)
+		rt.wantBody(nil)
+		conn.wantClosed()
+	})
+}
+
 func TestTransportCONNECTBidi(t *testing.T) {
 	runSynctest(t, testTransportCONNECTBidi, []testMode{http1Mode})
 }
@@ -6376,6 +6059,39 @@ func testTransportCONNECTRejected(t *testing.T, mode testMode) {
 	)
 	rt.wantStatus(405)
 	conn.wantClosed()
+}
+
+func TestTransportCONNECTContentLengthZeroResponse(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		tt := newHTTP1TransportTest(t)
+		tt.tr.DisableCompression = true
+
+		sentReq, _ := http.NewRequest("CONNECT", "http://example.tld:80", nil)
+		sentReq.Host = "connect.tld:80"
+		sentReq.Header["User-Agent"] = nil
+		rt := tt.roundTrip(sentReq)
+
+		dial := tt.wantDial("tcp", "example.tld:80")
+		conn := dial.connect()
+		conn.wantBytes([]byte(joinCRLF(
+			"CONNECT connect.tld:80 HTTP/1.1",
+			"Host: connect.tld:80",
+			"",
+			"",
+		)))
+
+		conn.writeMessage(
+			"HTTP/1.1 200 Have A Happy Tunnel",
+			"Content-Length: 0",
+			"",
+		)
+
+		rt.wantStatus(200)
+		if got, want := rt.response().Header.Get("Content-Length"), "0"; got != want {
+			t.Errorf("got Content-Length header %q, want %q", got, want)
+		}
+		rt.wantBody(nil)
+	})
 }
 
 func TestTransportRequestReplayable(t *testing.T) {
@@ -6634,58 +6350,36 @@ func TestIs408(t *testing.T) {
 }
 
 func TestTransportIgnores408(t *testing.T) {
-	runSynctest(t, testTransportIgnores408, []testMode{http1Mode}, testNotParallel)
-}
-func testTransportIgnores408(t *testing.T, mode testMode) {
-	// Not parallel. Relies on mutating the log package's global Output.
-	defer log.SetOutput(log.Writer())
+	synctest.Test(t, func(t *testing.T) {
+		// Not parallel. Relies on mutating the log package's global Output.
+		defer log.SetOutput(log.Writer())
 
-	var logout strings.Builder
-	log.SetOutput(&logout)
+		var logout strings.Builder
+		log.SetOutput(&logout)
 
-	const target = "backend:443"
+		tt := newHTTP1TransportTest(t)
 
-	cst := newClientServerTest(t, mode, HandlerFunc(func(w ResponseWriter, r *Request) {
-		nc, _, err := w.(Hijacker).Hijack()
-		if err != nil {
-			t.Error(err)
-			return
+		sentReq, _ := NewRequest("GET", "http://example.tld/", nil)
+		rt := tt.roundTrip(sentReq)
+
+		dial := tt.wantDial("tcp", "example.tld:80")
+		conn := dial.connect()
+		_ = conn.readRequest()
+
+		conn.writeMessage(
+			"HTTP/1.1 200 OK",
+			"Content-Length: 2",
+			"",
+			"okHTTP/1.1 408 bye", // changing 408 to 409 makes test fail
+		)
+		rt.wantStatus(200)
+		rt.wantBody([]byte("ok"))
+		conn.wantClosed()
+
+		if got := logout.String(); got != "" {
+			t.Fatalf("expected no log output; got: %s", got)
 		}
-		defer nc.Close()
-		nc.Write([]byte("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok"))
-		nc.Write([]byte("HTTP/1.1 408 bye\r\n")) // changing 408 to 409 makes test fail
-	}))
-	req, err := NewRequest("GET", cst.ts.URL, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	res, err := cst.c.Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	slurp, err := io.ReadAll(res.Body)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err != nil {
-		t.Fatal(err)
-	}
-	if string(slurp) != "ok" {
-		t.Fatalf("got %q; want ok", slurp)
-	}
-
-	waitCondition(t, 1*time.Millisecond, func(d time.Duration) bool {
-		if n := cst.tr.IdleConnKeyCountForTesting(); n != 0 {
-			if d > 0 {
-				t.Logf("%v idle conns still present after %v", n, d)
-			}
-			return false
-		}
-		return true
 	})
-	if got := logout.String(); got != "" {
-		t.Fatalf("expected no log output; got: %s", got)
-	}
 }
 
 func TestInvalidHeaderResponse(t *testing.T) {
@@ -6712,6 +6406,27 @@ func testInvalidHeaderResponse(t *testing.T, mode testMode) {
 	}
 	if v := res.Header.Get("Foo "); v != "bar" {
 		t.Errorf(`bad "Foo " header value: %q, want %q`, v, "bar")
+	}
+}
+
+func TestTransportRejectsProtocolHeaderInHTTP1(t *testing.T) {
+	ts := httptest.NewServer(HandlerFunc(func(ResponseWriter, *Request) {
+		t.Error("HTTP/1 server received request with :protocol header")
+	}))
+	defer ts.Close()
+
+	req, err := NewRequest(MethodConnect, ts.URL, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set(":protocol", "websocket")
+
+	res, err := ts.Client().Do(req)
+	if res != nil {
+		res.Body.Close()
+	}
+	if err == nil || !strings.Contains(err.Error(), ":protocol pseudo-header is not allowed in HTTP/1.x") {
+		t.Fatalf("Client.Do() error = %v, want :protocol HTTP/1.x error", err)
 	}
 }
 
@@ -6952,7 +6667,6 @@ func testTransportDecrementConnWhenIdleConnRemoved(t *testing.T, mode testMode) 
 // Test that we use the older backward compatible cancellation protocol
 // when a RoundTripper is registered via RegisterProtocol.
 func TestAltProtoCancellation(t *testing.T) {
-	defer afterTest(t)
 	tr := &Transport{}
 	c := &Client{
 		Transport: tr,
@@ -7210,7 +6924,7 @@ func testCancelRequestWhenSharingConnection(t *testing.T, mode testMode) {
 }
 
 func TestHandlerAbortRacesBodyRead(t *testing.T) {
-	runSynctest(t, testHandlerAbortRacesBodyRead, http3SkippedMode)
+	runSynctest(t, testHandlerAbortRacesBodyRead)
 }
 func testHandlerAbortRacesBodyRead(t *testing.T, mode testMode) {
 	ts := newClientServerTest(t, mode, HandlerFunc(func(rw ResponseWriter, req *Request) {

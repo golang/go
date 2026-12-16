@@ -36,6 +36,7 @@ import (
 	"cmd/internal/objabi"
 	"cmd/internal/src"
 	"cmd/internal/telemetry/counter"
+	"errors"
 	"flag"
 	"fmt"
 	"internal/buildcfg"
@@ -268,6 +269,9 @@ func Main(archInit func(*ssagen.ArchInfo)) {
 
 	noder.MakeWrappers(typecheck.Target) // must happen after inlining
 
+	// Must happen after inlining and MakeWrappers, see noder.DropUnusedImportedInsts.
+	noder.DropUnusedImportedInsts(typecheck.Target)
+
 	// Get variable capture right in for loops.
 	var transformed []loopvar.VarAndLoop
 	for _, fn := range typecheck.Target.Funcs {
@@ -418,11 +422,14 @@ func Main(archInit func(*ssagen.ArchInfo)) {
 	}
 }
 
-func writebench(filename string) error {
+func writebench(filename string) (err error) {
 	f, err := os.OpenFile(filename, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0666)
 	if err != nil {
 		return err
 	}
+	defer func() {
+		err = errors.Join(err, f.Close())
+	}()
 
 	var buf bytes.Buffer
 	fmt.Fprintln(&buf, "commit:", buildcfg.Version)
@@ -438,7 +445,7 @@ func writebench(filename string) error {
 		panic("bad writer")
 	}
 
-	return f.Close()
+	return nil
 }
 
 func makePos(b *src.PosBase, line, col uint) src.XPos {

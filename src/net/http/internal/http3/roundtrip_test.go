@@ -7,6 +7,7 @@ package http3
 import (
 	"bytes"
 	"compress/gzip"
+	"context"
 	"errors"
 	"io"
 	"net/http"
@@ -18,6 +19,7 @@ import (
 	"strings"
 	"testing"
 	"testing/synctest"
+	"time"
 
 	"golang.org/x/net/quic"
 )
@@ -933,6 +935,31 @@ func TestRoundTrip103EarlyHints(t *testing.T) {
 	})
 }
 
+func TestRoundTrip101SwitchingProtocols(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		trace := &httptrace.ClientTrace{
+			Got1xxResponse: func(code int, header textproto.MIMEHeader) error {
+				t.Errorf("Got1xxResponse called with code %v", code)
+				return nil
+			},
+		}
+		req, _ := http.NewRequestWithContext(httptrace.WithClientTrace(t.Context(), trace), "GET", "https://example.tld/", nil)
+
+		tc := newTestClientConn(t)
+		tc.greet()
+		rt := tc.roundTrip(req)
+		st := tc.wantStream(streamTypeRequest)
+
+		st.wantHeaders(nil)
+		st.writeHeaders({
+			":status": {"101"},
+		})
+
+		rt.wantError("unsupported 101 response")
+		st.wantClosed("closed after error")
+	})
+}
+
 func TestRoundTripGzipEnabled(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -1126,4 +1153,294 @@ func TestRoundTripGzipWithTrailers(t *testing.T) {
 		})
 		st.wantClosed("request is complete")
 	})
+}
+
+func TestRoundTripHeaderLimits(t *testing.T) {
+	for _, test := range []struct {
+		name                   string
+		infoHeaders            []http.Header
+		usesGot1xxResponseHook bool
+		header                 http.Header
+		trailer                http.Header
+		maxHeaderBytes         int64
+		valid                  bool
+	}{{
+		name: "within limits",
+		header: {
+			":status": {"200"},
+			"x-foo":   {strings.Repeat("x", 1000)},
+		},
+		maxHeaderBytes: 1500,
+		valid:          true,
+	}, {
+		name: "too many header bytes",
+		header: {
+			":status": {"200"},
+			"x-foo":   {strings.Repeat("x", 1000)},
+			"x-bar":   {strings.Repeat("x", 1000)},
+		},
+		maxHeaderBytes: 1500,
+	}, {
+		name: "1xx responses over limit without hook",
+		infoHeaders: {{
+			":status": {"103"},
+			"x-foo":   {strings.Repeat("x", 1000)},
+		}, {
+			":status": {"103"},
+			"x-foo":   {strings.Repeat("x", 1000)},
+		}},
+		header: {
+			":status": {"200"},
+		},
+		maxHeaderBytes: 1500,
+	}, {
+		name: "1xx responses within per-response limit with hook",
+		infoHeaders: {{
+			":status": {"103"},
+			"x-foo":   {strings.Repeat("x", 1000)},
+		}, {
+			":status": {"103"},
+			"x-foo":   {strings.Repeat("x", 1000)},
+		}},
+		usesGot1xxResponseHook: true,
+		header: {
+			":status": {"200"},
+		},
+		maxHeaderBytes: 1500,
+		valid:          true,
+	}, {
+		name: "1xx responses over total limit with hook",
+		infoHeaders: {{
+			":status": {"103"},
+			"x-foo":   {strings.Repeat("x", 2000)},
+		}},
+		usesGot1xxResponseHook: true,
+		header: {
+			":status": {"200"},
+		},
+		maxHeaderBytes: 1500,
+	}, {
+		name: "1xx responses declared trailer over limit without hook",
+		infoHeaders: {{
+			":status": {"103"},
+			"trailer": {strings.Repeat("x", 1000)},
+		}, {
+			":status": {"103"},
+			"trailer": {strings.Repeat("x", 1000)},
+		}},
+		header: {
+			":status": {"200"},
+		},
+		maxHeaderBytes: 1500,
+	}, {
+		name: "declared trailer bytes over limit",
+		header: {
+			":status": {"200"},
+			"trailer": {strings.Repeat("a,", 50)},
+		},
+		maxHeaderBytes: 1500,
+	}, {
+		name: "sent trailer within limits",
+		header: {
+			":status": {"200"},
+			"trailer": {"x-foo"},
+		},
+		trailer: {
+			"x-foo": {strings.Repeat("x", 1000)},
+		},
+		maxHeaderBytes: 1500,
+		valid:          true,
+	}, {
+		name: "too many sent trailer bytes",
+		header: {
+			":status": {"200"},
+			"trailer": {"x-foo, x-bar"},
+		},
+		trailer: {
+			"x-foo": {strings.Repeat("x", 1000)},
+			"x-bar": {strings.Repeat("x", 1000)},
+		},
+		maxHeaderBytes: 1500,
+	}} {
+		synctestSubtest(t, test.name, func(t *testing.T) {
+			tc := newTestClientConn(t)
+			tc.tr.tr1.MaxResponseHeaderBytes = test.maxHeaderBytes
+			tc.greet()
+
+			ctx := t.Context()
+			if test.usesGot1xxResponseHook {
+				ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
+					Got1xxResponse: func(code int, header textproto.MIMEHeader) error {
+						return nil
+					},
+				})
+			}
+			req, _ := http.NewRequestWithContext(ctx, "GET", "https://example.tld/", nil)
+			rt := tc.roundTrip(req)
+			st := tc.wantStream(streamTypeRequest)
+			st.wantHeaders(nil)
+			for _, h := range append(test.infoHeaders, test.header) {
+				st.writeHeaders(h)
+				if rt.done() {
+					break
+				}
+			}
+
+			if test.trailer == nil {
+				st.CloseWrite()
+				if !test.valid {
+					rt.wantError("response headers exceed limit")
+					return
+				}
+				rt.wantStatus(200)
+				return
+			}
+
+			rt.wantStatus(200)
+			st.writeHeaders(test.trailer)
+			st.CloseWrite()
+			_, err := rt.readBody()
+			if (err == nil) != test.valid {
+				t.Fatalf("readBody() = %v, want valid=%v", err, test.valid)
+			}
+		})
+	}
+}
+
+func TestRoundTripResponseHeaderTimeout(t *testing.T) {
+	const timeout = 10 * time.Millisecond
+	waitForTimeout := func(rt *testRoundTrip, d time.Duration) {
+		rt.t.Helper()
+		time.Sleep(d - 1)
+		if rt.done() {
+			rt.t.Fatal("RoundTrip returned early before timeout")
+		}
+		time.Sleep(1)
+	}
+	for _, test := range []struct {
+		name    string
+		hasBody bool
+		fn      func(rt *testRoundTrip, st *testQUICStream, bodyw *io.PipeWriter, cancel context.CancelFunc)
+		wantErr error
+	}{{
+		name: "no body",
+		fn: func(rt *testRoundTrip, _ *testQUICStream, _ *io.PipeWriter, _ context.CancelFunc) {
+			waitForTimeout(rt, timeout)
+		},
+		wantErr: errRespHeaderTimeout,
+	}, {
+		name:    "after body",
+		hasBody: true,
+		fn: func(rt *testRoundTrip, _ *testQUICStream, bodyw *io.PipeWriter, _ context.CancelFunc) {
+			// Uploading longer than ResponseHeaderTimeout does not time out.
+			time.Sleep(2 * timeout)
+			if rt.done() {
+				rt.t.Fatal("RoundTrip timed out while writing request body")
+			}
+			bodyw.Write([]byte("hello"))
+			bodyw.Close()
+			waitForTimeout(rt, timeout)
+		},
+		wantErr: errRespHeaderTimeout,
+	}, {
+		name:    "server stops reading body",
+		hasBody: true,
+		fn: func(rt *testRoundTrip, st *testQUICStream, bodyw *io.PipeWriter, _ context.CancelFunc) {
+			st.CloseRead(uint64(errH3NoError))
+			synctest.Wait()
+			bodyw.Write([]byte("ignored"))
+			waitForTimeout(rt, timeout)
+		},
+		wantErr: errRespHeaderTimeout,
+	}, {
+		name: "1xx before timeout",
+		fn: func(rt *testRoundTrip, st *testQUICStream, _ *io.PipeWriter, _ context.CancelFunc) {
+			time.Sleep(timeout / 2)
+			st.writeHeaders(http.Header{":status": {"103"}})
+			waitForTimeout(rt, timeout/2)
+		},
+		wantErr: errRespHeaderTimeout,
+	}, {
+		name: "mid-header stall",
+		fn: func(rt *testRoundTrip, st *testQUICStream, _ *io.PipeWriter, _ context.CancelFunc) {
+			// Server writes a HEADERS frame header without its payload.
+			st.writeVarint(int64(frameTypeHeaders))
+			st.writeVarint(10)
+			st.Flush()
+			waitForTimeout(rt, timeout)
+		},
+		wantErr: errRespHeaderTimeout,
+	}, {
+		name: "unknown frame stall",
+		fn: func(rt *testRoundTrip, st *testQUICStream, _ *io.PipeWriter, _ context.CancelFunc) {
+			// Server writes an unknown frame header without its payload.
+			st.writeVarint(0x1f + 0x21)
+			st.writeVarint(10)
+			st.Flush()
+			waitForTimeout(rt, timeout)
+		},
+		wantErr: errRespHeaderTimeout,
+	}, {
+		name: "response body after headers",
+		fn: func(rt *testRoundTrip, st *testQUICStream, _ *io.PipeWriter, _ context.CancelFunc) {
+			st.writeHeaders(http.Header{":status": {"200"}})
+			rt.wantStatus(200)
+			// Timeout does not apply after response headers are received.
+			time.Sleep(2 * timeout)
+			st.writeData([]byte("response body"))
+			st.CloseWrite()
+			rt.wantBody([]byte("response body"))
+		},
+	}, {
+		name:    "early headers before body completes",
+		hasBody: true,
+		fn: func(rt *testRoundTrip, st *testQUICStream, bodyw *io.PipeWriter, _ context.CancelFunc) {
+			st.writeHeaders(http.Header{":status": {"200"}})
+			rt.wantStatus(200)
+			// Finishing the request body after response headers does not start the timeout.
+			bodyw.Write([]byte("late body"))
+			bodyw.Close()
+			time.Sleep(2 * timeout)
+			st.writeData([]byte("response body"))
+			st.CloseWrite()
+			rt.wantBody([]byte("response body"))
+		},
+	}, {
+		name: "request context canceled",
+		fn: func(_ *testRoundTrip, _ *testQUICStream, _ *io.PipeWriter, cancel context.CancelFunc) {
+			time.Sleep(timeout / 2)
+			cancel()
+		},
+		wantErr: context.Canceled,
+	}} {
+		synctest.Subtest(t, test.name, func(t *testing.T) {
+			tc := newTestClientConn(t)
+			tc.tr.tr1.ResponseHeaderTimeout = timeout
+			tc.greet()
+
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			var body io.Reader
+			var bodyw *io.PipeWriter
+			if test.hasBody {
+				body, bodyw = io.Pipe()
+				defer bodyw.Close()
+			}
+			req, _ := http.NewRequestWithContext(ctx, "GET", "https://example.tld/", body)
+			rt := tc.roundTrip(req)
+			st := tc.wantStream(streamTypeRequest)
+			st.wantHeaders(nil)
+			if !test.hasBody {
+				st.wantClosed("request has no body")
+			}
+
+			test.fn(rt, st, bodyw, cancel)
+			if err := rt.err(); err != test.wantErr {
+				t.Fatalf("RoundTrip error = %v; want %v", err, test.wantErr)
+			}
+			if got := tc.cc.InFlight(); got != 0 {
+				t.Errorf("cc.InFlight() = %d; want 0", got)
+			}
+		})
+	}
 }

@@ -1,0 +1,23 @@
+-- .mod --
+module example.com/vetfiles/localcheck
+
+go 1.26
+-- .info --
+{"Version":"v1.0.0"}
+-- go.mod --
+module example.com/vetfiles/localcheck
+
+go 1.26
+-- localcheck.go --
+package localcheck
+
+import "go/analysis"
+
+var Analyzer = &analysis.Analyzer{
+	Name: "localcheck",
+	Doc:  "report the analyzer name",
+	Run: func(pass *analysis.Pass) (any, error) {
+		pass.Reportf(pass.Files[0].Package, "%s", pass.Analyzer.Name)
+		return nil, nil
+	},
+}

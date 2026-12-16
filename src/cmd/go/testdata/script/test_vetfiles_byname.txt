@@ -1,0 +1,144 @@
+# Tests of disable declarations that name analyzers by Analyzer.Name
+# in annotation-driven analysis in go test (GOEXPERIMENT=vetfiles).
+# Each test analyzer reports its name on the package declaration of
+# the first file.
+
+[short] skip 'builds and runs an analysis tool'
+
+env GOEXPERIMENT=vetfiles
+
+# A disable by name removes a suite member enabled by reference.
+! go test ./member
+stderr 'member.go:1:1: alpha$'
+! stderr 'member.go:1:1: beta$'
+stderr 'member.go:1:1: gamma$'
+
+# A "./..." disable by name in an ancestor applies to the subtree.
+! go test ./tree/...
+stderr 'tree[/\\]tree.go:1:1: alpha$'
+! stderr 'tree.go:1:1: gamma$'
+stderr 'sub[/\\]sub.go:1:1: alpha$'
+! stderr 'sub.go:1:1: gamma$'
+
+# A disable by name removes an analyzer enabled by an "importers"
+# declaration of a dependency.
+! go test ./user
+stderr 'user.go:1:1: alpha$'
+! stderr 'user.go:1:1: gamma$'
+
+# An "importers" declaration applies even to importers that cannot
+# see its (internal) analyzer, and they can disable it by name.
+# Its provenance identifies it only by its Name.
+! go test ./mixed
+stderr 'mixed.go:1:1: alpha$'
+stderr 'prov2[/\\]go.vet:1:1: \tfrom analyzer "alpha", enabled here$'
+go test ./mixedquiet
+! stderr 'mixedquiet.go:1:1: alpha$'
+
+# A disable by name that matches nothing is not an error.
+! go test ./nomatch
+stderr 'nomatch.go:1:1: alpha$'
+! stderr 'nosuch'
+
+# A disable by name needs no enabled analyzers.
+go test ./alone
+
+# Names may not be used in enable declarations.
+! go test ./enablename
+stderr 'enablename[/\\]go.vet:1: invalid reference "alpha": enable requires a qualified name pkgpath.Var \(analyzer names may be used only in disable\)$'
+
+-- go.mod --
+module example.com/m
+
+go 1.26
+-- checks/checks.go --
+// Package checks defines a suite of analyzers.
+package checks
+
+import "go/analysis"
+
+func mk(name string) *analysis.Analyzer {
+	return &analysis.Analyzer{
+		Name: name,
+		Doc:  "report the analyzer name",
+		Run: func(pass *analysis.Pass) (any, error) {
+			pass.Reportf(pass.Files[0].Package, "%s", pass.Analyzer.Name)
+			return nil, nil
+		},
+	}
+}
+
+var (
+	Alpha = mk("alpha")
+	Beta  = mk("beta")
+	Gamma = mk("gamma")
+)
+
+var Suite = []*analysis.Analyzer{Alpha, Beta, Gamma}
+-- member/member.go --
+package member
+-- member/go.vet --
+enable  . example.com/m/checks.Suite[*]
+disable . "beta"
+-- tree/go.vet --
+enable  ./... example.com/m/checks.Alpha
+enable  ./... example.com/m/checks.Gamma
+disable ./... "gamma"
+-- tree/tree.go --
+package tree
+-- tree/sub/sub.go --
+package sub
+-- prov/prov.go --
+package prov
+-- prov/go.vet --
+enable importers example.com/m/checks.Gamma
+-- user/user.go --
+package user
+
+import _ "example.com/m/prov"
+-- user/go.vet --
+enable  . example.com/m/checks.Alpha
+disable . "gamma"
+-- prov2/prov2.go --
+package prov2
+-- prov2/go.vet --
+enable importers example.com/m/prov2/internal/alpha.Analyzer
+-- prov2/internal/alpha/alpha.go --
+// Package alpha defines an internal analyzer of prov2 that has the
+// same name as checks.Alpha.
+package alpha
+
+import "go/analysis"
+
+var Analyzer = &analysis.Analyzer{
+	Name: "alpha",
+	Doc:  "report the analyzer name",
+	Run: func(pass *analysis.Pass) (any, error) {
+		pass.Reportf(pass.Files[0].Package, "%s", pass.Analyzer.Name)
+		return nil, nil
+	},
+}
+-- mixed/mixed.go --
+package mixed
+
+import _ "example.com/m/prov2"
+-- mixedquiet/mixedquiet.go --
+package mixedquiet
+
+import _ "example.com/m/prov2"
+-- mixedquiet/go.vet --
+enable  . example.com/m/checks.Alpha
+disable . "alpha"
+-- nomatch/nomatch.go --
+package nomatch
+-- nomatch/go.vet --
+enable  . example.com/m/checks.Alpha
+disable . "nosuch"
+-- alone/alone.go --
+package alone
+-- alone/go.vet --
+disable . "alpha"
+-- enablename/enablename.go --
+package enablename
+-- enablename/go.vet --
+enable . "alpha"

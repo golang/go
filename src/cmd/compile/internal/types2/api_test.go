@@ -64,6 +64,7 @@ func pkgName(src string) string {
 }
 
 func TestValuesInfo(t *testing.T) {
+	t.Parallel()
 	var tests = []struct {
 		src  string
 		expr string // constant expression
@@ -182,6 +183,7 @@ func TestValuesInfo(t *testing.T) {
 }
 
 func TestTypesInfo(t *testing.T) {
+	t.Parallel()
 	// Test sources that are not expected to typecheck must start with the broken prefix.
 	const broken = "package broken_"
 
@@ -323,8 +325,8 @@ func TestTypesInfo(t *testing.T) {
 		{`package issue47243_f; var x int32; var _ = 1 << 2`, `2`, `untyped int`},
 		{`package issue47243_g; var x int32; var _ = int(1) << 2`, `2`, `untyped int`},
 		{`package issue47243_h; var x int32; var _ = 1 << (2 << x)`, `1`, `int`},
-		{`package issue47243_i; var x int32; var _ = 1 << (2 << x)`, `(2 << x)`, `untyped int`},
-		{`package issue47243_j; var x int32; var _ = 1 << (2 << x)`, `2`, `untyped int`},
+		{`package issue47243_i; var x int32; var _ = 1 << (2 << x)`, `(2 << x)`, `uint`},
+		{`package issue47243_j; var x int32; var _ = 1 << (2 << x)`, `2`, `uint`},
 
 		// tests for broken code that doesn't type-check
 		{broken + `x0; func _() { var x struct {f string}; x.f := 0 }`, `x.f`, `string`},
@@ -333,6 +335,29 @@ func TestTypesInfo(t *testing.T) {
 		{broken + `x3; var x = panic("");`, `panic`, `func(interface{})`},
 		{`package x4; func _() { panic("") }`, `panic`, `func(interface{})`},
 		{broken + `x5; func _() { var x map[string][...]int; x = map[string][...]int{"": {1,2,3}} }`, `x`, `map[string]invalid type`},
+		{broken + `x6; func _() { _ = undef[0] }`, `undef`, `invalid type`},
+		{broken + `x7; func _() { _ = undef[0] }`, `undef[0]`, `invalid type`},
+		{broken + `x8; type S struct{}; func _(x S) { _ = x.nofield[0] }`, `x.nofield`, `invalid type`},
+		{broken + `x9; func _(x int) { _ = x.f[1:2] }`, `x.f`, `invalid type`},
+		{broken + `x10; func _(u uint) { var _ float64 = 3 << u }`, `3`, `invalid type`},
+		{broken + `x11; func _(u uint) { var _ int8 = 1000 << u }`, `1000`, `invalid type`},
+		{broken + `x12; func _(x int) { undef((x)) }`, `(x)`, `int`},
+		{broken + `x13; func _() { for x := 0; ; { for x = range undef {} } }`, `x`, `int`},
+		{broken + `x14; type S struct{ f int }; func _(x int) { _ = S{f: 1, x} }`, `x`, `int`},
+		{broken + `x15; type S struct{ f int }; func _(x int) { _ = S{1, f: x} }`, `x`, `int`},
+		{broken + `x16; func _(x int) { _ = map[string]int{x} }`, `x`, `int`},
+		{broken + `x17; func _(x int) { var _ = 1, x }`, `x`, `int`},
+		{broken + `x18; func _(x int) { const _ = 1, x }`, `x`, `int`},
+		{broken + `x19; type G[P any] int; func _(x int) { _ = G(x) }`, `x`, `int`},
+		{broken + `x20; func _(x int) { _ = new(int, x) }`, `x`, `int`},
+		{broken + `x21; func _(x int) { _ = make(int, x) }`, `x`, `int`},
+		{broken + `x22; func _(x int) { _ = make([]int, 1, 2, x) }`, `x`, `int`},
+		{broken + `x23; func _(s []int, x int) { _ = s[0, x] }`, `x`, `int`},
+		{broken + `x24; func _(f, x int) { f(x) }`, `x`, `int`},
+		{broken + `x25; type S struct{ f int }; func _(x S) { for x.f := range 1 {} }`, `x.f`, `int`},
+		{broken + `x26; func _(x, y int) { _ = x[y:] }`, `y`, `int`},
+		{broken + `x27; func _(x int) { _ = x.(int) }`, `int`, `int`},
+		{broken + `x28; func _() { const _ = 1, iota }`, `iota`, `untyped int`},
 
 		// parameterized functions
 		{`package p0; func f[T any](T) {}; var _ = f[int]`, `f`, `func[T any](T)`},
@@ -575,6 +600,7 @@ func unparen(s string) string {
 }
 
 func TestInstanceInfo(t *testing.T) {
+	t.Parallel()
 	const lib = `package lib
 
 func F[P any](P) {}
@@ -834,6 +860,7 @@ func sortedInstances(m map[*syntax.Name]Instance) (instances []recordedInstance)
 }
 
 func TestDefsInfo(t *testing.T) {
+	t.Parallel()
 	var tests = []struct {
 		src  string
 		obj  string
@@ -883,6 +910,7 @@ func TestDefsInfo(t *testing.T) {
 }
 
 func TestUsesInfo(t *testing.T) {
+	t.Parallel()
 	var tests = []struct {
 		src  string
 		obj  string
@@ -956,6 +984,7 @@ func TestUsesInfo(t *testing.T) {
 }
 
 func TestGenericMethodInfo(t *testing.T) {
+	t.Parallel()
 	src := `package p
 
 type N[A any] int
@@ -1395,6 +1424,7 @@ func TestScopesInfo(t *testing.T) {
 }
 
 func TestInitOrderInfo(t *testing.T) {
+	t.Parallel()
 	var tests = []struct {
 		src   string
 		inits []string
@@ -1553,6 +1583,7 @@ func TestInitOrderInfo(t *testing.T) {
 }
 
 func TestMultiFileInitOrder(t *testing.T) {
+	t.Parallel()
 	fileA := mustParse(`package main; var a = 1`)
 	fileB := mustParse(`package main; var b = 2`)
 
@@ -1577,6 +1608,7 @@ func TestMultiFileInitOrder(t *testing.T) {
 }
 
 func TestFiles(t *testing.T) {
+	t.Parallel()
 	var sources = []string{
 		"package p; type T struct{}; func (T) m1() {}",
 		"package p; func (T) m2() {}; var x interface{ m1(); m2() } = T{}",
@@ -1617,6 +1649,7 @@ func (m testImporter) Import(path string) (*Package, error) {
 }
 
 func TestSelection(t *testing.T) {
+	t.Parallel()
 	selections := make(map[*syntax.SelectorExpr]*Selection)
 
 	imports := make(testImporter)
@@ -1802,6 +1835,7 @@ func indexFor(s string, pos syntax.Pos) int {
 }
 
 func TestIssue8518(t *testing.T) {
+	t.Parallel()
 	imports := make(testImporter)
 	conf := Config{
 		Error:    func(err error) { t.Log(err) }, // don't exit after first error
@@ -1830,6 +1864,7 @@ var _ = a.C2
 }
 
 func TestIssue59603(t *testing.T) {
+	t.Parallel()
 	imports := make(testImporter)
 	conf := Config{
 		Error:    func(err error) { t.Log(err) }, // don't exit after first error
@@ -1855,6 +1890,7 @@ const _ = a.C
 }
 
 func TestLookupFieldOrMethodOnNil(t *testing.T) {
+	t.Parallel()
 	// LookupFieldOrMethod on a nil type is expected to produce a run-time panic.
 	defer func() {
 		const want = "LookupFieldOrMethod on nil type"
@@ -1867,6 +1903,7 @@ func TestLookupFieldOrMethodOnNil(t *testing.T) {
 }
 
 func TestLookupFieldOrMethod(t *testing.T) {
+	t.Parallel()
 	// Test cases assume a lookup of the form a.f or x.f, where a stands for an
 	// addressable value, and x for a non-addressable value (even though a variable
 	// for ease of test case writing).
@@ -1948,6 +1985,7 @@ func TestLookupFieldOrMethod(t *testing.T) {
 
 // Test for go.dev/issue/52715
 func TestLookupFieldOrMethod_RecursiveGeneric(t *testing.T) {
+	t.Parallel()
 	const src = `
 package pkg
 
@@ -1977,6 +2015,7 @@ func newDefined(underlying Type) *Named {
 }
 
 func TestConvertibleTo(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		v, t Type
 		want bool
@@ -2004,6 +2043,7 @@ func TestConvertibleTo(t *testing.T) {
 }
 
 func TestAssignableTo(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		v, t Type
 		want bool
@@ -2027,6 +2067,7 @@ func TestAssignableTo(t *testing.T) {
 }
 
 func TestIdentical(t *testing.T) {
+	t.Parallel()
 	// For each test, we compare the types of objects X and Y in the source.
 	tests := []struct {
 		src  string
@@ -2073,6 +2114,7 @@ func TestIdentical(t *testing.T) {
 }
 
 func TestIdentical_issue15173(t *testing.T) {
+	t.Parallel()
 	// Identical should allow nil arguments and be symmetric.
 	for _, test := range []struct {
 		x, y Type
@@ -2090,6 +2132,7 @@ func TestIdentical_issue15173(t *testing.T) {
 }
 
 func TestIdenticalUnions(t *testing.T) {
+	t.Parallel()
 	tname := NewTypeName(nopos, nil, "myInt", nil)
 	myInt := NewNamed(tname, Typ[Int], nil)
 	tmap := map[string]*Term{
@@ -2132,6 +2175,7 @@ func TestIdenticalUnions(t *testing.T) {
 }
 
 func TestIssue61737(t *testing.T) {
+	t.Parallel()
 	// This test verifies that it is possible to construct invalid interfaces
 	// containing duplicate methods using the go/types API.
 	//
@@ -2155,6 +2199,7 @@ func TestIssue61737(t *testing.T) {
 }
 
 func TestNewAlias_Issue65455(t *testing.T) {
+	t.Parallel()
 	obj := NewTypeName(nopos, nil, "A", nil)
 	alias := NewAlias(obj, Typ[Int])
 	alias.Underlying() // must not panic
@@ -2171,6 +2216,7 @@ func shouldPanic(t *testing.T, msg string, f func()) {
 }
 
 func TestIncompleteAlias(t *testing.T) {
+	t.Parallel()
 	obj := NewTypeName(nopos, nil, "A", nil)
 	alias := NewAlias(obj, nil)
 
@@ -2186,6 +2232,7 @@ func TestIncompleteAlias(t *testing.T) {
 }
 
 func TestIncompleteTypeParam(t *testing.T) {
+	t.Parallel()
 	tname := NewTypeName(nopos, nil, "P", nil)
 	tparam := NewTypeParam(tname, nil)
 
@@ -2196,6 +2243,7 @@ func TestIncompleteTypeParam(t *testing.T) {
 }
 
 func TestIncompletePackageObjects(t *testing.T) {
+	t.Parallel()
 	const src = `package p
 type A = undeclared
 type B undeclared
@@ -2230,6 +2278,7 @@ func F(undeclared)
 }
 
 func TestIssue15305(t *testing.T) {
+	t.Parallel()
 	const src = "package p; func f() int16; var _ = f(undef)"
 	info := &Info{
 		Types: make(map[syntax.Expr]TypeAndValue),
@@ -2250,6 +2299,7 @@ func TestIssue15305(t *testing.T) {
 // types for composite literal expressions and composite literal type
 // expressions.
 func TestCompositeLitTypes(t *testing.T) {
+	t.Parallel()
 	for i, test := range []struct {
 		lit, typ string
 	}{
@@ -2305,6 +2355,7 @@ func TestCompositeLitTypes(t *testing.T) {
 // TestObjectParents verifies that objects have parent scopes or not
 // as specified by the Object interface.
 func TestObjectParents(t *testing.T) {
+	t.Parallel()
 	const src = `
 package p
 
@@ -2369,6 +2420,7 @@ func f(x int) { y := x; print(y) }
 // elsewhere in a package due to failing to import a package.
 func TestFailedImport(t *testing.T) {
 	testenv.MustHaveGoBuild(t)
+	t.Parallel()
 
 	const src = `
 package p
@@ -2431,6 +2483,7 @@ func f(x T) T { return foo.F(x) }
 }
 
 func TestInstantiate(t *testing.T) {
+	t.Parallel()
 	// eventually we like more tests but this is a start
 	const src = "package p; type T[P any] *T[P]"
 	pkg := mustTypecheck(src, nil, nil)
@@ -2455,6 +2508,7 @@ func TestInstantiate(t *testing.T) {
 }
 
 func TestInstantiateConcurrent(t *testing.T) {
+	t.Parallel()
 	const src = `package p
 
 type I[P any] interface {
@@ -2531,6 +2585,7 @@ type GI = G[int]
 }
 
 func TestInstantiateErrors(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		src    string // by convention, T must be the type being instantiated
 		targs  []Type
@@ -2565,6 +2620,7 @@ func TestInstantiateErrors(t *testing.T) {
 }
 
 func TestArgumentErrorUnwrapping(t *testing.T) {
+	t.Parallel()
 	var err error = &ArgumentError{
 		Index: 1,
 		Err:   Error{Msg: "test"},
@@ -2579,6 +2635,7 @@ func TestArgumentErrorUnwrapping(t *testing.T) {
 }
 
 func TestInstanceIdentity(t *testing.T) {
+	t.Parallel()
 	imports := make(testImporter)
 	conf := Config{Importer: imports}
 	makePkg := func(src string) {
@@ -2597,6 +2654,7 @@ func TestInstanceIdentity(t *testing.T) {
 
 // TestInstantiatedObjects verifies properties of instantiated objects.
 func TestInstantiatedObjects(t *testing.T) {
+	t.Parallel()
 	const src = `
 package p
 
@@ -2717,6 +2775,7 @@ func originObject(obj Object) Object {
 }
 
 func TestImplements(t *testing.T) {
+	t.Parallel()
 	const src = `
 package p
 
@@ -2827,6 +2886,7 @@ type Bad Bad // invalid type
 }
 
 func TestMissingMethodAlternative(t *testing.T) {
+	t.Parallel()
 	const src = `
 package p
 type T interface {
@@ -2882,6 +2942,7 @@ func (V4) M()
 }
 
 func TestErrorURL(t *testing.T) {
+	t.Parallel()
 	conf := Config{ErrorURL: " [go.dev/e/%s]"}
 
 	// test case for a one-line error
@@ -2907,6 +2968,7 @@ var _ = f(1, 2)
 }
 
 func TestModuleVersion(t *testing.T) {
+	t.Parallel()
 	// version go1.dd must be able to typecheck go1.dd.0, go1.dd.1, etc.
 	goversion := fmt.Sprintf("go1.%d", goversion.Version)
 	for _, v := range []string{
@@ -2924,6 +2986,7 @@ func TestModuleVersion(t *testing.T) {
 }
 
 func TestFileVersions(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		goVersion   string
 		fileVersion string
@@ -3001,6 +3064,7 @@ func TestFileVersions(t *testing.T) {
 // TestTooNew ensures that "too new" errors are emitted when the file
 // or module is tagged with a newer version of Go than this go/types.
 func TestTooNew(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		goVersion   string // package's Go version (as if derived from go.mod file)
 		fileVersion string // file's Go version (becomes a build tag)
@@ -3048,6 +3112,7 @@ func TestTooNew(t *testing.T) {
 
 // This is a regression test for #66704.
 func TestUnaliasTooSoonInCycle(t *testing.T) {
+	t.Parallel()
 	const src = `package a
 
 var x T[B] // this appears to cause Unalias to be called on B while still Invalid
@@ -3066,6 +3131,7 @@ type B = T[A]
 }
 
 func TestAlias_Rhs(t *testing.T) {
+	t.Parallel()
 	const src = `package p
 
 type A = B
@@ -3095,6 +3161,7 @@ type C = int
 //
 // The Checker now holds the effective version in a state variable.
 func TestVersionWithoutPos(t *testing.T) {
+	t.Parallel()
 	f := mustParse("//go:build go1.22\n\npackage p; var _ int")
 
 	// Splice in a decl from another file. Its pos will be wrong.
@@ -3115,6 +3182,7 @@ func TestVersionWithoutPos(t *testing.T) {
 }
 
 func TestVarKind(t *testing.T) {
+	t.Parallel()
 	const src = `package p
 
 var global int
@@ -3155,7 +3223,54 @@ func (recv T) f(param int) (result int) {
 	}
 }
 
+func TestIssue73871(t *testing.T) {
+	t.Parallel()
+	const src = `package p
+
+func f[T ~[]byte](y T) []byte { return append([]byte(nil), y...) }
+
+type B []byte
+var _ = f[B]
+`
+	f := mustParse(src)
+
+	pkg := NewPackage("p", "p")
+	info := &Info{Types: make(map[syntax.Expr]TypeAndValue)}
+	check := NewChecker(&Config{}, pkg, info)
+	if err := check.Files([]*syntax.File{f}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Check type inferred for 'append'.
+	//
+	// Before CL 688815, the inferred type of append's y parameter
+	// was T. When a client such as x/tools/go/ssa instantiated T=B,
+	// it would result in the Signature "func([]byte, B)" with the
+	// variadic flag set, an invalid combination that caused
+	// NewSignatureType to panic.
+	append := f.DeclList[0].(*syntax.FuncDecl).Body.List[0].(*syntax.ReturnStmt).Results.(*syntax.CallExpr).Fun
+	tAppend := info.TypeOf(append).(*Signature)
+	if got, want := fmt.Sprint(tAppend), "func([]byte, ...byte) []byte"; got != want {
+		// Before CL 688815, tAppend was func([]byte, T) []byte,
+		// where T prints as "<expected string type>".
+		t.Errorf("append: got type %s, want %s", got, want)
+	}
+
+	// Instantiate the type inferred for append(...) at T=B.
+	// Before the fix in CL 689277, NewSignatureType would panic.
+	params := make([]*Var, tAppend.Params().Len())
+	for i := range params {
+		params[i] = tAppend.Params().At(i)
+	}
+	params[1] = NewVar(nopos, pkg, "", pkg.Scope().Lookup("B").Type())
+	sig := NewSignatureType(nil, nil, nil, NewTuple(params...), tAppend.Results(), true)
+	if got, want := fmt.Sprint(sig), "func([]byte, p.B...) []byte"; got != want {
+		t.Errorf("instantiated: got type %s, want %s", got, want)
+	}
+}
+
 func TestIssue79657(t *testing.T) {
+	t.Parallel()
 	src := `package p
 
 type T[P any] struct{}
@@ -3205,5 +3320,203 @@ var (
 	}
 	if l != 2 {
 		t.Errorf("found %d instances of L, want 2", l)
+	}
+}
+
+func TestTypeOf(t *testing.T) {
+	const src = `package p
+
+type S struct{ f int }
+type G[P any] int
+
+func _() {
+	var s S
+	var i int
+	var u uint
+	var sl []int
+	_ = undef
+	_ = undef[0]
+	_ = s.nofield
+	_ = s.nofield[0]
+	_ = i.f[1:2]
+	_ = 1 + "a"
+	var _ float64 = 3 << u
+	var _ int8 = 1000 << u
+	undef((s))
+	for s.f = range undef {
+	}
+	var _ = 1, undef2
+	const _ = 1, undef3
+	_ = map[string]int{undef4}
+	_ = G(undef5)
+	_ = new(int, undef6)
+	_ = make(int, undef7)
+	_ = make([]int, 1, 2, undef8)
+	_ = sl[0, undef9]
+	i(undef10)
+	for s.f := range 1 {
+	}
+	_ = i[undef11:undef12]
+	_ = i.(int)
+	_ = undef13.(int)
+}
+`
+	for _, storeInSyntax := range []bool{false, true} {
+		f := mustParse(src)
+		info := &Info{
+			StoreTypesInSyntax: storeInSyntax,
+			Defs:               make(map[*syntax.Name]Object),
+			Uses:               make(map[*syntax.Name]Object),
+		}
+		if !storeInSyntax {
+			info.Types = make(map[syntax.Expr]TypeAndValue)
+		}
+		conf := Config{Error: func(error) {}}
+		conf.Check("p", []*syntax.File{f}, info)
+
+		wantInvalid := map[string]bool{
+			`undef`:                     true,
+			`undef[0]`:                  true,
+			`s.nofield`:                 true,
+			`s.nofield[0]`:              true,
+			`i.f`:                       true,
+			`i.f[1:2]`:                  true,
+			`1 + "a"`:                   true,
+			`3`:                         true,
+			`1000`:                      true,
+			`undef((s))`:                true,
+			`undef2`:                    true,
+			`undef3`:                    true,
+			`undef4`:                    true,
+			`G(undef5)`:                 true,
+			`undef5`:                    true,
+			`new(int, undef6)`:          true,
+			`undef6`:                    true,
+			`make(int, undef7)`:         true,
+			`undef7`:                    true,
+			`make([]int, 1, 2, undef8)`: true,
+			`undef8`:                    true,
+			`undef9`:                    true,
+			`i(undef10)`:                true,
+			`undef10`:                   true,
+			`i[undef11:undef12]`:        true,
+			`undef11`:                   true,
+			`undef12`:                   true,
+			`i.(int)`:                   true,
+			`undef13.(int)`:             true,
+			`undef13`:                   true,
+		}
+
+		body := f.DeclList[2].(*syntax.FuncDecl).Body
+		var inspect func(syntax.Node) bool
+		inspect = func(n syntax.Node) bool {
+			if e, ok := n.(syntax.Expr); ok {
+				if _, ok := e.(*syntax.ListExpr); ok {
+					return true
+				}
+				if id, ok := e.(*syntax.Name); ok && id.Value == "_" {
+					return false
+				}
+				typ := info.TypeOf(e)
+				if typ == nil {
+					t.Errorf("storeInSyntax=%v: TypeOf(%s) = nil, want non-nil", storeInSyntax, ExprString(e))
+				} else if expr := ExprString(e); wantInvalid[expr] {
+					if typ != Typ[Invalid] {
+						t.Errorf("storeInSyntax=%v: TypeOf(%s) = %v, want %v", storeInSyntax, expr, typ, Typ[Invalid])
+					}
+					delete(wantInvalid, expr)
+				}
+				if sel, ok := e.(*syntax.SelectorExpr); ok {
+					// Visit sel.X, but not sel.Sel, which has no type for invalid selectors.
+					syntax.Inspect(sel.X, inspect)
+					return false
+				}
+			}
+			return true
+		}
+		syntax.Inspect(body, inspect)
+		for expr := range wantInvalid {
+			t.Errorf("storeInSyntax=%v: expression %s not visited", storeInSyntax, expr)
+		}
+	}
+}
+
+func TestComparable(t *testing.T) {
+	t.Parallel()
+	const src = `package p
+
+type (
+	S1 struct{ a int; b string }
+	S2 struct{ a int; b any }
+	S3 struct{ a int; b []int }
+
+	A1 [2]int
+	A2 [2]any
+	A3 [2][]int
+
+	I1 interface{ m() }
+	I2 interface{ ~int | ~string }
+	I3 interface{ ~int | ~[]byte }
+	I4 interface{ int; string } // empty type set
+
+	TP[P any, Q comparable, R ~int | ~string, U ~int | ~[]byte, V I4] struct {
+		sp struct{ f P }
+		sq struct{ f Q }
+	}
+)
+`
+	pkg := mustTypecheck(src, nil, nil)
+	lookup := func(name string) Type { return pkg.Scope().Lookup(name).Type() }
+
+	tp := lookup("TP").(*Named)
+	tparams := tp.TypeParams()
+	tpStruct := tp.Underlying().(*Struct)
+
+	tests := []struct {
+		name               string
+		typ                Type
+		comparable         bool
+		strictlyComparable bool
+	}{
+		{"int", Typ[Int], true, true},
+		{"string", Typ[String], true, true},
+		{"untyped nil", Typ[UntypedNil], false, false},
+		{"*int", NewPointer(Typ[Int]), true, true},
+		{"chan int", NewChan(SendRecv, Typ[Int]), true, true},
+		{"[]int", NewSlice(Typ[Int]), false, false},
+		{"map[string]int", NewMap(Typ[String], Typ[Int]), false, false},
+		{"func()", NewSignatureType(nil, nil, nil, nil, nil, false), false, false},
+
+		{"S1", lookup("S1"), true, true},
+		{"S2", lookup("S2"), true, false},
+		{"S3", lookup("S3"), false, false},
+
+		{"A1", lookup("A1"), true, true},
+		{"A2", lookup("A2"), true, false},
+		{"A3", lookup("A3"), false, false},
+
+		{"any", Universe.Lookup("any").Type(), true, false},
+		{"comparable", Universe.Lookup("comparable").Type(), true, true},
+		{"I1", lookup("I1"), true, false},
+		{"I2", lookup("I2"), true, true},
+		{"I3", lookup("I3"), true, false},
+		{"I4 (empty type set)", lookup("I4"), true, false},
+
+		{"P (any)", tparams.At(0), false, false},
+		{"Q (comparable)", tparams.At(1), true, true},
+		{"R (~int | ~string)", tparams.At(2), true, true},
+		{"U (~int | ~[]byte)", tparams.At(3), false, false},
+		{"V (empty type set)", tparams.At(4), false, false},
+		{"struct{ f P }", tpStruct.Field(0).Type(), false, false},
+		{"struct{ f Q }", tpStruct.Field(1).Type(), true, true},
+	}
+
+	for _, test := range tests {
+		if got := Comparable(test.typ); got != test.comparable {
+			t.Errorf("Comparable(%s) = %v, want %v", test.name, got, test.comparable)
+		}
+		if got := StrictlyComparable(test.typ); got != test.strictlyComparable {
+			t.Errorf("StrictlyComparable(%s) = %v, want %v", test.name, got, test.strictlyComparable)
+		}
 	}
 }

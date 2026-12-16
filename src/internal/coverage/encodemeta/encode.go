@@ -185,8 +185,7 @@ func (b *CoverageMetaDataBuilder) Emit(w io.WriteSeeker) ([16]byte, error) {
 	return digest, nil
 }
 
-// HashFuncDesc computes an md5 sum of a coverage.FuncDesc and returns
-// a digest for it.
+// HashFuncDesc returns the 128-bit FNV-1a hash of a coverage.FuncDesc.
 func HashFuncDesc(f *coverage.FuncDesc) [16]byte {
 	h := fnv.New128a()
 	tmp := make([]byte, 0, 32)

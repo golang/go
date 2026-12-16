@@ -11,7 +11,6 @@
 package cgotest
 
 /*
-#include <complex.h>
 #include <math.h>
 #include <stdarg.h>
 #include <stdbool.h>
@@ -849,7 +848,7 @@ static int twoargs3(void * p) { return 0; }
 // issue 28545
 // Failed to add type conversion for negative constant.
 
-static void issue28545F(char **p, int n, complex double a) {}
+static void issue28545F(char **p, int n, _Complex double a) {}
 
 // issue 28772 part 1 - part 2 in testx.go
 // Failed to add type conversion for Go constant set to C constant.
@@ -971,6 +970,16 @@ int issue76340testFromC(GoInterface obj) {
 GoInterface issue76340returnFromC(int val) {
 	return exportAny76340Return(val);
 }
+
+// Issue 83651.
+enum issue83651enum {
+	issue83651zero = 0,
+	issue83651max = 0xffffffffffffffffULL,
+};
+enum issue83651signed {
+	issue83651minus = -1,
+	issue83651big = 0x7fffffffffffffffLL,
+};
 
 static void enableDIT() {
 	#ifdef __arm64__
@@ -1466,7 +1475,7 @@ func testPrintf(t *testing.T) {
 
 // issue 4054
 
-var issue4054a = []int{C.A, C.B, C.C, C.D, C.E, C.F, C.G, C.H, C.I, C.J}
+var issue4054a = []int{C.A, C.B, C.C, C.D, C.E, C.F, C.G, C.H, C.II, C.J}
 
 // issue 4339
 
@@ -2466,6 +2475,17 @@ func test76340(t *testing.T) {
 	r3 := C.issue76340returnFromC(0)
 	if r3.t != nil || r3.v != nil {
 		t.Errorf("issue76340returnFromC(0) returned non-nil interface: got %v, want nil", r3)
+	}
+}
+
+// Issue 83651.
+func test83651(t *testing.T) {
+	const v = uint64(C.issue83651max)
+	if v != math.MaxUint64 {
+		t.Errorf("got %#x, want %#x", v, uint64(math.MaxUint64))
+	}
+	if C.issue83651minus != -1 {
+		t.Errorf("got %d, want -1", C.issue83651minus)
 	}
 }
 

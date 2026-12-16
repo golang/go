@@ -126,7 +126,12 @@ R-Type instructions are written in the reverse order to that given in the
 Examples:
 
 	ADD X10, X11, X12       <=>     add x12, x11, x10
+	SUB X10, X11, X12       <=>     sub x12, x11, x10
 	FADDD F10, F11, F12     <=>     fadd.d f12, f11, f10
+
+For non-commutative instructions, such as SUB, this means that the first
+operand is the value being subtracted: SUB X10, X11, X12 computes
+X12 = X11 - X10.
 
 2. I-Type arithmetic instructions
 
@@ -284,6 +289,12 @@ when the first operand is given as an immediate value rather than a register.
 Example:
 
 	AND $3, X12, X13        <=>     ANDI $3, X12, X13
+
+SUB and SUBW do not have a corresponding I-Type instruction. When the first
+operand is an immediate, the assembler uses ADDI or ADDIW with the negated
+immediate:
+
+	SUB $5, X11, X12        <=>     addi x12, x11, -5
 
 # Integer constant materialization
 

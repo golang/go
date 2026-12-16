@@ -9,7 +9,6 @@ import (
 	"internal/cpu"
 	"internal/goarch"
 	"internal/goexperiment"
-	"internal/goos"
 	"internal/runtime/atomic"
 	"internal/runtime/exithook"
 	"internal/runtime/maps"
@@ -231,17 +230,17 @@ func main() {
 		}
 
 		if GOOS != "windows" {
-			if _cgo_thread_start == nil {
+			if _cgo_thread_start == nil && (!goexperiment.RuntimeCgoPurego || cgoThreadStart == nil) {
 				throw("_cgo_thread_start missing")
 			}
-			if _cgo_setenv == nil {
+			if _cgo_setenv == nil && (!goexperiment.RuntimeCgoPurego || cgoSetenv == nil) {
 				throw("_cgo_setenv missing")
 			}
-			if _cgo_unsetenv == nil {
+			if _cgo_unsetenv == nil && (!goexperiment.RuntimeCgoPurego || cgoUnsetenv == nil) {
 				throw("_cgo_unsetenv missing")
 			}
 		}
-		if _cgo_notify_runtime_init_done == nil {
+		if _cgo_notify_runtime_init_done == nil && (!goexperiment.RuntimeCgoPurego || cgoNotifyRuntimeInitDone == nil) {
 			throw("_cgo_notify_runtime_init_done missing")
 		}
 
@@ -254,7 +253,11 @@ func main() {
 		// Start the template thread in case we enter Go from
 		// a C-created thread and need to create a new thread.
 		startTemplateThread()
-		cgocall(_cgo_notify_runtime_init_done, nil)
+		if goexperiment.RuntimeCgoPurego && cgoNotifyRuntimeInitDone != nil {
+			cgoNotifyRuntimeInitDone()
+		} else {
+			cgocall(_cgo_notify_runtime_init_done, nil)
+		}
 	}
 
 	// Run the initializing tasks. Depending on build mode this
@@ -285,7 +288,7 @@ func main() {
 	if isarchive || islibrary {
 		// A program compiled with -buildmode=c-archive or c-shared
 		// has a main, but it is not executed.
-		if GOARCH == "wasm" {
+		if GOARCH == "wasm" || GOARCH == "wasm32" {
 			// On Wasm, pause makes it return to the host.
 			// Unlike cgo callbacks where Ms are created on demand,
 			// on Wasm we have only one M. So we keep this M (and this
@@ -497,77 +500,85 @@ func goready(gp *g, traceskip int) {
 }
 
 //go:nosplit
-func acquireSudog() *sudog {
+func acquireWaitingG(typ waitingGType) *waitingG {
 	// Delicate dance: the semaphore implementation calls
-	// acquireSudog, acquireSudog calls new(sudog),
+	// acquireWaitingG, acquireWaitingG calls new(waitingG),
 	// new calls malloc, malloc can call the garbage collector,
 	// and the garbage collector calls the semaphore implementation
 	// in stopTheWorld.
-	// Break the cycle by doing acquirem/releasem around new(sudog).
-	// The acquirem/releasem increments m.locks during new(sudog),
+	// Break the cycle by doing acquirem/releasem around new(waitingG).
+	// The acquirem/releasem increments m.locks during new(waitingG),
 	// which keeps the garbage collector from being invoked.
 	mp := acquirem()
 	pp := mp.p.ptr()
-	if len(pp.sudogcache) == 0 {
-		lock(&sched.sudoglock)
+	if len(pp.waitingGCache) == 0 {
+		lock(&sched.waitingGLock)
 		// First, try to grab a batch from central cache.
-		for len(pp.sudogcache) < cap(pp.sudogcache)/2 && sched.sudogcache != nil {
-			s := sched.sudogcache
-			sched.sudogcache = s.next
-			s.next = nil
-			pp.sudogcache = append(pp.sudogcache, s)
+		for len(pp.waitingGCache) < cap(pp.waitingGCache)/2 && sched.waitingGCache != nil {
+			wg := sched.waitingGCache
+			sched.waitingGCache = wg.next
+			wg.next = nil
+			pp.waitingGCache = append(pp.waitingGCache, wg)
 		}
-		unlock(&sched.sudoglock)
+		unlock(&sched.waitingGLock)
 		// If the central cache is empty, allocate a new one.
-		if len(pp.sudogcache) == 0 {
-			pp.sudogcache = append(pp.sudogcache, new(sudog))
+		if len(pp.waitingGCache) == 0 {
+			pp.waitingGCache = append(pp.waitingGCache, new(waitingG))
 		}
 	}
-	n := len(pp.sudogcache)
-	s := pp.sudogcache[n-1]
-	pp.sudogcache[n-1] = nil
-	pp.sudogcache = pp.sudogcache[:n-1]
-	if s.elem.get() != nil {
-		throw("acquireSudog: found s.elem != nil in cache")
+	n := len(pp.waitingGCache)
+	wg := pp.waitingGCache[n-1]
+	pp.waitingGCache[n-1] = nil
+	pp.waitingGCache = pp.waitingGCache[:n-1]
+	if wg.typ != waitingGTypeNone {
+		throw("acquireWaitingG: found wg.typ != waitingGTypeNone in cache")
 	}
+	if wg.elem.get() != nil {
+		throw("acquireWaitingG: found wg.elem != nil in cache")
+	}
+	wg.typ = typ
 	releasem(mp)
-	return s
+	return wg
 }
 
 //go:nosplit
-func releaseSudog(s *sudog) {
-	if s.elem.get() != nil {
-		throw("runtime: sudog with non-nil elem")
+func releaseWaitingG(wg *waitingG) {
+	if wg.typ == waitingGTypeNone {
+		throw("runtime: waitingG without type")
 	}
-	if s.isSelect {
-		throw("runtime: sudog with non-false isSelect")
+	if wg.elem.get() != nil {
+		throw("runtime: waitingG with non-nil elem")
 	}
-	if s.next != nil {
-		throw("runtime: sudog with non-nil next")
+	if wg.isSelect {
+		throw("runtime: waitingG with non-false isSelect")
 	}
-	if s.prev != nil {
-		throw("runtime: sudog with non-nil prev")
+	if wg.next != nil {
+		throw("runtime: waitingG with non-nil next")
 	}
-	if s.waitlink != nil {
-		throw("runtime: sudog with non-nil waitlink")
+	if wg.prev != nil {
+		throw("runtime: waitingG with non-nil prev")
 	}
-	if s.c.get() != nil {
-		throw("runtime: sudog with non-nil c")
+	if wg.waitlink != nil {
+		throw("runtime: waitingG with non-nil waitlink")
 	}
+	if wg.c.get() != nil {
+		throw("runtime: waitingG with non-nil c")
+	}
+	wg.typ = waitingGTypeNone
 	gp := getg()
 	if gp.param != nil {
-		throw("runtime: releaseSudog with non-nil gp.param")
+		throw("runtime: releaseWaitingG with non-nil gp.param")
 	}
 	mp := acquirem() // avoid rescheduling to another P
 	pp := mp.p.ptr()
-	if len(pp.sudogcache) == cap(pp.sudogcache) {
+	if len(pp.waitingGCache) == cap(pp.waitingGCache) {
 		// Transfer half of local cache to the central cache.
-		var first, last *sudog
-		for len(pp.sudogcache) > cap(pp.sudogcache)/2 {
-			n := len(pp.sudogcache)
-			p := pp.sudogcache[n-1]
-			pp.sudogcache[n-1] = nil
-			pp.sudogcache = pp.sudogcache[:n-1]
+		var first, last *waitingG
+		for len(pp.waitingGCache) > cap(pp.waitingGCache)/2 {
+			n := len(pp.waitingGCache)
+			p := pp.waitingGCache[n-1]
+			pp.waitingGCache[n-1] = nil
+			pp.waitingGCache = pp.waitingGCache[:n-1]
 			if first == nil {
 				first = p
 			} else {
@@ -575,12 +586,12 @@ func releaseSudog(s *sudog) {
 			}
 			last = p
 		}
-		lock(&sched.sudoglock)
-		last.next = sched.sudogcache
-		sched.sudogcache = first
-		unlock(&sched.sudoglock)
+		lock(&sched.waitingGLock)
+		last.next = sched.waitingGCache
+		sched.waitingGCache = first
+		unlock(&sched.waitingGLock)
 	}
-	pp.sudogcache = append(pp.sudogcache, s)
+	pp.waitingGCache = append(pp.waitingGCache, wg)
 	releasem(mp)
 }
 
@@ -792,10 +803,14 @@ func cpuinit(env string) {
 		loong64HasLAM_BH = cpu.Loong64.HasLAM_BH
 		loong64HasDBAR_HINTS = cpu.Loong64.HasDBAR_HINTS
 		loong64HasLSX = cpu.Loong64.HasLSX
+		loong64HasLASX = cpu.Loong64.HasLASX
 
 	case "riscv64":
+		riscv64HasV = cpu.RISCV64.HasV
 		riscv64HasZbb = cpu.RISCV64.HasZbb
 	}
+
+	xRegInitCPU()
 }
 
 // getGodebugEarly extracts the environment variable GODEBUG from the environment on
@@ -845,7 +860,7 @@ func schedinit() {
 	lockInit(&sched.lock, lockRankSched)
 	lockInit(&sched.sysmonlock, lockRankSysmon)
 	lockInit(&sched.deferlock, lockRankDefer)
-	lockInit(&sched.sudoglock, lockRankSudog)
+	lockInit(&sched.waitingGLock, lockRankWaitingG)
 	lockInit(&deadlock, lockRankDeadlock)
 	lockInit(&paniclk, lockRankPanic)
 	lockInit(&allglock, lockRankAllg)
@@ -928,6 +943,9 @@ func schedinit() {
 	// mcommoninit runs before parsedebugvars, so init profstacks again.
 	mProfStackInit(gp.m)
 	defaultGOMAXPROCSInit()
+	if procmemProfileEnabled() {
+		sysRSSInit()
+	}
 
 	lock(&sched.lock)
 	sched.lastpoll.Store(nanotime())
@@ -1115,19 +1133,9 @@ func (mp *m) hasCgoOnStack() bool {
 	return mp.ncgo > 0 || mp.isextra
 }
 
-const (
-	// osHasLowResTimer indicates that the platform's internal timer system has a low resolution,
-	// typically on the order of 1 ms or more.
-	osHasLowResTimer = GOOS == "windows" || GOOS == "openbsd" || GOOS == "netbsd" || GOOS == "plan9"
-
-	// osHasLowResClockInt is osHasLowResClock but in integer form, so it can be used to create
-	// constants conditionally.
-	osHasLowResClockInt = goos.IsWindows
-
-	// osHasLowResClock indicates that timestamps produced by nanotime on the platform have a
-	// low resolution, typically on the order of 1 ms or more.
-	osHasLowResClock = osHasLowResClockInt > 0
-)
+// osHasLowResTimer indicates that the platform's internal timer system has a low resolution,
+// typically on the order of 1 ms or more.
+const osHasLowResTimer = GOOS == "windows" || GOOS == "openbsd" || GOOS == "netbsd" || GOOS == "plan9"
 
 // Mark gp ready to run.
 func ready(gp *g, traceskip int, next bool) {
@@ -1478,6 +1486,7 @@ const (
 	stwForTestReadMemStatsSlow                      // "ReadMemStatsSlow (test)"
 	stwForTestPageCachePagesLeaked                  // "PageCachePagesLeaked (test)"
 	stwForTestResetDebugLog                         // "ResetDebugLog (test)"
+	stwForTestQueueCleanupOnP                       // "QueueCleanupOnP (test)"
 )
 
 func (r stwReason) String() string {
@@ -1509,6 +1518,7 @@ var stwReasonStrings = [...]string{
 	stwForTestReadMemStatsSlow:     "ReadMemStatsSlow (test)",
 	stwForTestPageCachePagesLeaked: "PageCachePagesLeaked (test)",
 	stwForTestResetDebugLog:        "ResetDebugLog (test)",
+	stwForTestQueueCleanupOnP:      "QueueCleanupOnP (test)",
 }
 
 // worldStop provides context from the stop-the-world required by the
@@ -1677,6 +1687,30 @@ func stopTheWorldWithSema(reason stwReason) worldStop {
 	sched.stopwait--
 
 	// Try to retake all P's in syscalls.
+	//
+	// Note that we have _not_ fully synchronized with reentersyscall.
+	//
+	// Here, we:
+	// 1. Set sched.gcwaiting
+	// 2. Call setBlockOnExitSyscall to capture P's with a G in _Gsyscall.
+	//
+	// In reentersyscall, we:
+	// 1. Check sched.gcwaiting and bail if set.
+	// 2. CAS from _Grunning to _Gsyscall.
+	//
+	// reentersyscall does _not_ check sched.gcwaiting after switching to
+	// _Gsyscall [1]. Thus setBlockOnExitSyscall here may skip a racing P
+	// that observed sched.gcwaiting == false but is still in _Grunning.
+	//
+	// It is our responsibility to take the P even if reentersyscall missed
+	// the initial check, so we must recheck for P's in syscalls below. We
+	// are guaranteed that racing syscalls will either eventually be in
+	// _Gsyscall, where we can take from them, or they'll stop in
+	// exitsyscall on sched.gcwaiting.
+	//
+	// [1] Because it can no longer touch its P, so bailing out would
+	// be complex. Instead, it is our responsibility to take the P even if
+	// reentersyscall missed the initial check.
 	for _, pp := range allp {
 		if thread, ok := setBlockOnExitSyscall(pp); ok {
 			thread.gcstopP()
@@ -1699,15 +1733,33 @@ func stopTheWorldWithSema(reason stwReason) worldStop {
 	unlock(&sched.lock) // available to preempted threads
 
 	// Wait for remaining Ps to stop voluntarily.
-	if wait {
+	for wait {
+		// Preempt standard running goroutines.
 		preemptall()
-		for {
-			// wait for 100us, then try to re-preempt in case of any races
-			if notetsleep(&sched.stopnote, 100*1000) {
-				noteclear(&sched.stopnote)
-				break
+		// Preempt Ms/Ps in the scheduler (without a G).
+		stealRunnextWake()
+		// Retake from P's in syscalls that we missed above.
+		for _, pp := range allp {
+			if thread, ok := setBlockOnExitSyscall(pp); ok {
+				// Though this case should be safe, lockrank
+				// disallows taking sched.lock after gscan, so
+				// do thread.gcstopP, but with the stopwait
+				// update deferred until we release the scan
+				// bit.
+				thread.releaseP(_Pgcstop)
+				thread.pp.gcStopTime = nanotime()
+				thread.resume()
+				lock(&sched.lock)
+				sched.stopwait--
+				wait = sched.stopwait > 0
+				unlock(&sched.lock)
 			}
-			preemptall()
+		}
+
+		// wait for 100us, then try to re-preempt in case of any races
+		if wait && notetsleep(&sched.stopnote, 100*1000) {
+			noteclear(&sched.stopnote)
+			break
 		}
 	}
 
@@ -1861,6 +1913,8 @@ func mStackIsSystemAllocated() bool {
 
 // mstart is the entry-point for new Ms.
 // It is written in assembly, uses ABI0, is marked TOPFRAME, and calls mstart0.
+//
+//go:linknamestd mstart
 func mstart()
 
 // mstart0 is the Go entry-point for new Ms.
@@ -1928,7 +1982,13 @@ func mstart1() {
 	// And goexit0 does a gogo that needs to return from mstart1
 	// and let mstart0 exit the thread.
 	gp.sched.g = guintptr(unsafe.Pointer(gp))
-	gp.sched.pc = sys.GetCallerPC()
+	pc := sys.GetCallerPC()
+	if goarch.IsWasm32 != 0 {
+		gobufSetPC(&gp.sched, pc)
+	} else {
+		// Some link-register architectures initialize sched.lr before this.
+		gp.sched.pc = pc
+	}
 	gp.sched.sp = sys.GetCallerSP()
 	gp.sched.bp = getcallerfp()
 
@@ -2028,8 +2088,7 @@ func mexit(osStack bool) {
 	if mp.gsignal != nil {
 		stackfree(mp.gsignal.stack)
 		if valgrindenabled {
-			valgrindDeregisterStack(mp.gsignal.valgrindStackID)
-			mp.gsignal.valgrindStackID = 0
+			valgrindDeregisterStack(mp.gsignal)
 		}
 		// On some platforms, when calling into VDSO (e.g. nanotime)
 		// we store our g on the gsignal stack, if there is one.
@@ -2202,23 +2261,35 @@ func forEachPInternal(fn func(*p)) {
 	// Run fn for the current P.
 	fn(pp)
 
-	// Force Ps currently in a system call into _Pidle and hand them
-	// off to induce safe point function execution.
-	for _, p2 := range allp {
-		if atomic.Load(&p2.runSafePointFn) != 1 {
-			// Already ran it.
-			continue
-		}
-		if thread, ok := setBlockOnExitSyscall(p2); ok {
-			thread.takeP()
-			thread.resume()
-			handoffp(p2)
-		}
-	}
-
 	// Wait for remaining Ps to run fn.
 	if wait {
 		for {
+			// Force Ps currently in a system call into _Pidle and
+			// hand them off to induce safe point function
+			// execution.
+			//
+			// Note that we have _not_ fully synchronized with
+			// reentersyscall. See the comment in
+			// stopTheWorldWithSema. The same race applies to
+			// sched.safePointFn. We may miss a P as it enters a
+			// syscall. Without a retry we'd have to wait until the
+			// syscall returns or retake happens to steal the P.
+			for _, p2 := range allp {
+				if atomic.Load(&p2.runSafePointFn) != 1 {
+					// Already ran it.
+					continue
+				}
+				if thread, ok := setBlockOnExitSyscall(p2); ok {
+					thread.takeP()
+					thread.resume()
+					handoffp(p2)
+					// N.B. If handoffp runs safePointFn on
+					// the last P, it will wake
+					// safePointNote, making the sleep
+					// below return immediately.
+				}
+			}
+
 			// Wait for 100us, then try to re-preempt in
 			// case of any races.
 			//
@@ -2276,8 +2347,6 @@ func runSafePointFn() {
 // When running with cgo, we call _cgo_thread_start
 // to start threads for us so that we can play nicely with
 // foreign code.
-var cgoThreadStart unsafe.Pointer
-
 type cgothreadstart struct {
 	g   guintptr
 	tls *uint64
@@ -2337,8 +2406,7 @@ func allocm(pp *p, fn func(), id int64) *m {
 				systemstack(func() {
 					stackfree(freem.g0.stack)
 					if valgrindenabled {
-						valgrindDeregisterStack(freem.g0.valgrindStackID)
-						freem.g0.valgrindStackID = 0
+						valgrindDeregisterStack(freem.g0)
 					}
 				})
 			}
@@ -2505,7 +2573,7 @@ func needAndBindM() {
 	needm(false)
 
 	if _cgo_pthread_key_created != nil && *(*uintptr)(_cgo_pthread_key_created) != 0 {
-		cgoBindM()
+		bindm()
 	}
 }
 
@@ -2711,7 +2779,7 @@ func dropm() {
 //
 //go:nosplit
 //go:nowritebarrierrec
-func cgoBindM() {
+func bindm() {
 	if GOOS == "windows" || GOOS == "plan9" {
 		fatal("bindm in unexpected GOOS")
 	}
@@ -2719,7 +2787,9 @@ func cgoBindM() {
 	if g.m.g0 != g {
 		fatal("the current g is not g0")
 	}
-	if _cgo_bindm != nil {
+	if goexperiment.RuntimeCgoPurego && cgoBindM != nil {
+		cgoBindM(uintptr(unsafe.Pointer(g)))
+	} else if _cgo_bindm != nil {
 		asmcgocall(_cgo_bindm, unsafe.Pointer(g))
 	}
 }
@@ -2927,21 +2997,35 @@ func newm(fn func(), pp *p, id int64) {
 }
 
 func newm1(mp *m) {
-	if iscgo && _cgo_thread_start != nil {
-		var ts cgothreadstart
-		ts.g.set(mp.g0)
-		ts.tls = (*uint64)(unsafe.Pointer(&mp.tls[0]))
-		ts.fn = unsafe.Pointer(abi.FuncPCABI0(mstart))
-		if msanenabled {
-			msanwrite(unsafe.Pointer(&ts), unsafe.Sizeof(ts))
+	if iscgo {
+		if goexperiment.RuntimeCgoPurego && cgoThreadStart != nil {
+			execLock.rlock() // Prevent process clone.
+			systemstack(func() {
+				if errno, msg := cgoThreadStart(mp.g0); errno != 0 {
+					execLock.runlock()
+					print("runtime/cgo: ", msg, ": errno=", errno, "\n")
+					throw(msg)
+				}
+			})
+			execLock.runlock()
+			return
 		}
-		if asanenabled {
-			asanwrite(unsafe.Pointer(&ts), unsafe.Sizeof(ts))
+		if _cgo_thread_start != nil {
+			var ts cgothreadstart
+			ts.g.set(mp.g0)
+			ts.tls = (*uint64)(unsafe.Pointer(&mp.tls[0]))
+			ts.fn = unsafe.Pointer(abi.FuncPCABI0(mstart))
+			if msanenabled {
+				msanwrite(unsafe.Pointer(&ts), unsafe.Sizeof(ts))
+			}
+			if asanenabled {
+				asanwrite(unsafe.Pointer(&ts), unsafe.Sizeof(ts))
+			}
+			execLock.rlock() // Prevent process clone.
+			asmcgocall(_cgo_thread_start, unsafe.Pointer(&ts))
+			execLock.runlock()
+			return
 		}
-		execLock.rlock() // Prevent process clone.
-		asmcgocall(_cgo_thread_start, unsafe.Pointer(&ts))
-		execLock.runlock()
-		return
 	}
 	execLock.rlock() // Prevent process clone.
 	newosproc(mp)
@@ -2953,7 +3037,7 @@ func newm1(mp *m) {
 //
 // The calling thread must itself be in a known-good state.
 func startTemplateThread() {
-	if GOARCH == "wasm" { // no threads on wasm yet
+	if GOARCH == "wasm" || GOARCH == "wasm32" { // no threads on WebAssembly yet
 		return
 	}
 
@@ -3399,6 +3483,16 @@ func execute(gp *g, inheritTime bool) {
 		traceRelease(trace)
 	}
 
+	// A safe-point request may have arrived after findRunnable checked
+	// for it, while this M had no running G for preemptone to preempt.
+	// Handle it before executing gp instead of waiting for a retry.
+	//
+	// Keep this after trace.GoStart: the safe-point function may itself
+	// emit trace events that assume gp has already been traced as running.
+	if mp.p.ptr().runSafePointFn != 0 {
+		runSafePointFn()
+	}
+
 	gogo(&gp.sched)
 }
 
@@ -3578,7 +3672,7 @@ top:
 		gcController.removeIdleMarkWorker()
 	}
 
-	// wasm only:
+	// WebAssembly only:
 	// If a callback returned and no other goroutine is awake,
 	// then wake event handler goroutine which pauses execution
 	// until a callback was triggered.
@@ -4539,7 +4633,6 @@ func gdestroy(gp *g) {
 	gp.paniconfault = false
 	gp._defer = nil // should be true already but just in case.
 	gp._panic = nil // non-nil for Goexit during panic. points at stack-allocated data.
-	gp.writebuf = nil
 	gp.waitreason = waitReasonZero
 	gp.param = nil
 	gp.labels = nil
@@ -4560,7 +4653,7 @@ func gdestroy(gp *g) {
 
 	dropg()
 
-	if GOARCH == "wasm" { // no threads yet on wasm
+	if GOARCH == "wasm" || GOARCH == "wasm32" { // no threads yet on WebAssembly
 		gfput(pp, gp)
 		return
 	}
@@ -4610,9 +4703,8 @@ func save(pc, sp, bp uintptr) {
 		throw("save on system g not allowed")
 	}
 
-	gp.sched.pc = pc
+	gobufSetPC(&gp.sched, pc)
 	gp.sched.sp = sp
-	gp.sched.lr = 0
 	gp.sched.bp = bp
 	// We need to ensure ctxt is zero, but can't have a write
 	// barrier here. However, it should always already be zero.
@@ -5323,7 +5415,7 @@ func malg(stacksize int32) *g {
 		systemstack(func() {
 			newg.stack = stackalloc(uint32(stacksize))
 			if valgrindenabled {
-				newg.valgrindStackID = valgrindRegisterStack(unsafe.Pointer(newg.stack.lo), unsafe.Pointer(newg.stack.hi))
+				valgrindRegisterStack(newg)
 			}
 		})
 		newg.stackguard0 = newg.stack.lo + stackGuard
@@ -5393,13 +5485,13 @@ func newproc1(fn *funcval, callergp *g, callerpc uintptr, parked bool, waitreaso
 	memclrNoHeapPointers(unsafe.Pointer(&newg.sched), unsafe.Sizeof(newg.sched))
 	newg.sched.sp = sp
 	newg.stktopsp = sp
-	newg.sched.pc = abi.FuncPCABI0(goexit) + sys.PCQuantum // +PCQuantum so that previous instruction is in same function
+	gobufSetGoexit(&newg.sched)
 	newg.sched.g = guintptr(unsafe.Pointer(newg))
 	gostartcallfn(&newg.sched, fn)
 	newg.parentGoid = callergp.goid
 	newg.gopc = callerpc
 	newg.ancestors = saveAncestors(callergp)
-	newg.startpc = fn.fn
+	newg.startpc = funcValuePC(fn.fn)
 	newg.runningCleanups.Store(false)
 	if isSystemGoroutine(newg, false) {
 		sched.ngsys.Add(1)
@@ -5534,8 +5626,7 @@ func gfput(pp *p, gp *g) {
 		gp.stack.hi = 0
 		gp.stackguard0 = 0
 		if valgrindenabled {
-			valgrindDeregisterStack(gp.valgrindStackID)
-			gp.valgrindStackID = 0
+			valgrindDeregisterStack(gp)
 		}
 	}
 
@@ -5595,8 +5686,7 @@ retry:
 			gp.stack.hi = 0
 			gp.stackguard0 = 0
 			if valgrindenabled {
-				valgrindDeregisterStack(gp.valgrindStackID)
-				gp.valgrindStackID = 0
+				valgrindDeregisterStack(gp)
 			}
 		})
 	}
@@ -5605,7 +5695,7 @@ retry:
 		systemstack(func() {
 			gp.stack = stackalloc(startingStackSize)
 			if valgrindenabled {
-				gp.valgrindStackID = valgrindRegisterStack(unsafe.Pointer(gp.stack.lo), unsafe.Pointer(gp.stack.hi))
+				valgrindRegisterStack(gp)
 			}
 		})
 		gp.stackguard0 = gp.stack.lo + stackGuard
@@ -5654,8 +5744,8 @@ func Breakpoint() {
 //
 //go:nosplit
 func dolockOSThread() {
-	if GOARCH == "wasm" {
-		return // no threads on wasm yet
+	if GOARCH == "wasm" || GOARCH == "wasm32" {
+		return // no threads on WebAssembly yet
 	}
 	gp := getg()
 	gp.m.lockedg.set(gp)
@@ -5706,8 +5796,8 @@ func lockOSThread() {
 //
 //go:nosplit
 func dounlockOSThread() {
-	if GOARCH == "wasm" {
-		return // no threads on wasm yet
+	if GOARCH == "wasm" || GOARCH == "wasm32" {
+		return // no threads on WebAssembly yet
 	}
 	gp := getg()
 	if gp.m.lockedInt != 0 || gp.m.lockedExt != 0 {
@@ -5965,7 +6055,7 @@ func (pp *p) init(id int32) {
 	pp.id = id
 	pp.gcw.id = id
 	pp.status = _Pgcstop
-	pp.sudogcache = pp.sudogbuf[:0]
+	pp.waitingGCache = pp.waitingGBuf[:0]
 	pp.deferpool = pp.deferpoolbuf[:0]
 	pp.wbBuf.reset()
 	if pp.mcache == nil {
@@ -6031,8 +6121,8 @@ func (pp *p) destroy() {
 	// We should free the queues though.
 	pp.gcw.spanq.destroy()
 
-	clear(pp.sudogbuf[:])
-	pp.sudogcache = pp.sudogbuf[:0]
+	clear(pp.waitingGBuf[:])
+	pp.waitingGCache = pp.waitingGBuf[:0]
 	pp.pinnerCache = nil
 	if pp.pinCounterCache != nil {
 		lock(&mheap_.speciallock)
@@ -6075,6 +6165,14 @@ func (pp *p) destroy() {
 		pp.raceprocctx = 0
 	}
 	pp.gcAssistTime = 0
+	// Push the partially filled cleanup block, if any. We may be in
+	// the middle of the sweep, and flush only looks at allp, so nobody
+	// would pick the block up otherwise.
+	if b := pp.cleanups; b != nil {
+		gcCleanups.full.push(&b.lfnode)
+		gcCleanups.addWork(1)
+		pp.cleanups = nil
+	}
 	gcCleanups.queued += pp.cleanupsQueued
 	pp.cleanupsQueued = 0
 	sched.goroutinesCreated.Add(int64(pp.goroutinesCreated))
@@ -6436,7 +6534,7 @@ func checkdead() {
 	// assumed to be running.
 	// One exception is Wasm, which is single-threaded. If we are
 	// in Go and all goroutines are blocked, it deadlocks.
-	if (islibrary || isarchive) && GOARCH != "wasm" {
+	if (islibrary || isarchive) && GOARCH != "wasm" && GOARCH != "wasm32" {
 		return
 	}
 
@@ -6541,8 +6639,8 @@ var forcegcperiod int64 = 2 * 60 * 1e9
 
 // haveSysmon indicates whether there is sysmon thread support.
 //
-// No threads on wasm yet, so no sysmon.
-const haveSysmon = GOARCH != "wasm"
+// No threads on WebAssembly yet, so no sysmon.
+const haveSysmon = GOARCH != "wasm" && GOARCH != "wasm32"
 
 // Always runs without a P, so write barriers are not allowed.
 //
@@ -6936,8 +7034,9 @@ func preemptone(pp *p) bool {
 	if gp == nil || gp == mp.g0 {
 		return false
 	}
-	if readgstatus(gp)&^_Gscan == _Gsyscall {
-		// Don't bother trying to preempt a goroutine in a syscall.
+	if s := readgstatus(gp) &^ _Gscan; s == _Gsyscall || s == _Gdeadextra {
+		// Don't bother trying to preempt a goroutine in a syscall, or the
+		// dead goroutine of an extra M that went back to C holding its P.
 		return false
 	}
 
@@ -7763,14 +7862,7 @@ func runqgrab(pp *p, batch *[256]guintptr, batchHead uint32, stealRunNextG bool)
 								// goroutine hanging off of a running P, suggesting it
 								// either recently transitioned out of running, or will
 								// transition to running shortly).
-								if !osHasLowResTimer {
-									usleep(3)
-								} else {
-									// On some platforms system timer granularity is
-									// 1-15ms, which is way too much for this
-									// optimization. So just yield.
-									osyield()
-								}
+								stealRunnextSleep(3000)
 								if sched.gcwaiting.Load() {
 									// The sleep above might have overlapped with a STW
 									// request. Check before committing to this new work.

@@ -9,9 +9,6 @@ package hmac
 
 import (
 	"crypto/internal/fips140"
-	"crypto/internal/fips140/sha256"
-	"crypto/internal/fips140/sha3"
-	"crypto/internal/fips140/sha512"
 	"errors"
 	"hash"
 )
@@ -47,13 +44,11 @@ type HMAC struct {
 func (h *HMAC) Sum(in []byte) []byte {
 	// Per FIPS 140-3 IG C.M, key lengths below 112 bits are only allowed for
 	// legacy use (i.e. verification only) and we don't support that. However,
-	// HKDF uses the HMAC key for the salt, which is allowed to be shorter.
+	// HKDF-Extract uses the HMAC key for the salt, which is allowed to be shorter.
 	if h.keyLen < 112/8 && !h.forHKDF {
 		fips140.RecordNonApproved()
 	}
-	switch h.inner.(type) {
-	case *sha256.Digest, *sha512.Digest, *sha3.Digest:
-	default:
+	if !fips140.ApprovedHash(h.inner) {
 		fips140.RecordNonApproved()
 	}
 

@@ -15,7 +15,6 @@ import (
 	"crypto/mldsa"
 	"crypto/rsa"
 	"crypto/subtle"
-	"crypto/tls/internal/fips140tls"
 	"crypto/x509"
 	"errors"
 	"fmt"
@@ -41,7 +40,7 @@ type clientHandshakeState struct {
 	ticket       []byte        // a fresh ticket received during this handshake
 }
 
-func (c *Conn) makeClientHello() (*clientHelloMsg, *keySharePrivateKeys, *echClientContext, error) {
+func (c *Conn) makeClientHello() (*clientHelloMsg, map[CurveID]*keySharePrivateKeys, *echClientContext, error) {
 	config := c.config
 	if len(config.ServerName) == 0 && !config.InsecureSkipVerify {
 		return nil, nil, nil, errors.New("tls: either ServerName or InsecureSkipVerify must be specified in the tls.Config")
@@ -61,7 +60,14 @@ func (c *Conn) makeClientHello() (*clientHelloMsg, *keySharePrivateKeys, *echCli
 
 	supportedVersions := config.supportedVersions(roleClient, c.quic != nil)
 	if len(supportedVersions) == 0 {
-		return nil, nil, nil, errors.New("tls: no supported versions satisfy MinVersion and MaxVersion")
+		const msg = "tls: no supported versions satisfy MinVersion and MaxVersion"
+		switch {
+		case kexPolicy == "pq":
+			return nil, nil, nil, &policyError{setting: "tlskex", value: kexPolicy, msg: msg, tls13: true}
+		case authPolicy == "pq":
+			return nil, nil, nil, &policyError{setting: "tlsauth", value: authPolicy, msg: msg, tls13: true}
+		}
+		return nil, nil, nil, errors.New(msg)
 	}
 	// Since supportedVersions is sorted in descending order, the first element
 	// is the maximum version and the last element is the minimum version.
@@ -120,18 +126,18 @@ func (c *Conn) makeClientHello() (*clientHelloMsg, *keySharePrivateKeys, *echCli
 	}
 
 	if maxVersion >= VersionTLS12 {
-		hello.supportedSignatureAlgorithms = supportedSignatureAlgorithms(minVersion, maxVersion)
-		hello.supportedSignatureAlgorithmsCert = supportedSignatureAlgorithmsCert(minVersion, maxVersion)
+		hello.supportedSignatureAlgorithms, hello.supportedSignatureAlgorithmsCert =
+			advertisedSignatureAlgorithms(minVersion, maxVersion, fips140Restrictions(config.noFIPS140Restrictions))
 	}
 
-	var keyShareKeys *keySharePrivateKeys
+	var keyShareKeys map[CurveID]*keySharePrivateKeys
 	if maxVersion >= VersionTLS13 {
 		// Reset the list of ciphers when the client only supports TLS 1.3.
 		if minVersion >= VersionTLS13 {
 			hello.cipherSuites = nil
 		}
 
-		if fips140tls.Required() {
+		if fips140Restrictions(config.noFIPS140Restrictions) {
 			hello.cipherSuites = append(hello.cipherSuites, allowedCipherSuitesTLS13FIPS...)
 		} else if hasAESGCMHardwareSupport {
 			hello.cipherSuites = append(hello.cipherSuites, defaultCipherSuitesTLS13...)
@@ -139,24 +145,9 @@ func (c *Conn) makeClientHello() (*clientHelloMsg, *keySharePrivateKeys, *echCli
 			hello.cipherSuites = append(hello.cipherSuites, defaultCipherSuitesTLS13NoAES...)
 		}
 
-		if len(hello.supportedCurves) == 0 {
-			return nil, nil, nil, errors.New("tls: no supported key exchange methods (CurveIDs)")
-		}
-		// Since the order is fixed, the first one is always the one to send a
-		// key share for. All the PQ hybrids sort first, and produce a fallback
-		// ECDH share.
-		curveID := hello.supportedCurves[0]
-		ke, err := keyExchangeForCurveID(curveID)
-		if err != nil {
-			return nil, nil, nil, errors.New("tls: internal error: supportsCurve accepted unimplemented curve")
-		}
-		keyShareKeys, hello.keyShares, err = ke.keyShares(config.rand())
+		keyShareKeys, hello.keyShares, err = config.clientKeyShares(hello.supportedCurves)
 		if err != nil {
 			return nil, nil, nil, err
-		}
-		// Only send the fallback ECDH share if the corresponding CurveID is enabled.
-		if len(hello.keyShares) == 2 && !slices.Contains(hello.supportedCurves, hello.keyShares[1].group) {
-			hello.keyShares = hello.keyShares[:1]
 		}
 	}
 
@@ -202,9 +193,59 @@ func (c *Conn) makeClientHello() (*clientHelloMsg, *keySharePrivateKeys, *echCli
 		if err != nil {
 			return nil, nil, nil, err
 		}
+	} else if slices.Contains(supportedVersions, VersionTLS13) {
+		// Without a real ECHConfigList, attach a GREASE'd ECH extension so the
+		// outer ClientHello is indistinguishable from one carrying real ECH.
+		// See RFC 9849, Section 6.2. Skipped if GODEBUG=tlsechgrease=0.
+		if tlsechgrease.Value() == "0" {
+			tlsechgrease.IncNonDefault()
+		} else {
+			hello.encryptedClientHello, err = newGreaseECHExtension(config.rand(), hello, fips140Restrictions(config.noFIPS140Restrictions))
+			if err != nil {
+				return nil, nil, nil, err
+			}
+			c.echGrease = true
+		}
 	}
 
 	return hello, keyShareKeys, ech, nil
+}
+
+func (c *Config) clientKeyShares(curves []CurveID) (map[CurveID]*keySharePrivateKeys, []keyShare, error) {
+	if len(curves) == 0 {
+		return nil, nil, errors.New("tls: no supported key exchange methods (CurveIDs)")
+	}
+	groups := curves[:1]
+	p384Fallback := len(c.CurvePreferences) == 0 && curves[0] == X25519MLKEM768 &&
+		slices.Contains(curves, CurveP384) && tlsdemote256ecc.Value() != "0"
+	if p384Fallback {
+		groups = []CurveID{X25519MLKEM768, CurveP384}
+	}
+
+	keys := make(map[CurveID]*keySharePrivateKeys)
+	var shares []keyShare
+	for _, group := range groups {
+		ke, err := keyExchangeForCurveID(group)
+		if err != nil {
+			return nil, nil, errors.New("tls: internal error: supportsCurve accepted unimplemented curve")
+		}
+		priv, groupShares, err := ke.keyShares(c.rand())
+		if err != nil {
+			return nil, nil, err
+		}
+		// A hybrid also produces a standalone share for its ECDH component.
+		// With the default pair, P-384 supplies the fallback, so drop the
+		// standalone X25519 share. With a single selected group, keep the
+		// standalone share only if the client supports its curve.
+		if len(groupShares) == 2 && (p384Fallback || !slices.Contains(curves, groupShares[1].group)) {
+			groupShares = groupShares[:1]
+		}
+		for _, share := range groupShares {
+			keys[share.group] = priv
+		}
+		shares = append(shares, groupShares...)
+	}
+	return keys, shares, nil
 }
 
 type echClientContext struct {
@@ -293,7 +334,8 @@ func (c *Conn) clientHandshake(ctx context.Context) (err error) {
 		if err := transcriptMsg(transcriptHello, transcript); err != nil {
 			return err
 		}
-		earlyTrafficSecret := earlySecret.ClientEarlyTrafficSecret(transcript)
+		var earlyTrafficSecret []byte
+		subtle.WithDataIndependentTiming(func() { earlyTrafficSecret = earlySecret.ClientEarlyTrafficSecret(transcript) })
 		c.quicSetWriteSecret(QUICEncryptionLevelEarly, suite.id, earlyTrafficSecret)
 	}
 
@@ -338,6 +380,12 @@ func (c *Conn) clientHandshake(ctx context.Context) (err error) {
 			echContext:   ech,
 		}
 		return hs.handshake()
+	}
+
+	// ECH is a TLS 1.3+ extension.
+	if serverHello.encryptedClientHello != nil {
+		c.sendAlert(alertUnsupportedExtension)
+		return errors.New("tls: server sent encrypted_client_hello extension in a non-TLS 1.3 ServerHello")
 	}
 
 	hs := &clientHandshakeState{
@@ -388,7 +436,10 @@ func (c *Conn) loadSession(hello *clientHelloMsg) (
 	if !ok || cs == nil {
 		return nil, nil, nil, nil
 	}
-	session = cs.session
+	session = authPolicySession(cs.session)
+	if session == nil {
+		return nil, nil, nil, nil
+	}
 
 	// Check that version used for the previous session is still valid.
 	versOk := false
@@ -427,6 +478,21 @@ func (c *Conn) loadSession(hello *clientHelloMsg) (
 			c.config.ClientSessionCache.Put(cacheKey, nil)
 			return nil, nil, nil, nil
 		}
+		// Check revocation before offering resumption. If the cached
+		// certificate is now revoked, delete the entry and perform a full
+		// handshake so the server has an opportunity to present a
+		// replacement.
+		if err := c.config.checkUPKIRevocation(session.verifiedChains); err != nil {
+			if errors.Is(err, ErrUPKIRevoked) {
+				c.config.ClientSessionCache.Put(cacheKey, nil)
+			}
+
+			return nil, nil, nil, nil
+		}
+	}
+
+	if !kexPolicyAllowsSession(session.version, session.curveID) {
+		return nil, nil, nil, nil
 	}
 
 	if session.version != VersionTLS13 {
@@ -437,7 +503,7 @@ func (c *Conn) loadSession(hello *clientHelloMsg) (
 		}
 
 		// FIPS 140-3 requires the use of Extended Master Secret.
-		if !session.extMasterSecret && fips140tls.Required() {
+		if !session.extMasterSecret && fips140Restrictions(c.config.noFIPS140Restrictions) {
 			if fips140ems.Value() != "0" {
 				return nil, nil, nil, nil
 			}
@@ -499,8 +565,10 @@ func (c *Conn) loadSession(hello *clientHelloMsg) (
 	hello.pskBinders = [][]byte{make([]byte, cipherSuite.hash.Size())}
 
 	// Compute the PSK binders. See RFC 8446, Section 4.2.11.2.
-	earlySecret = tls13.NewEarlySecret(cipherSuite.hash.New, session.secret)
-	binderKey = earlySecret.ResumptionBinderKey()
+	subtle.WithDataIndependentTiming(func() {
+		earlySecret = tls13.NewEarlySecret(cipherSuite.hash.New, session.secret)
+		binderKey = earlySecret.ResumptionBinderKey()
+	})
 	transcript := cipherSuite.hash.New()
 	if err := computeAndUpdatePSK(hello, binderKey, transcript, cipherSuite.finishedHash); err != nil {
 		return nil, nil, nil, err
@@ -723,7 +791,7 @@ func (hs *clientHandshakeState) doFullHandshake() error {
 	if ok {
 		certRequested = true
 
-		cri := certificateRequestInfoFromMsg(hs.ctx, c.vers, certReq)
+		cri := certificateRequestInfoFromMsg(hs.ctx, c.vers, certReq, c.config.noFIPS140Restrictions)
 		if chainToSend, err = c.getClientCertificate(cri); err != nil {
 			c.sendAlert(alertInternalError)
 			return err
@@ -772,7 +840,7 @@ func (hs *clientHandshakeState) doFullHandshake() error {
 		hs.masterSecret = extMasterFromPreMasterSecret(c.vers, hs.suite, preMasterSecret,
 			hs.finishedHash.Sum())
 	} else {
-		if fips140tls.Required() {
+		if fips140Restrictions(c.config.noFIPS140Restrictions) {
 			if fips140ems.Value() != "0" {
 				c.sendAlert(alertHandshakeFailure)
 				return errors.New("tls: FIPS 140-3 requires the use of Extended Master Secret")
@@ -797,7 +865,7 @@ func (hs *clientHandshakeState) doFullHandshake() error {
 		}
 
 		if c.vers >= VersionTLS12 {
-			signatureAlgorithm, err := selectSignatureScheme(c.vers, chainToSend, certReq.supportedSignatureAlgorithms)
+			signatureAlgorithm, err := selectSignatureScheme(c.vers, chainToSend, certReq.supportedSignatureAlgorithms, fips140Restrictions(c.config.noFIPS140Restrictions))
 			if err != nil {
 				c.sendAlert(alertHandshakeFailure)
 				return err
@@ -826,6 +894,10 @@ func (hs *clientHandshakeState) doFullHandshake() error {
 				return err
 			}
 		} else {
+			if !authPolicyAllowsPublicKey(key.Public()) {
+				c.sendAlert(alertHandshakeFailure)
+				return &policyError{setting: "tlsauth", value: authPolicy, msg: "tls: certificate"}
+			}
 			sigType, sigHash, err := legacyTypeAndHashFromPublicKey(key.Public())
 			if err != nil {
 				c.sendAlert(alertIllegalParameter)
@@ -1144,7 +1216,7 @@ func (c *Conn) verifyServerCertificate(certificates [][]byte) error {
 				return &CertificateVerificationError{UnverifiedCertificates: certs, Err: err}
 			}
 
-			c.verifiedChains, err = fipsAllowedChains(chains)
+			c.verifiedChains, err = allowedChains(chains, fips140Restrictions(c.config.noFIPS140Restrictions))
 			if err != nil {
 				c.sendAlert(alertBadCertificate)
 				return &CertificateVerificationError{UnverifiedCertificates: certs, Err: err}
@@ -1167,16 +1239,21 @@ func (c *Conn) verifyServerCertificate(certificates [][]byte) error {
 			return &CertificateVerificationError{UnverifiedCertificates: certs, Err: err}
 		}
 
-		c.verifiedChains, err = fipsAllowedChains(chains)
+		c.verifiedChains, err = allowedChains(chains, fips140Restrictions(c.config.noFIPS140Restrictions))
 		if err != nil {
 			c.sendAlert(alertBadCertificate)
 			return &CertificateVerificationError{UnverifiedCertificates: certs, Err: err}
 		}
 	}
 
-	if fips140tls.Required() && !isCertificateAllowedFIPS(certs[0]) {
+	if fips140Restrictions(c.config.noFIPS140Restrictions) && !isCertificateAllowedFIPS(certs[0]) {
 		c.sendAlert(alertBadCertificate)
 		err := errors.New("server's certificate is not allowed in FIPS 140-3 mode")
+		return &CertificateVerificationError{UnverifiedCertificates: certs, Err: err}
+	}
+	if !authPolicyAllowsPublicKey(certs[0].PublicKey) {
+		c.sendAlert(alertBadCertificate)
+		err := &policyError{setting: "tlsauth", value: authPolicy, msg: "server's certificate"}
 		return &CertificateVerificationError{UnverifiedCertificates: certs, Err: err}
 	}
 
@@ -1193,6 +1270,9 @@ func (c *Conn) verifyServerCertificate(certificates [][]byte) error {
 	}
 
 	c.peerCertificates = certs
+	if err := c.verifyUPKIRevocation(); err != nil {
+		return err
+	}
 
 	if c.config.VerifyPeerCertificate != nil && !echRejected {
 		if err := c.config.VerifyPeerCertificate(certificates, c.verifiedChains); err != nil {
@@ -1213,11 +1293,12 @@ func (c *Conn) verifyServerCertificate(certificates [][]byte) error {
 
 // certificateRequestInfoFromMsg generates a CertificateRequestInfo from a TLS
 // <= 1.2 CertificateRequest, making an effort to fill in missing information.
-func certificateRequestInfoFromMsg(ctx context.Context, vers uint16, certReq *certificateRequestMsg) *CertificateRequestInfo {
+func certificateRequestInfoFromMsg(ctx context.Context, vers uint16, certReq *certificateRequestMsg, noFIPS140Restrictions bool) *CertificateRequestInfo {
 	cri := &CertificateRequestInfo{
-		AcceptableCAs: certReq.certificateAuthorities,
-		Version:       vers,
-		ctx:           ctx,
+		AcceptableCAs:         certReq.certificateAuthorities,
+		Version:               vers,
+		noFIPS140Restrictions: noFIPS140Restrictions,
+		ctx:                   ctx,
 	}
 
 	var rsaAvail, ecAvail bool

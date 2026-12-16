@@ -17,6 +17,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"golang.org/x/sys/cpu"
 )
 
 var (
@@ -63,19 +65,41 @@ func envOr(key, value string) string {
 	return value
 }
 
-func goamd64() int {
-	switch v := envOr("GOAMD64", DefaultGOAMD64); v {
+func parseGoamd64(v string) (int, error) {
+	switch v {
 	case "v1":
-		return 1
+		return 1, nil
 	case "v2":
-		return 2
+		return 2, nil
 	case "v3":
-		return 3
+		return 3, nil
 	case "v4":
-		return 4
+		return 4, nil
+	case "local":
+		switch {
+		case !(cpu.X86.HasCX16 && cpu.X86.HasLAHF && cpu.X86.HasPOPCNT &&
+			cpu.X86.HasSSE3 && cpu.X86.HasSSE41 && cpu.X86.HasSSE42 && cpu.X86.HasSSSE3):
+			return 1, nil
+		case !(cpu.X86.HasAVX && cpu.X86.HasAVX2 && cpu.X86.HasBMI1 && cpu.X86.HasBMI2 &&
+			cpu.X86.HasF16C && cpu.X86.HasFMA && cpu.X86.HasLZCNT && cpu.X86.HasMOVBE &&
+			cpu.X86.HasOSXSAVE):
+			return 2, nil
+		case !(cpu.X86.HasAVX512F && cpu.X86.HasAVX512BW && cpu.X86.HasAVX512CD &&
+			cpu.X86.HasAVX512DQ && cpu.X86.HasAVX512VL):
+			return 3, nil
+		default:
+			return 4, nil
+		}
 	}
-	Error = fmt.Errorf("invalid GOAMD64: must be v1, v2, v3, v4")
-	return int(DefaultGOAMD64[len("v")] - '0')
+	return int(DefaultGOAMD64[len("v")] - '0'), fmt.Errorf("invalid GOAMD64: must be v1, v2, v3, v4, local")
+}
+
+func goamd64() int {
+	v, err := parseGoamd64(envOr("GOAMD64", DefaultGOAMD64))
+	if err != nil {
+		Error = err
+	}
+	return v
 }
 
 func gofips140() string {
@@ -145,17 +169,11 @@ func (g GoarmFeatures) String() string {
 	return armStr
 }
 
-func goarm() (g GoarmFeatures) {
+func parseGoarm(v, def string) (g GoarmFeatures, err error) {
 	const (
 		softFloatOpt = ",softfloat"
 		hardFloatOpt = ",hardfloat"
 	)
-	def := DefaultGOARM
-	if GOOS == "android" && GOARCH == "arm" {
-		// Android arm devices always support GOARM=7.
-		def = "7"
-	}
-	v := envOr("GOARM", def)
 
 	floatSpecified := false
 	if strings.HasSuffix(v, softFloatOpt) {
@@ -176,7 +194,7 @@ func goarm() (g GoarmFeatures) {
 	case "7":
 		g.Version = 7
 	default:
-		Error = fmt.Errorf("invalid GOARM: must start with 5, 6, or 7, and may optionally end in either %q or %q", hardFloatOpt, softFloatOpt)
+		err = fmt.Errorf("invalid GOARM: must start with 5, 6, or 7, and may optionally end in either %q or %q", hardFloatOpt, softFloatOpt)
 		g.Version = int(def[0] - '0')
 	}
 
@@ -184,7 +202,21 @@ func goarm() (g GoarmFeatures) {
 	if !floatSpecified && g.Version == 5 {
 		g.SoftFloat = true
 	}
-	return
+	return g, err
+}
+
+func goarm() (g GoarmFeatures) {
+	def := DefaultGOARM
+	if GOOS == "android" && GOARCH == "arm" {
+		// Android arm devices always support GOARM=7.
+		def = "7"
+	}
+	var err error
+	g, err = parseGoarm(envOr("GOARM", def), def)
+	if err != nil {
+		Error = err
+	}
+	return g
 }
 
 type Goarm64Features struct {
@@ -288,63 +320,90 @@ func (g Goarm64Features) Supports(s string) bool {
 	}
 }
 
-func gomips() string {
-	switch v := envOr("GOMIPS", DefaultGOMIPS); v {
+func parseGomips(v string) (string, error) {
+	switch v {
 	case "hardfloat", "softfloat":
-		return v
+		return v, nil
 	}
-	Error = fmt.Errorf("invalid GOMIPS: must be hardfloat, softfloat")
-	return DefaultGOMIPS
+	return DefaultGOMIPS, fmt.Errorf("invalid GOMIPS: must be hardfloat, softfloat")
+}
+
+func gomips() string {
+	v, err := parseGomips(envOr("GOMIPS", DefaultGOMIPS))
+	if err != nil {
+		Error = err
+	}
+	return v
+}
+
+func parseGomips64(v string) (string, error) {
+	switch v {
+	case "hardfloat", "softfloat":
+		return v, nil
+	}
+	return DefaultGOMIPS64, fmt.Errorf("invalid GOMIPS64: must be hardfloat, softfloat")
 }
 
 func gomips64() string {
-	switch v := envOr("GOMIPS64", DefaultGOMIPS64); v {
-	case "hardfloat", "softfloat":
-		return v
+	v, err := parseGomips64(envOr("GOMIPS64", DefaultGOMIPS64))
+	if err != nil {
+		Error = err
 	}
-	Error = fmt.Errorf("invalid GOMIPS64: must be hardfloat, softfloat")
-	return DefaultGOMIPS64
+	return v
+}
+
+func parseGoppc64(v string) (int, error) {
+	switch v {
+	case "power8":
+		return 8, nil
+	case "power9":
+		return 9, nil
+	case "power10":
+		return 10, nil
+	}
+	return int(DefaultGOPPC64[len("power")] - '0'), fmt.Errorf("invalid GOPPC64: must be power8, power9, power10")
 }
 
 func goppc64() int {
-	switch v := envOr("GOPPC64", DefaultGOPPC64); v {
-	case "power8":
-		return 8
-	case "power9":
-		return 9
-	case "power10":
-		return 10
+	v, err := parseGoppc64(envOr("GOPPC64", DefaultGOPPC64))
+	if err != nil {
+		Error = err
 	}
-	Error = fmt.Errorf("invalid GOPPC64: must be power8, power9, power10")
-	return int(DefaultGOPPC64[len("power")] - '0')
+	return v
+}
+
+func parseGoriscv64(v string) (int, error) {
+	switch v {
+	case "rva20u64":
+		return 20, nil
+	case "rva22u64":
+		return 22, nil
+	case "rva23u64":
+		return 23, nil
+	}
+	def := DefaultGORISCV64[len("rva"):]
+	i := strings.IndexFunc(def, func(r rune) bool {
+		return r < '0' || r > '9'
+	})
+	year, _ := strconv.Atoi(def[:i])
+	return year, fmt.Errorf("invalid GORISCV64: must be rva20u64, rva22u64, rva23u64")
 }
 
 func goriscv64() int {
-	switch v := envOr("GORISCV64", DefaultGORISCV64); v {
-	case "rva20u64":
-		return 20
-	case "rva22u64":
-		return 22
-	case "rva23u64":
-		return 23
+	v, err := parseGoriscv64(envOr("GORISCV64", DefaultGORISCV64))
+	if err != nil {
+		Error = err
 	}
-	Error = fmt.Errorf("invalid GORISCV64: must be rva20u64, rva22u64, rva23u64")
-	v := DefaultGORISCV64[len("rva"):]
-	i := strings.IndexFunc(v, func(r rune) bool {
-		return r < '0' || r > '9'
-	})
-	year, _ := strconv.Atoi(v[:i])
-	return year
+	return v
 }
 
-type gowasmFeatures struct {
-	// Legacy features, now always enabled
-	//SatConv bool
-	//SignExt bool
+// GowasmFeatures describes the WebAssembly features that GOWASM enables.
+// The legacy satconv and signext features are always enabled.
+type GowasmFeatures struct {
 	StackSwitch bool
 }
 
-func (f gowasmFeatures) String() string {
+func (f GowasmFeatures) String() string {
 	var flags []string
 	if f.StackSwitch {
 		flags = append(flags, "stackswitch")
@@ -352,8 +411,11 @@ func (f gowasmFeatures) String() string {
 	return strings.Join(flags, ",")
 }
 
-func gowasm() (f gowasmFeatures) {
-	for opt := range strings.SplitSeq(envOr("GOWASM", ""), ",") {
+// ParseGowasm parses a GOWASM value: a comma-separated list of features.
+// It returns the features it recognizes, and an error for the first feature it
+// doesn't.
+func ParseGowasm(v string) (f GowasmFeatures, err error) {
+	for opt := range strings.SplitSeq(v, ",") {
 		switch opt {
 		case "satconv":
 			// ignore, always enabled
@@ -364,10 +426,20 @@ func gowasm() (f gowasmFeatures) {
 		case "":
 			// ignore
 		default:
-			Error = fmt.Errorf("invalid GOWASM: no such feature %q", opt)
+			if err == nil {
+				err = fmt.Errorf("invalid GOWASM: no such feature %q", opt)
+			}
 		}
 	}
-	return
+	return f, err
+}
+
+func gowasm() GowasmFeatures {
+	f, err := ParseGowasm(envOr("GOWASM", ""))
+	if err != nil {
+		Error = err
+	}
+	return f
 }
 
 func Getgoextlinkenabled() string {
@@ -413,69 +485,88 @@ func GOGOARCH() (name, value string) {
 		return "GOPPC64", fmt.Sprintf("power%d", GOPPC64)
 	case "riscv64":
 		return "GORISCV64", fmt.Sprintf("rva%du64", GORISCV64)
-	case "wasm":
+	case "wasm", "wasm32":
 		return "GOWASM", GOWASM.String()
 	}
 	return "", ""
 }
 
 func gogoarchTags() []string {
-	switch GOARCH {
+	_, val := GOGOARCH()
+	return GogoarchTags(GOARCH, val)
+}
+
+// GogoarchTags returns the tool build tags for goarch and its GO$GOARCH
+// setting archEnv (for example, "v2" for GOAMD64 or "satconv,stackswitch" for
+// GOWASM).
+func GogoarchTags(goarch, archEnv string) []string {
+	switch goarch {
 	case "386":
-		return []string{GOARCH + "." + GO386}
+		if archEnv == "" {
+			archEnv = DefaultGO386
+		}
+		return []string{goarch + "." + archEnv}
 	case "amd64":
+		v, _ := parseGoamd64(archEnv)
 		var list []string
-		for i := 1; i <= GOAMD64; i++ {
-			list = append(list, fmt.Sprintf("%s.v%d", GOARCH, i))
+		for i := 1; i <= v; i++ {
+			list = append(list, fmt.Sprintf("%s.v%d", goarch, i))
 		}
 		return list
 	case "arm":
+		g, _ := parseGoarm(archEnv, DefaultGOARM)
 		var list []string
-		for i := 5; i <= GOARM.Version; i++ {
-			list = append(list, fmt.Sprintf("%s.%d", GOARCH, i))
+		for i := 5; i <= g.Version; i++ {
+			list = append(list, fmt.Sprintf("%s.%d", goarch, i))
 		}
 		return list
 	case "arm64":
+		g, _ := ParseGoarm64(archEnv)
 		var list []string
-		major := int(GOARM64.Version[1] - '0')
-		minor := int(GOARM64.Version[3] - '0')
+		major := int(g.Version[1] - '0')
+		minor := int(g.Version[3] - '0')
 		for i := 0; i <= minor; i++ {
-			list = append(list, fmt.Sprintf("%s.v%d.%d", GOARCH, major, i))
+			list = append(list, fmt.Sprintf("%s.v%d.%d", goarch, major, i))
 		}
 		// ARM64 v9.x also includes support of v8.x+5 (i.e. v9.1 includes v8.(1+5) = v8.6).
 		if major == 9 {
 			for i := 0; i <= minor+5 && i <= 9; i++ {
-				list = append(list, fmt.Sprintf("%s.v%d.%d", GOARCH, 8, i))
+				list = append(list, fmt.Sprintf("%s.v%d.%d", goarch, 8, i))
 			}
 		}
 		return list
 	case "mips", "mipsle":
-		return []string{GOARCH + "." + GOMIPS}
+		v, _ := parseGomips(archEnv)
+		return []string{goarch + "." + v}
 	case "mips64", "mips64le":
-		return []string{GOARCH + "." + GOMIPS64}
+		v, _ := parseGomips64(archEnv)
+		return []string{goarch + "." + v}
 	case "ppc64", "ppc64le":
+		v, _ := parseGoppc64(archEnv)
 		var list []string
-		for i := 8; i <= GOPPC64; i++ {
-			list = append(list, fmt.Sprintf("%s.power%d", GOARCH, i))
+		for i := 8; i <= v; i++ {
+			list = append(list, fmt.Sprintf("%s.power%d", goarch, i))
 		}
 		return list
 	case "riscv64":
-		list := []string{GOARCH + "." + "rva20u64"}
-		if GORISCV64 >= 22 {
-			list = append(list, GOARCH+"."+"rva22u64")
+		v, _ := parseGoriscv64(archEnv)
+		list := []string{goarch + "." + "rva20u64"}
+		if v >= 22 {
+			list = append(list, goarch+"."+"rva22u64")
 		}
-		if GORISCV64 >= 23 {
-			list = append(list, GOARCH+"."+"rva23u64")
+		if v >= 23 {
+			list = append(list, goarch+"."+"rva23u64")
 		}
 		return list
-	case "wasm":
+	case "wasm", "wasm32":
+		f, err := ParseGowasm(archEnv)
 		var list []string
 		// SatConv is always enabled
-		list = append(list, GOARCH+".satconv")
+		list = append(list, goarch+".satconv")
 		// SignExt is always enabled
-		list = append(list, GOARCH+".signext")
-		if GOWASM.StackSwitch {
-			list = append(list, GOARCH+".stackswitch")
+		list = append(list, goarch+".signext")
+		if err == nil && f.StackSwitch {
+			list = append(list, goarch+".stackswitch")
 		}
 		return list
 	}

@@ -26,6 +26,7 @@ import (
 	"internal/abi"
 	"internal/buildcfg"
 	"log"
+	"os/exec"
 	"path"
 	"runtime"
 	"slices"
@@ -941,14 +942,14 @@ func (d *dwctxt) synthesizemaptypes(ctxt *Link, die *dwarf.DWDie) {
 }
 
 func (d *dwctxt) synthesizechantypes(ctxt *Link, die *dwarf.DWDie) {
-	sudog := walktypedef(d.findprotodie(ctxt, "type:runtime.sudog"))
+	waitingG := walktypedef(d.findprotodie(ctxt, "type:runtime.waitingG"))
 	waitq := walktypedef(d.findprotodie(ctxt, "type:runtime.waitq"))
 	hchan := walktypedef(d.findprotodie(ctxt, "type:runtime.hchan"))
-	if sudog == nil || waitq == nil || hchan == nil {
+	if waitingG == nil || waitq == nil || hchan == nil {
 		return
 	}
 
-	sudogsize := int(getattr(sudog, dwarf.DW_AT_byte_size).Value)
+	waitingGSize := int(getattr(waitingG, dwarf.DW_AT_byte_size).Value)
 
 	for ; die != nil; die = die.Link {
 		if die.Abbrev != dwarf.DW_ABRV_CHANTYPE {
@@ -959,11 +960,11 @@ func (d *dwctxt) synthesizechantypes(ctxt *Link, die *dwarf.DWDie) {
 		elemname := tname[5:]
 		elemtype := d.walksymtypedef(d.defgotype(d.lookupOrDiag(tname)))
 
-		// sudog<T>
-		dwss := d.mkinternaltype(ctxt, dwarf.DW_ABRV_STRUCTTYPE, "sudog", elemname, "", func(dws *dwarf.DWDie) {
-			d.copychildren(ctxt, dws, sudog)
+		// waitingG<T>
+		dwss := d.mkinternaltype(ctxt, dwarf.DW_ABRV_STRUCTTYPE, "waitingG", elemname, "", func(dws *dwarf.DWDie) {
+			d.copychildren(ctxt, dws, waitingG)
 			d.substitutetype(dws, "elem", d.defptrto(elemtype))
-			newattr(dws, dwarf.DW_AT_byte_size, dwarf.DW_CLS_CONSTANT, int64(sudogsize), nil)
+			newattr(dws, dwarf.DW_AT_byte_size, dwarf.DW_CLS_CONSTANT, int64(waitingGSize), nil)
 		})
 
 		// waitq<T>
@@ -1520,6 +1521,7 @@ func (d *dwctxt) writeframes(fs loader.Sym) dwarfSecInfo {
 	fsu.SetType(sym.SDWARFSECT)
 	isdw64 := isDwarf64(d.linkctxt)
 	haslr := d.linkctxt.Arch.HasLR
+	retPCSize := int64(d.arch.RegSize)
 
 	// Length field is 4 bytes on Dwarf32 and 12 bytes on Dwarf64
 	lengthFieldSize := int64(4)
@@ -1555,11 +1557,11 @@ func (d *dwctxt) writeframes(fs loader.Sym) dwarfSecInfo {
 		dwarf.Uleb128put(d, fsd, int64(thearch.Dwarfregsp)) // ...of the platform's SP register...
 		dwarf.Uleb128put(d, fsd, int64(0))                  // ...is CFA+0.
 	} else {
-		dwarf.Uleb128put(d, fsd, int64(d.arch.PtrSize)) // ...plus the word size (because the call instruction implicitly adds one word to the frame).
+		dwarf.Uleb128put(d, fsd, retPCSize) // ...plus the return PC slot size.
 
-		fsu.AddUint8(dwarf.DW_CFA_offset_extended)                           // The previous value...
-		dwarf.Uleb128put(d, fsd, int64(thearch.Dwarfreglr))                  // ...of the return address...
-		dwarf.Uleb128put(d, fsd, int64(-d.arch.PtrSize)/dataAlignmentFactor) // ...is saved at [CFA - (PtrSize/4)].
+		fsu.AddUint8(dwarf.DW_CFA_offset_extended)               // The previous value...
+		dwarf.Uleb128put(d, fsd, int64(thearch.Dwarfreglr))      // ...of the return address...
+		dwarf.Uleb128put(d, fsd, -retPCSize/dataAlignmentFactor) // ...is saved below the CFA.
 	}
 
 	pad := int64(cieReserve) + lengthFieldSize - int64(len(d.ldr.Data(fs)))
@@ -1609,7 +1611,7 @@ func (d *dwctxt) writeframes(fs loader.Sym) dwarfSecInfo {
 			spdelta := int64(pcsp.Value)
 			if !haslr {
 				// Return address has been pushed onto stack.
-				spdelta += int64(d.arch.PtrSize)
+				spdelta += retPCSize
 			}
 
 			if haslr && !fi.TopFrame() {
@@ -1787,6 +1789,52 @@ func (d *dwctxt) writegdbscript() dwarfSecInfo {
 	return dwarfSecInfo{syms: []loader.Sym{gs.Sym()}}
 }
 
+// writearanges emits the .debug_aranges section.
+//
+// When resolving an address to a compilation unit, LLDB first consults
+// .debug_aranges, and usually falls back to scanning .debug_info compilation
+// units. On Mach-O, for split DWARF (MH_DSYM files), LLDB relies solely on
+// .debug_aranges, though (as dsymutil emits .debug_aranges). See:
+// https://github.com/swiftlang/llvm-project/blob/332fb9240ce149f53de72910ef5da0e89f34e932/lldb/source/Plugins/ObjectFile/Mach-O/ObjectFileMachO.cpp#L5830-L5834
+// https://github.com/swiftlang/llvm-project/blob/332fb9240ce149f53de72910ef5da0e89f34e932/lldb/source/Plugins/SymbolFile/DWARF/DWARFDebugInfo.cpp#L56-L72
+func (d *dwctxt) writearanges() dwarfSecInfo {
+	s := d.ldr.CreateSymForUpdate(".debug_aranges", 0)
+	s.SetType(sym.SDWARFSECT)
+	// The first tuple is aligned to a multiple of the size of a single tuple
+	// (twice the size of an address).
+	headersize := int(Rnd(4+2+4+1+1, int64(d.arch.PtrSize*2))) // don't count unit_length field itself
+
+	for _, u := range d.linkctxt.compUnits {
+		if len(u.PCs) == 0 {
+			continue
+		}
+		base := u.Textp[0]
+
+		// Write .debug_aranges Header + entry (sec 6.1.2)
+		unitlength := uint32(headersize) + uint32(len(u.PCs)+1)*2*uint32(d.arch.PtrSize) - 4
+		s.AddUint32(d.arch, unitlength) // unit_length (*)
+		s.AddUint16(d.arch, 2)          // dwarf version (appendix F)
+
+		d.addDwarfAddrRef(s, d.dtolsym(u.DWInfo.Sym))
+
+		s.AddUint8(uint8(d.arch.PtrSize)) // address_size
+		s.AddUint8(0)                     // segment_size
+		padding := headersize - (4 + 2 + 4 + 1 + 1)
+		s.AddBytes(zeros[:padding])
+
+		for _, r := range u.PCs {
+			s.AddAddrPlus(d.arch, base, r.Start)
+			s.AddUintXX(d.arch, uint64(r.End-r.Start), d.arch.PtrSize)
+		}
+		s.AddUintXX(d.arch, 0, d.arch.PtrSize)
+		s.AddUintXX(d.arch, 0, d.arch.PtrSize)
+	}
+	if s.Size() == 0 {
+		return dwarfSecInfo{}
+	}
+	return dwarfSecInfo{syms: []loader.Sym{s.Sym()}}
+}
+
 // FIXME: might be worth looking replacing this map with a function
 // that switches based on symbol instead.
 
@@ -1808,6 +1856,13 @@ func dwarfEnabled(ctxt *Link) bool {
 		case ctxt.HeadType == objabi.Haix:
 			res, err := dwarf.IsDWARFEnabledOnAIXLd(ctxt.extld())
 			if err != nil {
+				if buildcfg.Experiment.RuntimeCgoPurego && iscgo && len(hostobj) == 0 {
+					// Without host objects, a missing external linker is
+					// reported by hostlink with a clearer error.
+					if _, lerr := exec.LookPath(ctxt.extld()[0]); lerr != nil {
+						return false
+					}
+				}
 				Exitf("%v", err)
 			}
 			return res
@@ -1983,7 +2038,7 @@ func dwarfGenerateDebugInfo(ctxt *Link) {
 	prototypedies = map[string]*dwarf.DWDie{
 		"type:runtime.stringStructDWARF":             nil,
 		"type:runtime.slice":                         nil,
-		"type:runtime.sudog":                         nil,
+		"type:runtime.waitingG":                      nil,
 		"type:runtime.waitq":                         nil,
 		"type:runtime.hchan":                         nil,
 		"type:internal/runtime/maps.Map":             nil,
@@ -2434,6 +2489,12 @@ func (d *dwctxt) dwarfGenerateDebugSyms() {
 	dwarfp = append(dwarfp, rangesSec)
 	if buildcfg.Experiment.Dwarf5 {
 		dwarfp = append(dwarfp, addrSec)
+	}
+	if *FlagSplitDWARF && d.linkctxt.IsInternal() {
+		arangesSec := d.writearanges()
+		if arangesSec.secSym() != 0 {
+			dwarfp = append(dwarfp, arangesSec)
+		}
 	}
 
 	// Check to make sure we haven't listed any symbols more than once

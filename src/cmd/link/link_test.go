@@ -12,6 +12,7 @@ import (
 	"debug/pe"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"internal/abi"
 	"internal/buildcfg"
 	"internal/platform"
@@ -1187,6 +1188,22 @@ func TestPErsrcLLVM(t *testing.T) {
 	}
 }
 
+func TestPESEHInteriorSymbol(t *testing.T) {
+	if runtime.GOOS != "windows" || runtime.GOARCH != "amd64" {
+		t.Skip("requires windows/amd64")
+	}
+	testenv.MustHaveGoRun(t)
+	testenv.MustHaveCGO(t)
+	testenv.MustInternalLink(t, testenv.SpecialBuildTypes{Cgo: true})
+	t.Parallel()
+
+	cmd := goCmd(t, "run", "-ldflags=-linkmode=internal", ".")
+	cmd.Dir = filepath.Join("testdata", "pe-seh")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("running SEH test: %v\n%s", err, out)
+	}
+}
+
 func TestPELoaderTLS(t *testing.T) {
 	testenv.MustHaveGoBuild(t)
 	if runtime.GOOS != "windows" {
@@ -1449,8 +1466,23 @@ func TestLargeReloc(t *testing.T) {
 
 	tmpdir := t.TempDir()
 
+	// Also generate a large symbol table (>8MB) to test that
+	// unallocated symbols (such as .machosymstr) don't cause failure.
+	var buf bytes.Buffer
+	buf.WriteString(testLargeRelocSrc)
+	const n = 1000
+	symName := strings.Repeat("a", 1<<14)
+	for i := range n {
+		fmt.Fprintf(&buf, "var sym%d_%s byte = 1\n", i, symName)
+	}
+	fmt.Fprintln(&buf, "var syms = []*byte{")
+	for i := range n {
+		fmt.Fprintf(&buf, "\t&sym%d_%s,\n", i, symName)
+	}
+	fmt.Fprintln(&buf, "}\nfunc init() { check(*syms[0], 1) }")
+
 	src := filepath.Join(tmpdir, "x.go")
-	err := os.WriteFile(src, []byte(testLargeRelocSrc), 0666)
+	err := os.WriteFile(src, buf.Bytes(), 0666)
 	if err != nil {
 		t.Fatalf("failed to write source file: %v", err)
 	}

@@ -1,0 +1,129 @@
+# Tests of the execution policy of annotation-driven analysis in
+# go test (GOEXPERIMENT=vetfiles).
+
+[short] skip 'builds and runs an analysis tool'
+
+env GOEXPERIMENT=vetfiles
+
+# go test -c runs no analysis, neither the declared analyzers
+# (otherwise the failure of facty on lib would be reported)
+# nor the vet suite.
+go test -c -o=$WORK/a.test ./a
+! stderr 'facty|dependent'
+exists $WORK/a.test
+
+# The analysis tool is built in this process.
+! go test -x ./a
+stderr 'analysistool(\.exe)?"? .*analysis\.cfg'
+
+# Under an exec wrapper, which may run the tests in an emulator or a
+# sandbox, go test does not run the analysis tool on the host but uses
+# cmd/vet, so the declared analyzers do not run.
+[exec:echo] go test -exec=echo ./a
+[exec:echo] ! stderr 'facty|dependent'
+
+# A failure of a fact-producing pass on a dependency is reported once,
+# at the package on which it occurred, and prevents the dependent
+# passes, which are not reported. The root package fails quietly.
+! go test ./a
+stderr -count=1 '^analysis of example.com/m/lib by facty failed: oops$'
+! stderr 'dependent'
+stdout '^FAIL\s+example.com/m/a\s.*\[build failed\]$'
+
+# A cached failure is reported again.
+! go test ./a
+stderr -count=1 '^analysis of example.com/m/lib by facty failed: oops$'
+
+# A panic in an analyzer is a failure, reported at the package on
+# which it occurred. Other analyzers still run.
+! go test ./b
+stderr '^analysis of example.com/m/b( \[example.com/m/b.test\])? by panicky failed: panic: boom$'
+stderr '^example.com/m/panicky.init.func1'
+! stderr 'runtime/debug.Stack|gotestchecker.runPass'
+stderr 'b.go:1:1: dependent ran$'
+
+-- go.mod --
+module example.com/m
+
+go 1.26
+-- facty/facty.go --
+// Package facty defines an analyzer that uses facts, and fails on
+// package lib.
+package facty
+
+import (
+	"errors"
+	"go/analysis"
+)
+
+type fact struct{}
+
+func (*fact) AFact() {}
+
+var Analyzer = &analysis.Analyzer{
+	Name:      "facty",
+	Doc:       "export a fact, or fail on package lib",
+	FactTypes: []analysis.Fact{new(fact)},
+	Run: func(pass *analysis.Pass) (any, error) {
+		if pass.Pkg.Path() == "example.com/m/lib" {
+			return nil, errors.New("oops")
+		}
+		pass.ExportPackageFact(new(fact))
+		return nil, nil
+	},
+}
+-- dependent/dependent.go --
+// Package dependent defines an analyzer that requires facty.
+package dependent
+
+import (
+	"go/analysis"
+
+	"example.com/m/facty"
+)
+
+var Analyzer = &analysis.Analyzer{
+	Name:     "dependent",
+	Doc:      "report that it ran",
+	Requires: []*analysis.Analyzer{facty.Analyzer},
+	Run: func(pass *analysis.Pass) (any, error) {
+		pass.Reportf(pass.Files[0].Package, "dependent ran")
+		return nil, nil
+	},
+}
+-- panicky/panicky.go --
+// Package panicky defines an analyzer that panics.
+package panicky
+
+import "go/analysis"
+
+var Analyzer = &analysis.Analyzer{
+	Name: "panicky",
+	Doc:  "panic",
+	Run:  func(pass *analysis.Pass) (any, error) { panic("boom") },
+}
+-- lib/lib.go --
+package lib
+
+func F() {}
+-- a/a.go --
+package a
+
+import "example.com/m/lib"
+
+func G() { lib.F() }
+-- a/a_test.go --
+package a
+
+import "testing"
+
+func Test(t *testing.T) {}
+-- a/go.vet --
+enable . example.com/m/dependent.Analyzer
+-- b/b.go --
+package b
+-- b/b_test.go --
+package b
+-- b/go.vet --
+enable . example.com/m/panicky.Analyzer
+enable . example.com/m/dependent.Analyzer
