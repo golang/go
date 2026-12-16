@@ -487,6 +487,37 @@ func TestFloat64Distribution(t *testing.T) {
 	}
 }
 
+// Issue 84104: Float32 and Float64 of a value too small to round to the
+// smallest denormal return 0 and must not report it as exact.
+func TestFloatTinyValues(t *testing.T) {
+	for _, m := range []int64{1, 2, 3, 5, 7, 255, 257, 1<<53 + 1} {
+		for _, d := range []int64{1, 3} {
+			rat := func(exp int) (*Rat, *Float) {
+				den := NewInt(d)
+				den.Lsh(den, uint(-exp))
+				r := new(Rat).SetFrac(NewInt(m), den)
+				return r, new(Float).SetPrec(1000).SetRat(r)
+			}
+			for exp := -1100; exp <= -1060; exp++ {
+				r, x := rat(exp)
+				want, acc := x.Float64()
+				got, exact := r.Float64()
+				if got != want || exact != (acc == Exact) {
+					t.Errorf("(%d/%d * 2**%d).Float64() = %g, %v; want %g, %v", m, d, exp, got, exact, want, acc == Exact)
+				}
+			}
+			for exp := -180; exp <= -140; exp++ {
+				r, x := rat(exp)
+				want, acc := x.Float32()
+				got, exact := r.Float32()
+				if got != want || exact != (acc == Exact) {
+					t.Errorf("(%d/%d * 2**%d).Float32() = %g, %v; want %g, %v", m, d, exp, got, exact, want, acc == Exact)
+				}
+			}
+		}
+	}
+}
+
 // TestSetFloat64NonFinite checks that SetFloat64 of a non-finite value
 // returns nil.
 func TestSetFloat64NonFinite(t *testing.T) {
