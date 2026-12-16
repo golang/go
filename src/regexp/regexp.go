@@ -84,7 +84,6 @@ type Regexp struct {
 	maxBitStateLen int
 	subexpNames    []string
 	prefix         string         // required prefix in unanchored matches
-	prefixBytes    []byte         // prefix, as a []byte
 	prefixRune     rune           // first rune in prefix
 	prefixEnd      uint32         // pc for last rune in prefix
 	mpool          int            // pool for machines
@@ -198,9 +197,6 @@ func compile(expr string, mode syntax.Flags, longest bool) (*Regexp, error) {
 		regexp.prefix, regexp.prefixComplete, regexp.prefixEnd = onePassPrefix(prog)
 	}
 	if regexp.prefix != "" {
-		// TODO(rsc): Remove this allocation by adding
-		// IndexString to package bytes.
-		regexp.prefixBytes = []byte(regexp.prefix)
 		regexp.prefixRune, _ = utf8.DecodeRuneInString(regexp.prefix)
 	}
 
@@ -430,11 +426,11 @@ func (i *inputBytes) canCheckPrefix() bool {
 }
 
 func (i *inputBytes) hasPrefix(re *Regexp) bool {
-	return bytes.HasPrefix(i.str, re.prefixBytes)
+	return bytes.HasPrefix(i.str, []byte(re.prefix))
 }
 
 func (i *inputBytes) index(re *Regexp, pos int) int {
-	return bytes.Index(i.str[pos:], re.prefixBytes)
+	return bytes.Index(i.str[pos:], []byte(re.prefix))
 }
 
 func (i *inputBytes) context(pos int) lazyFlag {
