@@ -34,9 +34,27 @@ func shiftAnd(x uint32, n int) uint64 {
 }
 
 //go:noinline
+func andShift(x uint32, n int) uint64 {
+	s := zero(n)
+	return uint64((x & 0xffffff7f) >> s)
+}
+
+//go:noinline
 func rotateShift(x uint32, n int) uint64 {
 	s := zero(n)
 	return uint64(bits.RotateLeft32(x, 4)&0xffffff7f) << s
+}
+
+//go:noinline
+func rotateMovhz(x uint16, n int) uint64 {
+	m := ^uint32(zero(n))
+	return uint64(bits.RotateLeft32(uint32(x), 24) & m)
+}
+
+//go:noinline
+func rotateAndConst(x uint32, n int) uint64 {
+	m := ^uint32(zero(n))
+	return uint64(bits.RotateLeft32(x&0xffff, 24) & m)
 }
 
 func main() {
@@ -50,7 +68,16 @@ func main() {
 	if got := shiftAnd(v, 3); got != 0x80000000 {
 		panic(got)
 	}
+	if got := andShift(v, 3); got != 0x80000000 {
+		panic(got)
+	}
 	if got := rotateShift(0x08000000, 3); got != 0x80000000 {
+		panic(got)
+	}
+	if got := rotateMovhz(0x0001, 3); got != 0x01000000 {
+		panic(got)
+	}
+	if got := rotateAndConst(0x00010001, 3); got != 0x01000000 {
 		panic(got)
 	}
 }

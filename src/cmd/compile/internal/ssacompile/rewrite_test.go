@@ -160,6 +160,35 @@ func TestIsPPC64WordRotateMask(t *testing.T) {
 	}
 }
 
+func TestIsPPC64WordRotateMaskNonWrapping(t *testing.T) {
+	tests := []struct {
+		input    int64
+		expected bool
+	}{
+		{0x00000001, true},
+		{0x80000001, false},
+		{0x80010001, false},
+		{0xFFFFFFFA, false},
+		{0xF0F0F0F0, false},
+		{0xFFFFFFFD, false},
+		{0xFFFFFF7F, false},
+		{0x80000000, true},
+		{0x00000000, false},
+		{0xFFFFFFFF, true},
+		{0x0000FFFF, true},
+		{0xFF0000FF, false},
+		{0x00FFFF00, true},
+		{0x1000000FF, false},
+		{-1, false},
+	}
+
+	for _, v := range tests {
+		if v.expected != ssa.IsPPC64WordRotateMaskNonWrapping(v.input) {
+			t.Errorf("IsPPC64WordRotateMaskNonWrapping(0x%x) = %v, want %v", uint64(v.input), !v.expected, v.expected)
+		}
+	}
+}
+
 func TestEncodeDecodePPC64WordRotateMask(t *testing.T) {
 	tests := []struct {
 		rotate int64
@@ -305,7 +334,7 @@ func TestMergePPC64AndSrwi(t *testing.T) {
 		{0xF0000000, 4, false, 0, 0},
 		{0xF0000000, 32, false, 0, 0},
 		{0xFFFFFFFF, 0, true, 0, 0xFFFFFFFF},
-		{0xFFFFFF7F, 0, false, 0, 0},
+		{0xFFFFFF7F, 0, true, 0, 0xFFFFFF7F},
 	}
 	for i, v := range tests {
 		result := ssa.MergePPC64AndSrwi(v.and, v.srw)

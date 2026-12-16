@@ -4497,7 +4497,7 @@ func rewriteValue_OpPPC64AND(v *ssa.Value) bool {
 		break
 	}
 	// match: (AND (MOVDconst [m]) (ROTLWconst [r] x))
-	// cond: ssa.IsPPC64WordRotateMask(m&0xffffffff)
+	// cond: (ssa.IsPPC64WordRotateMaskNonWrapping(m&0xffffffff) || v.Type.Size() <= 4 && ssa.IsPPC64WordRotateMask(m&0xffffffff))
 	// result: (RLWINM [ssa.EncodePPC64RotateMask(r,m&0xffffffff,32)] x)
 	for {
 		for _i0 := 0; _i0 <= 1; _i0, v_0, v_1 = _i0+1, v_1, v_0 {
@@ -4510,7 +4510,7 @@ func rewriteValue_OpPPC64AND(v *ssa.Value) bool {
 			}
 			r := ssa.AuxIntToInt64(v_1.AuxInt)
 			x := v_1.Args[0]
-			if !(ssa.IsPPC64WordRotateMask(m & 0xffffffff)) {
+			if !(ssa.IsPPC64WordRotateMaskNonWrapping(m&0xffffffff) || v.Type.Size() <= 4 && ssa.IsPPC64WordRotateMask(m&0xffffffff)) {
 				continue
 			}
 			v.Reset(ssaop.OpPPC64RLWINM)
@@ -4521,7 +4521,7 @@ func rewriteValue_OpPPC64AND(v *ssa.Value) bool {
 		break
 	}
 	// match: (AND (MOVDconst [m]) (ROTLW x r))
-	// cond: ssa.IsPPC64WordRotateMask(m&0xffffffff)
+	// cond: (ssa.IsPPC64WordRotateMaskNonWrapping(m&0xffffffff) || v.Type.Size() <= 4 && ssa.IsPPC64WordRotateMask(m&0xffffffff))
 	// result: (RLWNM [ssa.EncodePPC64RotateMask(0,m&0xffffffff,32)] x r)
 	for {
 		for _i0 := 0; _i0 <= 1; _i0, v_0, v_1 = _i0+1, v_1, v_0 {
@@ -4534,7 +4534,7 @@ func rewriteValue_OpPPC64AND(v *ssa.Value) bool {
 			}
 			r := v_1.Args[1]
 			x := v_1.Args[0]
-			if !(ssa.IsPPC64WordRotateMask(m & 0xffffffff)) {
+			if !(ssa.IsPPC64WordRotateMaskNonWrapping(m&0xffffffff) || v.Type.Size() <= 4 && ssa.IsPPC64WordRotateMask(m&0xffffffff)) {
 				continue
 			}
 			v.Reset(ssaop.OpPPC64RLWNM)
@@ -4567,7 +4567,7 @@ func rewriteValue_OpPPC64AND(v *ssa.Value) bool {
 		break
 	}
 	// match: (AND (MOVDconst [m]) (SRWconst x [s]))
-	// cond: ssa.MergePPC64AndSrwi(m,s) != 0
+	// cond: (s > 0 || v.Type.Size() <= 4 || ssa.IsPPC64WordRotateMaskNonWrapping(m&0xffffffff)) && ssa.MergePPC64AndSrwi(m,s) != 0
 	// result: (RLWINM [ssa.MergePPC64AndSrwi(m,s)] x)
 	for {
 		for _i0 := 0; _i0 <= 1; _i0, v_0, v_1 = _i0+1, v_1, v_0 {
@@ -4580,7 +4580,7 @@ func rewriteValue_OpPPC64AND(v *ssa.Value) bool {
 			}
 			s := ssa.AuxIntToInt64(v_1.AuxInt)
 			x := v_1.Args[0]
-			if !(ssa.MergePPC64AndSrwi(m, s) != 0) {
+			if !((s > 0 || v.Type.Size() <= 4 || ssa.IsPPC64WordRotateMaskNonWrapping(m&0xffffffff)) && ssa.MergePPC64AndSrwi(m, s) != 0) {
 				continue
 			}
 			v.Reset(ssaop.OpPPC64RLWINM)
@@ -12312,25 +12312,25 @@ func rewriteValue_OpPPC64ORconst(v *ssa.Value) bool {
 func rewriteValue_OpPPC64RLWINM(v *ssa.Value) bool {
 	v_0 := v.Args[0]
 	// match: (RLWINM [r] (MOVHZreg u))
-	// cond: mergePPC64RlwinmAnd(r,0xFFFF) != 0
-	// result: (RLWINM [mergePPC64RlwinmAnd(r,0xFFFF)] u)
+	// cond: mergePPC64RlwinmAnd(r,0xFFFF,v.Type.Size()<=4) != 0
+	// result: (RLWINM [mergePPC64RlwinmAnd(r,0xFFFF,v.Type.Size()<=4)] u)
 	for {
 		r := ssa.AuxIntToInt64(v.AuxInt)
 		if v_0.Op != ssaop.OpPPC64MOVHZreg {
 			break
 		}
 		u := v_0.Args[0]
-		if !(mergePPC64RlwinmAnd(r, 0xFFFF) != 0) {
+		if !(mergePPC64RlwinmAnd(r, 0xFFFF, v.Type.Size() <= 4) != 0) {
 			break
 		}
 		v.Reset(ssaop.OpPPC64RLWINM)
-		v.AuxInt = ssa.Int64ToAuxInt(mergePPC64RlwinmAnd(r, 0xFFFF))
+		v.AuxInt = ssa.Int64ToAuxInt(mergePPC64RlwinmAnd(r, 0xFFFF, v.Type.Size() <= 4))
 		v.AddArg(u)
 		return true
 	}
 	// match: (RLWINM [r] (ANDconst [a] u))
-	// cond: mergePPC64RlwinmAnd(r,uint32(a)) != 0
-	// result: (RLWINM [mergePPC64RlwinmAnd(r,uint32(a))] u)
+	// cond: mergePPC64RlwinmAnd(r,uint32(a),v.Type.Size()<=4) != 0
+	// result: (RLWINM [mergePPC64RlwinmAnd(r,uint32(a),v.Type.Size()<=4)] u)
 	for {
 		r := ssa.AuxIntToInt64(v.AuxInt)
 		if v_0.Op != ssaop.OpPPC64ANDconst {
@@ -12338,11 +12338,11 @@ func rewriteValue_OpPPC64RLWINM(v *ssa.Value) bool {
 		}
 		a := ssa.AuxIntToInt64(v_0.AuxInt)
 		u := v_0.Args[0]
-		if !(mergePPC64RlwinmAnd(r, uint32(a)) != 0) {
+		if !(mergePPC64RlwinmAnd(r, uint32(a), v.Type.Size() <= 4) != 0) {
 			break
 		}
 		v.Reset(ssaop.OpPPC64RLWINM)
-		v.AuxInt = ssa.Int64ToAuxInt(mergePPC64RlwinmAnd(r, uint32(a)))
+		v.AuxInt = ssa.Int64ToAuxInt(mergePPC64RlwinmAnd(r, uint32(a), v.Type.Size() <= 4))
 		v.AddArg(u)
 		return true
 	}
@@ -12387,7 +12387,7 @@ func rewriteValue_OpPPC64ROTLW(v *ssa.Value) bool {
 func rewriteValue_OpPPC64ROTLWconst(v *ssa.Value) bool {
 	v_0 := v.Args[0]
 	// match: (ROTLWconst [r] (AND (MOVDconst [m]) x))
-	// cond: ssa.IsPPC64WordRotateMask(m)
+	// cond: v.Type.Size() <= 4 && ssa.IsPPC64WordRotateMask(m)
 	// result: (RLWINM [ssa.EncodePPC64RotateMask(r,rotateLeft32(m,r),32)] x)
 	for {
 		r := ssa.AuxIntToInt64(v.AuxInt)
@@ -12403,7 +12403,7 @@ func rewriteValue_OpPPC64ROTLWconst(v *ssa.Value) bool {
 			}
 			m := ssa.AuxIntToInt64(v_0_0.AuxInt)
 			x := v_0_1
-			if !(ssa.IsPPC64WordRotateMask(m)) {
+			if !(v.Type.Size() <= 4 && ssa.IsPPC64WordRotateMask(m)) {
 				continue
 			}
 			v.Reset(ssaop.OpPPC64RLWINM)
@@ -12414,7 +12414,7 @@ func rewriteValue_OpPPC64ROTLWconst(v *ssa.Value) bool {
 		break
 	}
 	// match: (ROTLWconst [r] (ANDconst [m] x))
-	// cond: ssa.IsPPC64WordRotateMask(m)
+	// cond: v.Type.Size() <= 4 && ssa.IsPPC64WordRotateMask(m)
 	// result: (RLWINM [ssa.EncodePPC64RotateMask(r,rotateLeft32(m,r),32)] x)
 	for {
 		r := ssa.AuxIntToInt64(v.AuxInt)
@@ -12423,7 +12423,7 @@ func rewriteValue_OpPPC64ROTLWconst(v *ssa.Value) bool {
 		}
 		m := ssa.AuxIntToInt64(v_0.AuxInt)
 		x := v_0.Args[0]
-		if !(ssa.IsPPC64WordRotateMask(m)) {
+		if !(v.Type.Size() <= 4 && ssa.IsPPC64WordRotateMask(m)) {
 			break
 		}
 		v.Reset(ssaop.OpPPC64RLWINM)
@@ -13386,7 +13386,7 @@ func rewriteValue_OpPPC64SRWconst(v *ssa.Value) bool {
 		break
 	}
 	// match: (SRWconst (AND (MOVDconst [m]) x) [s])
-	// cond: ssa.MergePPC64AndSrwi(m>>uint(s),s) != 0
+	// cond: (s > 0 || v.Type.Size() <= 4 || ssa.IsPPC64WordRotateMaskNonWrapping(m&0xffffffff)) && ssa.MergePPC64AndSrwi(m>>uint(s),s) != 0
 	// result: (RLWINM [ssa.MergePPC64AndSrwi(m>>uint(s),s)] x)
 	for {
 		s := ssa.AuxIntToInt64(v.AuxInt)
@@ -13402,7 +13402,7 @@ func rewriteValue_OpPPC64SRWconst(v *ssa.Value) bool {
 			}
 			m := ssa.AuxIntToInt64(v_0_0.AuxInt)
 			x := v_0_1
-			if !(ssa.MergePPC64AndSrwi(m>>uint(s), s) != 0) {
+			if !((s > 0 || v.Type.Size() <= 4 || ssa.IsPPC64WordRotateMaskNonWrapping(m&0xffffffff)) && ssa.MergePPC64AndSrwi(m>>uint(s), s) != 0) {
 				continue
 			}
 			v.Reset(ssaop.OpPPC64RLWINM)

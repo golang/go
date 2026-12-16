@@ -153,27 +153,28 @@
 (OR <t> x (MOVDconst [m])) && t.IsUnsigned() && t.Size() == 2 && m != int64(uint16(m)) => (ORconst [int64(uint16(m))] x)
 (XOR <t> x (MOVDconst [m])) && t.IsUnsigned() && t.Size() == 2 && m != int64(uint16(m)) => (XORconst [int64(uint16(m))] x)
 
-// Combine rotate and mask operations
+// Combine rotate and mask operations.
+// A wrapping RLWINM/RLWNM mask leaves the upper 32 bits non-zero, so only allow it when v.Type.Size() <= 4.
 (ANDconst [m] (ROTLWconst [r] x)) && ssa.IsPPC64WordRotateMask(m&0xffffffff) => (RLWINM [ssa.EncodePPC64RotateMask(r,m&0xffffffff,32)] x)
-(AND (MOVDconst [m]) (ROTLWconst [r] x)) && ssa.IsPPC64WordRotateMask(m&0xffffffff) => (RLWINM [ssa.EncodePPC64RotateMask(r,m&0xffffffff,32)] x)
+(AND (MOVDconst [m]) (ROTLWconst [r] x)) && (ssa.IsPPC64WordRotateMaskNonWrapping(m&0xffffffff) || v.Type.Size() <= 4 && ssa.IsPPC64WordRotateMask(m&0xffffffff)) => (RLWINM [ssa.EncodePPC64RotateMask(r,m&0xffffffff,32)] x)
 (ANDconst [m] (ROTLW x r)) && ssa.IsPPC64WordRotateMask(m&0xffffffff) => (RLWNM [ssa.EncodePPC64RotateMask(0,m&0xffffffff,32)] x r)
-(AND (MOVDconst [m]) (ROTLW x r)) && ssa.IsPPC64WordRotateMask(m&0xffffffff) => (RLWNM [ssa.EncodePPC64RotateMask(0,m&0xffffffff,32)] x r)
+(AND (MOVDconst [m]) (ROTLW x r)) && (ssa.IsPPC64WordRotateMaskNonWrapping(m&0xffffffff) || v.Type.Size() <= 4 && ssa.IsPPC64WordRotateMask(m&0xffffffff)) => (RLWNM [ssa.EncodePPC64RotateMask(0,m&0xffffffff,32)] x r)
 
 // Note, any rotated word bitmask is still a valid word bitmask.
-(ROTLWconst [r] (AND (MOVDconst [m]) x)) && ssa.IsPPC64WordRotateMask(m) => (RLWINM [ssa.EncodePPC64RotateMask(r,rotateLeft32(m,r),32)] x)
-(ROTLWconst [r] (ANDconst [m] x)) && ssa.IsPPC64WordRotateMask(m) => (RLWINM [ssa.EncodePPC64RotateMask(r,rotateLeft32(m,r),32)] x)
+(ROTLWconst [r] (AND (MOVDconst [m]) x)) && v.Type.Size() <= 4 && ssa.IsPPC64WordRotateMask(m) => (RLWINM [ssa.EncodePPC64RotateMask(r,rotateLeft32(m,r),32)] x)
+(ROTLWconst [r] (ANDconst [m] x)) && v.Type.Size() <= 4 && ssa.IsPPC64WordRotateMask(m) => (RLWINM [ssa.EncodePPC64RotateMask(r,rotateLeft32(m,r),32)] x)
 
 (ANDconst [m] (SRWconst x [s])) && ssa.MergePPC64RShiftMask(m,s,32) == 0 => (MOVDconst [0])
 (ANDconst [m] (SRWconst x [s])) && ssa.MergePPC64AndSrwi(m,s) != 0 => (RLWINM [ssa.MergePPC64AndSrwi(m,s)] x)
 (ANDconst [m] (SRDconst x [s])) && mergePPC64AndSrdi(m,s) != 0 => (RLWINM [mergePPC64AndSrdi(m,s)] x)
 (AND (MOVDconst [m]) (SRWconst x [s])) && ssa.MergePPC64RShiftMask(m,s,32) == 0 => (MOVDconst [0])
-(AND (MOVDconst [m]) (SRWconst x [s])) && ssa.MergePPC64AndSrwi(m,s) != 0 => (RLWINM [ssa.MergePPC64AndSrwi(m,s)] x)
+(AND (MOVDconst [m]) (SRWconst x [s])) && (s > 0 || v.Type.Size() <= 4 || ssa.IsPPC64WordRotateMaskNonWrapping(m&0xffffffff)) && ssa.MergePPC64AndSrwi(m,s) != 0 => (RLWINM [ssa.MergePPC64AndSrwi(m,s)] x)
 (AND (MOVDconst [m]) (SRDconst x [s])) && mergePPC64AndSrdi(m,s) != 0 => (RLWINM [mergePPC64AndSrdi(m,s)] x)
 
 (SRWconst (ANDconst [m] x) [s]) && ssa.MergePPC64RShiftMask(m>>uint(s),s,32) == 0 => (MOVDconst [0])
 (SRWconst (ANDconst [m] x) [s]) && ssa.MergePPC64AndSrwi(m>>uint(s),s) != 0 => (RLWINM [ssa.MergePPC64AndSrwi(m>>uint(s),s)] x)
 (SRWconst (AND (MOVDconst [m]) x) [s]) && ssa.MergePPC64RShiftMask(m>>uint(s),s,32) == 0 => (MOVDconst [0])
-(SRWconst (AND (MOVDconst [m]) x) [s]) && ssa.MergePPC64AndSrwi(m>>uint(s),s) != 0 => (RLWINM [ssa.MergePPC64AndSrwi(m>>uint(s),s)] x)
+(SRWconst (AND (MOVDconst [m]) x) [s]) && (s > 0 || v.Type.Size() <= 4 || ssa.IsPPC64WordRotateMaskNonWrapping(m&0xffffffff)) && ssa.MergePPC64AndSrwi(m>>uint(s),s) != 0 => (RLWINM [ssa.MergePPC64AndSrwi(m>>uint(s),s)] x)
 
 (ANDconst [m] (SLDconst x [s])) && mergePPC64AndSldi(m,s) != 0 => (RLWINM [mergePPC64AndSldi(m,s)] x)
 (AND (MOVDconst [m]) (SLDconst x [s])) && mergePPC64AndSldi(m,s) != 0 => (RLWINM [mergePPC64AndSldi(m,s)] x)
@@ -680,8 +681,8 @@
 (MOVWZreg (RLWINM [r] y)) && mergePPC64MovwzregRlwinm(r) != 0 => (RLWINM [mergePPC64MovwzregRlwinm(r)] y)
 (ANDconst [m] (RLWINM [r] y)) && mergePPC64AndRlwinm(uint32(m),r) != 0 => (RLWINM [mergePPC64AndRlwinm(uint32(m),r)] y)
 (SLDconst [s] (RLWINM [r] y)) && mergePPC64SldiRlwinm(s,r) != 0 => (RLWINM [mergePPC64SldiRlwinm(s,r)] y)
-(RLWINM [r] (MOVHZreg u)) && mergePPC64RlwinmAnd(r,0xFFFF) != 0 => (RLWINM [mergePPC64RlwinmAnd(r,0xFFFF)] u)
-(RLWINM [r] (ANDconst [a] u)) && mergePPC64RlwinmAnd(r,uint32(a)) != 0 => (RLWINM [mergePPC64RlwinmAnd(r,uint32(a))] u)
+(RLWINM [r] (MOVHZreg u)) && mergePPC64RlwinmAnd(r,0xFFFF,v.Type.Size()<=4) != 0 => (RLWINM [mergePPC64RlwinmAnd(r,0xFFFF,v.Type.Size()<=4)] u)
+(RLWINM [r] (ANDconst [a] u)) && mergePPC64RlwinmAnd(r,uint32(a),v.Type.Size()<=4) != 0 => (RLWINM [mergePPC64RlwinmAnd(r,uint32(a),v.Type.Size()<=4)] u)
 // SLWconst is a special case of RLWNM which always zero-extends the result.
 (SLWconst [s] (MOVWZreg w)) => (SLWconst [s] w)
 (MOVWZreg w:(SLWconst u)) && ssa.WidenType(w, v.Type) => w

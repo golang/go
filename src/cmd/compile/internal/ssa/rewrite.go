@@ -1304,8 +1304,7 @@ func MakeJumpTableSym(b *Block) *obj.LSym {
 // Combine (ANDconst [m] (SRWconst [s])) into (RLWINM [y]) or return 0
 func MergePPC64AndSrwi(m, s int64) int64 {
 	mask := MergePPC64RShiftMask(m, s, 32)
-	// SRW clears the upper 32 bits, so the mask must not wrap.
-	if !IsPPC64WordRotateMaskNonWrapping(mask) {
+	if !IsPPC64WordRotateMask(mask) {
 		return 0
 	}
 	return EncodePPC64RotateMask((32-s)&31, mask, 32)
@@ -1324,6 +1323,8 @@ func MergePPC64ClrlsldiRlwinm(sld int32, rlw int64) int64 {
 	r_3 := (r_1 + r_2) & 31 // This can wrap.
 
 	// Verify the result is still a valid, non-wrapping bitmask of <= 32 bits.
+	// CLRLSLDI is a 64-bit operation, so a wrapping RLWINM mask would leave
+	// the upper 32 bits non-zero.
 	if !IsPPC64WordRotateMaskNonWrapping(int64(mask_3)) {
 		return 0
 	}

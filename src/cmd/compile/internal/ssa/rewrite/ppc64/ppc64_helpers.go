@@ -97,9 +97,9 @@ func mergePPC64MovwzregRlwinm(rlw int64) int64 {
 	return rlw
 }
 
-// Test if AND feeding into an ANDconst can be merged. Return the encoded RLWINM constant,
-// or 0 if they cannot be merged.
-func mergePPC64RlwinmAnd(rlw int64, mask uint32) int64 {
+// Test if AND feeding into RLWINM can be merged. Return the encoded RLWINM constant,
+// or 0 if they cannot be merged. Wrapping masks are only allowed when allowWrap is true.
+func mergePPC64RlwinmAnd(rlw int64, mask uint32, allowWrap bool) int64 {
 	r, _, _, mask_rlw := ssa.DecodePPC64RotateMask(rlw)
 
 	// Rotate the input mask, combine with the rlwnm mask, and test if it is still a valid rlwinm mask.
@@ -108,7 +108,11 @@ func mergePPC64RlwinmAnd(rlw int64, mask uint32) int64 {
 	mask_out := (mask_rlw & uint64(r_mask))
 
 	// Verify the result is still a valid bitmask of <= 32 bits.
-	if !ssa.IsPPC64WordRotateMask(int64(mask_out)) {
+	if allowWrap {
+		if !ssa.IsPPC64WordRotateMask(int64(mask_out)) {
+			return 0
+		}
+	} else if !ssa.IsPPC64WordRotateMaskNonWrapping(int64(mask_out)) {
 		return 0
 	}
 	return ssa.EncodePPC64RotateMask(r, int64(mask_out), 32)
