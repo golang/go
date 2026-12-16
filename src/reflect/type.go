@@ -563,7 +563,6 @@ func resolveTextOff(rtype unsafe.Pointer, off int32) unsafe.Pointer
 // See go.dev/issue/67401.
 //
 //go:linkname addReflectOff
-//go:noescape
 func addReflectOff(ptr unsafe.Pointer) int32
 
 // resolveReflectName adds a name to the reflection lookup map in the runtime.
