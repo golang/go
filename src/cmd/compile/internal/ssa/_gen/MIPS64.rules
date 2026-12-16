@@ -688,12 +688,9 @@
 (OR  x (MOVVconst [c])) && ssa.Is32Bit(c) => (ORconst  [c] x)
 (XOR x (MOVVconst [c])) && ssa.Is32Bit(c) => (XORconst [c] x)
 
-(SLLV _ (MOVVconst [c])) && uint64(c)>=64 => (MOVVconst [0])
-(SRLV _ (MOVVconst [c])) && uint64(c)>=64 => (MOVVconst [0])
-(SRAV x (MOVVconst [c])) && uint64(c)>=64 => (SRAVconst x [63])
-(SLLV x (MOVVconst [c])) => (SLLVconst x [c])
-(SRLV x (MOVVconst [c])) => (SRLVconst x [c])
-(SRAV x (MOVVconst [c])) => (SRAVconst x [c])
+(SLLV x (MOVVconst [c])) => (SLLVconst x [c&63])
+(SRLV x (MOVVconst [c])) => (SRLVconst x [c&63])
+(SRAV x (MOVVconst [c])) => (SRAVconst x [c&63])
 
 (SGT  (MOVVconst [c]) x) && ssa.Is32Bit(c) => (SGTconst  [c] x)
 (SGTU (MOVVconst [c]) x) && ssa.Is32Bit(c) => (SGTUconst [c] x)
