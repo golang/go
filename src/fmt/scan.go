@@ -770,15 +770,15 @@ func hasX(s string) bool {
 	return false
 }
 
-// mulPow2 returns the decimal number str, which has at most 800 bytes
+// mulPow2 returns the decimal number mantissa, which has at most 800 bytes
 // and is valid for strconv.ParseFloat, multiplied by 2**exp, in decimal,
 // so that converting it to a float rounds only once.
-func mulPow2(str string, exp int) string {
-	digits := make([]byte, 0, len(str)) // least significant first
-	frac := 0                           // number of digits after the decimal point
+func mulPow2(mantissa string, exp int) string {
+	digits := make([]byte, 0, len(mantissa)) // least significant first
+	frac := 0                                // number of digits after the decimal point
 	sign := ""
-	for i := len(str) - 1; i >= 0; i-- {
-		switch c := str[i]; c {
+	for i := len(mantissa) - 1; i >= 0; i-- {
+		switch c := mantissa[i]; c {
 		case '-':
 			sign = "-"
 		case '.':
@@ -873,14 +873,22 @@ func (s *ss) convertFloat(str string, n int) float64 {
 		// full precision and Ldexp is exact; strict > excludes subnormal
 		// inputs or products that round up to minNormal.
 		// Bound mulPow2 to mantissas of at most 800 bytes.
-		if p <= 800 && !(math.Abs(f) > minNormal && math.Abs(r) > minNormal) {
-			if i, err := strconv.ParseInt(str[:p], 10, 64); err == nil && i != 0 && -1<<53 <= i && i <= 1<<53 {
+		ldexpIsSufficient := p > 800 || (math.Abs(f) > minNormal && math.Abs(r) > minNormal)
+		if !ldexpIsSufficient {
+			pi, err := strconv.ParseInt(str[:p], 10, 64)
+			if err == nil && pi != 0 && -1<<53 <= pi && pi <= 1<<53 {
 				// The mantissa is exact as a float64, so only Ldexp
 				// (or the float32 conversion below) rounds.
-				r = math.Ldexp(float64(i), m)
+				r = math.Ldexp(float64(pi), m)
 			} else {
-				// The only possible error is overflow, which gives ±Inf.
-				f, _ = strconv.ParseFloat(mulPow2(str[:p], m), n)
+				// Ignore ErrRange to match math.Ldexp, which returns ±Inf on overflow.
+				f, err = strconv.ParseFloat(mulPow2(str[:p], m), n)
+				if err != nil && !errors.Is(err, strconv.ErrRange) {
+					if e, ok := err.(*strconv.NumError); ok {
+						e.Num = str
+					}
+					s.error(err)
+				}
 				return f
 			}
 		}

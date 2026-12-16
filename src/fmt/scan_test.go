@@ -184,6 +184,7 @@ var scanTests = []ScanTest{
 	{"0.99999999999999999999p-1022\n", &float64Val, 0x1p-1022},
 	{"0.000000000000000000000000000000000000011754943p126\n", &float32Val, float32(0x1.fffffep-1)},
 	{"0.000000000000000000000000000000000000011754943p254\n", &float32Val, float32(math.MaxFloat32)},
+	{"0.000000000000000000000000000000000000011754944p254\n", &float32Val, float32(math.Inf(1))},
 	{"0." + strings.Repeat("0", 307) + "22250738585072012p1022\n", &float64Val, float64(0x1.fffffffffffffp-1)},
 	{"1.9999999999999997p-1023\n", &float64Val, 0x0.fffffffffffffp-1022},
 	{"-1.9999999999999997p-1023\n", &float64Val, -0x0.fffffffffffffp-1022},
