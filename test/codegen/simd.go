@@ -711,3 +711,17 @@ func reduceMinFloat64x2(x archsimd.Float64x2) float64 {
 	// amd64:`VMINPD` `VPOR` -`VCMPPD` -`CALL`
 	return x.ReduceMin()
 }
+
+// The vector instruction must not run before the AVX check, so the
+// branch must not become a conditional move. See issue 34950.
+func avxGuarded(k bool, v archsimd.Int32x4) int32 {
+	n := int32(0)
+	if k {
+		n = 1
+	}
+	if archsimd.X86.AVX() {
+		n += v.Elem(0)
+	}
+	// amd64:-"CMOV"
+	return n
+}
