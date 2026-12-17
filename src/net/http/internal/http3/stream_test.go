@@ -178,6 +178,9 @@ func TestStreamReadFrameOverflow(t *testing.T) {
 	if _, err := io.ReadFull(st2, make([]byte, size+1)); !errors.Is(err, errH3FrameError) {
 		t.Fatalf("st.Read past end of frame: %v, want errH3FrameError", err)
 	}
+	if _, err := st2.ReadByte(); !errors.Is(err, errH3FrameError) {
+		t.Fatalf("st.ReadByte past end of frame: %v, want errH3FrameError", err)
+	}
 }
 
 func TestStreamReadFrameHeaderPartial(t *testing.T) {

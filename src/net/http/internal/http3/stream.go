@@ -140,7 +140,10 @@ func (d *deadline) err() error {
 // non-nil. This can be used to check whether an error value returned by I/O
 // operations at the QUIC layer is non-nil because the deadline has expired.
 func (d *deadline) errOf(err error) error {
-	if dErr := d.err(); err != nil && dErr != nil {
+	if err == nil {
+		return nil
+	}
+	if dErr := d.err(); dErr != nil {
 		return dErr
 	}
 	return err
@@ -234,11 +237,17 @@ func (st *stream) ReadByte() (b byte, err error) {
 	if err := st.readDeadline.err(); err != nil {
 		return 0, err
 	}
-	if err := st.recordBytesRead(1); err != nil {
-		return 0, err
+	if st.lim == 0 {
+		return 0, &connectionError{
+			code:    errH3FrameError,
+			message: "invalid HTTP/3 frame",
+		}
 	}
 	b, err = st.stream.ReadByte()
-	if err == io.EOF && st.lim >= 0 {
+	if err == nil && st.lim > 0 {
+		st.lim--
+	}
+	if err == io.EOF && st.lim > 0 {
 		return 0, errH3FrameError
 	}
 	return b, st.readDeadline.errOf(err)
@@ -255,9 +264,18 @@ func (st *stream) Read(b []byte) (int, error) {
 	if err := st.readDeadline.err(); err != nil {
 		return 0, err
 	}
+	if st.lim == 0 && len(b) != 0 {
+		return 0, &connectionError{
+			code:    errH3FrameError,
+			message: "invalid HTTP/3 frame",
+		}
+	}
+	if st.lim > 0 && int64(len(b)) > st.lim {
+		b = b[:st.lim]
+	}
 	n, err := st.stream.Read(b)
-	if e2 := st.recordBytesRead(n); e2 != nil {
-		return 0, e2
+	if st.lim > 0 {
+		st.lim -= int64(n)
 	}
 	if err == io.EOF {
 		if st.lim == 0 {
@@ -404,21 +422,4 @@ func (st *stream) writeVarint(v int64) {
 	default:
 		panic("varint too large")
 	}
-}
-
-// recordBytesRead records that n bytes have been read.
-// It returns an error if the read passes the current limit.
-func (st *stream) recordBytesRead(n int) error {
-	if st.lim < 0 {
-		return nil
-	}
-	st.lim -= int64(n)
-	if st.lim < 0 {
-		st.stream = nil // panic if we try to read again
-		return &connectionError{
-			code:    errH3FrameError,
-			message: "invalid HTTP/3 frame",
-		}
-	}
-	return nil
 }
