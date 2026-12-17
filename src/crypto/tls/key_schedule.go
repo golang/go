@@ -111,6 +111,8 @@ func keyExchangeForCurveID(id CurveID) (keyExchange, error) {
 		return &hybridKeyExchange{id, ecdhKeyExchange{CurveP384, ecdh.P384()},
 			97, mlkem.EncapsulationKeySize1024, mlkem.CiphertextSize1024,
 			newMLKEMPrivateKey1024, newMLKEMPublicKey1024}, nil
+	case MLKEM768:
+		return &mlkemKeyExchange{id, newMLKEMPrivateKey768, newMLKEMPublicKey768}, nil
 	case MLKEM1024:
 		return &mlkemKeyExchange{id, newMLKEMPrivateKey1024, newMLKEMPublicKey1024}, nil
 	default:
