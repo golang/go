@@ -7,6 +7,7 @@ package exec_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -53,6 +54,26 @@ func ExampleCmd_Output() {
 		log.Fatal(err)
 	}
 	fmt.Printf("The date is %s\n", out)
+}
+
+func ExampleCmd_Output_exitError() {
+	out, err := exec.Command("sh", "-c", "echo hello; exit 3").Output()
+	if err != nil {
+		// An *exec.ExitError means the command ran but exited
+		// with a non-zero status. Use errors.As to tell it apart
+		// from other errors, such as *exec.Error, which means
+		// the command could not be started at all.
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) {
+			fmt.Printf("command exited with code %d\n", exitErr.ExitCode())
+		} else {
+			log.Fatal(err)
+		}
+	}
+	fmt.Printf("output: %s", out)
+	// Output:
+	// command exited with code 3
+	// output: hello
 }
 
 func ExampleCmd_Run() {
