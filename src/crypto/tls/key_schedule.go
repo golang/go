@@ -90,18 +90,6 @@ type keyExchange interface {
 }
 
 func keyExchangeForCurveID(id CurveID) (keyExchange, error) {
-	mlkemGenerateKey768 := func() (crypto.Decapsulator, error) {
-		return mlkem.GenerateKey768()
-	}
-	mlkemGenerateKey1024 := func() (crypto.Decapsulator, error) {
-		return mlkem.GenerateKey1024()
-	}
-	mlkemNewPublicKey768 := func(b []byte) (crypto.Encapsulator, error) {
-		return mlkem.NewEncapsulationKey768(b)
-	}
-	mlkemNewPublicKey1024 := func(b []byte) (crypto.Encapsulator, error) {
-		return mlkem.NewEncapsulationKey1024(b)
-	}
 	switch id {
 	case X25519:
 		return &ecdhKeyExchange{id, ecdh.X25519()}, nil
@@ -114,47 +102,48 @@ func keyExchangeForCurveID(id CurveID) (keyExchange, error) {
 	case X25519MLKEM768:
 		return &hybridKeyExchange{id, ecdhKeyExchange{X25519, ecdh.X25519()},
 			32, mlkem.EncapsulationKeySize768, mlkem.CiphertextSize768,
-			mlkemGenerateKey768, mlkemNewPublicKey768}, nil
+			newMLKEMPrivateKey768, newMLKEMPublicKey768}, nil
 	case SecP256r1MLKEM768:
 		return &hybridKeyExchange{id, ecdhKeyExchange{CurveP256, ecdh.P256()},
 			65, mlkem.EncapsulationKeySize768, mlkem.CiphertextSize768,
-			mlkemGenerateKey768, mlkemNewPublicKey768}, nil
+			newMLKEMPrivateKey768, newMLKEMPublicKey768}, nil
 	case SecP384r1MLKEM1024:
 		return &hybridKeyExchange{id, ecdhKeyExchange{CurveP384, ecdh.P384()},
 			97, mlkem.EncapsulationKeySize1024, mlkem.CiphertextSize1024,
-			mlkemGenerateKey1024, mlkemNewPublicKey1024}, nil
+			newMLKEMPrivateKey1024, newMLKEMPublicKey1024}, nil
 	case MLKEM1024:
-		return &mlkem1024KeyExchange{}, nil
+		return &mlkemKeyExchange{id, newMLKEMPrivateKey1024, newMLKEMPublicKey1024}, nil
 	default:
 		return nil, errors.New("tls: unsupported key exchange")
 	}
 }
 
-type mlkem1024KeyExchange struct{}
+type mlkemKeyExchange struct {
+	id CurveID
 
-func (ke *mlkem1024KeyExchange) keyShares(_ io.Reader) (*keySharePrivateKeys, []keyShare, error) {
-	priv, err := mlkem.GenerateKey1024()
+	newMLKEMPrivateKey kemPrivateKeyGenerator
+	newMLKEMPublicKey  kemPublicKeyGenerator
+}
+
+func (ke *mlkemKeyExchange) keyShares(_ io.Reader) (*keySharePrivateKeys, []keyShare, error) {
+	priv, err := ke.newMLKEMPrivateKey()
 	if err != nil {
 		return nil, nil, err
 	}
-	return &keySharePrivateKeys{mlkem: priv}, []keyShare{{MLKEM1024, priv.EncapsulationKey().Bytes()}}, nil
+	return &keySharePrivateKeys{mlkem: priv}, []keyShare{{ke.id, priv.Encapsulator().Bytes()}}, nil
 }
 
-func (ke *mlkem1024KeyExchange) serverSharedSecret(_ io.Reader, clientKeyShare []byte) ([]byte, keyShare, error) {
-	peerKey, err := mlkem.NewEncapsulationKey1024(clientKeyShare)
+func (ke *mlkemKeyExchange) serverSharedSecret(rand io.Reader, clientKeyShare []byte) ([]byte, keyShare, error) {
+	peerKey, err := ke.newMLKEMPublicKey(clientKeyShare)
 	if err != nil {
 		return nil, keyShare{}, err
 	}
-	sharedKey, keyShareData := peerKey.Encapsulate()
-	return sharedKey, keyShare{MLKEM1024, keyShareData}, nil
+	sharedKey, ciphertext := peerKey.Encapsulate()
+	return sharedKey, keyShare{ke.id, ciphertext}, nil
 }
 
-func (ke *mlkem1024KeyExchange) clientSharedSecret(priv *keySharePrivateKeys, serverKeyShare []byte) ([]byte, error) {
-	sharedKey, err := priv.mlkem.Decapsulate(serverKeyShare)
-	if err != nil {
-		return nil, err
-	}
-	return sharedKey, nil
+func (ke *mlkemKeyExchange) clientSharedSecret(priv *keySharePrivateKeys, serverKeyShare []byte) ([]byte, error) {
+	return priv.mlkem.Decapsulate(serverKeyShare)
 }
 
 type ecdhKeyExchange struct {
@@ -206,8 +195,8 @@ type hybridKeyExchange struct {
 	mlkemPublicKeySize  int
 	mlkemCiphertextSize int
 
-	mlkemGenerateKey  func() (crypto.Decapsulator, error)
-	mlkemNewPublicKey func([]byte) (crypto.Encapsulator, error)
+	mlkemGenerateKey  kemPrivateKeyGenerator
+	mlkemNewPublicKey kemPublicKeyGenerator
 }
 
 func (ke *hybridKeyExchange) keyShares(rand io.Reader) (*keySharePrivateKeys, []keyShare, error) {
