@@ -428,6 +428,9 @@ func (o *wasmOp) RegInfo() string {
 			}
 			switch o.argCount {
 			case 1:
+				if o.Flag(IsTest) {
+					return "v11gp"
+				}
 				return "v11"
 			case 2:
 				return "v21"
