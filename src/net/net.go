@@ -327,6 +327,11 @@ type PacketConn interface {
 	// copying the payload into p. It returns the number of
 	// bytes copied into p and the return address that
 	// was on the packet.
+	// If p is too small to hold the entire packet, the
+	// excess bytes are discarded; a later call to ReadFrom
+	// reads the next packet, not the remainder of this one.
+	// Callers that need whole packets should provide a
+	// buffer large enough for the largest expected packet.
 	// It returns the number of bytes read (0 <= n <= len(p))
 	// and any error encountered. Callers should always process
 	// the n > 0 bytes returned before considering the error err.
@@ -335,6 +340,10 @@ type PacketConn interface {
 	ReadFrom(p []byte) (n int, addr Addr, err error)
 
 	// WriteTo writes a packet with payload p to addr.
+	// The payload is sent as a single packet; it is not
+	// split into smaller packets. If p is larger than the
+	// largest packet the connection can carry, WriteTo
+	// returns an error and no packet is sent.
 	// WriteTo can be made to time out and return an Error after a
 	// fixed time limit; see SetDeadline and SetWriteDeadline.
 	// On packet-oriented connections, write timeouts are rare.
