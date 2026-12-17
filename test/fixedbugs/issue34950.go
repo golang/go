@@ -10,8 +10,10 @@ package main
 
 import "simd/archsimd"
 
+var v archsimd.Int32x4
+
 //go:noinline
-func f(k bool, v archsimd.Int32x4) int32 {
+func f(k bool) int32 {
 	n := int32(0)
 	if k {
 		n = 1
@@ -23,9 +25,5 @@ func f(k bool, v archsimd.Int32x4) int32 {
 }
 
 func main() {
-	// Passing a vector takes AVX.
-	if !archsimd.X86.AVX() {
-		return
-	}
-	_ = f(true, archsimd.Int32x4{})
+	_ = f(true)
 }
