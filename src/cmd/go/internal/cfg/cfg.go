@@ -102,6 +102,7 @@ var (
 	ModFile    string // -modfile flag
 
 	CmdName string // "build", "install", "list", "mod tidy", etc.
+	TestC   bool   // go test -c flag
 
 	DebugActiongraph  string // -debug-actiongraph flag (undocumented, unstable)
 	DebugTrace        string // -debug-trace flag
@@ -504,9 +505,18 @@ var (
 	GOAUTH, GOAUTHChanged                       = EnvOrAndChanged("GOAUTH", "netrc")
 )
 
-// RestrictedBuild reports whether GORESTRICTEDBUILD=1 is active for 'go build'.
+// RestrictedBuild reports whether GORESTRICTEDBUILD=1 is active for the current command.
 func RestrictedBuild() bool {
-	return CmdName == "build" && GORESTRICTEDBUILD == "1"
+	if GORESTRICTEDBUILD != "1" {
+		return false
+	}
+	switch CmdName {
+	case "build", "install", "list", "vet", "fix":
+		return true
+	case "test":
+		return TestC
+	}
+	return false
 }
 
 // EnvOrAndChanged returns the environment variable value

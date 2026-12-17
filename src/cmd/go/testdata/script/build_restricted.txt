@@ -1,4 +1,5 @@
-# Test GORESTRICTEDBUILD=1 disables direct VCS and C toolchain invocations during 'go build'.
+# Test GORESTRICTEDBUILD=1 disables direct VCS and C toolchain invocations during
+# 'go build', 'go install', 'go list', 'go vet', 'go fix', and 'go test -c'.
 
 # Default value is 0.
 go env GORESTRICTEDBUILD
@@ -26,6 +27,7 @@ exists $WORK/pure.exe
 # -buildvcs=auto (default) is downgraded to false, so a .git directory does not invoke git.
 mkdir ./puregit/.git
 cp ./pure/main.go ./puregit/main.go
+cp ./pure/main_test.go ./puregit/main_test.go
 go build -o $WORK/puregit.exe ./puregit
 exists $WORK/puregit.exe
 
@@ -82,11 +84,164 @@ stderr '-buildmode=shared is not allowed when GORESTRICTEDBUILD=1'
 ! go build -buildmode=plugin ./pure
 stderr '-buildmode=plugin is not allowed when GORESTRICTEDBUILD=1'
 
-# Other subcommands (e.g. go test) are not restricted by GORESTRICTEDBUILD=1.
+# Other subcommands (e.g. go test without -c) are not restricted by GORESTRICTEDBUILD=1.
 go test ./pure
+go test -c=false ./pure
+
+# GORESTRICTEDBUILD=1 applies to 'go test -c' (compile test binary without running).
+go test -c -o $WORK/pure.test ./pure
+exists $WORK/pure.test
+
+go test -c -o $WORK/puregit.test ./puregit
+exists $WORK/puregit.test
+
+! go test -c -buildvcs=true -o $WORK/puregit2.test ./puregit
+stderr '-buildvcs=true is not allowed when GORESTRICTEDBUILD=1'
+
+! go test -c -o $WORK/cgo.test ./usecgopkg
+stderr 'build constraints exclude all Go files'
+
+! go test -c -o $WORK/syso.test ./usesyso
+stderr '\.syso files not allowed when GORESTRICTEDBUILD=1'
+
+! go test -c -ldflags=-linkmode=external -o $WORK/ext.test ./pure
+stderr 'external linking.*not allowed when GORESTRICTEDBUILD=1'
+
+! go test -c -compiler=gccgo ./pure
+stderr '-compiler=gccgo is not allowed when GORESTRICTEDBUILD=1'
+
+! go test -c -asan ./pure
+stderr '-asan is not allowed when GORESTRICTEDBUILD=1'
+
+env GOFLAGS=-c
+! go test -buildvcs=true ./puregit
+stderr '-buildvcs=true is not allowed when GORESTRICTEDBUILD=1'
+env GOFLAGS=
+
+env GOPROXY=direct
+env GOVCS=*:all
+! go test -c -mod=mod ./needvcs
+stderr 'VCS .* disallowed when GORESTRICTEDBUILD=1'
+env GOPROXY=off
+
+# GORESTRICTEDBUILD=1 applies to 'go list' (plain, -json, -compiled, -export, -m).
+go list ./pure
+go list ./puregit
+go list -json ./puregit
+go list -compiled ./pure
+go list -export ./pure
+
+! go list -buildvcs=true ./puregit
+stderr '-buildvcs=true is not allowed when GORESTRICTEDBUILD=1'
+
+! go list ./usecgopkg
+stderr 'build constraints exclude all Go files'
+
+! go list -compiled ./usecgopkg
+stderr 'build constraints exclude all Go files'
+
+! go list -export ./usecgopkg
+stderr 'build constraints exclude all Go files'
+
+! go list ./usesyso
+stderr '\.syso files not allowed when GORESTRICTEDBUILD=1'
+
+! go list -compiler=gccgo ./pure
+stderr '-compiler=gccgo is not allowed when GORESTRICTEDBUILD=1'
+
+env GOPROXY=direct
+env GOVCS=*:all
+! go list -deps -mod=mod ./needvcs
+stderr 'VCS .* disallowed when GORESTRICTEDBUILD=1'
+
+! go list -m vcs-test.golang.org/git/emptytest.git@latest
+stderr 'VCS .* disallowed when GORESTRICTEDBUILD=1'
+env GOPROXY=off
+
+# GORESTRICTEDBUILD=1 applies to 'go vet' and 'go fix'.
+go vet ./pure
+go fix ./pure
+
+! go vet -buildvcs=true ./puregit
+stderr '-buildvcs=true is not allowed when GORESTRICTEDBUILD=1'
+
+! go fix -buildvcs=true ./puregit
+stderr '-buildvcs=true is not allowed when GORESTRICTEDBUILD=1'
+
+! go vet ./usecgopkg
+stderr 'build constraints exclude all Go files'
+
+! go fix ./usecgopkg
+stderr 'build constraints exclude all Go files'
+
+! go vet ./usesyso
+stderr '\.syso files not allowed when GORESTRICTEDBUILD=1'
+
+! go fix ./usesyso
+stderr '\.syso files not allowed when GORESTRICTEDBUILD=1'
+
+! go vet -compiler=gccgo ./pure
+stderr '-compiler=gccgo is not allowed when GORESTRICTEDBUILD=1'
+
+! go fix -compiler=gccgo ./pure
+stderr '-compiler=gccgo is not allowed when GORESTRICTEDBUILD=1'
+
+env GOPROXY=direct
+env GOVCS=*:all
+! go vet -mod=mod ./needvcs
+stderr 'VCS .* disallowed when GORESTRICTEDBUILD=1'
+
+! go fix -mod=mod ./needvcs
+stderr 'VCS .* disallowed when GORESTRICTEDBUILD=1'
+env GOPROXY=off
+
+# GORESTRICTEDBUILD=1 also applies to 'go install' (both inside a module and pkg@version).
+env GOBIN=$WORK/bin
+go install ./pure
+exists $WORK/bin/pure$GOEXE
+
+go install ./puregit
+exists $WORK/bin/puregit$GOEXE
+
+! go install -buildvcs=true ./puregit
+stderr '-buildvcs=true is not allowed when GORESTRICTEDBUILD=1'
+
+! go install ./usecgopkg
+stderr 'build constraints exclude all Go files'
+
+! go install ./usesyso
+stderr '\.syso files not allowed when GORESTRICTEDBUILD=1'
+
+! go install -ldflags=-linkmode=external ./pure
+stderr 'external linking.*not allowed when GORESTRICTEDBUILD=1'
+
+! go install -compiler=gccgo ./pure
+stderr '-compiler=gccgo is not allowed when GORESTRICTEDBUILD=1'
+
+! go install -asan ./pure
+stderr '-asan is not allowed when GORESTRICTEDBUILD=1'
+
+! go install -msan ./pure
+stderr '-msan is not allowed when GORESTRICTEDBUILD=1'
+
+! go install -linkshared ./pure
+stderr '-linkshared is not allowed when GORESTRICTEDBUILD=1'
+
+! go install -buildmode=c-archive ./pure
+stderr '-buildmode=c-archive is not allowed when GORESTRICTEDBUILD=1'
+
+env GOPROXY=direct
+env GOVCS=*:all
+! go install -mod=mod ./needvcs
+stderr 'VCS .* disallowed when GORESTRICTEDBUILD=1'
+
+! go install vcs-test.golang.org/git/emptytest.git@latest
+stderr 'VCS .* disallowed when GORESTRICTEDBUILD=1'
+env GOPROXY=off
 
 # CGO_ENABLED=bindings works together with GORESTRICTEDBUILD=1 without a C toolchain,
 # while still disallowing traditional cgo, pkg-config, .syso files, and external linking.
+env GOBIN=
 env GOOS=linux
 env GOARCH=amd64
 env GOEXPERIMENT=runtimecgopurego,cgobindings
@@ -96,13 +251,50 @@ env CC=nonexistent-cc
 go build -o $WORK/binding.exe ./usecgobindingpkg
 exists $WORK/binding.exe
 
+go install ./usecgobindingpkg
+go list -compiled ./usecgobindingpkg
+go vet ./usecgobindingpkg
+go fix ./usecgobindingpkg
+go test -c -o $WORK/binding.test ./usecgobindingpkg
+exists $WORK/binding.test
+
 ! go build ./usecgopkg
 stderr 'build constraints exclude all Go files'
 
 ! go build -o $WORK/binding_pc.exe ./usecgobindingpkgconfig
 stderr 'pkg-config is not allowed when GORESTRICTEDBUILD=1'
 
+! go install ./usecgobindingpkgconfig
+stderr 'pkg-config is not allowed when GORESTRICTEDBUILD=1'
+
+! go list -compiled ./usecgobindingpkgconfig
+stderr 'pkg-config is not allowed when GORESTRICTEDBUILD=1'
+
+! go vet ./usecgobindingpkgconfig
+stderr 'pkg-config is not allowed when GORESTRICTEDBUILD=1'
+
+! go fix ./usecgobindingpkgconfig
+stderr 'pkg-config is not allowed when GORESTRICTEDBUILD=1'
+
+! go test -c -o $WORK/binding_pc.test ./usecgobindingpkgconfig
+stderr 'pkg-config is not allowed when GORESTRICTEDBUILD=1'
+
 ! go build -o $WORK/binding_syso.exe ./usecgobindingsyso
+stderr '\.syso files not allowed when GORESTRICTEDBUILD=1'
+
+! go install ./usecgobindingsyso
+stderr '\.syso files not allowed when GORESTRICTEDBUILD=1'
+
+! go list ./usecgobindingsyso
+stderr '\.syso files not allowed when GORESTRICTEDBUILD=1'
+
+! go vet ./usecgobindingsyso
+stderr '\.syso files not allowed when GORESTRICTEDBUILD=1'
+
+! go fix ./usecgobindingsyso
+stderr '\.syso files not allowed when GORESTRICTEDBUILD=1'
+
+! go test -c -o $WORK/binding_syso.test ./usecgobindingsyso
 stderr '\.syso files not allowed when GORESTRICTEDBUILD=1'
 
 env GOOS=android
@@ -161,6 +353,13 @@ import "C"
 func puts(s *byte) int32
 
 func main() { _ = puts }
+
+-- usecgobindingpkg/main_test.go --
+package main
+
+import "testing"
+
+func TestBinding(t *testing.T) {}
 
 -- usecgobindingpkgconfig/main.go --
 package main

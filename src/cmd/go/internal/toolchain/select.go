@@ -570,6 +570,9 @@ func maybeSwitchForGoInstallVersion(ld *modload.Loader, minVers string) {
 		// Command doesn't support a pkg@version as the main module.
 		return
 	case "install":
+		if cfg.GORESTRICTEDBUILD == "1" {
+			return
+		}
 		cmdFlags = &work.CmdInstall.Flag
 	case "run":
 		cmdFlags = &run.CmdRun.Flag
