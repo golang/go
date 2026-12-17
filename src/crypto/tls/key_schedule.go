@@ -100,17 +100,35 @@ func keyExchangeForCurveID(id CurveID) (keyExchange, error) {
 	case CurveP521:
 		return &ecdhKeyExchange{id, ecdh.P521()}, nil
 	case X25519MLKEM768:
-		return &hybridKeyExchange{id, ecdhKeyExchange{X25519, ecdh.X25519()},
-			32, mlkem.EncapsulationKeySize768, mlkem.CiphertextSize768,
-			newMLKEMPrivateKey768, newMLKEMPublicKey768}, nil
+		// For X25519MLKEM768, the ML-KEM-768 encapsulation key comes first.
+		// See RFC 10024, Section 4.1.
+		return &hybridKeyExchange{
+			id,
+			&ecdhKeyExchange{X25519, ecdh.X25519()},
+			&mlkemKeyExchange{MLKEM768, newMLKEMPrivateKey768, newMLKEMPublicKey768},
+			false, 32,
+			mlkem.EncapsulationKeySize768, mlkem.CiphertextSize768,
+		}, nil
 	case SecP256r1MLKEM768:
-		return &hybridKeyExchange{id, ecdhKeyExchange{CurveP256, ecdh.P256()},
-			65, mlkem.EncapsulationKeySize768, mlkem.CiphertextSize768,
-			newMLKEMPrivateKey768, newMLKEMPublicKey768}, nil
+		// For SecP256r1MLKEM768, the ECDH share comes first.
+		// See RFC 10024, Section 4.1.
+		return &hybridKeyExchange{
+			id,
+			&ecdhKeyExchange{CurveP256, ecdh.P256()},
+			&mlkemKeyExchange{MLKEM768, newMLKEMPrivateKey768, newMLKEMPublicKey768},
+			true, 65,
+			mlkem.EncapsulationKeySize768, mlkem.CiphertextSize768,
+		}, nil
 	case SecP384r1MLKEM1024:
-		return &hybridKeyExchange{id, ecdhKeyExchange{CurveP384, ecdh.P384()},
-			97, mlkem.EncapsulationKeySize1024, mlkem.CiphertextSize1024,
-			newMLKEMPrivateKey1024, newMLKEMPublicKey1024}, nil
+		// For SecP384r1MLKEM1024, the ECDH share comes first.
+		// See RFC 10024, Section 4.1.
+		return &hybridKeyExchange{
+			id,
+			&ecdhKeyExchange{CurveP384, ecdh.P384()},
+			&mlkemKeyExchange{MLKEM1024, newMLKEMPrivateKey1024, newMLKEMPublicKey1024},
+			true, 97,
+			mlkem.EncapsulationKeySize1024, mlkem.CiphertextSize1024,
+		}, nil
 	case MLKEM768:
 		return &mlkemKeyExchange{id, newMLKEMPrivateKey768, newMLKEMPublicKey768}, nil
 	case MLKEM1024:
@@ -190,116 +208,125 @@ func (ke *ecdhKeyExchange) clientSharedSecret(priv *keySharePrivateKeys, serverK
 }
 
 type hybridKeyExchange struct {
-	id   CurveID
-	ecdh ecdhKeyExchange
+	id  CurveID
+	dh  keyExchange
+	kem keyExchange
 
-	ecdhElementSize     int
-	mlkemPublicKeySize  int
-	mlkemCiphertextSize int
-
-	mlkemGenerateKey  kemPrivateKeyGenerator
-	mlkemNewPublicKey kemPublicKeyGenerator
+	dhFirst           bool
+	dhElementSize     int
+	kemPublicKeySize  int
+	kemCiphertextSize int
 }
 
 func (ke *hybridKeyExchange) keyShares(rand io.Reader) (*keySharePrivateKeys, []keyShare, error) {
 	var (
-		priv       *keySharePrivateKeys
-		ecdhShares []keyShare
-		err        error
+		privDH   *keySharePrivateKeys
+		shareDH  []keyShare
+		privKEM  *keySharePrivateKeys
+		shareKEM []keyShare
+		err      error
 	)
 	fips140.WithoutEnforcement(func() { // Hybrid of ML-KEM, which is Approved.
-		priv, ecdhShares, err = ke.ecdh.keyShares(rand)
+		privDH, shareDH, err = ke.dh.keyShares(rand)
 	})
 	if err != nil {
 		return nil, nil, err
 	}
-	priv.mlkem, err = ke.mlkemGenerateKey()
+	privKEM, shareKEM, err = ke.kem.keyShares(rand)
 	if err != nil {
 		return nil, nil, err
 	}
-	var shareData []byte
-	// For X25519MLKEM768, the ML-KEM-768 encapsulation key comes first.
-	// For SecP256r1MLKEM768 and SecP384r1MLKEM1024, the ECDH share comes first.
-	// See draft-ietf-tls-ecdhe-mlkem-02, Section 4.1.
-	if ke.id == X25519MLKEM768 {
-		shareData = append(priv.mlkem.Encapsulator().Bytes(), ecdhShares[0].data...)
-	} else {
-		shareData = append(ecdhShares[0].data, priv.mlkem.Encapsulator().Bytes()...)
+	priv := &keySharePrivateKeys{
+		ecdhe: privDH.ecdhe,
+		mlkem: privKEM.mlkem,
 	}
-	return priv, []keyShare{{ke.id, shareData}, ecdhShares[0]}, nil
+	shareData := make([]byte, 0, len(shareDH[0].data)+len(shareKEM[0].data))
+	if ke.dhFirst {
+		shareData = append(shareData, shareDH[0].data...)
+		shareData = append(shareData, shareKEM[0].data...)
+	} else {
+		shareData = append(shareData, shareKEM[0].data...)
+		shareData = append(shareData, shareDH[0].data...)
+	}
+	return priv, []keyShare{{ke.id, shareData}, shareDH[0]}, nil
 }
 
 func (ke *hybridKeyExchange) serverSharedSecret(rand io.Reader, clientKeyShare []byte) ([]byte, keyShare, error) {
-	if len(clientKeyShare) != ke.ecdhElementSize+ke.mlkemPublicKeySize {
+	if len(clientKeyShare) != ke.dhElementSize+ke.kemPublicKeySize {
 		return nil, keyShare{}, errors.New("tls: invalid client key share length for hybrid key exchange")
 	}
-	var ecdhShareData, mlkemShareData []byte
-	if ke.id == X25519MLKEM768 {
-		mlkemShareData = clientKeyShare[:ke.mlkemPublicKeySize]
-		ecdhShareData = clientKeyShare[ke.mlkemPublicKeySize:]
+	var shareDataDH, shareDataKEM []byte
+	if ke.dhFirst {
+		shareDataDH = clientKeyShare[:ke.dhElementSize]
+		shareDataKEM = clientKeyShare[ke.dhElementSize:]
 	} else {
-		ecdhShareData = clientKeyShare[:ke.ecdhElementSize]
-		mlkemShareData = clientKeyShare[ke.ecdhElementSize:]
+		shareDataKEM = clientKeyShare[:ke.kemPublicKeySize]
+		shareDataDH = clientKeyShare[ke.kemPublicKeySize:]
 	}
 	var (
-		ecdhSharedSecret []byte
-		ks               keyShare
-		err              error
+		sharedSecretDH []byte
+		shareDH        keyShare
+		err            error
 	)
 	fips140.WithoutEnforcement(func() { // Hybrid of ML-KEM, which is Approved.
-		ecdhSharedSecret, ks, err = ke.ecdh.serverSharedSecret(rand, ecdhShareData)
+		sharedSecretDH, shareDH, err = ke.dh.serverSharedSecret(rand, shareDataDH)
 	})
 	if err != nil {
 		return nil, keyShare{}, err
 	}
-	mlkemPeerKey, err := ke.mlkemNewPublicKey(mlkemShareData)
+	sharedSecretKEM, shareKEM, err := ke.kem.serverSharedSecret(rand, shareDataKEM)
 	if err != nil {
 		return nil, keyShare{}, err
 	}
-	mlkemSharedSecret, mlkemKeyShare := mlkemPeerKey.Encapsulate()
-	var sharedKey []byte
-	if ke.id == X25519MLKEM768 {
-		sharedKey = append(mlkemSharedSecret, ecdhSharedSecret...)
-		ks.data = append(mlkemKeyShare, ks.data...)
+	sharedKey := make([]byte, 0, len(sharedSecretDH)+len(sharedSecretKEM))
+	shareData := make([]byte, 0, len(shareDH.data)+len(shareKEM.data))
+	if ke.dhFirst {
+		sharedKey = append(sharedKey, sharedSecretDH...)
+		sharedKey = append(sharedKey, sharedSecretKEM...)
+		shareData = append(shareData, shareDH.data...)
+		shareData = append(shareData, shareKEM.data...)
 	} else {
-		sharedKey = append(ecdhSharedSecret, mlkemSharedSecret...)
-		ks.data = append(ks.data, mlkemKeyShare...)
+		sharedKey = append(sharedKey, sharedSecretKEM...)
+		sharedKey = append(sharedKey, sharedSecretDH...)
+		shareData = append(shareData, shareKEM.data...)
+		shareData = append(shareData, shareDH.data...)
 	}
-	ks.group = ke.id
-	return sharedKey, ks, nil
+	return sharedKey, keyShare{ke.id, shareData}, nil
 }
 
 func (ke *hybridKeyExchange) clientSharedSecret(priv *keySharePrivateKeys, serverKeyShare []byte) ([]byte, error) {
-	if len(serverKeyShare) != ke.ecdhElementSize+ke.mlkemCiphertextSize {
+	if len(serverKeyShare) != ke.dhElementSize+ke.kemCiphertextSize {
 		return nil, errors.New("tls: invalid server key share length for hybrid key exchange")
 	}
-	var ecdhShareData, mlkemShareData []byte
-	if ke.id == X25519MLKEM768 {
-		mlkemShareData = serverKeyShare[:ke.mlkemCiphertextSize]
-		ecdhShareData = serverKeyShare[ke.mlkemCiphertextSize:]
+	var shareDataDH, shareDataKEM []byte
+	if ke.dhFirst {
+		shareDataDH = serverKeyShare[:ke.dhElementSize]
+		shareDataKEM = serverKeyShare[ke.dhElementSize:]
 	} else {
-		ecdhShareData = serverKeyShare[:ke.ecdhElementSize]
-		mlkemShareData = serverKeyShare[ke.ecdhElementSize:]
+		shareDataKEM = serverKeyShare[:ke.kemCiphertextSize]
+		shareDataDH = serverKeyShare[ke.kemCiphertextSize:]
 	}
 	var (
-		ecdhSharedSecret []byte
-		err              error
+		sharedSecretDH []byte
+		err            error
 	)
 	fips140.WithoutEnforcement(func() { // Hybrid of ML-KEM, which is Approved.
-		ecdhSharedSecret, err = ke.ecdh.clientSharedSecret(priv, ecdhShareData)
+		sharedSecretDH, err = ke.dh.clientSharedSecret(priv, shareDataDH)
 	})
 	if err != nil {
 		return nil, err
 	}
-	mlkemSharedSecret, err := priv.mlkem.Decapsulate(mlkemShareData)
+	sharedSecretKEM, err := ke.kem.clientSharedSecret(priv, shareDataKEM)
 	if err != nil {
 		return nil, err
 	}
-	var sharedKey []byte
-	if ke.id == X25519MLKEM768 {
-		sharedKey = append(mlkemSharedSecret, ecdhSharedSecret...)
+	sharedKey := make([]byte, 0, len(sharedSecretDH)+len(sharedSecretKEM))
+	if ke.dhFirst {
+		sharedKey = append(sharedKey, sharedSecretDH...)
+		sharedKey = append(sharedKey, sharedSecretKEM...)
 	} else {
-		sharedKey = append(ecdhSharedSecret, mlkemSharedSecret...)
+		sharedKey = append(sharedKey, sharedSecretKEM...)
+		sharedKey = append(sharedKey, sharedSecretDH...)
 	}
 	return sharedKey, nil
 }
