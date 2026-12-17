@@ -257,6 +257,26 @@ func checkMaskedRotate32(a []uint32, r int) {
 	i++
 }
 
+func checkMaskedRotate64(a []uint32, b []uint64, r int) {
+	i := 0
+
+	// ppc64x: "RLWNM [$]4, R[0-9]+, [$]8, [$]15, R[0-9]+" -"MOVWZ R[0-9]+, R[0-9]+"
+	b[i] = uint64(bits.RotateLeft32(a[i], 4) & 0xFF0000)
+	i++
+	// ppc64x: "RLWNM [$]16, R[0-9]+, [$]24, [$]31, R[0-9]+" -"MOVWZ R[0-9]+, R[0-9]+"
+	b[i] = uint64(bits.RotateLeft32(a[i]&0xFF0000, 16))
+	i++
+	// ppc64x: "RLWNM [$]4, R[0-9]+, [$]20, [$]11, R[0-9]+" "MOVWZ R[0-9]+, R[0-9]+"
+	b[i] = uint64(bits.RotateLeft32(a[i], 4) & 0xFFF00FFF)
+	i++
+	// ppc64x: "RLWNM R[0-9]+, R[0-9]+, [$]20, [$]11, R[0-9]+" "MOVWZ R[0-9]+, R[0-9]+"
+	b[i] = uint64(bits.RotateLeft32(a[i], r) & 0xFFF00FFF)
+	i++
+	// ppc64x: "RLWNM [$]28, R[0-9]+, [$]20, [$]3, R[0-9]+" "MOVWZ R[0-9]+, R[0-9]+"
+	b[i] = uint64(bits.RotateLeft32(a[i]&0xFFFF, 28))
+	i++
+}
+
 // combined arithmetic and rotate on arm64
 func checkArithmeticWithRotate(a *[1000]uint64) {
 	// arm64: "AND R[0-9]+@>51, R[0-9]+, R[0-9]+"
