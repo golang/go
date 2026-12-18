@@ -392,7 +392,7 @@ Loop:
 			}
 			switch {
 			case n > i:
-				return ret, errPathEscapes
+				return ret, ErrPathEscapes
 			case len(parts) == 2*n:
 				parts = []string{"."}
 			default:

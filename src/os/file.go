@@ -418,7 +418,9 @@ func OpenFile(name string, flag int, perm FileMode) (*File, error) {
 	return f, nil
 }
 
-var errPathEscapes = errors.New("path escapes from parent")
+// ErrPathEscapes indicates that a path passed to a method of [Root]
+// references a location outside the root directory.
+var ErrPathEscapes = errors.New("path escapes from parent")
 
 // openDir opens a file which is assumed to be a directory. As such, it skips
 // the syscalls that make the file descriptor non-blocking as these take time
