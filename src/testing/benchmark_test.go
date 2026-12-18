@@ -13,6 +13,7 @@ import (
 	"internal/msan"
 	"internal/race"
 	"internal/testenv"
+	"os"
 	"runtime"
 	"slices"
 	"strings"
@@ -302,4 +303,56 @@ func ExampleB_ReportMetric_parallel() {
 		// report it as a "/ns" unit.
 		b.ReportMetric(float64(compares.Load())/float64(b.Elapsed().Nanoseconds()), "compares/ns")
 	})
+}
+
+func TestBenchmarkCalledDuringBenchmark(t *testing.T) {
+	testenv.MustHaveExec(t)
+
+	for _, bench := range []string{"BenchmarkNestedBenchmark", "BenchmarkNestedBenchmarkAfterRun"} {
+		t.Run(bench, func(t *testing.T) {
+			cmd := testenv.Command(t, testenv.Executable(t), "-test.run=^$", "-test.bench=^"+bench+"$", "-test.benchtime=1x", "-test.timeout=2m")
+			cmd = testenv.CleanCmdEnv(cmd)
+			cmd.Env = append(cmd.Env, "GO_WANT_HELPER_PROCESS=1")
+			out, err := cmd.CombinedOutput()
+			if err == nil {
+				t.Fatalf("%v unexpectedly succeeded:\n%s", cmd, out)
+			}
+			want := "panic: testing: Benchmark called during a go test benchmark run; use B.Run instead"
+			if !bytes.Contains(out, []byte(want)) {
+				t.Errorf("%v output does not contain %q:\n%s", cmd, want, out)
+			}
+		})
+	}
+}
+
+func BenchmarkNestedBenchmark(b *testing.B) {
+	if os.Getenv("GO_WANT_HELPER_PROCESS") != "1" {
+		b.Skip("helper benchmark for TestBenchmarkCalledDuringBenchmark")
+	}
+	testing.Benchmark(func(b *testing.B) {})
+}
+
+func BenchmarkNestedBenchmarkAfterRun(b *testing.B) {
+	if os.Getenv("GO_WANT_HELPER_PROCESS") != "1" {
+		b.Skip("helper benchmark for TestBenchmarkCalledDuringBenchmark")
+	}
+	b.Run("sub", func(b *testing.B) {})
+	testing.Benchmark(func(b *testing.B) {})
+}
+
+func TestBenchmarkConcurrentCalls(t *testing.T) {
+	results := make(chan testing.BenchmarkResult, 2)
+	for range 2 {
+		go func() {
+			results <- testing.Benchmark(func(b *testing.B) {
+				for b.Loop() {
+				}
+			})
+		}()
+	}
+	for range 2 {
+		if r := <-results; r.N == 0 {
+			t.Errorf("got N = 0, want > 0")
+		}
+	}
 }
