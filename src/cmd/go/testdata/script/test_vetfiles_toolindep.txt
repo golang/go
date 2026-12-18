@@ -1,0 +1,89 @@
+# Pass files do not depend on which other analyzers are linked into
+# the tool, so they are shared by invocations whose tools differ
+# ("Tool independence" in cmd/go/internal/work/analysis.go).
+
+[short] skip 'builds and runs an analysis tool'
+
+env GOEXPERIMENT=vetfiles
+
+# The tool links only facty, which runs on a and its dependency lib.
+! go test ./a
+stderr 'a.go:1:1: facty: 1 imports analyzed$'
+
+# This tool also links delta, so it is new, yet it analyzes only c.
+! go test -x ./a ./c
+stderr 'a.go:1:1: facty: 1 imports analyzed$'
+stderr 'c.go:1:1: delta$'
+stderr 'analysistool(\.exe)?"? "?-describe='
+stderr -count=1 'analysistool.* .*analysis\.cfg'
+
+# Back on the first tool, nothing is analyzed.
+! go test -x ./a
+stderr 'a.go:1:1: facty: 1 imports analyzed$'
+! stderr 'analysistool.* .*analysis\.cfg'
+
+-- go.mod --
+module example.com/m
+
+go 1.26
+-- facty/facty.go --
+// Package facty defines an analyzer that reports the number of
+// direct imports that have its fact.
+package facty
+
+import "go/analysis"
+
+type seen struct{ Path string }
+
+func (*seen) AFact() {}
+
+var Analyzer = &analysis.Analyzer{
+	Name:      "facty",
+	Doc:       "count the imports analyzed by facty",
+	FactTypes: []analysis.Fact{new(seen)},
+	Run: func(pass *analysis.Pass) (any, error) {
+		pass.ExportPackageFact(&seen{pass.Pkg.Path()})
+		n := 0
+		for _, imp := range pass.Pkg.Imports() {
+			if pass.ImportPackageFact(imp, new(seen)) {
+				n++
+			}
+		}
+		pass.Reportf(pass.Files[0].Package, "facty: %d imports analyzed", n)
+		return nil, nil
+	},
+}
+-- delta/delta.go --
+// Package delta defines an analyzer unrelated to facty.
+package delta
+
+import "go/analysis"
+
+var Analyzer = &analysis.Analyzer{
+	Name: "delta",
+	Doc:  "report the analyzer name",
+	Run: func(pass *analysis.Pass) (any, error) {
+		pass.Reportf(pass.Files[0].Package, "delta")
+		return nil, nil
+	},
+}
+-- lib/lib.go --
+package lib
+
+func F() {}
+-- a/a.go --
+package a
+
+import "example.com/m/lib"
+
+func G() { lib.F() }
+-- a/a_test.go --
+package a
+-- a/go.vet --
+enable . example.com/m/facty.Analyzer
+-- c/c.go --
+package c
+-- c/c_test.go --
+package c
+-- c/go.vet --
+enable . example.com/m/delta.Analyzer

@@ -51,22 +51,6 @@ cp beta_v2.go.txt beta/beta.go
 stderr 'a.go:1:1: beta v2: 1 imports analyzed$'
 stderr -count=2 'analysistool.* .*analysis\.cfg'
 
-# helper is required by two roots, beta (enabled for a) and gamma
-# (enabled for b). Its identity derives from the packages of the
-# variables from which it is reachable, so it depends on which of
-# them are linked into the tool: after go test ./..., which links
-# both, go test ./b, which links only gamma, re-analyzes b and lib.
-# Repeating it analyzes nothing.
-! go test ./...
-stderr 'b.go:1:1: gamma: 1 imports analyzed$'
-! go test -x ./b
-stderr 'b.go:1:1: gamma: 1 imports analyzed$'
-stderr 'analysistool(\.exe)?"? "?-describe='
-stderr -count=2 'analysistool.* .*analysis\.cfg'
-! go test -x ./b
-stderr 'b.go:1:1: gamma: 1 imports analyzed$'
-! stderr 'analysistool.* .*analysis\.cfg'
-
 # Declarations in an ancestor directory apply to the packages beneath
 # it ("./..."), but not to those in testdata or _ directories. The
 # ancestor (tree) need not contain a package.
@@ -163,25 +147,6 @@ var Analyzer = &analysis.Analyzer{
 		return nil, nil
 	},
 }
--- gamma/gamma.go --
-// Package gamma defines another analyzer that requires helper.
-package gamma
-
-import (
-	"go/analysis"
-
-	"example.com/m/helper"
-)
-
-var Analyzer = &analysis.Analyzer{
-	Name:     "gamma",
-	Doc:      "report the analyzer name and the result of helper",
-	Requires: []*analysis.Analyzer{helper.Analyzer},
-	Run: func(pass *analysis.Pass) (any, error) {
-		pass.Reportf(pass.Files[0].Package, "%s: %d imports analyzed", pass.Analyzer.Name, pass.ResultOf[helper.Analyzer].(int))
-		return nil, nil
-	},
-}
 -- lib/lib.go --
 package lib
 
@@ -215,16 +180,6 @@ enable . example.com/m/alpha.Analyzer
 enable . example.com/m/beta.Analyzer
 
 // A comment.
--- b/b.go --
-package b
-
-import "example.com/m/lib"
-
-func G() { lib.F() }
--- b/b_test.go --
-package b
--- b/go.vet --
-enable . example.com/m/gamma.Analyzer
 -- tree/go.vet --
 enable ./... example.com/m/alpha.Analyzer
 -- tree/sub/sub.go --

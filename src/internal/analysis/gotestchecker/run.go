@@ -224,6 +224,10 @@ func analyze(areq *protocol.AnalyzeRequest, vars []Var, prof *profiler) error {
 	//
 	// TODO(adonovan): opt: consider decoding each analyzer's facts
 	// concurrently with the execution of the other analyzers.
+	//
+	// Opening the pass files (one per direct import and fact-using
+	// analyzer) dominates this phase, but do not combine them per
+	// package (see "Tool independence" in cmd/go/internal/work/analysis.go).
 	var (
 		sets       = make(map[*analysis.Analyzer]*factSet)
 		depSkipped = make(map[*analysis.Analyzer]bool)

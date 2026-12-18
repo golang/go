@@ -77,6 +77,13 @@ package work
 // are linked into the tool.
 // Analyzers linked into the same tool are assumed not to interfere
 // with one another.
+//
+// Tool independence: likewise, the content of a pass file must not
+// depend on which other analyzers are linked into the tool, so that
+// "go test a b" followed by "go test a" is a cache hit even if the
+// set of analyzers changed and a new tool was built.
+// test_vetfiles_toolindep.txt checks this.
+// (The cost of this design is the need to open many small files.)
 
 import (
 	"bytes"

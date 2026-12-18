@@ -199,6 +199,9 @@ type ModuleError struct {
 // A Pass holds the results of an analyzer on a package (a "pass"). A
 // pass file is the encoding of a Pass (see [WritePass]).
 //
+// Is is the unit of caching in the go build system; see "Tool
+// independence" in cmd/go/internal/work/analysis.go.
+//
 // A pass that failed or was skipped has no facts, and its dependent
 // passes (the same analyzer on importers, if it uses facts, and the
 // analyzers that require it on the same package) are skipped. Each
