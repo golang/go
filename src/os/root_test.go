@@ -1989,6 +1989,121 @@ func TestRootRemoveDot(t *testing.T) {
 	}
 }
 
+func TestRootRemoveAllDotDot(t *testing.T) {
+	setup := func(t *testing.T) (string, *os.Root) {
+		t.Helper()
+		dir := t.TempDir()
+		for _, sub := range []string{"sub", "a/b", "other_user"} {
+			if err := os.MkdirAll(filepath.Join(dir, sub), 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for _, file := range []string{"important.txt", "sub/child.txt", "other_user/data.txt"} {
+			if err := os.WriteFile(filepath.Join(dir, file), []byte("keep"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		root, err := os.OpenRoot(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { root.Close() })
+		return dir, root
+	}
+
+	assertIntact := func(t *testing.T, dir string) {
+		t.Helper()
+		for _, file := range []string{"important.txt", "sub/child.txt", "other_user/data.txt"} {
+			if _, err := os.Stat(filepath.Join(dir, file)); err != nil {
+				t.Errorf("file %q was unexpectedly deleted: %v", file, err)
+			}
+		}
+	}
+
+	for _, name := range []string{
+		".",
+		"sub/..",
+		"sub/..///",
+		"a/b/../..",
+	} {
+		t.Run("reject_"+name, func(t *testing.T) {
+			dir, root := setup(t)
+			err := root.RemoveAll(name)
+			if !errors.Is(err, syscall.EINVAL) {
+				t.Errorf("root.RemoveAll(%q) = %v, want EINVAL", name, err)
+			}
+			assertIntact(t, dir)
+		})
+	}
+
+	t.Run("control_nonexistent_dotdot", func(t *testing.T) {
+		dir, root := setup(t)
+		if err := root.RemoveAll("nonexistent/.."); err != nil {
+			t.Errorf(`root.RemoveAll("nonexistent/..") = %v, want nil`, err)
+		}
+		assertIntact(t, dir)
+	})
+
+	if testenv.HasSymlink() {
+		for _, tc := range []struct {
+			name     string
+			link     string
+			target   string
+			remove   string
+			wantErr  error
+			wantLink bool
+		}{
+			{
+				name:     "symlink_dir_dotdot",
+				link:     "link",
+				target:   "sub",
+				remove:   "link/..",
+				wantErr:  syscall.EINVAL,
+				wantLink: true,
+			},
+			{
+				name:     "symlink_dot_dotdot",
+				link:     "sub/dotlink",
+				target:   ".",
+				remove:   "sub/dotlink/..",
+				wantErr:  syscall.EINVAL,
+				wantLink: true,
+			},
+			{
+				name:     "control_unlink_symlink_to_root",
+				link:     "link_to_root",
+				target:   ".",
+				remove:   "link_to_root",
+				wantErr:  nil,
+				wantLink: false,
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				dir, root := setup(t)
+				if err := os.Symlink(tc.target, filepath.Join(dir, tc.link)); err != nil {
+					t.Fatal(err)
+				}
+				err := root.RemoveAll(tc.remove)
+				if tc.wantErr != nil {
+					if !errors.Is(err, tc.wantErr) {
+						t.Errorf("root.RemoveAll(%q) = %v, want %v", tc.remove, err, tc.wantErr)
+					}
+				} else if err != nil {
+					t.Errorf("root.RemoveAll(%q) = %v, want nil", tc.remove, err)
+				}
+				assertIntact(t, dir)
+				_, lerr := os.Lstat(filepath.Join(dir, tc.link))
+				if tc.wantLink && lerr != nil {
+					t.Errorf("symlink %q was unexpectedly deleted: %v", tc.link, lerr)
+				}
+				if !tc.wantLink && !errors.Is(lerr, os.ErrNotExist) {
+					t.Errorf("symlink %q still exists (lstat err = %v), want removed", tc.link, lerr)
+				}
+			})
+		}
+	}
+}
+
 func TestRootWriteReadFile(t *testing.T) {
 	dir := t.TempDir()
 	root, err := os.OpenRoot(dir)

@@ -8,7 +8,6 @@ package os
 
 import (
 	"errors"
-	"internal/filepathlite"
 	"internal/stringslite"
 	"sync/atomic"
 	"syscall"
@@ -176,15 +175,22 @@ func rootMkdirAll(r *Root, name string, perm FileMode) error {
 	return nil
 }
 
+func isRootPath(r *Root, name string) bool {
+	fi, err := Lstat(joinPath(r.root.name, name))
+	if err != nil {
+		return false
+	}
+	rootfi, err := Stat(r.root.name)
+	return err == nil && SameFile(fi, rootfi)
+}
+
 func rootRemove(r *Root, name string) error {
 	if err := checkPathEscapesLstat(r, name); err != nil {
 		return &PathError{Op: "removeat", Path: name, Err: err}
 	}
-	if endsWithDot(name) {
-		// We don't want to permit removing the root itself, so check for that.
-		if filepathlite.Clean(name) == "." {
-			return &PathError{Op: "removeat", Path: name, Err: errPathEscapes}
-		}
+	if isRootPath(r, name) {
+		// We don't want to permit removing the root itself.
+		return &PathError{Op: "removeat", Path: name, Err: errPathEscapes}
 	}
 	if err := Remove(joinPath(r.root.name, name)); err != nil {
 		return &PathError{Op: "removeat", Path: name, Err: underlyingError(err)}
@@ -209,6 +215,10 @@ func rootRemoveAll(r *Root, name string) error {
 			return nil
 		}
 		return &PathError{Op: "RemoveAll", Path: name, Err: err}
+	}
+	if isRootPath(r, name) {
+		// Do not permit removing the root itself or wiping its contents.
+		return &PathError{Op: "RemoveAll", Path: name, Err: syscall.EINVAL}
 	}
 	if err := RemoveAll(joinPath(r.root.name, name)); err != nil {
 		return &PathError{Op: "RemoveAll", Path: name, Err: underlyingError(err)}
