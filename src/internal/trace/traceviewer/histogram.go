@@ -33,7 +33,7 @@ func (h *TimeHistogram) Add(d time.Duration) {
 		h.Buckets = h.Buckets[:cap(h.Buckets)]
 	}
 	h.Buckets[bucket]++
-	if bucket < h.MinBucket || h.MaxBucket == 0 {
+	if bucket < h.MinBucket || h.Count == 0 {
 		h.MinBucket = bucket
 	}
 	if bucket > h.MaxBucket {
