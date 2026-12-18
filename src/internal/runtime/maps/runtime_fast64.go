@@ -289,11 +289,6 @@ outer:
 				t.growthLeft++ // will be decremented below to become a no-op.
 			}
 
-			// If we have no space left, first try to remove some tombstones.
-			if t.growthLeft == 0 {
-				t.pruneTombstones(typ, m)
-			}
-
 			// If there is room left to grow, just insert the new entry.
 			if t.growthLeft > 0 {
 				slotKey := g.key(typ, i)
@@ -505,10 +500,6 @@ outer:
 				g = firstDeletedGroup
 				i = firstDeletedSlot
 				t.growthLeft++ // will be decremented below to become a no-op.
-			}
-
-			if t.growthLeft == 0 {
-				t.pruneTombstones(typ, m)
 			}
 
 			// If there is room left to grow, just insert the new entry.
