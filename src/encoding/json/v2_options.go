@@ -481,6 +481,8 @@ func ParseTimeWithLooseRFC3339(v bool) Options {
 //   - When unmarshaling, a semantic error does not immediately terminate the
 //     unmarshal procedure, but rather evaluation continues.
 //     When unmarshal returns, only the first semantic error is reported.
+//     However, an error reported by a user-defined unmarshal method
+//     still terminates unmarshal and is reported instead.
 //     In contrast, the v2 semantic is to terminate unmarshal the moment
 //     an error is encountered.
 //
