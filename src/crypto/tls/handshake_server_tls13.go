@@ -577,7 +577,7 @@ func (hs *serverHandshakeStateTLS13) doHelloRetryRequest(selectedGroup CurveID) 
 		}
 		var acceptConfirmation []byte
 		subtle.WithDataIndependentTiming(func() {
-			acceptConfirmation = tls13.ExpandLabel(h, prf, "hrr ech accept confirmation", confTranscript.Sum(nil), 8)
+			acceptConfirmation = tls13.ExpandLabel(h, prf, hrrECHAcceptConfirmationLabel, confTranscript.Sum(nil), 8)
 		})
 		helloRetryRequest.encryptedClientHello = acceptConfirmation
 	}
@@ -614,7 +614,7 @@ func (hs *serverHandshakeStateTLS13) doHelloRetryRequest(selectedGroup CurveID) 
 			return nil, errors.New("tls: client sent invalid encrypted client hello extension")
 		}
 
-		if echType == outerECHExt && hs.echContext.inner || echType == innerECHExt && !hs.echContext.inner {
+		if (echType == outerECHExt && hs.echContext.inner) || (echType == innerECHExt && !hs.echContext.inner) {
 			c.sendAlert(alertDecodeError)
 			return nil, errors.New("tls: unexpected switch in encrypted client hello extension type")
 		}
@@ -729,7 +729,7 @@ func (hs *serverHandshakeStateTLS13) sendServerParameters() error {
 	c := hs.c
 
 	if hs.echContext != nil {
-		copy(hs.hello.random[32-8:], make([]byte, 8))
+		copy(hs.hello.random[24:], make([]byte, 8))
 		echTranscript := cloneHash(hs.transcript, hs.suite.hash)
 		echTranscript.Write(hs.clientHello.original)
 		if err := transcriptMsg(hs.hello, echTranscript); err != nil {
@@ -743,8 +743,8 @@ func (hs *serverHandshakeStateTLS13) sendServerParameters() error {
 			return err
 		}
 		subtle.WithDataIndependentTiming(func() {
-			acceptConfirmation := tls13.ExpandLabel(h, prk, "ech accept confirmation", echTranscript.Sum(nil), 8)
-			copy(hs.hello.random[32-8:], acceptConfirmation)
+			acceptConfirmation := tls13.ExpandLabel(h, prk, echAcceptConfirmationLabel, echTranscript.Sum(nil), 8)
+			copy(hs.hello.random[24:], acceptConfirmation)
 		})
 	}
 
