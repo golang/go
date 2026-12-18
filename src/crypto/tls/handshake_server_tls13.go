@@ -1042,6 +1042,7 @@ func (c *Conn) sendSessionTicket(earlyData bool, extra [][]byte) error {
 
 	if earlyData {
 		// RFC 9001, Section 4.6.1
+		m.earlyData = true
 		m.maxEarlyData = 0xffffffff
 	}
 

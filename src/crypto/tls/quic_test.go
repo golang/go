@@ -15,6 +15,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"golang.org/x/crypto/cryptobyte"
 )
 
 type testQUICConn struct {
@@ -420,6 +422,65 @@ func TestQUICPostHandshakeMessageTooLarge(t *testing.T) {
 		byte(size),
 	}); err == nil {
 		t.Fatalf("%v-byte post-handshake message: got no error, want one", size)
+	}
+}
+
+func TestQUICNewSessionTicketEarlyData(t *testing.T) {
+	// RFC 9001, Section 4.6.1: a client must reject a NewSessionTicket whose
+	// early_data extension has any max_early_data_size other than 0xffffffff,
+	// including 0.
+	for _, test := range []struct {
+		name    string
+		ext     bool
+		size    uint32
+		wantErr bool
+	}{
+		{"absent", false, 0, false},
+		{"0xffffffff", true, 0xffffffff, false},
+		{"0", true, 0, true},
+		{"16384", true, 16384, true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			clientConfig := &QUICConfig{TLSConfig: testConfigClient()}
+			clientConfig.TLSConfig.MinVersion = VersionTLS13
+			clientConfig.TLSConfig.ClientSessionCache = NewLRUClientSessionCache(1)
+			serverConfig := &QUICConfig{TLSConfig: testConfigServer()}
+			serverConfig.TLSConfig.MinVersion = VersionTLS13
+			cli := newTestQUICClient(t, clientConfig)
+			cli.conn.SetTransportParameters(nil)
+			srv := newTestQUICServer(t, serverConfig)
+			srv.conn.SetTransportParameters(nil)
+			if err := runTestQUICConnection(context.Background(), cli, srv, nil); err != nil {
+				t.Fatalf("error during connection handshake: %v", err)
+			}
+
+			var b cryptobyte.Builder
+			b.AddUint8(typeNewSessionTicket)
+			b.AddUint24LengthPrefixed(func(b *cryptobyte.Builder) {
+				b.AddUint32(3600) // lifetime
+				b.AddUint32(0)    // age_add
+				b.AddUint8LengthPrefixed(func(b *cryptobyte.Builder) {})
+				b.AddUint16LengthPrefixed(func(b *cryptobyte.Builder) {
+					b.AddBytes([]byte("ticket"))
+				})
+				b.AddUint16LengthPrefixed(func(b *cryptobyte.Builder) {
+					if test.ext {
+						b.AddUint16(extensionEarlyData)
+						b.AddUint16LengthPrefixed(func(b *cryptobyte.Builder) {
+							b.AddUint32(test.size)
+						})
+					}
+				})
+			})
+			msg, err := b.Bytes()
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = cli.conn.HandleData(QUICEncryptionLevelApplication, msg)
+			if gotErr := err != nil; gotErr != test.wantErr {
+				t.Errorf("HandleData(NewSessionTicket) = %v, want error: %v", err, test.wantErr)
+			}
+		})
 	}
 }
 

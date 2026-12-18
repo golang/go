@@ -452,6 +452,7 @@ func (*newSessionTicketMsgTLS13) Generate(rand *rand.Rand, size int) reflect.Val
 	m.nonce = randomBytes(rand.Intn(100), rand)
 	m.label = randomBytes(rand.Intn(1000), rand)
 	if rand.Intn(10) > 5 {
+		m.earlyData = true
 		m.maxEarlyData = uint32(rand.Intn(500000))
 	}
 	return reflect.ValueOf(m)
