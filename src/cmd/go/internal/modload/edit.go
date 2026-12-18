@@ -416,8 +416,9 @@ func editRequirements(ld *Loader, ctx context.Context, rs *Requirements, tryUpgr
 			rejectedRoot[m] = true
 			prev := m
 			for {
-				prev, err = previousVersion(ld, ctx, prev)
-				if gover.ModCompare(m.Path, m.Version, origV) > 0 && (gover.ModCompare(m.Path, prev.Version, origV) < 0 || err != nil) {
+				cur := prev
+				prev, err = previousVersion(ld, ctx, cur)
+				if gover.ModCompare(m.Path, cur.Version, origV) > 0 && (gover.ModCompare(m.Path, prev.Version, origV) < 0 || err != nil) {
 					// previousVersion skipped over origV. Insert it into the order.
 					prev.Version = origV
 				} else if err != nil {
