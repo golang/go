@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 
+	"cmd/go/internal/gover"
+
 	"golang.org/x/mod/module"
 )
 
@@ -583,6 +585,17 @@ func Test(t *testing.T) {
 		t.Fatalf("bad line: %q", line)
 	}
 	flush()
+}
+
+func TestWalkBreadthFirstDuplicateRoots(t *testing.T) {
+	a := module.Version{Path: "example.com/a", Version: "v1.0.0"}
+	b := module.Version{Path: "example.com/b", Version: "v1.0.0"}
+	g := NewGraph(gover.ModCompare, []module.Version{a, b, a})
+	var visited []module.Version
+	g.WalkBreadthFirst(func(m module.Version) { visited = append(visited, m) })
+	if want := []module.Version{a, b}; !reflect.DeepEqual(visited, want) {
+		t.Errorf("WalkBreadthFirst visited %v; want %v", visited, want)
+	}
 }
 
 type reqsMap map[module.Version][]module.Version
