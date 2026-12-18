@@ -1296,6 +1296,7 @@ func mapKeyWithUniqueRepresentation(k reflect.Kind, allowInvalidUTF8 bool) bool 
 }
 
 var errNilField = errors.New("cannot set embedded pointer to unexported struct type")
+var errUnsettableField = errors.New("cannot set embedded field of unexported struct type")
 var errInvalidStringTag = errors.New("invalid use of `string` tag option")
 
 // TODO(go.dev/issue/81380): Inlining this function prevents the closures
@@ -1544,6 +1545,15 @@ func makeStructUnmarshaler(t reflect.Type) *unmarshaler {
 		switch k {
 		case 'n':
 			if !uo.Flags.Get(jsonflags.MergeWithLegacySemantics) {
+				// An embedded field of an unexported struct type with
+				// an explicit JSON name cannot be set as a whole,
+				// even though its exported fields can be.
+				if !va.CanSet() {
+					if va.IsZero() {
+						return nil
+					}
+					return newUnmarshalErrorAfter(dec, t, errUnsettableField)
+				}
 				va.SetZero()
 			}
 			return nil
@@ -2053,6 +2063,16 @@ func makePointerUnmarshaler(t reflect.Type) *unmarshaler {
 			if _, err := dec.ReadToken(); err != nil {
 				return err
 			}
+			// An embedded pointer to an unexported struct type
+			// with an explicit JSON name cannot be set.
+			// There is nothing to do if it is already nil.
+			// The legacy semantics leave a non-nil pointer unchanged.
+			if !va.CanSet() {
+				if va.IsNil() || uo.Flags.Get(jsonflags.MergeWithLegacySemantics) {
+					return nil
+				}
+				return newUnmarshalErrorAfter(dec, t, errNilField)
+			}
 			va.SetZero()
 			return nil
 		}
@@ -2068,6 +2088,9 @@ func makePointerUnmarshaler(t reflect.Type) *unmarshaler {
 			unmarshal, _ = uo.Unmarshalers.(*Unmarshalers).lookup(unmarshal, t.Elem())
 		}
 		if va.IsNil() {
+			if !va.CanSet() {
+				return newUnmarshalErrorBeforeWithSkipping(dec, t, errNilField)
+			}
 			va.Set(reflect.New(t.Elem()))
 		}
 		v := alwaysAddressableValue{va.Elem(), false} // dereferenced pointer is always addressable

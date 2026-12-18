@@ -2708,6 +2708,10 @@ func TestUnmarshalEmbeddedUnexported(t *testing.T) {
 		S9 struct {
 			unexportedWithMethods `json:"embed"`
 		}
+		S10 struct {
+			*embed1 `json:"embed1"`
+			R       int
+		}
 	)
 
 	tests := []struct {
@@ -2798,6 +2802,39 @@ func TestUnmarshalEmbeddedUnexported(t *testing.T) {
 		in:       `{"embed": {}}`,
 		ptr:      new(S9),
 		out:      &S9{},
+	}, {
+		// Issue 83868, a named embedded pointer to an unexported struct type
+		// cannot be allocated, so report an error rather than panicking.
+		CaseName: Name(""),
+		in:       `{"embed1": {"Q": 1}, "R": 2}`,
+		ptr:      new(S10),
+		out:      &S10{R: 2},
+		err: &UnmarshalTypeError{
+			Value:  "object",
+			Type:   reflect.TypeFor[*embed1](),
+			Offset: len64(`{"embed1": `),
+			Struct: "S10",
+			Field:  "embed1",
+			Err:    errors.New("cannot set embedded pointer to unexported struct type"),
+		},
+	}, {
+		// Issue 83868, null leaves a nil pointer as is.
+		CaseName: Name(""),
+		in:       `{"embed1": null, "R": 2}`,
+		ptr:      new(S10),
+		out:      &S10{R: 2},
+	}, {
+		// Issue 83868, null leaves a non-nil pointer as is.
+		CaseName: Name(""),
+		in:       `{"embed1": null, "R": 2}`,
+		ptr:      &S10{embed1: &embed1{Q: 1}},
+		out:      &S10{embed1: &embed1{Q: 1}, R: 2},
+	}, {
+		// Issue 83868, a non-nil pointer can still be decoded into.
+		CaseName: Name(""),
+		in:       `{"embed1": {"Q": 1}, "R": 2}`,
+		ptr:      &S10{embed1: new(embed1)},
+		out:      &S10{embed1: &embed1{Q: 1}, R: 2},
 	}}
 	for _, tt := range tests {
 		t.Run(tt.Name, func(t *testing.T) {
