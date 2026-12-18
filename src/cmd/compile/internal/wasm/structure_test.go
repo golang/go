@@ -43,6 +43,28 @@ func Switch(n int) int {
 	return n
 }
 
+func JumpTable(n int) int {
+	switch n {
+	case 0:
+		return callee(0)
+	case 1:
+		return callee(1)
+	case 2:
+		return callee(2)
+	case 3:
+		return callee(3)
+	case 4:
+		return callee(4)
+	case 5:
+		return callee(5)
+	case 6:
+		return callee(6)
+	case 7:
+		return callee(7)
+	}
+	return n
+}
+
 func DeferLoop(n int) (r int) {
 	for i := 0; i < n; i++ {
 		defer func() { r += callee(i) }()
@@ -107,11 +129,20 @@ func structureListing(t *testing.T, gowasm, gcflags string) map[string][]string 
 	return funcs
 }
 
-// usesDispatch reports whether a function's listing uses BrTable or sets
-// PC_B, as the dispatch loop does.
+// usesDispatch reports whether a function's listing reads or sets PC_B,
+// as the dispatch loop does.
 func usesDispatch(ins []string) bool {
 	for _, in := range ins {
-		if in == "BrTable" || strings.HasPrefix(in, "BrTable\t") || strings.HasPrefix(in, "Set\tPC_B") {
+		if strings.HasPrefix(in, "Get\tPC_B") || strings.HasPrefix(in, "Set\tPC_B") {
+			return true
+		}
+	}
+	return false
+}
+
+func hasBrTable(ins []string) bool {
+	for _, in := range ins {
+		if in == "BrTable" || strings.HasPrefix(in, "BrTable\t") {
 			return true
 		}
 	}
@@ -124,7 +155,7 @@ func usesDispatch(ins []string) bool {
 // -N -l, all functions keep the dispatch loop. Short mode checks only the
 // default GOWASM=stackswitch build.
 func TestStructuredControlFlow(t *testing.T) {
-	funcs := []string{"p.Loop", "p.Switch", "p.DeferLoop"}
+	funcs := []string{"p.Loop", "p.Switch", "p.JumpTable", "p.DeferLoop"}
 	for _, tc := range []struct {
 		gowasm, gcflags string
 		structured      bool
@@ -147,6 +178,9 @@ func TestStructuredControlFlow(t *testing.T) {
 			if got := !usesDispatch(ins); got != tc.structured {
 				t.Errorf("GOWASM=%s %s: %s structured = %v, want %v", tc.gowasm, tc.gcflags, name, got, tc.structured)
 			}
+		}
+		if tc.structured && !hasBrTable(listing["p.JumpTable"]) {
+			t.Errorf("GOWASM=%s %s: p.JumpTable did not emit BrTable", tc.gowasm, tc.gcflags)
 		}
 		if ins := listing["p.Irreducible"]; !usesDispatch(ins) {
 			t.Errorf("GOWASM=%s %s: p.Irreducible does not use the dispatch loop", tc.gowasm, tc.gcflags)
