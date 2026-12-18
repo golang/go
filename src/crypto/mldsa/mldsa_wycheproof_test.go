@@ -334,12 +334,20 @@ func TestMLDSANoSeedWycheproof(t *testing.T) {
 					t.Parallel()
 
 					shouldPass := wycheproof.ShouldPass(t, tv.Result, tv.Flags, nil)
+					// InvalidContext vectors have a valid key, and this test
+					// only parses the key.
+					if slices.Contains(tv.Flags, "InvalidContext") {
+						shouldPass = true
+					}
 					priv, err := internalmldsa.TestingOnlyNewPrivateKeyFromSemiExpanded(privateKey)
 					if err != nil {
 						if shouldPass {
 							t.Fatalf("TestingOnlyNewPrivateKeyFromSemiExpanded: %v", err)
 						}
 						return
+					}
+					if !shouldPass {
+						t.Fatalf("TestingOnlyNewPrivateKeyFromSemiExpanded unexpectedly succeeded")
 					}
 
 					if expectedPublicKey != nil && !bytes.Equal(priv.PublicKey().Bytes(), expectedPublicKey) {
