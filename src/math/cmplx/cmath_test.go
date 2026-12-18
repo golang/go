@@ -1475,6 +1475,26 @@ func TestTanh(t *testing.T) {
 	}
 }
 
+func TestTanOverflow(t *testing.T) {
+	// cosh(711) overflows, but these results don't.
+	const s = 2.9947413870982e-309 // 2*sin(2)*exp(-711)
+	near := func(a, b complex128) bool {
+		return tolerance(real(a), real(b), 1e-14) && tolerance(imag(a), imag(b), 1e-14)
+	}
+	for _, y := range []float64{355.5, -355.5} {
+		u := math.Copysign(1, y)
+		if got, want := Tan(complex(1, y)), complex(s, u); !near(got, want) {
+			t.Errorf("Tan(%g) = %g, want %g", complex(1, y), got, want)
+		}
+		if got, want := Tanh(complex(y, 1)), complex(u, s); !near(got, want) {
+			t.Errorf("Tanh(%g) = %g, want %g", complex(y, 1), got, want)
+		}
+		if got, want := Cot(complex(1, y)), complex(s, -u); !near(got, want) {
+			t.Errorf("Cot(%g) = %g, want %g", complex(1, y), got, want)
+		}
+	}
+}
+
 // See issue 17577
 func TestInfiniteLoopIntanSeries(t *testing.T) {
 	want := Inf()
