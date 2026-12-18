@@ -284,10 +284,36 @@ func runtime_mapassign_faststr(typ *abi.MapType, m *Map, key string) unsafe.Poin
 	m.writing ^= 1 // toggle, see comment on writing
 
 	if m.dirPtr == nil {
-		m.growToSmall(typ)
+		data := newobject(typ.Group)
+		m.dirPtr = data
+		g := groupReference{data: data}
+		if !goarch.BigEndian {
+			*g.ctrls() = ctrlGroup((bitsetEmpty &^ 0xff) | uint64(h2(hash)))
+		} else {
+			g.ctrls().setEmpty()
+			g.ctrls().set(0, ctrl(h2(hash)))
+		}
+		*(*string)(g.key(typ, 0)) = key
+		m.used = 1
+		if m.writing == 0 {
+			fatal("concurrent map writes")
+		}
+		m.writing ^= 1
+		return g.elem(typ, 0)
 	}
 
 	if m.dirLen == 0 {
+		if m.used == 0 {
+			g := groupReference{data: m.dirPtr}
+			*(*string)(g.key(typ, 0)) = key
+			g.ctrls().set(0, ctrl(h2(hash)))
+			m.used = 1
+			if m.writing == 0 {
+				fatal("concurrent map writes")
+			}
+			m.writing ^= 1
+			return g.elem(typ, 0)
+		}
 		elem := m.putSlotSmallFastStr(typ, hash, key)
 		if elem == nil {
 			// Can't fit another entry, grow to full size map.
