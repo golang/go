@@ -466,6 +466,7 @@ var multiTests = []ScanfMultiTest{
 
 	// Errors
 	{"%t", "23 18", args(&i), nil, "bad verb"},
+	{"%t", "yes", args(&truth), nil, "syntax error scanning boolean"},
 	{"%d %d %d", "23 18", args(&i, &j), args(23, 18), "too few operands"},
 	{"%d %d", "23 18 27", args(&i, &j, &k), args(23, 18), "too many operands"},
 	{"%c", "\u0100", args(&int8Val), nil, "overflow"},
