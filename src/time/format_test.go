@@ -303,7 +303,7 @@ var parseTests = []ParseTest{
 	{"Janet", "Hi Janet, the Month is January: Jan _2 15:04:05 2006", "Hi Janet, the Month is February: Feb  4 21:00:57 2010", false, true, 1, 0},
 
 	// GMT with offset.
-	{"GMT-8", UnixDate, "Fri Feb  5 05:00:57 GMT-8 2010", true, true, 1, 0},
+	{"GMT-8", UnixDate, "Thu Feb  4 21:00:57 GMT-8 2010", true, true, 1, 0},
 	// GMT followed by a numeric zone offset.
 	{"GMT-0800", "Mon Jan _2 15:04:05 MST-0700 2006", "Thu Feb  4 21:00:57 GMT-0800 2010", true, true, 1, 0},
 	// A numeric zone abbreviation denotes its offset; see issue 26032.
@@ -650,6 +650,30 @@ func TestParseTimeZone(t *testing.T) {
 			t.Errorf("expected %t for %q got %t", test.ok, test.value, ok)
 		} else if length != test.length {
 			t.Errorf("expected %d for %q got %d", test.length, test.value, length)
+		}
+	}
+}
+
+func TestParseGMTOffset(t *testing.T) {
+	for _, tt := range []struct {
+		zone   string
+		offset string
+	}{
+		{"GMT+2", "+0200"},
+		{"GMT-8", "-0800"},
+	} {
+		const layout = "2006-01-02 15:04 MST"
+		const date = "2022-08-24 00:00 "
+		got, err := ParseInLocation(layout, date+tt.zone, UTC)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want, err := ParseInLocation("2006-01-02 15:04 -0700", date+tt.offset, UTC)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !got.Equal(want) || got.Format(layout) != date+tt.zone {
+			t.Errorf("ParseInLocation(%q) = %v, want %v with zone name %q", date+tt.zone, got, want, tt.zone)
 		}
 	}
 }
