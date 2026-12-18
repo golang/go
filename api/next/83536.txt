@@ -1,0 +1,1 @@
+pkg database/sql, type DBStats struct, InUseDuration time.Duration #83536

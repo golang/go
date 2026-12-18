@@ -542,6 +542,10 @@ type DB struct {
 	maxIdleTimeClosed int64 // Total number of connections closed due to idle time.
 	maxLifetimeClosed int64 // Total number of connections closed due to max connection lifetime limit.
 
+	numInUse      int           // number of connections in use
+	inUseDuration time.Duration // total time connections were in use, as of inUseSince
+	inUseSince    time.Time     // time inUseDuration was last updated
+
 	stop func() // stop cancels the connection opener.
 }
 
@@ -674,6 +678,11 @@ func (dc *driverConn) Close() error {
 	// And now updates that require holding dc.mu.Lock.
 	dc.db.mu.Lock()
 	dc.dbmuClosed = true
+	if dc.inUse {
+		// The connection is being discarded without going through putConn.
+		dc.inUse = false
+		dc.db.addInUseLocked(time.Now(), -1)
+	}
 	fn := dc.db.removeDepLocked(dc, dc)
 	dc.db.mu.Unlock()
 	return fn()
@@ -1211,6 +1220,7 @@ type DBStats struct {
 	// Counters
 	WaitCount         int64         // The total number of connections waited for.
 	WaitDuration      time.Duration // The total time blocked waiting for a new connection.
+	InUseDuration     time.Duration // The total time connections have been in use, including those still in use.
 	MaxIdleClosed     int64         // The total number of connections closed due to SetMaxIdleConns.
 	MaxIdleTimeClosed int64         // The total number of connections closed due to SetConnMaxIdleTime.
 	MaxLifetimeClosed int64         // The total number of connections closed due to SetConnMaxLifetime.
@@ -1232,11 +1242,21 @@ func (db *DB) Stats() DBStats {
 
 		WaitCount:         db.waitCount,
 		WaitDuration:      time.Duration(wait),
+		InUseDuration:     db.inUseDuration + time.Duration(db.numInUse)*time.Since(db.inUseSince),
 		MaxIdleClosed:     db.maxIdleClosed,
 		MaxIdleTimeClosed: db.maxIdleTimeClosed,
 		MaxLifetimeClosed: db.maxLifetimeClosed,
 	}
 	return stats
+}
+
+// addInUseLocked adds delta to the number of connections in use.
+// It first charges the connections in use for the time elapsed
+// since the last call, so that inUseDuration is current as of now.
+func (db *DB) addInUseLocked(now time.Time, delta int) {
+	db.inUseDuration += time.Duration(db.numInUse) * now.Sub(db.inUseSince)
+	db.inUseSince = now
+	db.numInUse += delta
 }
 
 // Assumes db.mu is locked.
@@ -1341,6 +1361,7 @@ func (db *DB) conn(ctx context.Context, strategy connReuseStrategy) (*driverConn
 		conn := db.freeConn[last]
 		db.freeConn = db.freeConn[:last]
 		conn.inUse = true
+		db.addInUseLocked(time.Now(), 1)
 		if conn.expired(lifetime) {
 			db.maxLifetimeClosed++
 			db.mu.Unlock()
@@ -1450,6 +1471,7 @@ func (db *DB) conn(ctx context.Context, strategy connReuseStrategy) (*driverConn
 		inUse:      true,
 	}
 	db.addDepLocked(dc, dc)
+	db.addInUseLocked(dc.returnedAt, 1)
 	db.mu.Unlock()
 	return dc, nil
 }
@@ -1507,6 +1529,7 @@ func (db *DB) putConn(dc *driverConn, err error, resetSession bool) {
 	}
 	dc.inUse = false
 	dc.returnedAt = time.Now()
+	db.addInUseLocked(dc.returnedAt, -1)
 
 	for _, fn := range dc.onPut {
 		fn()
@@ -1554,6 +1577,8 @@ func (db *DB) putConnDBLocked(dc *driverConn, err error) bool {
 	if req, ok := db.connRequests.TakeRandom(); ok {
 		if err == nil {
 			dc.inUse = true
+			// Both callers have just set dc.returnedAt to the current time.
+			db.addInUseLocked(dc.returnedAt, 1)
 		}
 		req <- connRequest{
 			conn: dc,
