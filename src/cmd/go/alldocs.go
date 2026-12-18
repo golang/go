@@ -3233,9 +3233,12 @@
 // - Directories that contain a go.mod file
 // - Directories matching an ignore directive in a module's go.mod file
 //
-// These can be included by either using them in the prefix,
-// or changing into the directories. For example, "./..." won't
-// match a "./testdata/foo" package, but "./testdata/..." will.
+// Directories named "testdata", directories beginning with "_" or ".",
+// and directories matching an ignore directive are excluded even when
+// they appear in the prefix: "./testdata/..." matches no packages.
+// A package in such a directory can still be matched by its directory
+// path, such as "./testdata/foo". Except for ignored directories, it
+// can also be matched by changing into the directory and using "./...".
 //
 // Directories containing other go modules,
 // which are denoted by the presence of a go.mod file,
