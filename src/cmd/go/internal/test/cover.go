@@ -7,10 +7,14 @@ package test
 import (
 	"cmd/go/internal/base"
 	"cmd/go/internal/cfg"
+	"cmd/go/internal/work"
+	"cmd/internal/robustio"
 	"fmt"
+	"internal/coverage"
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 )
 
@@ -83,4 +87,104 @@ func closeCoverProfile() {
 	if err := coverMerge.f.Close(); err != nil {
 		base.Errorf("closing coverage profile: %v", err)
 	}
+}
+
+// testCoverDir is the directory, from the GOCOVERDIR environment variable,
+// into which the coverage data files of the tests are copied. It is empty
+// if the files are not copied.
+var testCoverDir string
+
+// initCoverDir sets testCoverDir. It must be run before any calls to
+// copyCoverData or copyCoverFile.
+func initCoverDir() {
+	dir := os.Getenv("GOCOVERDIR")
+	if dir == "" || !cfg.BuildCover || testC {
+		return
+	}
+	// Test binaries run in the directories of their packages, so a relative
+	// path is resolved once, against the directory of the go command.
+	if !filepath.IsAbs(dir) {
+		dir = filepath.Join(base.Cwd(), dir)
+	}
+	fi, err := os.Stat(dir)
+	if err != nil {
+		base.Fatalf("GOCOVERDIR: %v", err)
+	}
+	if !fi.IsDir() {
+		base.Fatalf("GOCOVERDIR: %s is not a directory", dir)
+	}
+	testCoverDir = dir
+}
+
+// copyCoverData copies the coverage data files in directory dir, the
+// meta-data and counter data files which a test binary and the programs
+// it runs write, into testCoverDir.
+func copyCoverData(sh *work.Shell, dir string) error {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return err
+	}
+	for _, e := range entries {
+		name := e.Name()
+		// Other files in dir, like temporary files of programs which
+		// failed to write their coverage data, are not coverage data.
+		if !strings.HasPrefix(name, coverage.MetaFilePref+".") && !strings.HasPrefix(name, coverage.CounterFilePref+".") {
+			continue
+		}
+		if err := copyCoverFile(sh, filepath.Join(dir, name)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// copyCoverFile copies the coverage data file src into testCoverDir under
+// the same name. It replaces an existing file of that name atomically, so
+// that tests which run in parallel never see a partially written file.
+func copyCoverFile(sh *work.Shell, src string) error {
+	name := filepath.Base(src)
+	dst := filepath.Join(testCoverDir, name)
+	if cfg.BuildN || cfg.BuildX {
+		sh.ShowCmd("", "cp %s %s", src, dst)
+		if cfg.BuildN {
+			return nil
+		}
+	}
+	data, err := os.ReadFile(src)
+	if err != nil {
+		return err
+	}
+	// Tests running in parallel can copy the same meta-data file.
+	if sameFileContent(dst, data) {
+		return nil
+	}
+	// Temporary files have names which coverage tools do not read.
+	f, err := os.CreateTemp(testCoverDir, "tmp."+name+".*")
+	if err != nil {
+		return err
+	}
+	tmp := f.Name()
+	_, err = f.Write(data)
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil {
+		err = robustio.Rename(tmp, dst)
+	}
+	if err != nil {
+		os.Remove(tmp)
+		// Another test may have replaced the file at the same time.
+		if sameFileContent(dst, data) {
+			return nil
+		}
+		return fmt.Errorf("writing coverage data file %s: %v", dst, err)
+	}
+	return nil
+}
+
+// sameFileContent reports whether the file at path exists and has
+// content data.
+func sameFileContent(path string, data []byte) bool {
+	existing, err := os.ReadFile(path)
+	return err == nil && string(existing) == string(data)
 }

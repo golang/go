@@ -8,6 +8,9 @@
 # Start with a clean GOCACHE.
 env GOCACHE=$WORK/cache
 
+# Test results are not cached when GOCOVERDIR is set.
+env GOCOVERDIR=
+
 cd proj
 
 # Run tests with -cover and -coverpkg but without -coverprofile.
