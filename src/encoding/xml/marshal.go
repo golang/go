@@ -236,9 +236,10 @@ func (enc *Encoder) EncodeToken(t Token) error {
 		p.WriteString("-->")
 		return p.cachedWriteError()
 	case ProcInst:
-		// First token to be encoded which is also a ProcInst with target of xml
-		// is the xml declaration. The only ProcInst where target of xml is allowed.
-		if t.Target == "xml" && p.w.Buffered() != 0 {
+		// A ProcInst with target xml is the XML declaration, and it is
+		// valid only as the first token. Buffered is not enough: Flush
+		// empties the buffer after earlier tokens have been written.
+		if t.Target == "xml" && p.wroteToken {
 			return fmt.Errorf("xml: EncodeToken of ProcInst xml target only valid for xml declaration, first token encoded")
 		}
 		if !isNameString(t.Target) {
@@ -336,6 +337,7 @@ type printer struct {
 	tags       []Name
 	closed     bool
 	err        error
+	wroteToken bool // true after any XML byte has been written
 }
 
 // createAttrPrefix finds the name space prefix attribute to use for the given name space,
@@ -1020,6 +1022,9 @@ func (p *printer) Write(b []byte) (n int, err error) {
 	}
 	if p.err == nil {
 		n, p.err = p.w.Write(b)
+		if n > 0 {
+			p.wroteToken = true
+		}
 	}
 	return n, p.err
 }
@@ -1031,6 +1036,9 @@ func (p *printer) WriteString(s string) (n int, err error) {
 	}
 	if p.err == nil {
 		n, p.err = p.w.WriteString(s)
+		if n > 0 {
+			p.wroteToken = true
+		}
 	}
 	return n, p.err
 }
@@ -1042,6 +1050,9 @@ func (p *printer) WriteByte(c byte) error {
 	}
 	if p.err == nil {
 		p.err = p.w.WriteByte(c)
+		if p.err == nil {
+			p.wroteToken = true
+		}
 	}
 	return p.err
 }
