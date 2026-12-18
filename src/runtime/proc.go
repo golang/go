@@ -5963,10 +5963,15 @@ func sigprof(pc, sp, lr uintptr, gp *g, mp *m) {
 		// VDSO call, e.g. nanotime1 on Linux.
 		// Collect Go stack that leads to the call.
 		u.initAt(mp.vdsoPC, mp.vdsoSP, 0, gp, unwindSilentErrors|unwindJumpStack)
-	} else {
+	} else if gp != nil {
+		// gp is nil if we interrupted a thread that is not running on a
+		// stack we know (possible on Windows). There is nothing to unwind;
+		// the sample is accounted to "System" or "ExternalCode" below.
 		u.initAt(pc, sp, lr, gp, unwindSilentErrors|unwindTrap|unwindJumpStack)
 	}
-	n += tracebackPCs(&u, 0, stk[n:])
+	if u.valid() {
+		n += tracebackPCs(&u, 0, stk[n:])
+	}
 
 	if n <= 0 {
 		// Normal traceback is impossible or has failed.
