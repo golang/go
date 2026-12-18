@@ -648,6 +648,22 @@ func queryImport(ld *Loader, ctx context.Context, path string, rs *Requirements)
 
 	candidates, err := QueryPackages(ld, ctx, path, "latest", mg.Selected, ld.CheckAllowed)
 	if err != nil {
+		_, noVersion := errors.AsType[*NoMatchingVersionError](err)
+		if noVersion || errors.Is(err, fs.ErrNotExist) {
+			var mainModules []module.Version
+			for _, mm := range ld.MainModules.Versions() {
+				if maybeInModule(path, mm.Path) {
+					mainModules = append(mainModules, mm)
+				}
+			}
+			if len(mainModules) > 0 {
+				return module.Version{}, &PackageNotInModuleError{
+					MainModules: mainModules,
+					Query:       "latest",
+					Pattern:     path,
+				}
+			}
+		}
 		if errors.Is(err, fs.ErrNotExist) {
 			// Return "cannot find module providing package […]" instead of whatever
 			// low-level error QueryPattern produced.

@@ -1,0 +1,35 @@
+! go build -mod=mod ./a/b
+stderr '^a[/\\]b[/\\]b.go:3:8: main module \(example.net/m\) does not contain package example.net/m/a$'
+! stderr 'cannot find module providing package example.net/m/a'
+
+! go mod tidy
+stderr '^\texample.net/m/a: main module \(example.net/m\) does not contain package example.net/m/a$'
+! stderr 'cannot find module providing package example.net/m/a'
+
+env GOPROXY=off
+! go build -mod=mod ./a/b
+stderr '^a[/\\]b[/\\]b.go:3:8: main module \(example.net/m\) does not contain package example.net/m/a$'
+! stderr 'module lookup disabled'
+
+[GOOS:windows] env GOPROXY=file:///$WORK/proxy
+[!GOOS:windows] env GOPROXY=file://$WORK/proxy
+! go build -mod=mod ./a/b
+stderr '^a[/\\]b[/\\]b.go:3:8: main module \(example.net/m\) does not contain package example.net/m/a$'
+! stderr 'no matching versions'
+
+! go build -mod=mod ./c
+stderr '^c[/\\]c.go:3:8: cannot find module providing package example.net/other: '
+
+-- go.mod --
+module example.net/m
+
+go 1.25
+-- a/b/b.go --
+package b
+
+import _ "example.net/m/a"
+-- c/c.go --
+package c
+
+import _ "example.net/other"
+-- proxy/example.net/m/a/@v/list --
