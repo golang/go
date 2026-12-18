@@ -152,6 +152,12 @@ func (r *Reader) init(rdr io.ReaderAt, size int64) error {
 			return err
 		}
 		f.headerOffset += r.baseOffset
+		// A Zip64 local header offset above math.MaxInt64, or one that
+		// overflows when the base offset is added, is negative here.
+		// Reject it rather than reading at a negative offset later.
+		if f.headerOffset < 0 {
+			return ErrFormat
+		}
 		r.File = append(r.File, f)
 	}
 	if uint16(len(r.File)) != uint16(end.directoryRecords) { // only compare 16 bits here
