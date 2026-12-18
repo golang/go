@@ -1,0 +1,173 @@
+# Use GODEBUG=gocacheverify=1 to test that go test's analysis cache entries
+# (with GOEXPERIMENT=vetfiles) are deterministically reproducible.
+# This is true only for fob- (not gob-) encoded fact types; see go.dev/issue/82778.
+
+[short] skip 'builds and runs an analysis tool'
+
+env GOEXPERIMENT=vetfiles
+
+# Start with an empty cache, populated by the first run.
+env GOCACHE=$WORK/gocache
+
+# The facts analyzer, enabled for a, runs on a's dependencies lib and
+# lib2 too, and exports several object facts and a package fact (whose
+# map has several entries) for each. printf, enabled for importers of
+# fmt, exports a fact for the wrapper lib.Logf, and reports its misuse.
+! go test ./a ./b
+stderr 'a[/\\]a.go:1:1: facts: 9 object facts, 9 package fact entries imported$'
+stderr 'a[/\\]a.go:8:\d+: example.com/m/lib.Logf format %d has arg "x" of wrong type string$'
+stdout '^ok\s+example.com/m/b'
+
+# Recomputing the actions yields identical outputs.
+env GODEBUG=gocacheverify=1
+! go test ./a ./b
+! stderr 'cache verify failed'
+stderr 'a[/\\]a.go:1:1: facts: 9 object facts, 9 package fact entries imported$'
+stderr 'a[/\\]a.go:8:\d+: example.com/m/lib.Logf format %d has arg "x" of wrong type string$'
+stdout '^ok\s+example.com/m/b'
+env GODEBUG=
+
+# Likewise under an exec wrapper, which uses the prebuilt cmd/vet as
+# its analysis tool. It links only the vet suite, so only printf runs.
+[exec:echo] ! go test -exec=echo ./a
+[exec:echo] stderr 'a[/\\]a.go:8:\d+: example.com/m/lib.Logf format %d has arg "x" of wrong type string$'
+[exec:echo] env GODEBUG=gocacheverify=1
+[exec:echo] ! go test -exec=echo ./a
+[exec:echo] ! stderr 'cache verify failed'
+[exec:echo] stderr 'a[/\\]a.go:8:\d+: example.com/m/lib.Logf format %d has arg "x" of wrong type string$'
+[exec:echo] env GODEBUG=
+
+# Likewise for a cgo package, whose generated files, in a temporary
+# directory, are recorded in the export data by name
+# (go.dev/issue/82758).
+[!cgo] stop 'the rest requires cgo'
+! go test ./c
+stderr 'facts: 6 object facts, 6 package fact entries imported$'
+env GODEBUG=gocacheverify=1
+! go test ./c
+! stderr 'cache verify failed'
+stderr 'facts: 6 object facts, 6 package fact entries imported$'
+env GODEBUG=
+
+-- go.mod --
+module example.com/m
+
+go 1.26
+-- facts/facts.go --
+// Package facts defines an analyzer that exports an object fact for
+// each package-level function, and a package fact that maps each
+// function's name to its number of parameters. It reports the number
+// of facts that it imports from the direct imports within the module.
+package facts
+
+import (
+	"go/analysis"
+	"go/types"
+	"strings"
+)
+
+type funcFact struct{ Name string }
+
+func (*funcFact) AFact() {}
+
+type pkgFact struct{ Params map[string]int }
+
+func (*pkgFact) AFact() {}
+
+var Analyzer = &analysis.Analyzer{
+	Name:      "facts",
+	Doc:       "report the number of facts imported",
+	FactTypes: []analysis.Fact{new(funcFact), new(pkgFact)},
+	Run: func(pass *analysis.Pass) (any, error) {
+		params := make(map[string]int)
+		scope := pass.Pkg.Scope()
+		for _, name := range scope.Names() {
+			if fn, ok := scope.Lookup(name).(*types.Func); ok {
+				pass.ExportObjectFact(fn, &funcFact{name})
+				params[name] = fn.Signature().Params().Len()
+			}
+		}
+		pass.ExportPackageFact(&pkgFact{params})
+
+		nobj, nentries := 0, 0
+		for _, imp := range pass.Pkg.Imports() {
+			if !strings.HasPrefix(imp.Path(), "example.com/m/") {
+				continue // e.g. the imports of cgo-generated files
+			}
+			scope := imp.Scope()
+			for _, name := range scope.Names() {
+				if fn, ok := scope.Lookup(name).(*types.Func); ok && pass.ImportObjectFact(fn, new(funcFact)) {
+					nobj++
+				}
+			}
+			var pf pkgFact
+			if pass.ImportPackageFact(imp, &pf) {
+				nentries += len(pf.Params)
+			}
+		}
+		if len(pass.Files) > 0 && nobj+nentries > 0 {
+			pass.Reportf(pass.Files[0].Package, "facts: %d object facts, %d package fact entries imported", nobj, nentries)
+		}
+		return nil, nil
+	},
+}
+-- lib/lib.go --
+package lib
+
+import "fmt"
+
+func A()              {}
+func B(int)           {}
+func C(int, int)      {}
+func D(int, int, int) {}
+func E(...int)        {}
+
+func Logf(format string, args ...any) { fmt.Printf(format, args...) }
+-- lib2/lib2.go --
+package lib2
+
+import "example.com/m/lib"
+
+func X()            { lib.A() }
+func Y(string)      {}
+func Z(int, string) {}
+-- a/a.go --
+package a
+
+import (
+	"example.com/m/lib"
+	"example.com/m/lib2"
+)
+
+func G() { lib.Logf("%d", "x"); lib2.X() }
+-- a/a_test.go --
+package a
+-- a/go.vet --
+enable . example.com/m/facts.Analyzer
+-- b/b.go --
+package b
+
+import "example.com/m/lib"
+
+func G() { lib.Logf("%d", 1) }
+-- b/b_test.go --
+package b
+
+import "testing"
+
+func TestG(t *testing.T) { G() }
+-- c/c.go --
+package c
+
+/*
+static int one(void) { return 1; }
+*/
+import "C"
+
+import "example.com/m/lib"
+
+func One() int { lib.A(); return int(C.one()) }
+-- c/c_test.go --
+package c
+-- c/go.vet --
+enable . example.com/m/facts.Analyzer
