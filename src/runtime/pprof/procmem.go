@@ -69,10 +69,10 @@ func writeProcmem(w io.Writer, debug int) error {
 func readMemProfileWithMetrics() ([]profilerecord.MemProfileRecord, profilerecord.MemProfileMetrics) {
 	var p []profilerecord.MemProfileRecord
 	var metrics profilerecord.MemProfileMetrics
-	n, ok := pprof_memProfileInternal(nil, true, nil)
+	n, ok := pprof_memProfileInternalMetrics(nil, true, nil)
 	for {
 		p = make([]profilerecord.MemProfileRecord, n+50)
-		n, ok = pprof_memProfileInternal(p, true, &metrics)
+		n, ok = pprof_memProfileInternalMetrics(p, true, &metrics)
 		if ok {
 			return p[:n], metrics
 		}

@@ -1146,12 +1146,41 @@ func copyMemProfileRecord(dst *MemProfileRecord, src profilerecord.MemProfileRec
 	clear(dst.Stack0[i:])
 }
 
-// pprof_memProfileInternal is the runtime/pprof entry point into
+// pprof_memProfileInternal should be an internal detail,
+// but widely used packages access it using linkname.
+// Notable members of the hall of shame include:
+//   - github.com/grafana/pyroscope-go/godeltaprof
+//
+// Do not remove or change the type signature.
+// See go.dev/issue/67401.
+//
+//go:linkname pprof_memProfileInternal
+func pprof_memProfileInternal(p []oldMemProfileRecord, inuseZero bool) (n int, ok bool) {
+	return memProfileInternal(len(p), inuseZero, func(r profilerecord.MemProfileRecord) {
+		p[0] = oldMemProfileRecord{
+			ObjectSize:   r.ObjectSize,
+			AllocObjects: r.AllocObjects,
+			FreeObjects:  r.FreeObjects,
+			Stack:        r.Stack,
+		}
+		p = p[1:]
+	}, nil)
+}
+
+// This type exists for compatibility, to avoid breaking pprof_memProfileInternal.
+// Do not modify the fields.
+type oldMemProfileRecord struct {
+	ObjectSize                int64
+	AllocObjects, FreeObjects int64
+	Stack                     []uintptr
+}
+
+// pprof_memProfileInternalMetrics is the runtime/pprof entry point into
 // memProfileInternal. If metrics is non-nil, it is populated with runtime
 // metrics collected at the moment the active heap profile was last published.
 //
-//go:linknamestd pprof_memProfileInternal runtime/pprof.pprof_memProfileInternal
-func pprof_memProfileInternal(p []profilerecord.MemProfileRecord, inuseZero bool, metrics *profilerecord.MemProfileMetrics) (n int, ok bool) {
+//go:linknamestd pprof_memProfileInternalMetrics runtime/pprof.pprof_memProfileInternalMetrics
+func pprof_memProfileInternalMetrics(p []profilerecord.MemProfileRecord, inuseZero bool, metrics *profilerecord.MemProfileMetrics) (n int, ok bool) {
 	return memProfileInternal(len(p), inuseZero, func(r profilerecord.MemProfileRecord) {
 		p[0] = r
 		p = p[1:]
@@ -1276,6 +1305,14 @@ func copyBlockProfileRecord(dst *BlockProfileRecord, src profilerecord.BlockProf
 	clear(dst.Stack0[i:])
 }
 
+// pprof_blockProfileInternal should be an internal detail,
+// but widely used packages access it using linkname.
+// Notable members of the hall of shame include:
+//   - github.com/grafana/pyroscope-go/godeltaprof
+//
+// Do not remove or change the type signature.
+// See go.dev/issue/67401.
+//
 //go:linkname pprof_blockProfileInternal
 func pprof_blockProfileInternal(p []profilerecord.BlockProfileRecord) (n int, ok bool) {
 	return blockProfileInternal(len(p), func(r profilerecord.BlockProfileRecord) {
@@ -1327,6 +1364,14 @@ func mutexProfileInternal(size int, copyFn func(profilerecord.BlockProfileRecord
 	return
 }
 
+// pprof_mutexProfileInternal should be an internal detail,
+// but widely used packages access it using linkname.
+// Notable members of the hall of shame include:
+//   - github.com/grafana/pyroscope-go/godeltaprof
+//
+// Do not remove or change the type signature.
+// See go.dev/issue/67401.
+//
 //go:linkname pprof_mutexProfileInternal
 func pprof_mutexProfileInternal(p []profilerecord.BlockProfileRecord) (n int, ok bool) {
 	return mutexProfileInternal(len(p), func(r profilerecord.BlockProfileRecord) {
