@@ -161,20 +161,25 @@
 (AND (MOVDconst [m]) (ROTLW x r)) && (ssa.IsPPC64WordRotateMaskNonWrapping(m&0xffffffff) || v.Type.Size() <= 4 && ssa.IsPPC64WordRotateMask(m&0xffffffff)) => (RLWNM [ssa.EncodePPC64RotateMask(0,m&0xffffffff,32)] x r)
 
 // Note, any rotated word bitmask is still a valid word bitmask.
-(ROTLWconst [r] (AND (MOVDconst [m]) x)) && v.Type.Size() <= 4 && ssa.IsPPC64WordRotateMask(m) => (RLWINM [ssa.EncodePPC64RotateMask(r,rotateLeft32(m,r),32)] x)
-(ROTLWconst [r] (ANDconst [m] x)) && v.Type.Size() <= 4 && ssa.IsPPC64WordRotateMask(m) => (RLWINM [ssa.EncodePPC64RotateMask(r,rotateLeft32(m,r),32)] x)
+(ROTLWconst [r] (AND (MOVDconst [m]) x)) && ssa.IsPPC64WordRotateMask(m) => (RLWINM [ssa.EncodePPC64RotateMask(r,rotateLeft32(m,r),32)] x)
+(ROTLWconst [r] (ANDconst [m] x)) && ssa.IsPPC64WordRotateMask(m) => (RLWINM [ssa.EncodePPC64RotateMask(r,rotateLeft32(m,r),32)] x)
+
+// Elide zero shifts (32-bit forms still zero- or sign-extend).
+(S(RAD|RD|LD)const [0] x) => x
+(S(R|L)Wconst [0] x) => (MOVWZreg x)
+(SRAWconst [0] x) => (MOVWreg x)
 
 (ANDconst [m] (SRWconst x [s])) && ssa.MergePPC64RShiftMask(m,s,32) == 0 => (MOVDconst [0])
 (ANDconst [m] (SRWconst x [s])) && ssa.MergePPC64AndSrwi(m,s) != 0 => (RLWINM [ssa.MergePPC64AndSrwi(m,s)] x)
 (ANDconst [m] (SRDconst x [s])) && mergePPC64AndSrdi(m,s) != 0 => (RLWINM [mergePPC64AndSrdi(m,s)] x)
 (AND (MOVDconst [m]) (SRWconst x [s])) && ssa.MergePPC64RShiftMask(m,s,32) == 0 => (MOVDconst [0])
-(AND (MOVDconst [m]) (SRWconst x [s])) && (v.Type.Size() <= 4 || ssa.IsPPC64WordRotateMaskNonWrapping(ssa.MergePPC64RShiftMask(m,s,32))) && ssa.MergePPC64AndSrwi(m,s) != 0 => (RLWINM [ssa.MergePPC64AndSrwi(m,s)] x)
+(AND (MOVDconst [m]) (SRWconst x [s])) && ssa.MergePPC64AndSrwi(m,s) != 0 => (RLWINM [ssa.MergePPC64AndSrwi(m,s)] x)
 (AND (MOVDconst [m]) (SRDconst x [s])) && mergePPC64AndSrdi(m,s) != 0 => (RLWINM [mergePPC64AndSrdi(m,s)] x)
 
 (SRWconst (ANDconst [m] x) [s]) && ssa.MergePPC64RShiftMask(m>>uint(s),s,32) == 0 => (MOVDconst [0])
 (SRWconst (ANDconst [m] x) [s]) && ssa.MergePPC64AndSrwi(m>>uint(s),s) != 0 => (RLWINM [ssa.MergePPC64AndSrwi(m>>uint(s),s)] x)
 (SRWconst (AND (MOVDconst [m]) x) [s]) && ssa.MergePPC64RShiftMask(m>>uint(s),s,32) == 0 => (MOVDconst [0])
-(SRWconst (AND (MOVDconst [m]) x) [s]) && (v.Type.Size() <= 4 || ssa.IsPPC64WordRotateMaskNonWrapping(ssa.MergePPC64RShiftMask(m>>uint(s),s,32))) && ssa.MergePPC64AndSrwi(m>>uint(s),s) != 0 => (RLWINM [ssa.MergePPC64AndSrwi(m>>uint(s),s)] x)
+(SRWconst (AND (MOVDconst [m]) x) [s]) && ssa.MergePPC64AndSrwi(m>>uint(s),s) != 0 => (RLWINM [ssa.MergePPC64AndSrwi(m>>uint(s),s)] x)
 
 (ANDconst [m] (SLDconst x [s])) && mergePPC64AndSldi(m,s) != 0 => (RLWINM [mergePPC64AndSldi(m,s)] x)
 (AND (MOVDconst [m]) (SLDconst x [s])) && mergePPC64AndSldi(m,s) != 0 => (RLWINM [mergePPC64AndSldi(m,s)] x)

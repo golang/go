@@ -57,6 +57,18 @@ func rotateAndConst(x uint32, n int) uint64 {
 	return uint64(bits.RotateLeft32(x&0xffff, 24) & m)
 }
 
+//go:noinline
+func srwZeroDirtyUpper(a, b uint32, n int) uint64 {
+	s := zero(n)
+	return uint64((a + b) >> s)
+}
+
+//go:noinline
+func srawZeroDirtyUpper(a, b int32, n int) int64 {
+	s := zero(n)
+	return int64((a + b) >> s)
+}
+
 func main() {
 	v := uint32(0x80000000)
 	if got := andNot(&v); got != 0x80000000 {
@@ -78,6 +90,12 @@ func main() {
 		panic(got)
 	}
 	if got := rotateAndConst(0x00010001, 3); got != 0x01000000 {
+		panic(got)
+	}
+	if got := srwZeroDirtyUpper(0x80000000, 0x80000000, 3); got != 0 {
+		panic(got)
+	}
+	if got := srawZeroDirtyUpper(0x40000000, 0x40000000, 3); got != -0x80000000 {
 		panic(got)
 	}
 }
