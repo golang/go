@@ -98,13 +98,15 @@ func BuildProfile(prof []ProfileRecord) *profile.Profile {
 		},
 	}
 	locs := make(map[uint64]*profile.Location)
-	funcs := make(map[string]*profile.Function)
+	type funcKey struct{ file, name string }
+	funcs := make(map[funcKey]*profile.Function)
 	for _, rec := range prof {
 		var sloc []*profile.Location
 		for _, frame := range rec.Stack {
 			loc := locs[frame.PC]
 			if loc == nil {
-				fn := funcs[frame.File+frame.Func]
+				key := funcKey{frame.File, frame.Func}
+				fn := funcs[key]
 				if fn == nil {
 					fn = &profile.Function{
 						ID:         uint64(len(p.Function) + 1),
@@ -113,7 +115,7 @@ func BuildProfile(prof []ProfileRecord) *profile.Profile {
 						Filename:   frame.File,
 					}
 					p.Function = append(p.Function, fn)
-					funcs[frame.File+frame.Func] = fn
+					funcs[key] = fn
 				}
 				loc = &profile.Location{
 					ID:      uint64(len(p.Location) + 1),
