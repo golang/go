@@ -96,6 +96,9 @@ func FromSerialized(r io.Reader) (*Profile, error) {
 		d.NamedEdgeMap.Weight[edge] += weight
 		d.TotalWeight += weight
 	}
+	if err := scanner.Err(); err != nil {
+		return nil, fmt.Errorf("error reading preprocessed profile: %w", err)
+	}
 
 	return d, nil
 
