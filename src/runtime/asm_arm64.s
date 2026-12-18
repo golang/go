@@ -496,6 +496,41 @@ TEXT runtime·morestack_noctxt(SB),NOSPLIT|NOFRAME,$0-0
 	MOVW	$0, R26
 	B runtime·morestack(SB)
 
+// morestackc is called from the prologue of a //go:systemstack function
+// whose stack check failed. It uses the same calling convention as
+// morestack: LR is the function's PC and R3 is its caller's PC.
+TEXT runtime·morestackc(SB),NOSPLIT|NOFRAME,$0-0
+	// On g0 and gsignal the stack is really exhausted.
+	MOVD	g_m(g), R8
+	MOVD	m_g0(R8), R4
+	CMP	g, R4
+	BEQ	overflow
+	MOVD	m_gsignal(R8), R4
+	CMP	g, R4
+	BEQ	overflow
+
+	// Record the function's frame in g->sched so that the traceback
+	// of g can unwind through it.
+	MOVD	RSP, R0
+	MOVD	R0, (g_sched+gobuf_sp)(g)
+	MOVD	R29, (g_sched+gobuf_bp)(g)
+	MOVD	LR, (g_sched+gobuf_pc)(g)
+	MOVD	R3, (g_sched+gobuf_lr)(g)
+
+	// Throw on m->g0's stack.
+	MOVD	m_g0(R8), g
+	BL	runtime·save_g(SB)
+	MOVD	(g_sched+gobuf_sp)(g), R0
+	MOVD	R0, RSP
+	MOVD	$0, R29
+	MOVD.W	$0, -16(RSP)
+	BL	runtime·badmorestackc(SB)
+	UNDEF
+
+overflow:
+	MOVD	$0, R26
+	B	runtime·morestack(SB)
+
 // spillArgs stores return values from registers to a *internal/abi.RegArgs in R20.
 TEXT ·spillArgs(SB),NOSPLIT,$0-0
 	STP	(R0, R1), (0*8)(R20)

@@ -24,6 +24,7 @@ func save_g()
 func asmcgocall_no_g(fn, arg unsafe.Pointer)
 
 func emptyfunc()
+func morestackc()
 
 // Used by reflectcall and the reflect package.
 //
