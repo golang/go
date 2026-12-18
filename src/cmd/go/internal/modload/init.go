@@ -818,16 +818,22 @@ func NewNoMainModulesError(ld *Loader) noMainModulesError {
 	}
 }
 
-type goModDirtyError struct{}
+type goModDirtyError struct {
+	fix string
+}
 
-func (goModDirtyError) Error() string {
+func (e goModDirtyError) Error() string {
+	fix := e.fix
+	if fix == "" {
+		fix = "go mod tidy"
+	}
 	if cfg.BuildModExplicit {
-		return fmt.Sprintf("updates to go.mod needed, disabled by -mod=%v; to update it:\n\tgo mod tidy", cfg.BuildMod)
+		return fmt.Sprintf("updates to go.mod needed, disabled by -mod=%v; to update it:\n\t%s", cfg.BuildMod, fix)
 	}
 	if cfg.BuildModReason != "" {
-		return fmt.Sprintf("updates to go.mod needed, disabled by -mod=%s\n\t(%s)\n\tto update it:\n\tgo mod tidy", cfg.BuildMod, cfg.BuildModReason)
+		return fmt.Sprintf("updates to go.mod needed, disabled by -mod=%s\n\t(%s)\n\tto update it:\n\t%s", cfg.BuildMod, cfg.BuildModReason, fix)
 	}
-	return "updates to go.mod needed; to update it:\n\tgo mod tidy"
+	return "updates to go.mod needed; to update it:\n\t" + fix
 }
 
 var errGoModDirty error = goModDirtyError{}

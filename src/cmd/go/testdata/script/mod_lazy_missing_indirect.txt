@@ -1,0 +1,161 @@
+# When packages in a lazy main module transitively import packages
+# from modules that are not yet required, the go command should suggest
+# 'go get' on the main module packages that import them, rather than
+# 'go mod tidy'. The suggested command should fix the go.mod file.
+
+cp go.mod go.mod.orig
+go list all
+cmp go.mod go.mod.orig
+
+# Packages that import missing dependencies are listed in sorted order.
+
+mkdir q r
+cp q.go.new q/q.go
+cp r.go.new r/r.go
+! go list all
+stderr '^go: updates to go.mod needed; to update it:\n\tgo get example.com/m/q example.com/m/r$'
+! go build -mod=readonly ./...
+stderr '^go: updates to go.mod needed, disabled by -mod=readonly; to update it:\n\tgo get example.com/m/q example.com/m/r$'
+cmp go.mod go.mod.orig
+
+go get example.com/m/q example.com/m/r
+cmp go.mod go.mod.qr
+go list all
+
+# Only the importing packages loaded by the command are suggested.
+
+cp go.mod.orig go.mod
+! go list ./r
+stderr '^go: updates to go.mod needed; to update it:\n\tgo get example.com/m/r$'
+
+# If a missing module is not needed by any main module package,
+# 'go mod tidy' is still suggested.
+
+cp go.mod.orig go.mod
+! go list example.com/c
+stderr '^go: updates to go.mod needed; to update it:\n\tgo mod tidy$'
+
+# A missing dependency of a test requires the -t flag.
+
+cp go.mod.orig go.mod
+rm q/q.go
+rm r/r.go
+cp t_test.go.new t/t_test.go
+! go list all
+stderr '^go: updates to go.mod needed; to update it:\n\tgo get -t example.com/m/t$'
+
+go get -t example.com/m/t
+cmp go.mod go.mod.t
+go list all
+go test ./t
+
+-- go.mod --
+module example.com/m
+
+go 1.17
+
+require example.com/a v0.1.0
+
+require example.com/b v0.1.0 // indirect
+
+replace (
+	example.com/a v0.1.0 => ./a
+	example.com/b v0.1.0 => ./b
+	example.com/c v0.1.0 => ./c
+	example.com/d v0.1.0 => ./d
+)
+-- go.mod.qr --
+module example.com/m
+
+go 1.17
+
+require example.com/a v0.1.0
+
+require (
+	example.com/b v0.1.0 // indirect
+	example.com/c v0.1.0 // indirect
+	example.com/d v0.1.0 // indirect
+)
+
+replace (
+	example.com/a v0.1.0 => ./a
+	example.com/b v0.1.0 => ./b
+	example.com/c v0.1.0 => ./c
+	example.com/d v0.1.0 => ./d
+)
+-- go.mod.t --
+module example.com/m
+
+go 1.17
+
+require example.com/a v0.1.0
+
+require (
+	example.com/b v0.1.0 // indirect
+	example.com/c v0.1.0 // indirect
+)
+
+replace (
+	example.com/a v0.1.0 => ./a
+	example.com/b v0.1.0 => ./b
+	example.com/c v0.1.0 => ./c
+	example.com/d v0.1.0 => ./d
+)
+-- p/p.go --
+package p
+
+import _ "example.com/a/x"
+-- q.go.new --
+package q
+
+import _ "example.com/a/y"
+-- r.go.new --
+package r
+
+import _ "example.com/a/z"
+-- t/t.go --
+package t
+-- t_test.go.new --
+package t
+
+import _ "example.com/a/y"
+-- a/go.mod --
+module example.com/a
+
+go 1.15
+
+require (
+	example.com/b v0.1.0
+	example.com/c v0.1.0
+	example.com/d v0.1.0
+)
+-- a/x/x.go --
+package x
+
+import _ "example.com/b"
+-- a/y/y.go --
+package y
+
+import _ "example.com/c"
+-- a/z/z.go --
+package z
+
+import _ "example.com/d"
+-- b/go.mod --
+module example.com/b
+
+go 1.15
+-- b/b.go --
+package b
+-- c/go.mod --
+module example.com/c
+
+go 1.15
+-- c/c.go --
+package c
+-- d/go.mod --
+module example.com/d
+
+go 1.15
+-- d/d.go --
+package d
