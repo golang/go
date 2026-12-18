@@ -300,6 +300,12 @@ type conn struct {
 
 	curState atomic.Uint64 // packed (unixtime<<8|uint8(ConnState))
 
+	// closedIdle is set by Server.closeIdleConns when it closes this
+	// connection as idle. A request read from the connection after that
+	// is not handled: the connection is gone, and the client may retry
+	// the request elsewhere.
+	closedIdle atomic.Bool
+
 	// mu guards hijackedv
 	mu sync.Mutex
 
@@ -2166,7 +2172,7 @@ func (c *conn) serve(ctx context.Context) {
 			// If we read any bytes off the wire, we're active.
 			c.setState(c.rwc, StateActive, runHooks)
 		}
-		if c.server.shuttingDown() {
+		if c.closedIdle.Load() {
 			return
 		}
 		if err != nil {
@@ -3537,7 +3543,8 @@ func (s *Server) closeIdleConns() bool {
 	defer s.mu.Unlock()
 	quiescent := true
 	for c := range s.activeConn {
-		st, unixSec := c.getState()
+		packedState := c.curState.Load()
+		st, unixSec := ConnState(packedState&0xff), int64(packedState>>8)
 		// Issue 22682: treat StateNew connections as if
 		// they're idle if we haven't read the first request's
 		// header in over 5 seconds.
@@ -3547,6 +3554,16 @@ func (s *Server) closeIdleConns() bool {
 		if st != StateIdle || unixSec == 0 {
 			// Assume unixSec == 0 means it's a very new
 			// connection, without state set yet.
+			quiescent = false
+			continue
+		}
+		// Mark the connection before checking its state again, so
+		// that conn.serve either sees the mark and drops a request
+		// it has just read, or has made the connection active and
+		// we leave it open (issue 65802).
+		c.closedIdle.Store(true)
+		if c.curState.Load() != packedState {
+			c.closedIdle.Store(false)
 			quiescent = false
 			continue
 		}

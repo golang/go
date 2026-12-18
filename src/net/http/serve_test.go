@@ -6147,6 +6147,49 @@ func testServerShutdownStateNew(t *testing.T) {
 	}
 }
 
+// A request on a connection that the server accepted before Shutdown,
+// but that arrives after Shutdown began, is answered: Shutdown does not
+// close new connections until they have been idle for a while, so it
+// must not drop their requests either.
+func TestServerShutdownAnswersNewConnection(t *testing.T) {
+	synctest.Test(t, testServerShutdownAnswersNewConnection)
+}
+func testServerShutdownAnswersNewConnection(t *testing.T) {
+	listener := nettest.NewListener()
+	defer listener.Close()
+
+	srv := &Server{Handler: HandlerFunc(func(w ResponseWriter, r *Request) {
+		io.WriteString(w, "ok")
+	})}
+	go srv.Serve(listener)
+
+	conn := listener.NewConn()
+	defer conn.Close()
+	synctest.Wait()
+
+	shutdownDone := make(chan error, 1)
+	go func() { shutdownDone <- srv.Shutdown(context.Background()) }()
+	synctest.Wait()
+
+	if _, err := io.WriteString(conn, "GET / HTTP/1.1\r\nHost: example.com\r\n\r\n"); err != nil {
+		t.Fatal(err)
+	}
+	res, err := ReadResponse(bufio.NewReader(conn), nil)
+	if err != nil {
+		t.Fatalf("reading response: %v", err)
+	}
+	body, err := io.ReadAll(res.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.StatusCode != StatusOK || string(body) != "ok" {
+		t.Errorf("got %v %q, want 200 \"ok\"", res.Status, body)
+	}
+	if err := <-shutdownDone; err != nil {
+		t.Errorf("Shutdown: %v", err)
+	}
+}
+
 // Issue 17878: tests that we can call Close twice.
 func TestServerCloseDeadlock(t *testing.T) {
 	var s Server
