@@ -39,6 +39,37 @@ func TestGcSys(t *testing.T) {
 	}
 }
 
+func TestGCSpanQueueOutOfMemory(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("skipping test; requires RLIMIT_DATA")
+	}
+	if asan.Enabled || msan.Enabled || race.Enabled {
+		t.Skip("skipping test; sanitizers allocate memory outside of the Go runtime")
+	}
+	exe, err := buildTestProg(t, "testprog")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Whichever allocation fails first throws, so the span queue is only
+	// the one to fail in about one run in six. Run it a few times.
+	for range 20 {
+		got := runBuiltTestProg(t, exe, "GCSpanQueueOutOfMemory", "GOMAXPROCS=2")
+		if strings.Contains(got, "SIGSEGV") {
+			t.Fatalf("expected an out of memory error, but got a crash:\n%s", got)
+		}
+		if got == "OK\n" {
+			t.Skip("skipping test; RLIMIT_DATA is not enforced")
+		}
+		if !slices.ContainsFunc([]string{
+			"fatal error: runtime: out of memory",
+			"fatal error: out of memory",
+			"fatal error: runtime: cannot allocate memory",
+		}, func(want string) bool { return strings.Contains(got, want) }) {
+			t.Fatalf("expected an out of memory error, but got:\n%s", got)
+		}
+	}
+}
+
 func TestGcDeepNesting(t *testing.T) {
 	type T [2][2][2][2][2][2][2][2][2][2]*int
 	a := new(T)
