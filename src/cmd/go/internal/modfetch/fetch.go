@@ -984,6 +984,9 @@ func checkSumDB(mod module.Version, h string) error {
 
 	db, lines, err := lookupSumDB(mod)
 	if err != nil {
+		if db != "" {
+			err = fmt.Errorf("%w"+sumdbLookupFailed, err, db)
+		}
 		return module.VersionError(modWithoutSuffix, fmt.Errorf("verifying %s: %v", noun, err))
 	}
 
@@ -1204,6 +1207,13 @@ This download does NOT match the one reported by the checksum server.
 The bits may have been replaced on the origin server, or an attacker may
 have intercepted the download attempt.
 
+For more information, see 'go help module-auth'.
+`
+
+const sumdbLookupFailed = `
+
+The module could not be verified using the checksum database %s.
+For modules that are not publicly accessible, see 'go help private'.
 For more information, see 'go help module-auth'.
 `
 
