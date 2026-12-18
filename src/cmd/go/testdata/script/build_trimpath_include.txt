@@ -1,0 +1,103 @@
+[!compiler:gc] skip
+
+# With -trimpath, a file outside the package directory, such as an assembly
+# file included from another directory, should be named by the module path
+# or by its path in GOPATH/src, and not by its location.
+# Verifies go.dev/issue/83378.
+
+# The cache key of a package built with -trimpath does not include its
+# directory, so a cached object could hide the location. Use a fresh GOCACHE.
+env GOCACHE=$WORK/gocache
+
+cd m
+go build -trimpath -o q.a ./q
+grep -q 'example\.com/main/shared/inc\.s' q.a
+! grep -q gopath[/\\]src q.a
+
+# The compiler gets the same rewrites, for an absolute //line directive.
+echo 'package q; /*line '$WORK'/gopath/src/m/gen/x.y:1:1*/ func G() {}'
+cp stdout q/line.go
+go build -trimpath -o q-line.a ./q
+grep -q 'example\.com/main/gen/x\.y' q-line.a
+! grep -q gopath[/\\]src q-line.a
+rm q/line.go
+
+# A more specific rewrite, such as the one of an overlaid file, comes first.
+go build -trimpath -overlay overlay.json -o q-overlay.a ./q
+grep -q 'example\.com/main/q/over\.go' q-overlay.a
+! grep -q 'example\.com/main/ov' q-overlay.a
+
+go build -trimpath -o p.a example.com/dep/p
+grep -q 'example\.com/dep@v1\.0\.0/shared/inc\.s' p.a
+! grep -q gopath[/\\]src p.a
+
+# The same package from the vendor directory has the same cache key
+# as the replaced one above.
+env GOCACHE=$WORK/gocache-vendor
+go mod vendor
+go build -trimpath -o p-vendor.a example.com/dep/p
+grep -q 'example\.com/dep@v1\.0\.0/shared/inc\.s' p-vendor.a
+! grep -q gopath[/\\]src p-vendor.a
+
+env GO111MODULE=off
+cd ../x
+go build -trimpath -o q.a ./q
+grep -q 'x/shared/inc\.s' q.a
+! grep -q gopath[/\\]src q.a
+
+-- m/go.mod --
+module example.com/main
+
+go 1.20
+
+require example.com/dep v1.0.0
+
+replace example.com/dep => ./dep
+-- m/m.go --
+package m
+
+import (
+	_ "example.com/dep/p"
+	_ "example.com/dep/shared"
+)
+-- m/overlay.json --
+{"Replace": {"q/over.go": "ov/over.go"}}
+-- m/ov/over.go --
+package q
+
+func H() {}
+-- m/q/q.go --
+package q
+
+func F()
+-- m/q/q.s --
+#include "../shared/inc.s"
+-- m/shared/inc.s --
+TEXT ·F(SB),0,$0
+	RET
+-- m/dep/go.mod --
+module example.com/dep
+
+go 1.20
+-- m/dep/p/p.go --
+package p
+
+func F()
+-- m/dep/p/p.s --
+#include "../shared/inc.s"
+-- m/dep/shared/shared.go --
+package shared
+
+func F()
+-- m/dep/shared/inc.s --
+TEXT ·F(SB),0,$0
+	RET
+-- x/q/q.go --
+package q
+
+func F()
+-- x/q/q.s --
+#include "../shared/inc.s"
+-- x/shared/inc.s --
+TEXT ·F(SB),0,$0
+	RET
