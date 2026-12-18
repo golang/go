@@ -6,6 +6,7 @@ package suffixarray
 
 import (
 	"bytes"
+	"encoding/binary"
 	"fmt"
 	"io/fs"
 	"math/rand"
@@ -680,5 +681,40 @@ func TestIndexCorruption(t *testing.T) {
 	// Reading back the corrupted encoding should report an error.
 	if err := index.Read(&buf); err != errCorrupted {
 		t.Fatalf("got %v; want %v", err, errCorrupted)
+	}
+}
+
+func TestSliceSizeCorruption(t *testing.T) {
+	data := []byte("x")
+	index := New(data)
+	var buf bytes.Buffer
+	if err := index.Write(&buf); err != nil {
+		t.Fatal(err)
+	}
+
+	// The index slice buffer size s follows the data bytes (see TestIssue53352 for the
+	// encoding format). It includes the 10 bytes used to encode s and cannot exceed the
+	// buffer size used by Write. Corrupt it and make sure we get an error when reading
+	// the encoding rather than a slice-bounds panic.
+	off := binary.MaxVarintLen64 + len(data)
+	for _, s := range []int64{0, binary.MaxVarintLen64 - 1, binary.MaxVarintLen64, bufSize + 1} {
+		encoding := slices.Clone(buf.Bytes())
+		binary.PutVarint(encoding[off:off+binary.MaxVarintLen64], s)
+		if err := index.Read(bytes.NewReader(encoding)); err != errCorrupted {
+			t.Errorf("s = %d: got %v; want %v", s, err, errCorrupted)
+		}
+	}
+
+	// Overflowing or truncated uvarint in the index slice must report errCorrupted
+	// rather than panicking on negative slice bounds (w < 0) or looping (w == 0).
+	for _, badVarint := range [][]byte{
+		bytes.Repeat([]byte{0xff}, binary.MaxVarintLen64+1), // overflow: w < 0
+		{0x80}, // truncated: w == 0
+	} {
+		encoding := append(slices.Clone(buf.Bytes()[:off+binary.MaxVarintLen64]), badVarint...)
+		binary.PutVarint(encoding[off:off+binary.MaxVarintLen64], int64(binary.MaxVarintLen64+len(badVarint)))
+		if err := index.Read(bytes.NewReader(encoding)); err != errCorrupted {
+			t.Errorf("badVarint = %x: got %v; want %v", badVarint, err, errCorrupted)
+		}
 	}
 }
