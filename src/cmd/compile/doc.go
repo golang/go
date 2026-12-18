@@ -67,11 +67,12 @@ Flags:
 		and filenames to full path names.
 	-exportonly
 		Write only the compiler-specific object to the -o file and
-		exit without compiling function bodies. The object is the
-		same as the one written with -linkobj and otherwise identical
-		flags, so it can be used to compile dependent packages before
-		the linker-specific object is available. Cannot be combined
-		with -linkobj or -asmhdr.
+		exit without compiling function bodies. The -o file is
+		identical to the one written by a compilation that uses
+		-linkobj and otherwise the same flags, so it can be used to
+		compile dependent packages before the linker-specific object
+		is available. Cannot be combined with -linkobj, -asmhdr or
+		-exportpipe.
 	-goversion string
 		Specify required go tool version of the runtime.
 		Exits when the runtime go version does not match goversion.

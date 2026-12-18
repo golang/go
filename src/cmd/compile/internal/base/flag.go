@@ -364,11 +364,11 @@ func ParseFlags() {
 	if Flag.LowerC < 1 {
 		log.Fatalf("-c must be at least 1, got %d", Flag.LowerC)
 	}
+	if Flag.ExportOnly && (Flag.LinkObj != "" || Flag.AsmHdr != "" || Flag.ExportPipe != "") {
+		log.Fatalf("-exportonly cannot be combined with -linkobj, -asmhdr or -exportpipe")
+	}
 	if Flag.ExportPipe != "" && Flag.LinkObj == "" {
 		log.Fatalf("-exportpipe requires -linkobj")
-	}
-	if Flag.ExportOnly && (Flag.LinkObj != "" || Flag.AsmHdr != "") {
-		log.Fatalf("-exportonly cannot be combined with -linkobj or -asmhdr")
 	}
 	if !concurrentBackendAllowed() {
 		Flag.LowerC = 1

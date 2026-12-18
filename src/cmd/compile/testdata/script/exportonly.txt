@@ -10,24 +10,35 @@ go tool compile -p p -exportonly -o p_exportonly.x p.go
 ! stderr .
 cmp p.x p_exportonly.x
 
-go tool compile -p q -importcfg full.importcfg -o q.a q.go
-go tool compile -p q -importcfg exportonly.importcfg -o q_exportonly.a q.go
-cmp q.a q_exportonly.a
+# q's export data refers to types, functions and generic instantiations
+# from p.
+go tool compile -p q -importcfg full.importcfg -o q.x -linkobj q.o q.go
+go tool compile -p q -importcfg exportonly.importcfg -exportonly -o q_exportonly.x q.go
+cmp q.x q_exportonly.x
+
+go tool compile -p r -importcfg full.importcfg -o r.a r.go
+go tool compile -p r -importcfg exportonly.importcfg -o r_exportonly.a r.go
+cmp r.a r_exportonly.a
 
 # Type errors are still reported.
 ! go tool compile -p bad -exportonly -o bad.x bad.go
 stdout 'undefined: x'
 
 ! go tool compile -p p -exportonly -o p.x -linkobj p.o p.go
-stderr '-exportonly cannot be combined with -linkobj or -asmhdr'
+stderr '-exportonly cannot be combined with -linkobj, -asmhdr or -exportpipe'
 
 ! go tool compile -p p -exportonly -o p.x -asmhdr go_asm.h p.go
-stderr '-exportonly cannot be combined with -linkobj or -asmhdr'
+stderr '-exportonly cannot be combined with -linkobj, -asmhdr or -exportpipe'
+
+! go tool compile -p p -exportonly -o p.x -exportpipe pipe p.go
+stderr '-exportonly cannot be combined with -linkobj, -asmhdr or -exportpipe'
 
 -- full.importcfg --
 packagefile p=p.x
+packagefile q=q.x
 -- exportonly.importcfg --
 packagefile p=p_exportonly.x
+packagefile q=q_exportonly.x
 -- p.go --
 package p
 
@@ -41,6 +52,11 @@ func (t T) N() int { return t.n }
 
 type Stringer interface {
 	String() string
+}
+
+type Pair[K comparable, V any] struct {
+	Key K
+	Val V
 }
 
 func Max[E int | float64](a, b E) E {
@@ -66,12 +82,41 @@ package q
 
 import "p"
 
+type S struct {
+	p.T
+	Ptr   *p.T
+	Pairs []p.Pair[string, p.T]
+	Str   p.Stringer
+	Fn    func(p.T) p.T
+}
+
+func (s *S) Bump() int {
+	s.Inc()
+	return s.N()
+}
+
+func New() *S {
+	return &S{Ptr: p.Default}
+}
+
+func Larger(a, b float64) float64 { return p.Max(a, b) }
+
 func F() int {
 	t := p.Default
 	t.Inc()
 	c := p.Counter()
 	_ = p.Any(*t)
 	return p.Max(t.N(), c())
+}
+-- r.go --
+package r
+
+import "q"
+
+func G() int {
+	s := q.New()
+	s.Bump()
+	return s.Ptr.N() + int(q.Larger(1, 2)) + q.F()
 }
 -- bad.go --
 package bad
