@@ -14,6 +14,7 @@ import (
 	"crypto/internal/fips140"
 	"crypto/internal/fips140/subtle"
 	"errors"
+	"hash"
 )
 
 // spongeDirection indicates the direction bytes are flowing through the sponge.
@@ -66,9 +67,9 @@ func (d *Digest) Reset() {
 	d.n = 0
 }
 
-func (d *Digest) Clone() *Digest {
-	ret := *d
-	return &ret
+func (d *Digest) Clone() (hash.Cloner, error) {
+	r := *d
+	return &r, nil
 }
 
 // permute applies the KeccakF-1600 permutation.
@@ -159,7 +160,7 @@ func (d *Digest) sumGeneric(b []byte) []byte {
 
 	// Make a copy of the original hash so that caller can keep writing
 	// and summing.
-	dup := d.Clone()
+	dup := *d
 	hash := make([]byte, dup.outputLen, 64) // explicit cap to allow stack allocation
 	dup.read(hash)
 	return append(b, hash...)
