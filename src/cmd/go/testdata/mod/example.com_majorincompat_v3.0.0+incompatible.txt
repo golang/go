@@ -1,0 +1,10 @@
+Written by hand.
+A module without a go.mod file, whose later releases are +incompatible
+and whose v4 is a module of its own.
+
+-- .mod --
+module example.com/majorincompat
+-- .info --
+{"Version":"v3.0.0+incompatible"}
+-- p.go --
+package p
