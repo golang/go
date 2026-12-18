@@ -17,6 +17,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 )
@@ -79,7 +80,7 @@ func RunDriver(workerExe, workDir string, trials, workers int, timeout time.Dura
 	for len(active) > 0 {
 		<-ticker.C
 		for i, w := range active {
-			out, err := w.poll()
+			out, err := w.poll(timeout)
 			if err != nil {
 				return nil, err
 			}
@@ -134,10 +135,11 @@ func (w *worker) initDir() error {
 
 type shard struct {
 	*worker
-	size       int          // immutable
-	proc       *os.Process  // immutable
-	done       <-chan error // immutable
-	trialsDone int          // mutable
+	size            int          // immutable
+	proc            *os.Process  // immutable
+	done            <-chan error // immutable
+	trialsDone      int          // mutable
+	lastProgressCPU time.Duration
 }
 
 func (w *worker) newShard(trials int, cfgPath string) error {
@@ -180,8 +182,8 @@ const (
 	shardHanging
 )
 
-func (w *worker) poll() (*Output, error) {
-	state, out, err := w.shard.poll()
+func (w *worker) poll(timeout time.Duration) (*Output, error) {
+	state, out, err := w.shard.poll(timeout)
 	if err != nil {
 		return nil, err
 	}
@@ -202,7 +204,7 @@ func (w *worker) poll() (*Output, error) {
 	return out, nil
 }
 
-func (s *shard) poll() (shardState, *Output, error) {
+func (s *shard) poll(timeout time.Duration) (shardState, *Output, error) {
 	f, err := os.Open(s.lockPath)
 	if err != nil {
 		return 0, nil, fmt.Errorf("couldn't open lock file %q: %v", s.lockPath, err)
@@ -233,12 +235,31 @@ func (s *shard) poll() (shardState, *Output, error) {
 			return shardRunning, nil, nil
 		}
 	}
-	// If we're in the steady state phase, make sure it's made progress.
-	if out.TrialsDone > s.trialsDone {
-		s.trialsDone = out.TrialsDone
+	// Measure the worker's actual CPU time. A worker that has been
+	// descheduled for most of a polling interval may not have had a chance
+	// to complete another trial.
+	cpuTime, err := processCPUTime(s.proc.Pid)
+	select {
+	case <-s.done:
+		return shardCrashed, out, nil
+	default:
+	}
+	if errors.Is(err, os.ErrProcessDone) {
+		// The process disappeared before cmd.Wait reported its exit.
 		return shardRunning, nil, nil
 	}
-	// If we didn't make progress, it's either crashed or hanging.
+	if err != nil {
+		return 0, nil, err
+	}
+	if out.TrialsDone > s.trialsDone {
+		s.trialsDone = out.TrialsDone
+		s.lastProgressCPU = cpuTime
+		return shardRunning, nil, nil
+	}
+	if cpuTime-s.lastProgressCPU < timeout {
+		return shardRunning, nil, nil
+	}
+	// The worker consumed its CPU budget without making progress.
 	select {
 	case <-s.done:
 		return shardCrashed, out, nil
@@ -247,6 +268,29 @@ func (s *shard) poll() (shardState, *Output, error) {
 		<-s.done
 		return shardHanging, out, nil
 	}
+}
+
+// processCPUTime returns the accumulated user and system CPU time of a
+// Darwin process. ps formats the time in minutes, seconds, and hundredths
+// of a second (e.g. 3:12.34).
+func processCPUTime(pid int) (time.Duration, error) {
+	data, err := exec.Command("/bin/ps", "-p", strconv.Itoa(pid), "-o", "time=").Output()
+	if err != nil {
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 && len(data) == 0 && len(exitErr.Stderr) == 0 {
+			return 0, os.ErrProcessDone
+		}
+		return 0, fmt.Errorf("couldn't read CPU time of process %d: %w", pid, err)
+	}
+	minutes, seconds, ok := strings.Cut(strings.TrimSpace(string(data)), ":")
+	if !ok {
+		return 0, fmt.Errorf("unexpected CPU time for process %d: %q", pid, data)
+	}
+	d, err := time.ParseDuration(minutes + "m" + seconds + "s")
+	if err != nil {
+		return 0, fmt.Errorf("couldn't parse CPU time of process %d: %w", pid, err)
+	}
+	return d, nil
 }
 
 func recreateDir(dir string) error {
