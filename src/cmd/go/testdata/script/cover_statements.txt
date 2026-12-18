@@ -9,29 +9,32 @@
 env GOCACHE=$WORK/cache
 
 # Initial run with simple coverage.
-go test -cover ./pkg1 ./pkg2 ./pkg3 ./pkg4
+go test -cover ./pkg1 ./pkg2 ./pkg3 ./pkg4 ./pkg5
 stdout 'pkg1		coverage: 0.0% of statements'
 stdout 'pkg2	\S+	coverage: 0.0% of statements \[no tests to run\]'
 stdout 'pkg3	\S+	coverage: 100.0% of statements'
 stdout 'pkg4	\S+	coverage: \[no statements\]'
+stdout 'pkg5		coverage: \[no statements\]'
 
 # Second run to make sure that caching works properly.
-go test -x -cover ./pkg1 ./pkg2 ./pkg3 ./pkg4
+go test -x -cover ./pkg1 ./pkg2 ./pkg3 ./pkg4 ./pkg5
 stdout 'pkg1		coverage: 0.0% of statements'
 stdout 'pkg2	\S+	coverage: 0.0% of statements \[no tests to run\]'
 stdout 'pkg3	\S+	coverage: 100.0% of statements'
 stdout 'pkg4	\S+	coverage: \[no statements\]'
+stdout 'pkg5		coverage: \[no statements\]'
 ! stderr 'link(\.exe"?)? -'
 ! stderr 'compile(\.exe"?)? -'
 ! stderr 'cover(\.exe"?)? -'
 stderr 'covdata(\.exe"?)? percent'
 
 # Now add in -coverprofile.
-go test -cover -coverprofile=cov.dat ./pkg1 ./pkg2 ./pkg3 ./pkg4
+go test -cover -coverprofile=cov.dat ./pkg1 ./pkg2 ./pkg3 ./pkg4 ./pkg5
 stdout 'pkg1		coverage: 0.0% of statements'
 stdout 'pkg2	\S+	coverage: 0.0% of statements \[no tests to run\]'
 stdout 'pkg3	\S+	coverage: 100.0% of statements'
 stdout 'pkg4	\S+	coverage: \[no statements\]'
+stdout 'pkg5		coverage: \[no statements\]'
 
 # Validate
 go tool cover -func=cov.dat
@@ -91,3 +94,7 @@ import (
 func TestT(t *testing.T) {
 	_ = T{}
 }
+-- pkg5/a.go --
+package pkg5
+
+func F() {}
