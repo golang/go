@@ -124,6 +124,23 @@ import (
 // the [StartCPUProfile] and [StopCPUProfile] functions, because it streams
 // output to a writer during profiling.
 //
+// # Custom profiles
+//
+// Packages can create a custom profile with [NewProfile] to track
+// events or resources that are active at a given moment, such as
+// in-flight requests or open files. Call [Profile.Add] when an event
+// starts, using a unique value to identify it, and call
+// [Profile.Remove] with the same value when the event ends.
+// [Profile.WriteTo] writes a snapshot of the events that are still
+// active, with the stack trace recorded by Add for each event. This
+// can help find where long-lived or leaked resources were created.
+//
+// The value passed to Add must be usable as a map key. It is retained
+// until the corresponding call to Remove, so it should identify a
+// single event without keeping large amounts of data alive. As
+// described in [NewProfile], custom profile names should normally use
+// an import path prefix to avoid collisions with other packages.
+//
 // # Process memory profile
 //
 // The process memory (procmem) profile breaks down the process's memory usage
