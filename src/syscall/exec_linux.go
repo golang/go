@@ -808,7 +808,11 @@ func forkAndExecFailureCleanup(attr *ProcAttr, sys *SysProcAttr) {
 //go:linkname os_checkClonePidfd os.checkClonePidfd
 func os_checkClonePidfd() error {
 	pidfd := int32(-1)
+	// The child holds a copy of every descriptor until it exits, so
+	// hold ForkLock as forkExec does.
+	acquireForkLock()
 	pid, errno := doCheckClonePidfd(&pidfd)
+	releaseForkLock()
 	if errno != 0 {
 		return errno
 	}
