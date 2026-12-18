@@ -11,17 +11,56 @@ package time
 import (
 	"errors"
 	"syscall"
+	_ "unsafe" // for go:linkname
 )
 
 var platformZoneSources = []string{
+	"/apex/com.android.tzdata/etc/tz/tzdata",
+	"/apex/com.android.runtime/etc/tz/tzdata",
 	"/system/usr/share/zoneinfo/tzdata",
 	"/data/misc/zoneinfo/current/tzdata",
 }
 
 func initLocal() {
-	// TODO(elias.naur): getprop persist.sys.timezone
+	// Consult $TZ first, matching zoneinfo_unix.go.
+	tz, ok := syscall.Getenv("TZ")
+	switch {
+	case !ok:
+		if prop, ok := cgoAndroidTimezone(); ok && prop != "" && prop != "Local" {
+			if z, err := LoadLocation(prop); err == nil {
+				localLoc = *z
+				localLoc.name = "Local"
+				return
+			}
+		}
+	case tz != "":
+		if tz[0] == ':' {
+			tz = tz[1:]
+		}
+		if tz != "" && tz[0] == '/' {
+			if z, err := loadLocation(tz, []string{""}); err == nil {
+				localLoc = *z
+				if tz == "/etc/localtime" {
+					localLoc.name = "Local"
+				} else {
+					localLoc.name = tz
+				}
+				return
+			}
+		} else if tz != "" && tz != "UTC" && tz != "Local" {
+			if z, err := LoadLocation(tz); err == nil {
+				localLoc = *z
+				return
+			}
+		}
+	}
+
+	// Fall back to UTC.
 	localLoc = *UTC
 }
+
+//go:linkname cgoAndroidTimezone
+func cgoAndroidTimezone() (string, bool)
 
 func init() {
 	loadTzinfoFromTzdata = androidLoadTzinfoFromTzdata
