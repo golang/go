@@ -636,15 +636,24 @@ func (p *parser) factor(sub []*Regexp) []*Regexp {
 			prefix := p.newRegexp(OpLiteral)
 			prefix.Flags = strflags
 			prefix.Rune = append(prefix.Rune[:0], str...)
+			if p.size != nil {
+				p.size[prefix] = int64(len(str))
+			}
 
 			for j := start; j < i; j++ {
 				sub[j] = p.removeLeadingString(sub[j], len(str))
 				p.checkLimits(sub[j])
 			}
 			suffix := p.collapse(sub[start:i], OpAlternate) // recurse
+			if p.size != nil && (suffix.Op == OpAlternate || suffix.Op == OpConcat) {
+				p.calcSize(suffix, true)
+			}
 
 			re := p.newRegexp(OpConcat)
 			re.Sub = append(re.Sub[:0], prefix, suffix)
+			if p.size != nil && (start > 0 || i < len(sub)) {
+				p.calcSize(re, true)
+			}
 			out = append(out, re)
 		}
 
@@ -656,8 +665,7 @@ func (p *parser) factor(sub []*Regexp) []*Regexp {
 	sub = out
 
 	// Round 2: Factor out common simple prefixes,
-	// just the first piece of each concatenation.
-	// This will be good enough a lot of the time.
+	// including sequences of simple expressions.
 	//
 	// Complex subexpressions (e.g. involving quantifiers)
 	// are not safe to factor because that collapses their
@@ -693,16 +701,64 @@ func (p *parser) factor(sub []*Regexp) []*Regexp {
 			out = append(out, sub[start])
 		} else {
 			// Construct factored form: prefix(suffix1|suffix2|...)
-			prefix := first
+			// Find the longest common prefix of simple expressions.
+			// Remove the whole prefix at once, not one piece at a time.
+			n := 1
+			if sub[start].Op == OpConcat {
+			Loop:
+				for n < len(sub[start].Sub) {
+					next := sub[start].Sub[n]
+					if next.Op != OpLiteral && !isCharClass(next) &&
+						!(next.Op == OpRepeat && next.Min == next.Max && isCharClass(next.Sub[0])) {
+						break
+					}
+					for j := start + 1; j < i; j++ {
+						if sub[j].Op != OpConcat || len(sub[j].Sub) <= n || !next.Equal(sub[j].Sub[n]) {
+							break Loop
+						}
+					}
+					n++
+				}
+			}
+			var prefix []*Regexp
+			if n > 1 {
+				// Keep the prefix until it can be copied into the result.
+				prefix = sub[start].Sub[:n]
+			}
 			for j := start; j < i; j++ {
 				reuse := j != start // prefix came from sub[start]
-				sub[j] = p.removeLeadingRegexp(sub[j], reuse)
+				sub[j] = p.removeLeadingRegexp(sub[j], n, reuse)
 				p.checkLimits(sub[j])
 			}
 			suffix := p.collapse(sub[start:i], OpAlternate) // recurse
+			if p.size != nil && suffix.Op == OpAlternate {
+				p.calcSize(suffix, true)
+			}
 
 			re := p.newRegexp(OpConcat)
-			re.Sub = append(re.Sub[:0], prefix, suffix)
+			if n == 1 && suffix.Op != OpConcat {
+				re.Sub = append(re.Sub[:0], first, suffix)
+			} else {
+				nsuffix := 1
+				if suffix.Op == OpConcat {
+					nsuffix = len(suffix.Sub)
+				}
+				re.Sub = make([]*Regexp, n, n+nsuffix)
+				if n == 1 {
+					re.Sub[0] = first
+				} else {
+					copy(re.Sub, prefix)
+					clear(prefix)
+				}
+				if suffix.Op == OpConcat {
+					re.Sub = append(re.Sub, suffix.Sub...)
+				} else {
+					re.Sub = append(re.Sub, suffix)
+				}
+			}
+			if p.size != nil && (start > 0 || i < len(sub)) {
+				p.calcSize(re, true)
+			}
 			out = append(out, re)
 		}
 
@@ -793,6 +849,9 @@ func (p *parser) removeLeadingString(re *Regexp, n int) *Regexp {
 		// might simplify the concatenation.
 		sub := re.Sub[0]
 		sub = p.removeLeadingString(sub, n)
+		if p.size != nil && sub.Op == OpLiteral {
+			p.size[sub] = int64(len(sub.Rune))
+		}
 		re.Sub[0] = sub
 		if sub.Op == OpEmptyMatch {
 			p.reuse(sub)
@@ -838,15 +897,21 @@ func (p *parser) leadingRegexp(re *Regexp) *Regexp {
 	return re
 }
 
-// removeLeadingRegexp removes the leading regexp in re.
+// removeLeadingRegexp removes the first n leading regexps in re.
 // It returns the replacement for re.
-// If reuse is true, it passes the removed regexp (if no longer needed) to p.reuse.
-func (p *parser) removeLeadingRegexp(re *Regexp, reuse bool) *Regexp {
+// If reuse is true, it passes the removed regexps (if no longer needed) to p.reuse.
+func (p *parser) removeLeadingRegexp(re *Regexp, n int, reuse bool) *Regexp {
 	if re.Op == OpConcat && len(re.Sub) > 0 {
 		if reuse {
-			p.reuse(re.Sub[0])
+			for i, sub := range re.Sub[:n] {
+				p.reuse(sub)
+				re.Sub[i] = nil
+			}
+		} else if n == 1 {
+			re.Sub[0] = nil
 		}
-		re.Sub = re.Sub[:copy(re.Sub, re.Sub[1:])]
+		re.Sub = re.Sub[n:]
+		re.Sub0[0] = nil
 		switch len(re.Sub) {
 		case 0:
 			re.Op = OpEmptyMatch
