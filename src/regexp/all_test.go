@@ -215,6 +215,8 @@ var replaceTests = []ReplaceTest{
 	{"hello, (.+)", "goodbye, $1x", "hello, world", "goodbye, "},
 	{"hello, (.+)", "goodbye, ${1}x", "hello, world", "goodbye, worldx"},
 	{"hello, (.+)", "<$0><$1><$2><$3>", "hello, world", "<hello, world><world><><>"},
+	{"(b)(?P<01>a)", "$01|$1|${01}|${1}", "ba", "a|b|a|b"},
+	{"(b)", "[$01]", "b", "[]"},
 	{"hello, (?P<noun>.+)", "goodbye, $noun!", "hello, world", "goodbye, world!"},
 	{"hello, (?P<noun>.+)", "goodbye, ${noun}", "hello, world", "goodbye, world"},
 	{"(?P<x>hi)|(?P<x>bye)", "$x$x$x", "hi", "hihihi"},
