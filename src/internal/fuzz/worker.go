@@ -752,7 +752,7 @@ func (ws *workerServer) fuzz(ctx context.Context, args fuzzArgs) (resp fuzzRespo
 			}
 			return dur, nil, errMsg
 		}
-		if ws.coverageMask != nil && countNewCoverageBits(ws.coverageMask, coverageSnapshot) > 0 {
+		if ws.coverageMask != nil && hasNewCoverageBits(ws.coverageMask, coverageSnapshot) {
 			return dur, coverageSnapshot, ""
 		}
 		return dur, nil, ""
