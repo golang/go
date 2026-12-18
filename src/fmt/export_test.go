@@ -6,3 +6,8 @@ package fmt
 
 var IsSpace = isSpace
 var Parsenum = parsenum
+
+func ConvertFloat(str string, n int) float64 {
+	var s ss
+	return s.convertFloat(str, n)
+}
