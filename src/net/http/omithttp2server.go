@@ -21,6 +21,9 @@ func (s *Server) serveHTTP2Conn(ctx context.Context, opts serveHTTP2ConnOpts) {
 }
 
 type http2Server struct{}
+
+func (s *http2Server) ShutdownIdleConns() {}
+
 type http2ExternalServerConfig interface {
 	unimplementable()
 }
