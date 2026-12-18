@@ -416,8 +416,8 @@ func (*SessionState) Generate(rand *rand.Rand, size int) reflect.Value {
 	if isTLS13 {
 		if s.isClient {
 			s.useBy = uint64(rand.Int63())
-			s.ageAdd = uint32(rand.Int63() & math.MaxUint32)
 		}
+		s.ageAdd = uint32(rand.Int63() & math.MaxUint32)
 	} else {
 		s.curveID = CurveID(rand.Intn(30000) + 1)
 	}
