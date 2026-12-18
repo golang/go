@@ -5,12 +5,17 @@
 package main
 
 import (
+	"bytes"
 	"cmd/internal/cov"
 	"cmd/internal/pkgpattern"
 	"cmd/internal/telemetry/counter"
+	"encoding/json"
 	"flag"
 	"fmt"
+	"io"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"runtime"
 	"runtime/pprof"
 	"strings"
@@ -20,7 +25,7 @@ var verbflag = flag.Int("v", 0, "Verbose trace output level")
 var hflag = flag.Bool("h", false, "Panic on fatal errors (for stack trace)")
 var hwflag = flag.Bool("hw", false, "Panic on warnings (for stack trace)")
 var indirsflag = flag.String("i", "", "Input dirs to examine (comma separated)")
-var pkgpatflag = flag.String("pkg", "", "Restrict output to package(s) matching specified package pattern.")
+var pkgpatflag = flag.String("pkg", "", "Restrict output to package(s) matching specified package pattern(s) (comma separated). Relative and absolute patterns like ./... are resolved with \"go list\" in the current directory.")
 var cpuprofileflag = flag.String("cpuprofile", "", "Write CPU profile to specified file")
 var memprofileflag = flag.String("memprofile", "", "Write memory profile to specified file")
 var memprofilerateflag = flag.Int("memprofilerate", 0, "Set memprofile sampling rate to value")
@@ -157,12 +162,26 @@ func main() {
 	if *pkgpatflag != "" {
 		pats := strings.Split(*pkgpatflag, ",")
 		matchers := []func(name string) bool{}
+		var localpats []string
 		for _, p := range pats {
 			if p == "" {
 				continue
 			}
+			// Coverage data records import paths, but a local
+			// pattern names directories, so it cannot be matched
+			// against import paths directly.
+			if isLocalPattern(p) {
+				localpats = append(localpats, p)
+				continue
+			}
 			f := pkgpattern.MatchSimplePattern(p)
 			matchers = append(matchers, f)
+		}
+		if len(localpats) != 0 {
+			pkgs := listLocalPackages(localpats)
+			matchers = append(matchers, func(name string) bool {
+				return pkgs[name]
+			})
 		}
 		matchpkg = func(name string) bool {
 			for _, f := range matchers {
@@ -234,4 +253,72 @@ func main() {
 	}
 	dbgtrace(1, "leaving main")
 	Exit(st)
+}
+
+// isLocalPattern reports whether pattern is a relative or absolute
+// package pattern, like "./..." or "/src/m/...", which names
+// directories instead of import paths.
+func isLocalPattern(pattern string) bool {
+	// The go command accepts \ in place of / in relative patterns,
+	// like .\..., as a courtesy to Windows developers.
+	pattern = strings.ReplaceAll(pattern, `\`, `/`)
+	return pattern == "." || pattern == ".." ||
+		strings.HasPrefix(pattern, "./") || strings.HasPrefix(pattern, "../") ||
+		filepath.IsAbs(pattern)
+}
+
+// listLocalPackages returns the set of import paths of the packages
+// which the given relative or absolute package patterns match when
+// "go list" runs in the current directory. The patterns thus match
+// the same packages as for "go test" run in the current directory,
+// and build flags in GOFLAGS, like -tags, apply. Warnings of
+// "go list", like a pattern matching no packages, are written to
+// standard error. It is a fatal error if "go list" fails or if a
+// pattern names neither a package nor a directory tree.
+func listLocalPackages(patterns []string) map[string]bool {
+	// -find skips loading dependencies, which import paths do not
+	// need.
+	args := append([]string{"list", "-e", "-find", "-json=ImportPath,Error"}, patterns...)
+	cmd := exec.Command(goCmd(), args...)
+	cmd.Stderr = os.Stderr
+	out, err := cmd.Output()
+	if err != nil {
+		fatal("running go list for -pkg patterns: %v", err)
+	}
+	pkgs := make(map[string]bool)
+	dec := json.NewDecoder(bytes.NewReader(out))
+	for {
+		var pkg struct {
+			ImportPath string
+			Error      *struct {
+				Err string
+			}
+		}
+		if err := dec.Decode(&pkg); err == io.EOF {
+			break
+		} else if err != nil {
+			fatal("decoding go list output: %v", err)
+		}
+		// With -e, go list reports a pattern it cannot resolve as
+		// a package which has the pattern itself as its import path
+		// and the reason in its error. Other packages with errors,
+		// like a package with all files excluded by build
+		// constraints, still have a valid import path.
+		if pkg.Error != nil && isLocalPattern(pkg.ImportPath) {
+			fatal("resolving -pkg pattern %q: %s", pkg.ImportPath, pkg.Error.Err)
+		}
+		pkgs[pkg.ImportPath] = true
+	}
+	return pkgs
+}
+
+// goCmd returns the path of the go command to run.
+func goCmd() string {
+	// "go tool covdata" runs with GOROOT set to the root of the Go
+	// installation the tool belongs to, so prefer the go command of
+	// that installation over the one found in PATH.
+	if goroot := os.Getenv("GOROOT"); goroot != "" {
+		return filepath.Join(goroot, "bin", "go")
+	}
+	return "go"
 }

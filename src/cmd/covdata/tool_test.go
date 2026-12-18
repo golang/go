@@ -12,8 +12,10 @@ import (
 	"internal/testenv"
 	"log"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -240,6 +242,10 @@ func TestCovTool(t *testing.T) {
 		t.Parallel()
 		testPkgList(t, s)
 	})
+	t.Run("PkgListLocal", func(t *testing.T) {
+		t.Parallel()
+		testPkgListLocal(t, s)
+	})
 	t.Run("Textfmt", func(t *testing.T) {
 		t.Parallel()
 		testTextfmt(t, s)
@@ -270,13 +276,22 @@ func TestCovTool(t *testing.T) {
 const showToolInvocations = true
 
 func runToolOp(t *testing.T, s state, op string, args []string) []string {
+	t.Helper()
+	return runToolOpInDir(t, s, "", op, args)
+}
+
+// runToolOpInDir runs the tool with operation op and args in
+// directory dir, or in the current directory if dir is empty. It
+// fails the test if the tool fails and otherwise returns the lines
+// of the tool's output.
+func runToolOpInDir(t *testing.T, s state, dir string, op string, args []string) []string {
 	// Perform tool run.
 	t.Helper()
 	args = append([]string{op}, args...)
 	if showToolInvocations {
 		t.Logf("%s cmd is: %s %+v", op, s.tool, args)
 	}
-	cmd := testenv.Command(t, s.tool, args...)
+	cmd := toolCommand(t, s, dir, args)
 	b, err := cmd.CombinedOutput()
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "## %s output: %s\n", op, b)
@@ -388,6 +403,80 @@ func testPkgList(t *testing.T, s state) {
 	}
 	if bad {
 		dumplines(lines)
+	}
+}
+
+// toolCommand returns a command which runs the tool with args in
+// directory dir, or in the current directory if dir is empty.
+func toolCommand(t *testing.T, s state, dir string, args []string) *exec.Cmd {
+	cmd := testenv.Command(t, s.tool, args...)
+	cmd.Dir = dir
+	// Relative and absolute -pkg patterns make the tool run the go
+	// command, which it looks up in GOROOT.
+	cmd.Env = append(cmd.Environ(), "GOROOT="+testenv.GOROOT(t))
+	return cmd
+}
+
+func testPkgListLocal(t *testing.T, s state) {
+	// The coverage data in s.outdirs[0] is from a program built in
+	// s.exedir1, so local patterns are resolved there.
+	depdir := filepath.Join(s.exedir1, "dep")
+	both := []string{mainPkgPath, mainPkgPath + "/dep"}
+	scenarios := []struct {
+		dir  string
+		pkg  string
+		want []string
+	}{
+		{dir: s.exedir1, pkg: "./...", want: both},
+		{dir: s.exedir1, pkg: ".", want: []string{mainPkgPath}},
+		{dir: s.exedir1, pkg: "./dep", want: []string{mainPkgPath + "/dep"}},
+		{dir: s.exedir1, pkg: `.\dep`, want: []string{mainPkgPath + "/dep"}},
+		{dir: s.exedir1, pkg: depdir, want: []string{mainPkgPath + "/dep"}},
+		{dir: s.exedir1, pkg: "./dep," + mainPkgPath, want: both},
+		{dir: depdir, pkg: "..", want: []string{mainPkgPath}},
+		{dir: depdir, pkg: "../...", want: both},
+	}
+	for _, x := range scenarios {
+		dargs := []string{"-pkg=" + x.pkg, "-i=" + s.outdirs[0]}
+		lines := runToolOpInDir(t, s, x.dir, "pkglist", dargs)
+		for i := range lines {
+			lines[i] = strings.TrimSpace(lines[i])
+		}
+		if !slices.Equal(lines, x.want) {
+			t.Errorf("pkglist -pkg=%s in %s: got %q, want %q", x.pkg, x.dir, lines, x.want)
+		}
+	}
+
+	errScenarios := []struct {
+		dir string
+		env string
+		pkg string
+		exp string
+	}{
+		{
+			dir: s.exedir1,
+			pkg: "./notthere",
+			exp: `error: resolving -pkg pattern "./notthere": `,
+		},
+		{
+			dir: s.exedir1,
+			env: "GOFLAGS=-notaflag",
+			pkg: "./...",
+			exp: "error: running go list for -pkg patterns: ",
+		},
+	}
+	for _, x := range errScenarios {
+		args := []string{"pkglist", "-pkg=" + x.pkg, "-i=" + s.outdirs[0]}
+		cmd := toolCommand(t, s, x.dir, args)
+		if x.env != "" {
+			cmd.Env = append(cmd.Env, x.env)
+		}
+		b, err := cmd.CombinedOutput()
+		if err == nil {
+			t.Errorf("pkglist -pkg=%s in %s unexpectedly succeeded, output:\n%s", x.pkg, x.dir, b)
+		} else if !strings.Contains(string(b), x.exp) {
+			t.Errorf("pkglist -pkg=%s in %s:\ngot:\n%s\nwanted to see: %s", x.pkg, x.dir, b, x.exp)
+		}
 	}
 }
 
