@@ -98,3 +98,26 @@ func TestVersions(t *testing.T) {
 		}
 	}
 }
+
+// TestLenTooLarge checks that Decoder.Len rejects values that do not fit
+// in a non-negative int (go.dev/issue/84029).
+func TestLenTooLarge(t *testing.T) {
+	pw := pkgbits.NewPkgEncoder(pkgbits.V2, -1)
+	w := pw.NewEncoder(pkgbits.SectionMeta, pkgbits.SyncPublic)
+	w.Uint64(1 << 63)
+	w.Flush()
+
+	var b strings.Builder
+	_ = pw.DumpTo(&b)
+
+	pr := pkgbits.NewPkgDecoder("pkg", b.String())
+	r := pr.NewDecoder(pkgbits.SectionMeta, pkgbits.PublicRootIdx, pkgbits.SyncPublic)
+
+	defer func() {
+		if recover() == nil {
+			t.Error("Len did not panic")
+		}
+	}()
+	n := r.Len()
+	t.Errorf("Len returned %d", n)
+}
