@@ -361,9 +361,7 @@ func (g *aesGCM) Open(dst, nonce, ciphertext, additionalData []byte) ([]byte, er
 
 	// Make room in dst to append ciphertext without tag.
 	n := len(dst)
-	for cap(dst) < n+len(ciphertext)-gcmTagSize {
-		dst = append(dst[:cap(dst)], 0)
-	}
+	dst = slices.Grow(dst, len(ciphertext)-gcmTagSize)
 	dst = dst[:n+len(ciphertext)-gcmTagSize]
 
 	// Check delayed until now to make sure len(dst) is accurate.
