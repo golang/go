@@ -419,9 +419,16 @@ func rename(oldname, newname string) error {
 	}
 
 	// If newname already exists and is not a directory, rename replaces it.
-	f, err := Stat(dirname + newname)
+	// Replacing a file with itself must leave the file in place.
+	dest := dirname + newname
+	f, err := Stat(dest)
 	if err == nil && !f.IsDir() {
-		Remove(dirname + newname)
+		if src, serr := Stat(oldname); serr == nil && SameFile(src, f) {
+			return nil
+		}
+		if rerr := Remove(dest); rerr != nil {
+			return &LinkError{"rename", oldname, newname, rerr}
+		}
 	}
 
 	if err = syscall.Wstat(oldname, buf[:n]); err != nil {
