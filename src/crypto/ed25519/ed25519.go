@@ -237,6 +237,13 @@ func newKeyFromSeed(privateKey, seed []byte) {
 
 // Sign signs the message with privateKey and returns a signature. It will
 // panic if len(privateKey) is not [PrivateKeySize].
+//
+// The message should be signed directly, without hashing it first.
+// Unlike RSA or ECDSA, Ed25519 hashes the message internally, and
+// pre-hashing with a weaker hash would give up the collision
+// resistance of the signature scheme. To sign a pre-hashed message
+// on purpose, use [PrivateKey.Sign] with [crypto.SHA512] to select
+// the Ed25519ph variant.
 func Sign(privateKey PrivateKey, message []byte) []byte {
 	// Outline the function body so that the returned signature can be
 	// stack-allocated.
