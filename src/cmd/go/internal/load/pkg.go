@@ -2940,6 +2940,12 @@ type PackageOpts struct {
 	// SuppressEmbedFiles is true if the caller does not need any embed files to be populated on the
 	// package.
 	SuppressEmbedFiles bool
+
+	// AllowErrors indicates that PackagesAndErrors and GoFilesPackage should
+	// not terminate the process or print to stderr if an error occurs while
+	// loading the module graph. Fatal go.mod syntax or vendor
+	// consistency errors still terminate the command.
+	AllowErrors bool
 }
 
 // PackagesAndErrors returns the packages named by the command line arguments
@@ -2975,6 +2981,8 @@ func PackagesAndErrors(ld *modload.Loader, ctx context.Context, opts PackageOpts
 			ResolveMissingImports: true,
 			LoadTests:             opts.ModResolveTests,
 			SilencePackageErrors:  true,
+			AllowErrors:           opts.AllowErrors,
+			SilenceErrors:         opts.AllowErrors,
 			VetFileEdges:          opts.ModVetFileEdges,
 		}
 		matches, _ = modload.LoadPackages(ld, ctx, modOpts, patterns...)
@@ -3348,7 +3356,11 @@ func GoFilesPackage(ld *modload.Loader, ctx context.Context, opts PackageOpts, g
 	ctxt.ReadDir = func(string) ([]fs.FileInfo, error) { return dirent, nil }
 
 	if cfg.ModulesEnabled {
-		modload.ImportFromFiles(ld, ctx, gofiles)
+		modOpts := modload.PackageOpts{
+			AllowErrors:   opts.AllowErrors,
+			SilenceErrors: opts.AllowErrors,
+		}
+		modload.ImportFromFiles(ld, ctx, modOpts, gofiles)
 	}
 
 	var err error
