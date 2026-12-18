@@ -1911,6 +1911,11 @@ type WriteOpts struct {
 	// TODO(bcmills): Make 'go mod tidy' update the go version in the Requirements
 	// instead of writing directly to the modfile.File
 	TidyWroteGo bool // Go.Version field already updated by 'go mod tidy'
+
+	// SaveSums lists additional modules (beyond those needed for loaded packages)
+	// whose zip and go.mod checksums should be saved in go.sum (or go.work.sum
+	// in workspace mode) if they were consulted and are selected in the module graph.
+	SaveSums []module.Version
 }
 
 // WriteGoMod writes the current build list back to go.mod.
@@ -1922,7 +1927,7 @@ func WriteGoMod(ld *Loader, ctx context.Context, opts WriteOpts) error {
 // WriteTidyGoSum writes the checksums needed to reproduce the current module
 // graph and removes unneeded checksums.
 func WriteTidyGoSum(ld *Loader, ctx context.Context) error {
-	keep := keepSums(ld, ctx, ld.pkgLoader, ld.requirements, addBuildListZipSums)
+	keep := keepSums(ld, ctx, ld.pkgLoader, ld.requirements, addBuildListZipSums, nil)
 	ld.Fetcher().TrimGoSum(keep)
 	return ld.Fetcher().WriteGoSum(ctx, keep, mustHaveCompleteRequirements(ld))
 }
@@ -2058,7 +2063,7 @@ func commitRequirements(ld *Loader, ctx context.Context, opts WriteOpts) (err er
 	if ld.inWorkspaceMode() {
 		// go.mod files aren't updated in workspace mode, but we still want to
 		// update the go.work.sum file.
-		return ld.Fetcher().WriteGoSum(ctx, keepSums(ld, ctx, ld.pkgLoader, ld.requirements, addBuildListZipSums), mustHaveCompleteRequirements(ld))
+		return ld.Fetcher().WriteGoSum(ctx, keepSums(ld, ctx, ld.pkgLoader, ld.requirements, loadedZipSumsOnly, opts.SaveSums), mustHaveCompleteRequirements(ld))
 	}
 	_, updatedGoMod, modFile, err := UpdateGoModFromReqs(ld, ctx, opts)
 	if err != nil {
@@ -2082,7 +2087,7 @@ func commitRequirements(ld *Loader, ctx context.Context, opts WriteOpts) (err er
 		// Don't write go.mod, but write go.sum in case we added or trimmed sums.
 		// 'go mod init' shouldn't write go.sum, since it will be incomplete.
 		if cfg.CmdName != "mod init" {
-			if err := ld.Fetcher().WriteGoSum(ctx, keepSums(ld, ctx, ld.pkgLoader, ld.requirements, addBuildListZipSums), mustHaveCompleteRequirements(ld)); err != nil {
+			if err := ld.Fetcher().WriteGoSum(ctx, keepSums(ld, ctx, ld.pkgLoader, ld.requirements, loadedZipSumsOnly, opts.SaveSums), mustHaveCompleteRequirements(ld)); err != nil {
 				return err
 			}
 		}
@@ -2105,7 +2110,7 @@ func commitRequirements(ld *Loader, ctx context.Context, opts WriteOpts) (err er
 		// 'go mod init' shouldn't write go.sum, since it will be incomplete.
 		if cfg.CmdName != "mod init" {
 			if err == nil {
-				err = ld.Fetcher().WriteGoSum(ctx, keepSums(ld, ctx, ld.pkgLoader, ld.requirements, addBuildListZipSums), mustHaveCompleteRequirements(ld))
+				err = ld.Fetcher().WriteGoSum(ctx, keepSums(ld, ctx, ld.pkgLoader, ld.requirements, loadedZipSumsOnly, opts.SaveSums), mustHaveCompleteRequirements(ld))
 			}
 		}
 	}()
@@ -2147,8 +2152,8 @@ func commitRequirements(ld *Loader, ctx context.Context, opts WriteOpts) (err er
 // loaded by the most recent call to LoadPackages or ImportFromFiles,
 // including any go.mod files needed to reconstruct the MVS result
 // or identify go versions,
-// in addition to the checksums for every module in keepMods.
-func keepSums(ld *Loader, ctx context.Context, pld *packageLoader, rs *Requirements, which whichSums) map[module.Version]bool {
+// in addition to the checksums for every selected module (or its replacement) in extraSums.
+func keepSums(ld *Loader, ctx context.Context, pld *packageLoader, rs *Requirements, which whichSums, extraSums []module.Version) map[module.Version]bool {
 	// Every module in the full module graph contributes its requirements,
 	// so in order to ensure that the build list itself is reproducible,
 	// we need sums for every go.mod in the graph (regardless of whether
@@ -2217,7 +2222,27 @@ func keepSums(ld *Loader, ctx context.Context, pld *packageLoader, rs *Requireme
 		}
 	}
 
-	if rs.graph.Load() == nil {
+	// If extraSums has entries that cannot be verified from rootModules alone
+	// (e.g., transitive dependencies, replacement targets, or unpruned graphs
+	// where rootSelected may differ from mg.Selected), load the module graph.
+	useLoadedGraph := rs.graph.Load() != nil
+	if !useLoadedGraph && which != addBuildListZipSums && len(extraSums) > 0 {
+		if rs.pruning == unpruned {
+			useLoadedGraph = true
+		} else {
+			for _, m := range extraSums {
+				if m.Path == "" || m.Version == "" || m.Version == "none" || gover.IsToolchain(m.Path) {
+					continue
+				}
+				if v, ok := rs.rootSelected(ld, m.Path); !ok || v != m.Version {
+					useLoadedGraph = true
+					break
+				}
+			}
+		}
+	}
+
+	if !useLoadedGraph {
 		// We haven't needed to load the module graph so far.
 		// Save sums for the root modules (or their replacements), but don't
 		// incur the cost of loading the graph just to find and retain the sums.
@@ -2225,6 +2250,19 @@ func keepSums(ld *Loader, ctx context.Context, pld *packageLoader, rs *Requireme
 			r := resolveReplacement(ld, m)
 			keep[modkey(r)] = true
 			if which == addBuildListZipSums {
+				keep[r] = true
+			}
+		}
+		if which != addBuildListZipSums {
+			// Only pruned root modules verified above reach here.
+			for _, m := range extraSums {
+				if m.Path == "" || m.Version == "" || m.Version == "none" || gover.IsToolchain(m.Path) {
+					continue
+				}
+				r := resolveReplacement(ld, m)
+				if keepModSumsForZipSums {
+					keep[modkey(r)] = true
+				}
 				keep[r] = true
 			}
 		}
@@ -2243,6 +2281,34 @@ func keepSums(ld *Loader, ctx context.Context, pld *packageLoader, rs *Requireme
 		if which == addBuildListZipSums {
 			for _, m := range mg.BuildList() {
 				r := resolveReplacement(ld, m)
+				if keepModSumsForZipSums {
+					keep[modkey(r)] = true // we need the go version from the go.mod file to do anything useful with the zipfile
+				}
+				keep[r] = true
+			}
+		} else if len(extraSums) > 0 {
+			var replacedSelected map[module.Version]bool
+			for _, m := range extraSums {
+				if m.Path == "" || m.Version == "" || m.Version == "none" || gover.IsToolchain(m.Path) {
+					continue
+				}
+				var r module.Version
+				if mg.Selected(m.Path) == m.Version {
+					r = resolveReplacement(ld, m)
+				} else {
+					if replacedSelected == nil {
+						replacedSelected = make(map[module.Version]bool)
+						for _, bm := range mg.BuildList() {
+							if rep := resolveReplacement(ld, bm); rep != bm {
+								replacedSelected[rep] = true
+							}
+						}
+					}
+					if !replacedSelected[m] {
+						continue
+					}
+					r = m
+				}
 				if keepModSumsForZipSums {
 					keep[modkey(r)] = true // we need the go version from the go.mod file to do anything useful with the zipfile
 				}

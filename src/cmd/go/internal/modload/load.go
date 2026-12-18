@@ -459,7 +459,7 @@ func LoadPackages(ld *Loader, ctx context.Context, opts PackageOpts, patterns ..
 			}
 		}
 
-		keep := keepSums(ld, ctx, pld, pld.requirements, loadedZipSumsOnly)
+		keep := keepSums(ld, ctx, pld, pld.requirements, loadedZipSumsOnly, nil)
 		compatVersion := pld.TidyCompatibleVersion
 		goVersion := pld.requirements.GoVersion(ld)
 		if compatVersion == "" {
@@ -481,7 +481,7 @@ func LoadPackages(ld *Loader, ctx context.Context, opts PackageOpts, patterns ..
 			compatRS := newRequirements(ld, compatPruning, pld.requirements.rootModules, pld.requirements.direct)
 			pld.checkTidyCompatibility(ld, ctx, compatRS, compatVersion)
 
-			for m := range keepSums(ld, ctx, pld, compatRS, loadedZipSumsOnly) {
+			for m := range keepSums(ld, ctx, pld, compatRS, loadedZipSumsOnly, nil) {
 				keep[m] = true
 			}
 		}
@@ -497,11 +497,6 @@ func LoadPackages(ld *Loader, ctx context.Context, opts PackageOpts, patterns ..
 			goModDiff := diff.Diff("current/go.mod", currentGoMod, "tidy/go.mod", updatedGoMod)
 
 			ld.Fetcher().TrimGoSum(keep)
-			// Dropping compatibility for 1.16 may result in a strictly smaller go.sum.
-			// Update the keep map with only the loaded.requirements.
-			if gover.Compare(compatVersion, "1.16") > 0 {
-				keep = keepSums(ld, ctx, ld.pkgLoader, ld.requirements, addBuildListZipSums)
-			}
 			currentGoSum, tidyGoSum := ld.fetcher.TidyGoSum(keep)
 			goSumDiff := diff.Diff("current/go.sum", currentGoSum, "tidy/go.sum", tidyGoSum)
 

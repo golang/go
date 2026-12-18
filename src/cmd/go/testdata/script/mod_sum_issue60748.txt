@@ -1,0 +1,95 @@
+# Regression test for https://go.dev/issue/60748:
+# Commands should not record irrelevant zip checksums for modules in the build
+# list that were merely consulted incidentally (not loaded as packages and not
+# explicitly requested by 'go get' or 'go mod download').
+
+# Populate only the go.mod checksum for example.com/join v1.0.0.
+go list -m -mod=mod all
+! grep '^example.com/join v1\.0\.0 ' go.sum
+grep '^example.com/join v1\.0\.0/go\.mod ' go.sum
+
+# 'go list -m -u all' must not record irrelevant zip checksums or fail in readonly mode.
+go list -m -u all
+! grep '^example.com/join v1\.0\.0 ' go.sum
+! grep '^example.com/join v1\.1\.0 ' go.sum
+
+# 'go get example.com/join/subpkg@v1.0.0' consults example.com/join v1.0.0's zip
+# while checking whether it provides package example.com/join/subpkg, but
+# example.com/join/subpkg@v1.0.0 (replaced by an empty module) contains no
+# packages and example.com/join was not requested or loaded.
+# Therefore, example.com/join v1.0.0's zip sum must not be saved to go.sum.
+go get example.com/join/subpkg@v1.0.0
+! grep '^example.com/join v1\.0\.0 ' go.sum
+grep '^example.com/join v1\.0\.0/go\.mod ' go.sum
+grep '^example.com/ambiguous/a/b v0\.0\.0-empty h1:' go.sum
+grep '^example.com/ambiguous/a/b v0\.0\.0-empty/go\.mod h1:' go.sum
+
+# 'go mod download <replacement>@<version>' should record the replacement zip sum.
+rm go.sum
+go mod download example.com/ambiguous/a/b@v0.0.0-empty
+grep '^example.com/ambiguous/a/b v0\.0\.0-empty h1:' go.sum
+
+# 'go mod download' with an explicit non-root transitive dependency @version
+# should record its zip sum even when the full module graph was not preloaded.
+rm go.sum
+go mod edit -dropreplace=example.com/join/subpkg@v1.0.0 -require=example.com/join/subpkg@v1.1.0 -droprequire=example.com/join
+go mod download example.com/join@v1.1.0
+grep '^example.com/join v1\.1\.0 h1:' go.sum
+
+# 'go mod tidy -diff' should detect the unused sum and agree with 'go mod tidy'.
+! go mod tidy -diff
+stdout '^-example\.com/join v1\.1\.0 h1:'
+go mod tidy
+go mod tidy -diff
+
+# Upgrading a module (example.com/downgrade/v2@v2.0.1, which has no Go packages)
+# that incidentally upgrades an already-summed dependency (rsc.io/quote v1.5.1 -> v1.5.2,
+# without loading packages from rsc.io/quote or naming it on the command line)
+# should record the new version's zip sum for rsc.io/quote.
+rm go.sum
+go mod edit -droprequire=example.com/join/subpkg -droprequire=example.com/join -require=rsc.io/quote@v1.5.1
+go mod download rsc.io/quote@v1.5.1
+grep '^rsc.io/quote v1\.5\.1 h1:' go.sum
+go get example.com/downgrade/v2@v2.0.1
+grep '^rsc.io/quote v1\.5\.2 h1:' go.sum
+
+# Conversely, if the incidentally upgraded dependency (rsc.io/quote v1.5.1)
+# had no prior zip sum in go.sum, upgrading it via example.com/downgrade/v2@v2.0.1
+# must not record a zip sum for rsc.io/quote v1.5.2.
+rm go.sum
+go mod edit -droprequire=example.com/downgrade/v2 -require=rsc.io/quote@v1.5.1
+go list -m -mod=mod all
+! grep '^rsc.io/quote v1\.5\.1 ' go.sum
+go get example.com/downgrade/v2@v2.0.1
+! grep '^rsc.io/quote v1\.5\.2 ' go.sum
+grep '^rsc.io/quote v1\.5\.2/go\.mod ' go.sum
+
+# Workspace mode: 'go mod download' updates go.work.sum, and 'go get' updates
+# the single module's go.sum for requested/loaded modules and prefix modules.
+mkdir ws
+cd ws
+go work init ./wsmod
+cd wsmod
+go mod edit -require=example.com/join@v1.0.0
+go mod download example.com/join@v1.0.0
+grep '^example.com/join v1\.0\.0 h1:' ../go.work.sum
+go get example.com/join/subpkg@v1.1.0
+grep '^example.com/join v1\.1\.0 h1:' go.sum
+
+-- go.mod --
+module example.com/m
+
+go 1.21
+
+require example.com/join v1.0.0
+
+replace example.com/join/subpkg v1.0.0 => example.com/ambiguous/a/b v0.0.0-empty
+
+-- ws/wsmod/go.mod --
+module example.com/wsmod
+
+go 1.21
+
+-- ws/wsmod/main.go --
+package main
+func main() {}
