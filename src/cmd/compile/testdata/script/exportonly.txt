@@ -1,0 +1,79 @@
+# Test that -exportonly writes the same compiler object as a compilation
+# with -linkobj, so that dependent packages compile identically against
+# either one.
+
+go tool compile -p p -o p.x -linkobj p.o p.go
+exists p.o
+
+go tool compile -p p -exportonly -o p_exportonly.x p.go
+! stdout .
+! stderr .
+cmp p.x p_exportonly.x
+
+go tool compile -p q -importcfg full.importcfg -o q.a q.go
+go tool compile -p q -importcfg exportonly.importcfg -o q_exportonly.a q.go
+cmp q.a q_exportonly.a
+
+# Type errors are still reported.
+! go tool compile -p bad -exportonly -o bad.x bad.go
+stdout 'undefined: x'
+
+! go tool compile -p p -exportonly -o p.x -linkobj p.o p.go
+stderr '-exportonly cannot be combined with -linkobj or -asmhdr'
+
+! go tool compile -p p -exportonly -o p.x -asmhdr go_asm.h p.go
+stderr '-exportonly cannot be combined with -linkobj or -asmhdr'
+
+-- full.importcfg --
+packagefile p=p.x
+-- exportonly.importcfg --
+packagefile p=p_exportonly.x
+-- p.go --
+package p
+
+type T struct {
+	n int
+}
+
+func (t *T) Inc() { t.n++ }
+
+func (t T) N() int { return t.n }
+
+type Stringer interface {
+	String() string
+}
+
+func Max[E int | float64](a, b E) E {
+	if a > b {
+		return a
+	}
+	return b
+}
+
+func Counter() func() int {
+	n := 0
+	return func() int {
+		n++
+		return n
+	}
+}
+
+var Default = &T{n: 1}
+
+func Any(t T) any { return t }
+-- q.go --
+package q
+
+import "p"
+
+func F() int {
+	t := p.Default
+	t.Inc()
+	c := p.Counter()
+	_ = p.Any(*t)
+	return p.Max(t.N(), c())
+}
+-- bad.go --
+package bad
+
+func F() int { return x }
