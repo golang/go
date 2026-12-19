@@ -885,8 +885,9 @@ func (lc *ListenConfig) SetMultipathTCP(use bool) {
 // See func Listen for a description of the network and address
 // parameters.
 //
-// The ctx argument is used while resolving the address on which to listen;
-// it does not affect the returned Listener.
+// The ctx argument is used while resolving the address on which to listen.
+// Canceling ctx after Listen returns does not close the returned Listener
+// or interrupt Accept; close the Listener to stop accepting connections.
 func (lc *ListenConfig) Listen(ctx context.Context, network, address string) (Listener, error) {
 	addrs, err := DefaultResolver.resolveAddrList(ctx, "listen", network, address, nil)
 	if err != nil {
@@ -922,8 +923,9 @@ func (lc *ListenConfig) Listen(ctx context.Context, network, address string) (Li
 // See func ListenPacket for a description of the network and address
 // parameters.
 //
-// The ctx argument is used while resolving the address on which to listen;
-// it does not affect the returned PacketConn.
+// The ctx argument is used while resolving the address on which to listen.
+// Canceling ctx after ListenPacket returns does not close the returned
+// PacketConn or interrupt ReadFrom; close the PacketConn to stop reading.
 func (lc *ListenConfig) ListenPacket(ctx context.Context, network, address string) (PacketConn, error) {
 	addrs, err := DefaultResolver.resolveAddrList(ctx, "listen", network, address, nil)
 	if err != nil {
