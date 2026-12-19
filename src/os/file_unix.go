@@ -142,9 +142,14 @@ const (
 // (as passed in the kind parameter) it tries to add the file to
 // the runtime poller.
 func newFile(fd int, name string, kind newFileKind, nonBlocking bool) *File {
+	return newFileWithSysFile(fd, name, kind, nonBlocking, poll.SysFile{})
+}
+
+func newFileWithSysFile(fd int, name string, kind newFileKind, nonBlocking bool, sysFile poll.SysFile) *File {
 	f := &File{&file{
 		pfd: poll.FD{
 			Sysfd:         fd,
+			SysFile:       sysFile,
 			IsStream:      true,
 			ZeroReadIsEOF: true,
 		},
@@ -276,9 +281,7 @@ func openFileNolog(name string, flag int, perm FileMode) (*File, error) {
 		syscall.CloseOnExec(r)
 	}
 
-	f := newFile(r, name, kindOpenFile, unix.HasNonblockFlag(flag))
-	f.pfd.SysFile = s
-	return f, nil
+	return newFileWithSysFile(r, name, kindOpenFile, unix.HasNonblockFlag(flag), s), nil
 }
 
 func openDirNolog(name string) (*File, error) {
@@ -299,9 +302,7 @@ func openDirNolog(name string) (*File, error) {
 		syscall.CloseOnExec(r)
 	}
 
-	f := newFile(r, name, kindNoPoll, false)
-	f.pfd.SysFile = s
-	return f, nil
+	return newFileWithSysFile(r, name, kindNoPoll, false, s), nil
 }
 
 func (file *file) close() error {
