@@ -200,6 +200,7 @@ var islocaltests = []IsLocalTest{
 	{"a/.", true},
 	{"a/./b/./c", true},
 	{`a/../b:/../../c`, false},
+	{"a\x00b", false},
 }
 
 var winislocaltests = []IsLocalTest{

@@ -143,7 +143,7 @@ func IsLocal(path string) bool {
 }
 
 func unixIsLocal(path string) bool {
-	if IsAbs(path) || path == "" {
+	if IsAbs(path) || path == "" || stringslite.IndexByte(path, 0) >= 0 {
 		return false
 	}
 	hasDots := false
