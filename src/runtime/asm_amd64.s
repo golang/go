@@ -170,8 +170,18 @@ TEXT runtime·rt0_go(SB),NOSPLIT|NOFRAME|TOPFRAME,$0
 	CMPL	CX, $0x6C65746E  // "ntel"
 	JNE	notintel
 	MOVB	$1, runtime·isIntel(SB)
+	JMP	cpuversion
 
 notintel:
+	CMPL	BX, $0x68747541  // "Auth"
+	JNE	cpuversion
+	CMPL	DX, $0x69746E65  // "enti"
+	JNE	cpuversion
+	CMPL	CX, $0x444D4163  // "cAMD"
+	JNE	cpuversion
+	MOVB	$1, runtime·isAMD(SB)
+
+cpuversion:
 	// Load EAX=1 cpuid flags
 	MOVL	$1, AX
 	CPUID
