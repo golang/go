@@ -6,6 +6,7 @@ package imports
 
 import (
 	"bytes"
+	"errors"
 	"internal/testenv"
 	"os"
 	"path"
@@ -90,4 +91,58 @@ func TestScanDir(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestScanDirDocumentation(t *testing.T) {
+	t.Run("only_documentation", func(t *testing.T) {
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, "doc.go"), []byte("package documentation\n"), 0644); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := ScanDir(dir, Tags()); !errors.Is(err, ErrNoGo) {
+			t.Fatalf("ScanDir(only documentation) err = %v, want %v", err, ErrNoGo)
+		}
+	})
+
+	t.Run("mixed_with_package", func(t *testing.T) {
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, "doc.go"), []byte("package documentation\nimport \"net/http\"\n"), 0644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "a.go"), []byte("package p\nimport \"fmt\"\n"), 0644); err != nil {
+			t.Fatal(err)
+		}
+		imps, _, err := ScanDir(dir, Tags())
+		if err != nil {
+			t.Fatalf("ScanDir(mixed) err = %v", err)
+		}
+		if got := strings.Join(imps, ","); got != "fmt" {
+			t.Errorf("ScanDir(mixed) imports = %q, want %q", got, "fmt")
+		}
+	})
+
+	t.Run("syntax_error", func(t *testing.T) {
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, "doc.go"), []byte("package documentation\nimport (\n"), 0644); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := ScanDir(dir, Tags()); err != nil {
+			t.Fatalf("ScanDir(syntax error) err = %v, want nil", err)
+		}
+	})
+
+	t.Run("explicit_file", func(t *testing.T) {
+		dir := t.TempDir()
+		f := filepath.Join(dir, "doc.go")
+		if err := os.WriteFile(f, []byte("package documentation\nimport \"fmt\"\n"), 0644); err != nil {
+			t.Fatal(err)
+		}
+		imps, _, err := ScanFiles([]string{f}, Tags())
+		if err != nil {
+			t.Fatalf("ScanFiles(documentation) err = %v", err)
+		}
+		if got := strings.Join(imps, ","); got != "fmt" {
+			t.Errorf("ScanFiles(documentation) imports = %q, want %q", got, "fmt")
+		}
+	})
 }
