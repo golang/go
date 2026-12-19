@@ -460,7 +460,13 @@ func synctest_associate(p unsafe.Pointer) int {
 //
 //go:linkname synctest_disassociate internal/synctest.disassociate
 func synctest_disassociate(p unsafe.Pointer) {
-	removespecial(p, _KindSpecialBubble)
+	s := (*specialBubble)(unsafe.Pointer(removespecial(p, _KindSpecialBubble)))
+	if s == nil {
+		return
+	}
+	lock(&mheap_.speciallock)
+	mheap_.specialBubbleAlloc.free(unsafe.Pointer(s))
+	unlock(&mheap_.speciallock)
 }
 
 // synctest_isAssociated reports whether p is associated with the current bubble.
