@@ -36,7 +36,13 @@ func Log(w io.Writer, key, val string) {
 	b.WriteByte('=')
 	b.WriteString(val)
 	w.Write(b.Bytes())
-	bufPool.Put(b)
+	// Only return reasonably sized buffers to the pool. A buffer that
+	// grew unusually large for one log line would otherwise be retained
+	// and reused for many small lines, pinning its backing array.
+	// Choose the bound to match the typical size of the pooled items.
+	if b.Cap() <= 4096 {
+		bufPool.Put(b)
+	}
 }
 
 func ExamplePool() {
