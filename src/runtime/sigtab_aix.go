@@ -40,7 +40,7 @@ var sigtable = [...]sigTabT{
 	_SIGWAITING: {0, "SIGWAITING: reserved signal no longer used by"},
 	26:          {_SigNotify, "signal 26"},
 	27:          {_SigNotify, "signal 27"},
-	33:          {_SigNotify, "signal 33"},
+	_SIGDANGER:  {_SigNotify + _SigDefault, "SIGDANGER: paging space low"}, // not caught by default; AIX spares processes that catch it
 	35:          {_SigNotify, "signal 35"},
 	36:          {_SigNotify, "signal 36"},
 	37:          {_SigNotify, "signal 37"},
