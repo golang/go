@@ -1231,7 +1231,23 @@ func gentramp(ctxt *ld.Link, ldr *loader.Loader, tramp *loader.SymbolBuilder, ta
 		o1 = uint32(OP_ADDIS_R12_R2) // addis r12,  r2, toctargetaddr hi
 		o2 = uint32(OP_LD_R12_R12)   // ld    r12, r12, toctargetaddr lo
 
-		toctramp := ldr.CreateSymForUpdate("TOC."+ldr.SymName(tramp.Sym()), 0)
+		// Trampolines to the ABI0 and ABIInternal versions of a
+		// function (such as an ABI wrapper and the function it wraps)
+		// have the same name, as do trampolines to same-named static
+		// functions in different files. Give each trampoline its own
+		// TOC entry, keyed by the trampoline's version and named
+		// distinctly for non-ABIInternal trampolines so the external
+		// linker doesn't merge them. Otherwise one trampoline jumps
+		// to the other's target, which for an ABI wrapper and the
+		// function it wraps is an infinite loop.
+		tocName := "TOC." + ldr.SymName(tramp.Sym())
+		switch v := ldr.SymVersion(tramp.Sym()); {
+		case v >= sym.SymVerStatic:
+			tocName += fmt.Sprintf(".static%d", v)
+		case v != sym.SymVerABIInternal:
+			tocName += fmt.Sprintf(".abi%d", v)
+		}
+		toctramp := ldr.CreateSymForUpdate(tocName, ldr.SymVersion(tramp.Sym()))
 		toctramp.SetType(sym.SXCOFFTOC)
 		toctramp.AddAddrPlus(ctxt.Arch, target, offset)
 
