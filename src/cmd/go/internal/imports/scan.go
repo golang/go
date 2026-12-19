@@ -59,13 +59,13 @@ func scanFiles(files []string, tags map[string]bool, explicitFiles bool) ([]stri
 			return nil, nil, err
 		}
 		var list []string
-		data, err := ReadImports(r, false, &list)
+		data, pkgName, err := readImports(r, false, &list)
 		r.Close()
 		if err != nil {
 			return nil, nil, fmt.Errorf("reading %s: %v", name, err)
 		}
 
-		if !explicitFiles && !ShouldBuild(data, tags) {
+		if !explicitFiles && (!ShouldBuild(data, tags) || pkgName == "documentation") {
 			continue
 		}
 
