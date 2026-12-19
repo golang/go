@@ -7,6 +7,7 @@ package sync_test
 import (
 	"fmt"
 	"os"
+	"slices"
 	"sync"
 )
 
@@ -130,4 +131,39 @@ func ExampleOnceValues() {
 	}
 	// Output:
 	// Reading file once
+}
+
+// This example shows the basic Map operations. Keys and values are
+// ordinary values, such as strings and ints; values returned by Load
+// and LoadOrStore have type any and usually need a type assertion.
+func ExampleMap() {
+	var m sync.Map
+
+	m.Store("one", 1)
+	m.Store("two", 2)
+
+	value, ok := m.Load("one")
+	fmt.Println(value, ok)
+
+	// LoadOrStore returns the existing value if the key is already
+	// present, and reports that it was loaded rather than stored.
+	actual, loaded := m.LoadOrStore("two", 22)
+	fmt.Println(actual, loaded)
+
+	m.Delete("one")
+
+	// Range visits entries in an unspecified order, so collect and
+	// sort them before printing.
+	var entries []string
+	m.Range(func(key, value any) bool {
+		entries = append(entries, fmt.Sprintf("%s=%d", key, value))
+		return true
+	})
+	slices.Sort(entries)
+	fmt.Println(entries)
+
+	// Output:
+	// 1 true
+	// 2 true
+	// [two=2]
 }
