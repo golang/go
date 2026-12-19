@@ -180,6 +180,53 @@ func (d *decoder) processSOS(n int) error {
 		bx, by     int
 		blockCount int
 	)
+
+	// readRestartMarker consumes the RST[0-7] marker that the encoder writes
+	// after every d.ri coding units and resets the decoder state accordingly.
+	readRestartMarker := func() error {
+		// For well-formed input, the RST[0-7] restart marker follows
+		// immediately. For corrupt input, call findRST to try to
+		// resynchronize.
+		if err := d.readFull(d.tmp[:2]); err != nil {
+			return err
+		} else if d.tmp[0] != 0xff || d.tmp[1] != expectedRST {
+			if err := d.findRST(expectedRST); err != nil {
+				return err
+			}
+		}
+		expectedRST++
+		if expectedRST == rst7Marker+1 {
+			expectedRST = rst0Marker
+		}
+		// Reset the Huffman decoder.
+		d.bits = bits{}
+		// Reset the DC components, as per section F.2.1.3.1.
+		dc = [maxComponents]int32{}
+		// Reset the progressive decoder state, as per section G.1.2.2.
+		d.eobRun = 0
+		return nil
+	}
+
+	// The restart interval (DRI) counts coding units: one MCU for an
+	// interleaved scan, but a single data block for a non-interleaved scan
+	// (ITU T.81 section A.2.2). For the non-interleaved case precompute how
+	// many in-image blocks the scan's single component contributes, so the
+	// final block does not expect a trailing restart marker.
+	blocksInScan := 0
+	if nComp == 1 {
+		hi := d.comp[scan[0].compIndex].h
+		vi := d.comp[scan[0].compIndex].v
+		bxCount := mxx * hi
+		if n := (d.width + 7) / 8; n < bxCount {
+			bxCount = n
+		}
+		byCount := myy * vi
+		if n := (d.height + 7) / 8; n < byCount {
+			byCount = n
+		}
+		blocksInScan = bxCount * byCount
+	}
+
 	for my := 0; my < myy; my++ {
 		for mx := 0; mx < mxx; mx++ {
 			for i := 0; i < nComp; i++ {
@@ -303,39 +350,34 @@ func (d *decoder) processSOS(n int) error {
 						// At this point, we could call reconstructBlock to dequantize and perform the
 						// inverse DCT, to save early stages of a progressive image to the *image.YCbCr
 						// buffers (the whole point of progressive encoding), but in Go, the jpeg.Decode
-						// function does not return until the entire image is decoded, so we "continue"
+						// function does not return until the entire image is decoded, so we skip it
 						// here to avoid wasted computation. Instead, reconstructBlock is called on each
 						// accumulated block by the reconstructProgressiveImage method after all of the
 						// SOS markers are processed.
-						continue
-					}
-					if err := d.reconstructBlock(&b, bx, by, int(compIndex)); err != nil {
+					} else if err := d.reconstructBlock(&b, bx, by, int(compIndex)); err != nil {
 						return err
+					}
+
+					// A non-interleaved scan's restart interval counts individual
+					// data blocks, so check for the restart marker after each
+					// decoded block rather than once per MCU.
+					if nComp == 1 {
+						mcu++
+						if d.ri > 0 && mcu%d.ri == 0 && mcu < blocksInScan {
+							if err := readRestartMarker(); err != nil {
+								return err
+							}
+						}
 					}
 				} // for j
 			} // for i
-			mcu++
-			if d.ri > 0 && mcu%d.ri == 0 && mcu < mxx*myy {
-				// For well-formed input, the RST[0-7] restart marker follows
-				// immediately. For corrupt input, call findRST to try to
-				// resynchronize.
-				if err := d.readFull(d.tmp[:2]); err != nil {
-					return err
-				} else if d.tmp[0] != 0xff || d.tmp[1] != expectedRST {
-					if err := d.findRST(expectedRST); err != nil {
+			if nComp != 1 {
+				mcu++
+				if d.ri > 0 && mcu%d.ri == 0 && mcu < mxx*myy {
+					if err := readRestartMarker(); err != nil {
 						return err
 					}
 				}
-				expectedRST++
-				if expectedRST == rst7Marker+1 {
-					expectedRST = rst0Marker
-				}
-				// Reset the Huffman decoder.
-				d.bits = bits{}
-				// Reset the DC components, as per section F.2.1.3.1.
-				dc = [maxComponents]int32{}
-				// Reset the progressive decoder state, as per section G.1.2.2.
-				d.eobRun = 0
 			}
 		} // for mx
 	} // for my
