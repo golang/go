@@ -241,24 +241,44 @@ func TestSortFloatBits(t *testing.T) {
 		checkSortFloat(t, b, func(v myFloat32) uint64 { return uint64(math.Float32bits(float32(v))) })
 		for i := range x {
 			x[i] = math.Float64frombits(0x7ff8000000000000 + uint64(i))
+			y[i] = math.Float32frombits(0x7fc00000 + uint32(i))
 		}
 		checkSortFloat(t, x, math.Float64bits)
+		checkSortFloat(t, y, func(v float32) uint64 { return uint64(math.Float32bits(v)) })
 	}
+	// Distinct same-sign float32 NaN payloads interleaved with finite values.
+	nan1 := math.Float32frombits(0x7fc00001)
+	nan2 := math.Float32frombits(0x7fc00002)
+	f32Mixed := []float32{3, nan1, -1, nan2, 0, math.Float32frombits(0x80000000), nan1, 2, nan2, -2}
+	checkSortFloat(t, f32Mixed, func(v float32) uint64 { return uint64(math.Float32bits(v)) })
 }
 
 func TestSortSignedZero(t *testing.T) {
 	neg := math.Copysign(0, -1)
 	checkSortFloat(t, []float64{0, neg}, math.Float64bits)
 	checkSortFloat(t, []float64{neg, 0}, math.Float64bits)
+	neg32 := float32(neg)
+	checkSortFloat(t, []float32{0, neg32}, func(v float32) uint64 { return uint64(math.Float32bits(v)) })
+	checkSortFloat(t, []float32{neg32, 0}, func(v float32) uint64 { return uint64(math.Float32bits(v)) })
 	// Force ties across the boundary between two runs, including
-	// runs large enough for the recursive merge.
+	// runs large enough for the recursive merge. Eight leading -1s
+	// in the second half prevent run compaction from merging both
+	// runs before laminarMerge runs.
 	for _, n := range []int{9, 16, 100, 512, 513, 4096} {
 		x := make([]float64, 2*n)
+		y := make([]float32, 2*n)
 		for i := range n {
 			x[n+i] = neg
+			y[n+i] = neg32
 		}
-		x[0], x[n-1], x[n], x[2*n-1] = -2, 1, -1, 2
+		x[0], x[n-1], x[2*n-1] = -2, 1, 2
+		y[0], y[n-1], y[2*n-1] = -2, 1, 2
+		for i := range min(8, n-1) {
+			x[n+i] = -1
+			y[n+i] = -1
+		}
 		checkSortFloat(t, x, math.Float64bits)
+		checkSortFloat(t, y, func(v float32) uint64 { return uint64(math.Float32bits(v)) })
 	}
 }
 
