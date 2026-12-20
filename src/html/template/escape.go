@@ -104,6 +104,10 @@ type escaper struct {
 	textNodeEdits     map[*parse.TextNode][]byte
 	// rangeContext holds context about the current range loop.
 	rangeContext *rangeContext
+	// parent, if non-nil, is the escaper on whose behalf this escaper
+	// speculatively escapes a list; see escapeListConditionally.
+	// Output contexts not found in output are looked up in parent.
+	parent *escaper
 }
 
 // rangeContext holds information about the current range loop.
@@ -123,6 +127,7 @@ func makeEscaper(n *nameSpace) escaper {
 		map[*parse.ActionNode][]string{},
 		map[*parse.TemplateNode]string{},
 		map[*parse.TextNode][]byte{},
+		nil,
 		nil,
 	}
 }
@@ -604,7 +609,7 @@ func (e *escaper) escapeListConditionally(c context, n *parse.ListNode, filter f
 	e1 := makeEscaper(e.ns)
 	e1.rangeContext = e.rangeContext
 	// Make type inferences available to f.
-	maps.Copy(e1.output, e.output)
+	e1.parent = e
 	c = e1.escapeList(c, n)
 	ok := filter != nil && filter(&e1, c)
 	if ok {
@@ -641,7 +646,7 @@ func (e *escaper) escapeTree(c context, node parse.Node, name string, line int) 
 	// identifier.
 	dname := c.mangle(name)
 	e.called[dname] = true
-	if out, ok := e.output[dname]; ok {
+	if out, ok := e.lookupOutput(dname); ok {
 		// Already escaped.
 		return out, dname
 	}
@@ -923,12 +928,12 @@ func (e *escaper) editTextNode(n *parse.TextNode, text []byte) {
 // commit applies changes to actions and template calls needed to contextually
 // autoescape content and adds any derived templates to the set.
 func (e *escaper) commit() {
-	for name := range e.output {
-		e.template(name).Funcs(funcMap)
-	}
 	// Any template from the name space associated with this escaper can be used
-	// to add derived templates to the underlying text/template name space.
+	// to add the escaping functions and derived templates to the underlying
+	// text/template name space. All templates in the name space share the same
+	// function map, so the escaping functions need to be added only once.
 	tmpl := e.arbitraryTemplate()
+	tmpl.text.Funcs(funcMap)
 	for _, t := range e.derived {
 		if _, err := tmpl.text.AddParseTree(t.Name(), t.Tree); err != nil {
 			panic("error adding derived template")
@@ -945,10 +950,24 @@ func (e *escaper) commit() {
 	}
 	// Reset state that is specific to this commit so that the same changes are
 	// not re-applied to the template on subsequent calls to commit.
+	// Derived templates are now in the text/template name space, where
+	// template finds them.
+	clear(e.derived)
 	e.called = make(map[string]bool)
 	e.actionNodeEdits = make(map[*parse.ActionNode][]string)
 	e.templateNodeEdits = make(map[*parse.TemplateNode]string)
 	e.textNodeEdits = make(map[*parse.TextNode][]byte)
+}
+
+// lookupOutput returns the output context for the mangled template name,
+// looking first in e and then in the escapers it speculatively extends.
+func (e *escaper) lookupOutput(name string) (context, bool) {
+	for ; e != nil; e = e.parent {
+		if c, ok := e.output[name]; ok {
+			return c, true
+		}
+	}
+	return context{}, false
 }
 
 // template returns the named template given a mangled template name.
