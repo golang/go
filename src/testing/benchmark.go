@@ -106,12 +106,15 @@ type B struct {
 	showAllocResult  bool
 	result           BenchmarkResult
 	parallelism      int // RunParallel creates parallelism*GOMAXPROCS goroutines
-	// The initial states of memStats.Mallocs and memStats.TotalAlloc.
+	// The initial states of memStats.Mallocs, memStats.TotalAlloc
+	// and memStats.NumGC.
 	startAllocs uint64
 	startBytes  uint64
+	startGCs    uint32
 	// The net total of this test after being run.
 	netAllocs uint64
 	netBytes  uint64
+	netGCs    uint64
 	// Extra metrics collected by ReportMetric.
 	extra map[string]float64
 
@@ -140,6 +143,7 @@ func (b *B) StartTimer() {
 		runtime.ReadMemStats(&memStats)
 		b.startAllocs = memStats.Mallocs
 		b.startBytes = memStats.TotalAlloc
+		b.startGCs = memStats.NumGC
 		b.start = time.Now()
 		b.timerOn = true
 		b.loop.i &^= loopPoisonTimer
@@ -154,6 +158,8 @@ func (b *B) StopTimer() {
 		runtime.ReadMemStats(&memStats)
 		b.netAllocs += memStats.Mallocs - b.startAllocs
 		b.netBytes += memStats.TotalAlloc - b.startBytes
+		// NumGC wraps around, so subtract in uint32 before widening.
+		b.netGCs += uint64(memStats.NumGC - b.startGCs)
 		b.timerOn = false
 		// If we hit B.Loop with the timer stopped, fail.
 		b.loop.i |= loopPoisonTimer
@@ -175,11 +181,13 @@ func (b *B) ResetTimer() {
 		runtime.ReadMemStats(&memStats)
 		b.startAllocs = memStats.Mallocs
 		b.startBytes = memStats.TotalAlloc
+		b.startGCs = memStats.NumGC
 		b.start = time.Now()
 	}
 	b.duration = 0
 	b.netAllocs = 0
 	b.netBytes = 0
+	b.netGCs = 0
 }
 
 // SetBytes records the number of bytes processed in a single operation.
@@ -189,6 +197,9 @@ func (b *B) SetBytes(n int64) { b.bytes = n }
 // ReportAllocs enables malloc statistics for this benchmark.
 // It is equivalent to setting -test.benchmem, but it only affects the
 // benchmark function that calls ReportAllocs.
+// The statistics are the average number of bytes allocated (B/op),
+// the average number of allocations (allocs/op), and the average
+// number of garbage collection cycles completed (GC/op) per iteration.
 func (b *B) ReportAllocs() {
 	b.showAllocResult = true
 }
@@ -358,7 +369,15 @@ func (b *B) launch() {
 			}
 		}
 	}
-	b.result = BenchmarkResult{b.N, b.duration, b.bytes, b.netAllocs, b.netBytes, b.extra}
+	b.result = BenchmarkResult{
+		N:         b.N,
+		T:         b.duration,
+		Bytes:     b.bytes,
+		MemAllocs: b.netAllocs,
+		MemBytes:  b.netBytes,
+		Extra:     b.extra,
+		memGCs:    float64(b.netGCs),
+	}
 }
 
 // Elapsed returns the measured elapsed time of the benchmark.
@@ -379,7 +398,7 @@ func (b *B) Elapsed() time.Duration {
 // ReportMetric panics if unit is the empty string or if unit contains
 // any whitespace.
 // If unit is a unit normally reported by the benchmark framework itself
-// (such as "allocs/op"), ReportMetric will override that metric.
+// (such as "allocs/op" or "GC/op"), ReportMetric will override that metric.
 // Setting "ns/op" to 0 will suppress that built-in metric.
 func (b *B) ReportMetric(n float64, unit string) {
 	if unit == "" {
@@ -542,6 +561,12 @@ type BenchmarkResult struct {
 
 	// Extra records additional metrics reported by ReportMetric.
 	Extra map[string]float64
+
+	// memGCs is the number of garbage collection cycles that completed
+	// while the timer was running. It is a float64 because for a
+	// benchmark with sub-benchmarks, N is 1 and memGCs is the sum of
+	// the sub-benchmarks' per-iteration values.
+	memGCs float64
 }
 
 // NsPerOp returns the "ns/op" metric.
@@ -588,6 +613,18 @@ func (r BenchmarkResult) AllocedBytesPerOp() int64 {
 		return 0
 	}
 	return int64(r.MemBytes) / int64(r.N)
+}
+
+// gcsPerOp returns the "GC/op" metric,
+// which is calculated as r.memGCs / r.N.
+func (r BenchmarkResult) gcsPerOp() float64 {
+	if v, ok := r.Extra["GC/op"]; ok {
+		return v
+	}
+	if r.N <= 0 {
+		return 0
+	}
+	return r.memGCs / float64(r.N)
 }
 
 // String returns a summary of the benchmark results.
@@ -661,10 +698,36 @@ func prettyPrint(w io.Writer, x float64, unit string) {
 	fmt.Fprintf(w, format, x, unit)
 }
 
-// MemString returns r.AllocedBytesPerOp and r.AllocsPerOp in the same format as 'go test'.
+// MemString returns the B/op, allocs/op and GC/op metrics in the same
+// format as 'go test'. The GC/op column is always present, so it reads
+// 0 for a BenchmarkResult that was not produced by a benchmark run.
+// If the benchmark reported its own "GC/op" metric with ReportMetric,
+// that value is printed by String and is omitted here.
 func (r BenchmarkResult) MemString() string {
-	return fmt.Sprintf("%8d B/op\t%8d allocs/op",
+	s := fmt.Sprintf("%8d B/op\t%8d allocs/op",
 		r.AllocedBytesPerOp(), r.AllocsPerOp())
+	if _, ok := r.Extra["GC/op"]; ok {
+		// The user-reported value is already printed by String.
+		return s
+	}
+	buf := new(strings.Builder)
+	buf.WriteString(s)
+	buf.WriteByte('\t')
+	prettyPrintGCs(buf, r.gcsPerOp())
+	return buf.String()
+}
+
+// prettyPrintGCs formats the GC/op metric. Cycles are rare compared
+// to iterations, so the value is often far below what prettyPrint
+// can show. Use scientific notation for those so that, for example,
+// 0.00001 and 0.00002 stay distinguishable and a nonzero value never
+// prints as zero.
+func prettyPrintGCs(w io.Writer, x float64) {
+	if x > 0 && x < 0.0001 {
+		fmt.Fprintf(w, "%10.3g GC/op", x)
+		return
+	}
+	prettyPrint(w, x, "GC/op")
 }
 
 // benchmarkName returns full name of benchmark including procs suffix.
@@ -894,6 +957,7 @@ func (b *B) add(other BenchmarkResult) {
 	}
 	r.MemAllocs += uint64(other.AllocsPerOp())
 	r.MemBytes += uint64(other.AllocedBytesPerOp())
+	r.memGCs += other.gcsPerOp()
 }
 
 // trimOutput shortens the output from a benchmark, which can be very long.

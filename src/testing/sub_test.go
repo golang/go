@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"regexp"
 	"runtime"
+	"runtime/debug"
 	"slices"
 	"strings"
 	"sync"
@@ -751,6 +752,21 @@ func TestBRun(t *T) {
 			}
 		},
 	}, {
+		desc: "gc cycles",
+		f: func(b *B) {
+			b.Run("", func(b *B) {
+				b.ReportAllocs()
+				for i := 0; i < b.N; i++ {
+					runtime.GC()
+				}
+			})
+			// Only forced collections are certain to be counted, so
+			// verify the lower bound.
+			if got := b.result.memGCs; got < 1 {
+				t.Errorf("memGCs was %v; want at least 1", got)
+			}
+		},
+	}, {
 		desc: "cleanup is called",
 		f: func(b *B) {
 			var calls, cleanups, innerCalls, innerCleanups int
@@ -881,6 +897,62 @@ func TestBenchmarkReadMemStatsBeforeFirstRun(t *T) {
 		}
 		first = false
 	})
+}
+
+func TestBenchmarkGCTimer(t *T) {
+	// With GC pacing off only forced collections complete, so the count
+	// is exact up to a few unexpected extras. Collections forced while
+	// the timer is stopped or before it is reset must not be counted.
+	defer debug.SetGCPercent(debug.SetGCPercent(-1))
+	const extra = 20
+	forceGCs := func() {
+		for i := 0; i < extra; i++ {
+			runtime.GC()
+		}
+	}
+	for _, tc := range []struct {
+		desc  string
+		setup func(b *B)
+	}{
+		{"stopped", func(b *B) { b.StopTimer(); forceGCs(); b.StartTimer() }},
+		{"reset while running", func(b *B) { forceGCs(); b.ResetTimer() }},
+		{"reset after stop", func(b *B) { forceGCs(); b.StopTimer(); b.ResetTimer(); b.StartTimer() }},
+		{"reset while stopped", func(b *B) { b.StopTimer(); forceGCs(); b.ResetTimer(); b.StartTimer() }},
+	} {
+		res := Benchmark(func(b *B) {
+			tc.setup(b)
+			for i := 0; i < b.N; i++ {
+				runtime.GC()
+			}
+		})
+		n := float64(res.N)
+		if res.N == 0 || res.memGCs < n || res.memGCs >= n+extra/2 {
+			t.Errorf("%s: memGCs = %v for N = %d; want N <= memGCs < N+%d",
+				tc.desc, res.memGCs, res.N, extra/2)
+		}
+	}
+}
+
+func TestMemStringSmallGCs(t *T) {
+	// Counts of 1 and 2 over 100000 iterations must stay distinguishable,
+	// and a nonzero count must never print as 0.
+	for _, tc := range []struct {
+		n    int
+		gcs  float64
+		want string
+	}{
+		{100000, 1, "     1e-05 GC/op"},
+		{100000, 2, "     2e-05 GC/op"},
+		{1000000000, 1, "     1e-09 GC/op"},
+		{1000, 1, "         0.001000 GC/op"},
+		{4, 6, "         1.500 GC/op"},
+		{100, 0, "         0 GC/op"},
+	} {
+		r := BenchmarkResult{N: tc.n, memGCs: tc.gcs}
+		if got := r.MemString(); !strings.HasSuffix(got, "\t"+tc.want) {
+			t.Errorf("N=%d GCs=%v: MemString %q, want suffix %q", tc.n, tc.gcs, got, tc.want)
+		}
+	}
 }
 
 type funcWriter struct {
