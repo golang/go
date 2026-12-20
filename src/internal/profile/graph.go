@@ -389,18 +389,13 @@ func (nm NodeMap) nodes() Nodes {
 }
 
 func (nm NodeMap) findOrInsertLine(l *Location, li Line, o *Options) *Node {
-	var objfile string
-	if m := l.Mapping; m != nil && m.File != "" {
-		objfile = m.File
-	}
-
-	if ni := nodeInfo(l, li, objfile, o); ni != nil {
+	if ni := nodeInfo(l, li); ni != nil {
 		return nm.FindOrInsertNode(*ni, o.KeptNodes)
 	}
 	return nil
 }
 
-func nodeInfo(l *Location, line Line, objfile string, o *Options) *NodeInfo {
+func nodeInfo(l *Location, line Line) *NodeInfo {
 	if line.Function == nil {
 		return &NodeInfo{Address: l.Address}
 	}
