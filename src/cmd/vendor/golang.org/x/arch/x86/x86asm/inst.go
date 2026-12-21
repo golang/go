@@ -462,6 +462,7 @@ type Mem struct {
 
 func (Mem) isArg() {}
 
+// String returns a debugging representation of m, not a specific assembly syntax.
 func (m Mem) String() string {
 	var base, plus, scale, index, disp string
 
@@ -501,6 +502,7 @@ func (i Imm) String() string {
 	return fmt.Sprintf("%#x", int64(i))
 }
 
+// String returns a debugging representation of i; use [GoSyntax], [GNUSyntax], or [IntelSyntax] for assembly syntax.
 func (i Inst) String() string {
 	var buf bytes.Buffer
 	for _, p := range i.Prefix {
