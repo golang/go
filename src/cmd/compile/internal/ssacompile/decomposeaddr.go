@@ -713,6 +713,14 @@ NamesLoop:
 						// Take the leader offset from the moved slice.
 						offInMove := lf.off - moved[0]
 						if offInMove >= 0 && offInMove+lf.typ.Size() <= size {
+							if !f.Config.UnalignedOK {
+								align := lf.typ.Alignment()
+								if ssa.AuxToType(use.Aux).Alignment() < align || offInMove%align != 0 {
+									st.Record("potentially misaligned move", 1)
+									c.unDecomposable = true
+									continue NamesLoop
+								}
+							}
 							mutations = append(mutations, func() {
 								// Emit scalar load/store for each field.
 								newSrcPtr := use.Block.NewValue1I(use.Pos, ssaop.OpOffPtr, lf.typ.PtrTo(), offInMove, use.Args[1])
