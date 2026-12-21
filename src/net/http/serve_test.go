@@ -1867,7 +1867,6 @@ func TestTLSServerWithoutTLSConn(t *testing.T) {
 }
 
 func TestServeTLS(t *testing.T) {
-	CondSkipHTTP2(t)
 	// Not parallel: uses global test hooks.
 	defer SetTestHookServerServe(nil)
 
@@ -1909,7 +1908,12 @@ func TestServeTLS(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer c.Close()
-	if got, want := c.ConnectionState().NegotiatedProtocol, "h2"; got != want {
+	wantProto := "h2"
+	if OmitHTTP2Server {
+		// Issue 84268: don't offer h2 without an HTTP/2 server.
+		wantProto = "http/1.1"
+	}
+	if got, want := c.ConnectionState().NegotiatedProtocol, wantProto; got != want {
 		t.Errorf("NegotiatedProtocol = %q; want %q", got, want)
 	}
 	if got, want := c.ConnectionState().NegotiatedProtocolIsMutual, true; got != want {
