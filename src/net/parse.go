@@ -69,11 +69,15 @@ func (f *file) stat() (fs.FileInfo, error) {
 }
 
 func open(name string) (*file, error) {
+	return openWithBufferSize(name, 64*1024)
+}
+
+func openWithBufferSize(name string, size int) (*file, error) {
 	fd, err := os.Open(name)
 	if err != nil {
 		return nil, err
 	}
-	return &file{fd, make([]byte, 0, 64*1024), false}, nil
+	return &file{fd, make([]byte, 0, size), false}, nil
 }
 
 func stat(name string) (fs.FileInfo, error) {

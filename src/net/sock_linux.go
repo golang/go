@@ -31,7 +31,9 @@ func maxAckBacklog(n int) int {
 }
 
 func maxListenerBacklog() int {
-	fd, err := open("/proc/sys/net/core/somaxconn")
+	// procfs allocates a kernel buffer based on the requested read size.
+	// somaxconn contains only a decimal integer and a newline.
+	fd, err := openWithBufferSize("/proc/sys/net/core/somaxconn", 32)
 	if err != nil {
 		return syscall.SOMAXCONN
 	}
