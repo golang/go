@@ -713,6 +713,10 @@ NamesLoop:
 						// Take the leader offset from the moved slice.
 						offInMove := lf.off - moved[0]
 						if offInMove >= 0 && offInMove+lf.typ.Size() <= size {
+							// Do not split a Move if a scalar load or store could be misaligned.
+							// The Move only guarantees the alignment of its copied type, so the
+							// leaf type must not require more alignment, and its offset must keep
+							// the address aligned.
 							if !f.Config.UnalignedOK {
 								align := lf.typ.Alignment()
 								if ssa.AuxToType(use.Aux).Alignment() < align || offInMove%align != 0 {
