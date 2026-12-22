@@ -1529,6 +1529,11 @@ var trimTests = []TrimTest{
 	{"TrimLeft", strings.Repeat("\t", 33) + "a\t", " \t", "a\t"},
 	{"TrimRight", " a" + strings.Repeat(" ", 32), " \t", " a"},
 	{"TrimRight", "\ta" + strings.Repeat("\t", 33), " \t", "\ta"},
+	{"Trim", strings.Repeat(" ", 33) + "a", " \t", "a"},
+	{"Trim", "a" + strings.Repeat(" ", 33), " \t", "a"},
+	{"Trim", "ax\xfe", "a\xff", "x"},
+	{"TrimLeft", "\xfex", "\xffa", "x"},
+	{"TrimRight", "x\xfe", "a\xff", "x"},
 	//empty string tests
 	{"Trim", "abba", "", "abba"},
 	{"Trim", "", "123", ""},

@@ -928,6 +928,11 @@ var trimTests = []struct {
 	{"TrimLeft", Repeat("\t", 33) + "a\t", " \t", "a\t"},
 	{"TrimRight", " a" + Repeat(" ", 32), " \t", " a"},
 	{"TrimRight", "\ta" + Repeat("\t", 33), " \t", "\ta"},
+	{"Trim", Repeat(" ", 33) + "a", " \t", "a"},
+	{"Trim", "a" + Repeat(" ", 33), " \t", "a"},
+	{"Trim", "ax\xfe", "a\xff", "x"},
+	{"TrimLeft", "\xfex", "\xffa", "x"},
+	{"TrimRight", "x\xfe", "a\xff", "x"},
 	//empty string tests
 	{"Trim", "abba", "", "abba"},
 	{"Trim", "", "123", ""},
