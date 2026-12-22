@@ -66,6 +66,30 @@ func concatstrings(buf *tmpBuf, a []string) string {
 	return s
 }
 
+// concatstringstmp is like concatstrings, but bit i of tmp reports whether a[i]
+// is a temporary string that shares its memory with a byte slice
+// (see slicebytetostringtmp). The result never aliases such an operand.
+func concatstringstmp(buf *tmpBuf, a []string, tmp uint32) string {
+	s := concatstrings(buf, a)
+	if len(s) == 0 {
+		return s
+	}
+	// concatstrings returns an operand without copying it only if
+	// all the other operands are empty.
+	for i, x := range a {
+		if len(x) == 0 {
+			continue
+		}
+		if tmp>>i&1 != 0 && unsafe.StringData(x) == unsafe.StringData(s) {
+			var b []byte
+			s, b = rawstringtmp(buf, len(x))
+			copy(b, x)
+		}
+		break
+	}
+	return s
+}
+
 // concatstring2 helps make the callsite smaller (compared to concatstrings),
 // and we think this is currently more valuable than omitting one call in the
 // chain, the same goes for concatstring{3,4,5}.

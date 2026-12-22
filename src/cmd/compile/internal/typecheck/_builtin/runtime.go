@@ -73,6 +73,7 @@ func concatstring3(*[64]byte, string, string, string) string
 func concatstring4(*[64]byte, string, string, string, string) string
 func concatstring5(*[64]byte, string, string, string, string, string) string
 func concatstrings(*[64]byte, []string) string
+func concatstringstmp(*[64]byte, []string, uint32) string
 
 func concatbyte2(*[64]byte, string, string) []byte
 func concatbyte3(*[64]byte, string, string, string) []byte
