@@ -173,6 +173,11 @@ func (r *Reader) readForm(limits FormLimits) (_ *Form, err error) {
 		err = state.finish(form, err)
 	}()
 
+	// Reused across parts: values are copied out to strings.
+	var (
+		lr       io.LimitedReader
+		valueBuf bytes.Buffer
+	)
 	for {
 		// Maximum header size: remaining memory, plus files currently stored in memory
 		// which could be spilled to disk.
@@ -230,11 +235,17 @@ func (r *Reader) readForm(limits FormLimits) (_ *Form, err error) {
 		// If we run out of memory for a non-file part,
 		// we will attempt to spill a currently in-memory file to disk
 		// and continue reading.
-		var b bytes.Buffer
+		b := &valueBuf
+		if isFile {
+			// FileHeader.content retains the buffer.
+			b = new(bytes.Buffer)
+		} else {
+			b.Reset()
+		}
 		for {
 			memLimit := min(state.availableMemory(isFile), math.MaxInt64-1)
-			n, err := io.CopyN(&b, p, memLimit+1)
-			if err != nil && err != io.EOF {
+			n, err := copyN(b, &lr, p, memLimit+1)
+			if err != nil {
 				return nil, err
 			}
 			if n <= memLimit {
@@ -269,6 +280,16 @@ func (r *Reader) readForm(limits FormLimits) (_ *Form, err error) {
 	}
 
 	return form, nil
+}
+
+// copyN is like [io.CopyN] without the EOF error, using lr to limit src.
+func copyN(dst *bytes.Buffer, lr *io.LimitedReader, src io.Reader, n int64) (int64, error) {
+	*lr = io.LimitedReader{R: src, N: n}
+	written, err := dst.ReadFrom(lr)
+	if lr.N == 0 {
+		return written, nil
+	}
+	return written, err
 }
 
 func mimeHeaderSize(h textproto.MIMEHeader) (size, count int64) {
