@@ -19,12 +19,6 @@ import (
 func sortInts(x []int) { laminarSort(x) }
 
 //go:noinline
-func sortInt8s(x []int8) { laminarSort(x) }
-
-//go:noinline
-func sortInt16s(x []int16) { laminarSort(x) }
-
-//go:noinline
 func sortInt32s(x []int32) { laminarSort(x) }
 
 //go:noinline
@@ -34,19 +28,30 @@ func sortInt64s(x []int64) { laminarSort(x) }
 func sortUints(x []uint) { laminarSort(x) }
 
 //go:noinline
-func sortUint8s(x []uint8) { laminarSort(x) }
-
-//go:noinline
-func sortUint16s(x []uint16) { laminarSort(x) }
+func sortUint8s(x []uint8) {
+	var counts [256]int
+	for _, v := range x {
+		counts[v]++
+	}
+	pos := 0
+	for v, c := range counts[:] {
+		if c > 0 {
+			end := pos + c
+			s := x[pos:end]
+			b := uint8(v)
+			for i := range s {
+				s[i] = b
+			}
+			pos = end
+		}
+	}
+}
 
 //go:noinline
 func sortUint32s(x []uint32) { laminarSort(x) }
 
 //go:noinline
 func sortUint64s(x []uint64) { laminarSort(x) }
-
-//go:noinline
-func sortUintptrs(x []uintptr) { laminarSort(x) }
 
 //go:noinline
 func sortFloat32s(x []float32) { laminarSortFloat(x) }
@@ -80,7 +85,7 @@ func laminarSort[E cmp.Ordered](x []E) {
 	if i == len(x) {
 		return
 	}
-	if len(x) <= 16 {
+	if len(x) <= 8 {
 		laminarNetwork(x, x)
 		return
 	}
@@ -95,11 +100,11 @@ func laminarSort[E cmp.Ordered](x []E) {
 	laminarRuns(x, first)
 }
 
-// laminarRuns considers at most 16 long runs, with at most one unsorted
+// laminarRuns considers at most 8 long runs, with at most one unsorted
 // gap before, between and after them. Limiting the number of runs matters:
 // in-place merging by rotation can take O(n log n) moves per merge level.
 func laminarRuns[E cmp.Ordered](x []E, first int) {
-	const maxRuns = 16
+	const maxRuns = 8
 	minRun := max(32, (len(x)-1)/maxRuns+1)
 	var ends [2*maxRuns + 1]int
 	count, start := 0, 0
@@ -281,7 +286,7 @@ func laminarQuick[E cmp.Ordered](x []E, a, b, limit int, rng *xorshift) {
 			b = m
 		}
 	}
-	if b-a <= 16 {
+	if b-a <= 8 {
 		laminarNetwork(x[a:b], x[a:b])
 	} else {
 		laminarSmall(x[a:b])
@@ -424,17 +429,30 @@ func laminarMergeRec[E cmp.Ordered](x []E, mid int, buf []E) {
 	laminarMergeRec(x[h:], j-h, buf)
 }
 
-// laminarSmall sorts 17 to 32 elements. Sort each half into scratch
-// space and merge directly back to x.
+// laminarSmall sorts 9 to 32 elements using networks of up to 8
+// elements and at most two levels of merging.
 //
 //go:noinline
 func laminarSmall[E cmp.Ordered](x []E) {
 	var buf [32]E
-	h := len(x) / 2
-	a, b := buf[:h], buf[h:len(x)]
-	laminarNetwork(x[:h], a)
-	laminarNetwork(x[h:], b)
-	laminarMergeEnds(x, a, b)
+	n := len(x)
+	m := n / 2
+	laminarSort16(x[:m], buf[:m])
+	laminarSort16(x[m:], buf[m:n])
+	laminarMergeEnds(x, buf[:m], buf[m:n])
+}
+
+// laminarSort16 sorts 1 to 16 elements from src into dst.
+// When len(src) > 8, dst must not alias src.
+func laminarSort16[E cmp.Ordered](src, dst []E) {
+	if len(src) <= 8 {
+		laminarNetwork(src, dst)
+		return
+	}
+	h := len(src) / 2
+	laminarNetwork(src[:h], src[:h])
+	laminarNetwork(src[h:], src[h:])
+	laminarMergeEnds(dst, src[:h], src[h:])
 }
 
 // laminarMergeEnds merges a and b into dst from both ends independently.
@@ -479,21 +497,21 @@ func laminarMergeEnds[E cmp.Ordered](dst, a, b []E) {
 	}
 }
 
-// laminarPair orders two non-NaN values. On amd64 a conditional swap
-// compiles to MINSD and MAXSD for float64. The built-ins are considerably
-// more expensive there because each must handle NaNs and signed zeros
-// independently. On arm64 they map directly to FMIN and FMAX.
+// laminarPair orders two non-NaN values. Use min and max only on
+// architectures where the compiler lowers float min/max to instructions;
+// elsewhere a conditional swap avoids runtime calls (and compiles to
+// MINSD/MAXSD for float64 on amd64).
 func laminarPair[E cmp.Ordered](a, b E) (E, E) {
-	if goarch.IsAmd64 != 0 {
-		if b < a {
-			a, b = b, a
-		}
-		return a, b
+	if goarch.IsArm64|goarch.IsLoong64|goarch.IsRiscv64|goarch.IsWasm != 0 {
+		return min(a, b), max(a, b)
 	}
-	return min(a, b), max(a, b)
+	if b < a {
+		a, b = b, a
+	}
+	return a, b
 }
 
-// laminarNetwork sorts up to 16 elements from src into dst, which may
+// laminarNetwork sorts up to 8 elements from src into dst, which may
 // alias src. These are the small sorting networks catalogued by Bert
 // Dobbelaere (https://bertdobbelaere.github.io/sorting_networks.html).
 // Keep the wires in local variables so the compiler can use registers.
@@ -595,399 +613,5 @@ func laminarNetwork[E cmp.Ordered](src, dst []E) {
 		x3, x4 = laminarPair(x3, x4)
 		x5, x6 = laminarPair(x5, x6)
 		dst[0], dst[1], dst[2], dst[3], dst[4], dst[5], dst[6], dst[7] = x0, x1, x2, x3, x4, x5, x6, x7
-	case 9:
-		_ = dst[8]
-		x0, x1, x2, x3, x4, x5, x6, x7, x8 := src[0], src[1], src[2], src[3], src[4], src[5], src[6], src[7], src[8]
-		x0, x3 = laminarPair(x0, x3)
-		x1, x7 = laminarPair(x1, x7)
-		x2, x5 = laminarPair(x2, x5)
-		x4, x8 = laminarPair(x4, x8)
-		x0, x7 = laminarPair(x0, x7)
-		x2, x4 = laminarPair(x2, x4)
-		x3, x8 = laminarPair(x3, x8)
-		x5, x6 = laminarPair(x5, x6)
-		x0, x2 = laminarPair(x0, x2)
-		x1, x3 = laminarPair(x1, x3)
-		x4, x5 = laminarPair(x4, x5)
-		x7, x8 = laminarPair(x7, x8)
-		x1, x4 = laminarPair(x1, x4)
-		x3, x6 = laminarPair(x3, x6)
-		x5, x7 = laminarPair(x5, x7)
-		x0, x1 = laminarPair(x0, x1)
-		x2, x4 = laminarPair(x2, x4)
-		x3, x5 = laminarPair(x3, x5)
-		x6, x8 = laminarPair(x6, x8)
-		x2, x3 = laminarPair(x2, x3)
-		x4, x5 = laminarPair(x4, x5)
-		x6, x7 = laminarPair(x6, x7)
-		x1, x2 = laminarPair(x1, x2)
-		x3, x4 = laminarPair(x3, x4)
-		x5, x6 = laminarPair(x5, x6)
-		dst[0], dst[1], dst[2], dst[3], dst[4], dst[5], dst[6], dst[7], dst[8] = x0, x1, x2, x3, x4, x5, x6, x7, x8
-	case 10:
-		_ = dst[9]
-		x0, x1, x2, x3, x4, x5 := src[0], src[1], src[2], src[3], src[4], src[5]
-		x6, x7, x8, x9 := src[6], src[7], src[8], src[9]
-		x0, x8 = laminarPair(x0, x8)
-		x1, x9 = laminarPair(x1, x9)
-		x2, x7 = laminarPair(x2, x7)
-		x3, x5 = laminarPair(x3, x5)
-		x4, x6 = laminarPair(x4, x6)
-		x0, x2 = laminarPair(x0, x2)
-		x1, x4 = laminarPair(x1, x4)
-		x5, x8 = laminarPair(x5, x8)
-		x7, x9 = laminarPair(x7, x9)
-		x0, x3 = laminarPair(x0, x3)
-		x2, x4 = laminarPair(x2, x4)
-		x5, x7 = laminarPair(x5, x7)
-		x6, x9 = laminarPair(x6, x9)
-		x0, x1 = laminarPair(x0, x1)
-		x3, x6 = laminarPair(x3, x6)
-		x8, x9 = laminarPair(x8, x9)
-		x1, x5 = laminarPair(x1, x5)
-		x2, x3 = laminarPair(x2, x3)
-		x4, x8 = laminarPair(x4, x8)
-		x6, x7 = laminarPair(x6, x7)
-		x1, x2 = laminarPair(x1, x2)
-		x3, x5 = laminarPair(x3, x5)
-		x4, x6 = laminarPair(x4, x6)
-		x7, x8 = laminarPair(x7, x8)
-		x2, x3 = laminarPair(x2, x3)
-		x4, x5 = laminarPair(x4, x5)
-		x6, x7 = laminarPair(x6, x7)
-		x3, x4 = laminarPair(x3, x4)
-		x5, x6 = laminarPair(x5, x6)
-		dst[0], dst[1], dst[2], dst[3], dst[4], dst[5] = x0, x1, x2, x3, x4, x5
-		dst[6], dst[7], dst[8], dst[9] = x6, x7, x8, x9
-	case 11:
-		_ = dst[10]
-		x0, x1, x2, x3, x4, x5 := src[0], src[1], src[2], src[3], src[4], src[5]
-		x6, x7, x8, x9, x10 := src[6], src[7], src[8], src[9], src[10]
-		x0, x9 = laminarPair(x0, x9)
-		x1, x6 = laminarPair(x1, x6)
-		x2, x4 = laminarPair(x2, x4)
-		x3, x7 = laminarPair(x3, x7)
-		x5, x8 = laminarPair(x5, x8)
-		x0, x1 = laminarPair(x0, x1)
-		x3, x5 = laminarPair(x3, x5)
-		x4, x10 = laminarPair(x4, x10)
-		x6, x9 = laminarPair(x6, x9)
-		x7, x8 = laminarPair(x7, x8)
-		x1, x3 = laminarPair(x1, x3)
-		x2, x5 = laminarPair(x2, x5)
-		x4, x7 = laminarPair(x4, x7)
-		x8, x10 = laminarPair(x8, x10)
-		x0, x4 = laminarPair(x0, x4)
-		x1, x2 = laminarPair(x1, x2)
-		x3, x7 = laminarPair(x3, x7)
-		x5, x9 = laminarPair(x5, x9)
-		x6, x8 = laminarPair(x6, x8)
-		x0, x1 = laminarPair(x0, x1)
-		x2, x6 = laminarPair(x2, x6)
-		x4, x5 = laminarPair(x4, x5)
-		x7, x8 = laminarPair(x7, x8)
-		x9, x10 = laminarPair(x9, x10)
-		x2, x4 = laminarPair(x2, x4)
-		x3, x6 = laminarPair(x3, x6)
-		x5, x7 = laminarPair(x5, x7)
-		x8, x9 = laminarPair(x8, x9)
-		x1, x2 = laminarPair(x1, x2)
-		x3, x4 = laminarPair(x3, x4)
-		x5, x6 = laminarPair(x5, x6)
-		x7, x8 = laminarPair(x7, x8)
-		x2, x3 = laminarPair(x2, x3)
-		x4, x5 = laminarPair(x4, x5)
-		x6, x7 = laminarPair(x6, x7)
-		dst[0], dst[1], dst[2], dst[3], dst[4], dst[5] = x0, x1, x2, x3, x4, x5
-		dst[6], dst[7], dst[8], dst[9], dst[10] = x6, x7, x8, x9, x10
-	case 12:
-		_ = dst[11]
-		x0, x1, x2, x3, x4, x5 := src[0], src[1], src[2], src[3], src[4], src[5]
-		x6, x7, x8, x9, x10, x11 := src[6], src[7], src[8], src[9], src[10], src[11]
-		x0, x8 = laminarPair(x0, x8)
-		x1, x7 = laminarPair(x1, x7)
-		x2, x6 = laminarPair(x2, x6)
-		x3, x11 = laminarPair(x3, x11)
-		x4, x10 = laminarPair(x4, x10)
-		x5, x9 = laminarPair(x5, x9)
-		x0, x1 = laminarPair(x0, x1)
-		x2, x5 = laminarPair(x2, x5)
-		x3, x4 = laminarPair(x3, x4)
-		x6, x9 = laminarPair(x6, x9)
-		x7, x8 = laminarPair(x7, x8)
-		x10, x11 = laminarPair(x10, x11)
-		x0, x2 = laminarPair(x0, x2)
-		x1, x6 = laminarPair(x1, x6)
-		x5, x10 = laminarPair(x5, x10)
-		x9, x11 = laminarPair(x9, x11)
-		x0, x3 = laminarPair(x0, x3)
-		x1, x2 = laminarPair(x1, x2)
-		x4, x6 = laminarPair(x4, x6)
-		x5, x7 = laminarPair(x5, x7)
-		x8, x11 = laminarPair(x8, x11)
-		x9, x10 = laminarPair(x9, x10)
-		x1, x4 = laminarPair(x1, x4)
-		x3, x5 = laminarPair(x3, x5)
-		x6, x8 = laminarPair(x6, x8)
-		x7, x10 = laminarPair(x7, x10)
-		x1, x3 = laminarPair(x1, x3)
-		x2, x5 = laminarPair(x2, x5)
-		x6, x9 = laminarPair(x6, x9)
-		x8, x10 = laminarPair(x8, x10)
-		x2, x3 = laminarPair(x2, x3)
-		x4, x5 = laminarPair(x4, x5)
-		x6, x7 = laminarPair(x6, x7)
-		x8, x9 = laminarPair(x8, x9)
-		x4, x6 = laminarPair(x4, x6)
-		x5, x7 = laminarPair(x5, x7)
-		x3, x4 = laminarPair(x3, x4)
-		x5, x6 = laminarPair(x5, x6)
-		x7, x8 = laminarPair(x7, x8)
-		dst[0], dst[1], dst[2], dst[3], dst[4], dst[5] = x0, x1, x2, x3, x4, x5
-		dst[6], dst[7], dst[8], dst[9], dst[10], dst[11] = x6, x7, x8, x9, x10, x11
-	case 13:
-		_ = dst[12]
-		x0, x1, x2, x3, x4, x5 := src[0], src[1], src[2], src[3], src[4], src[5]
-		x6, x7, x8, x9, x10, x11 := src[6], src[7], src[8], src[9], src[10], src[11]
-		x12 := src[12]
-		x0, x12 = laminarPair(x0, x12)
-		x1, x10 = laminarPair(x1, x10)
-		x2, x9 = laminarPair(x2, x9)
-		x3, x7 = laminarPair(x3, x7)
-		x5, x11 = laminarPair(x5, x11)
-		x6, x8 = laminarPair(x6, x8)
-		x1, x6 = laminarPair(x1, x6)
-		x2, x3 = laminarPair(x2, x3)
-		x4, x11 = laminarPair(x4, x11)
-		x7, x9 = laminarPair(x7, x9)
-		x8, x10 = laminarPair(x8, x10)
-		x0, x4 = laminarPair(x0, x4)
-		x1, x2 = laminarPair(x1, x2)
-		x3, x6 = laminarPair(x3, x6)
-		x7, x8 = laminarPair(x7, x8)
-		x9, x10 = laminarPair(x9, x10)
-		x11, x12 = laminarPair(x11, x12)
-		x4, x6 = laminarPair(x4, x6)
-		x5, x9 = laminarPair(x5, x9)
-		x8, x11 = laminarPair(x8, x11)
-		x10, x12 = laminarPair(x10, x12)
-		x0, x5 = laminarPair(x0, x5)
-		x3, x8 = laminarPair(x3, x8)
-		x4, x7 = laminarPair(x4, x7)
-		x6, x11 = laminarPair(x6, x11)
-		x9, x10 = laminarPair(x9, x10)
-		x0, x1 = laminarPair(x0, x1)
-		x2, x5 = laminarPair(x2, x5)
-		x6, x9 = laminarPair(x6, x9)
-		x7, x8 = laminarPair(x7, x8)
-		x10, x11 = laminarPair(x10, x11)
-		x1, x3 = laminarPair(x1, x3)
-		x2, x4 = laminarPair(x2, x4)
-		x5, x6 = laminarPair(x5, x6)
-		x9, x10 = laminarPair(x9, x10)
-		x1, x2 = laminarPair(x1, x2)
-		x3, x4 = laminarPair(x3, x4)
-		x5, x7 = laminarPair(x5, x7)
-		x6, x8 = laminarPair(x6, x8)
-		x2, x3 = laminarPair(x2, x3)
-		x4, x5 = laminarPair(x4, x5)
-		x6, x7 = laminarPair(x6, x7)
-		x8, x9 = laminarPair(x8, x9)
-		x3, x4 = laminarPair(x3, x4)
-		x5, x6 = laminarPair(x5, x6)
-		dst[0], dst[1], dst[2], dst[3], dst[4], dst[5] = x0, x1, x2, x3, x4, x5
-		dst[6], dst[7], dst[8], dst[9], dst[10], dst[11] = x6, x7, x8, x9, x10, x11
-		dst[12] = x12
-	case 14:
-		_ = dst[13]
-		x0, x1, x2, x3, x4, x5 := src[0], src[1], src[2], src[3], src[4], src[5]
-		x6, x7, x8, x9, x10, x11 := src[6], src[7], src[8], src[9], src[10], src[11]
-		x12, x13 := src[12], src[13]
-		x0, x1 = laminarPair(x0, x1)
-		x2, x3 = laminarPair(x2, x3)
-		x4, x5 = laminarPair(x4, x5)
-		x6, x7 = laminarPair(x6, x7)
-		x8, x9 = laminarPair(x8, x9)
-		x10, x11 = laminarPair(x10, x11)
-		x12, x13 = laminarPair(x12, x13)
-		x0, x2 = laminarPair(x0, x2)
-		x1, x3 = laminarPair(x1, x3)
-		x4, x8 = laminarPair(x4, x8)
-		x5, x9 = laminarPair(x5, x9)
-		x10, x12 = laminarPair(x10, x12)
-		x11, x13 = laminarPair(x11, x13)
-		x0, x4 = laminarPair(x0, x4)
-		x1, x2 = laminarPair(x1, x2)
-		x3, x7 = laminarPair(x3, x7)
-		x5, x8 = laminarPair(x5, x8)
-		x6, x10 = laminarPair(x6, x10)
-		x9, x13 = laminarPair(x9, x13)
-		x11, x12 = laminarPair(x11, x12)
-		x0, x6 = laminarPair(x0, x6)
-		x1, x5 = laminarPair(x1, x5)
-		x3, x9 = laminarPair(x3, x9)
-		x4, x10 = laminarPair(x4, x10)
-		x7, x13 = laminarPair(x7, x13)
-		x8, x12 = laminarPair(x8, x12)
-		x2, x10 = laminarPair(x2, x10)
-		x3, x11 = laminarPair(x3, x11)
-		x4, x6 = laminarPair(x4, x6)
-		x7, x9 = laminarPair(x7, x9)
-		x1, x3 = laminarPair(x1, x3)
-		x2, x8 = laminarPair(x2, x8)
-		x5, x11 = laminarPair(x5, x11)
-		x6, x7 = laminarPair(x6, x7)
-		x10, x12 = laminarPair(x10, x12)
-		x1, x4 = laminarPair(x1, x4)
-		x2, x6 = laminarPair(x2, x6)
-		x3, x5 = laminarPair(x3, x5)
-		x7, x11 = laminarPair(x7, x11)
-		x8, x10 = laminarPair(x8, x10)
-		x9, x12 = laminarPair(x9, x12)
-		x2, x4 = laminarPair(x2, x4)
-		x3, x6 = laminarPair(x3, x6)
-		x5, x8 = laminarPair(x5, x8)
-		x7, x10 = laminarPair(x7, x10)
-		x9, x11 = laminarPair(x9, x11)
-		x3, x4 = laminarPair(x3, x4)
-		x5, x6 = laminarPair(x5, x6)
-		x7, x8 = laminarPair(x7, x8)
-		x9, x10 = laminarPair(x9, x10)
-		x6, x7 = laminarPair(x6, x7)
-		dst[0], dst[1], dst[2], dst[3], dst[4], dst[5] = x0, x1, x2, x3, x4, x5
-		dst[6], dst[7], dst[8], dst[9], dst[10], dst[11] = x6, x7, x8, x9, x10, x11
-		dst[12], dst[13] = x12, x13
-	case 15:
-		_ = dst[14]
-		x0, x1, x2, x3, x4, x5 := src[0], src[1], src[2], src[3], src[4], src[5]
-		x6, x7, x8, x9, x10, x11 := src[6], src[7], src[8], src[9], src[10], src[11]
-		x12, x13, x14 := src[12], src[13], src[14]
-		x1, x2 = laminarPair(x1, x2)
-		x3, x10 = laminarPair(x3, x10)
-		x4, x14 = laminarPair(x4, x14)
-		x5, x8 = laminarPair(x5, x8)
-		x6, x13 = laminarPair(x6, x13)
-		x7, x12 = laminarPair(x7, x12)
-		x9, x11 = laminarPair(x9, x11)
-		x0, x14 = laminarPair(x0, x14)
-		x1, x5 = laminarPair(x1, x5)
-		x2, x8 = laminarPair(x2, x8)
-		x3, x7 = laminarPair(x3, x7)
-		x6, x9 = laminarPair(x6, x9)
-		x10, x12 = laminarPair(x10, x12)
-		x11, x13 = laminarPair(x11, x13)
-		x0, x7 = laminarPair(x0, x7)
-		x1, x6 = laminarPair(x1, x6)
-		x2, x9 = laminarPair(x2, x9)
-		x4, x10 = laminarPair(x4, x10)
-		x5, x11 = laminarPair(x5, x11)
-		x8, x13 = laminarPair(x8, x13)
-		x12, x14 = laminarPair(x12, x14)
-		x0, x6 = laminarPair(x0, x6)
-		x2, x4 = laminarPair(x2, x4)
-		x3, x5 = laminarPair(x3, x5)
-		x7, x11 = laminarPair(x7, x11)
-		x8, x10 = laminarPair(x8, x10)
-		x9, x12 = laminarPair(x9, x12)
-		x13, x14 = laminarPair(x13, x14)
-		x0, x3 = laminarPair(x0, x3)
-		x1, x2 = laminarPair(x1, x2)
-		x4, x7 = laminarPair(x4, x7)
-		x5, x9 = laminarPair(x5, x9)
-		x6, x8 = laminarPair(x6, x8)
-		x10, x11 = laminarPair(x10, x11)
-		x12, x13 = laminarPair(x12, x13)
-		x0, x1 = laminarPair(x0, x1)
-		x2, x3 = laminarPair(x2, x3)
-		x4, x6 = laminarPair(x4, x6)
-		x7, x9 = laminarPair(x7, x9)
-		x10, x12 = laminarPair(x10, x12)
-		x11, x13 = laminarPair(x11, x13)
-		x1, x2 = laminarPair(x1, x2)
-		x3, x5 = laminarPair(x3, x5)
-		x8, x10 = laminarPair(x8, x10)
-		x11, x12 = laminarPair(x11, x12)
-		x3, x4 = laminarPair(x3, x4)
-		x5, x6 = laminarPair(x5, x6)
-		x7, x8 = laminarPair(x7, x8)
-		x9, x10 = laminarPair(x9, x10)
-		x2, x3 = laminarPair(x2, x3)
-		x4, x5 = laminarPair(x4, x5)
-		x6, x7 = laminarPair(x6, x7)
-		x8, x9 = laminarPair(x8, x9)
-		x10, x11 = laminarPair(x10, x11)
-		x5, x6 = laminarPair(x5, x6)
-		x7, x8 = laminarPair(x7, x8)
-		dst[0], dst[1], dst[2], dst[3], dst[4], dst[5] = x0, x1, x2, x3, x4, x5
-		dst[6], dst[7], dst[8], dst[9], dst[10], dst[11] = x6, x7, x8, x9, x10, x11
-		dst[12], dst[13], dst[14] = x12, x13, x14
-	case 16:
-		_ = dst[15]
-		x0, x1, x2, x3, x4, x5 := src[0], src[1], src[2], src[3], src[4], src[5]
-		x6, x7, x8, x9, x10, x11 := src[6], src[7], src[8], src[9], src[10], src[11]
-		x12, x13, x14, x15 := src[12], src[13], src[14], src[15]
-		x0, x13 = laminarPair(x0, x13)
-		x1, x12 = laminarPair(x1, x12)
-		x2, x15 = laminarPair(x2, x15)
-		x3, x14 = laminarPair(x3, x14)
-		x4, x8 = laminarPair(x4, x8)
-		x5, x6 = laminarPair(x5, x6)
-		x7, x11 = laminarPair(x7, x11)
-		x9, x10 = laminarPair(x9, x10)
-		x0, x5 = laminarPair(x0, x5)
-		x1, x7 = laminarPair(x1, x7)
-		x2, x9 = laminarPair(x2, x9)
-		x3, x4 = laminarPair(x3, x4)
-		x6, x13 = laminarPair(x6, x13)
-		x8, x14 = laminarPair(x8, x14)
-		x10, x15 = laminarPair(x10, x15)
-		x11, x12 = laminarPair(x11, x12)
-		x0, x1 = laminarPair(x0, x1)
-		x2, x3 = laminarPair(x2, x3)
-		x4, x5 = laminarPair(x4, x5)
-		x6, x8 = laminarPair(x6, x8)
-		x7, x9 = laminarPair(x7, x9)
-		x10, x11 = laminarPair(x10, x11)
-		x12, x13 = laminarPair(x12, x13)
-		x14, x15 = laminarPair(x14, x15)
-		x0, x2 = laminarPair(x0, x2)
-		x1, x3 = laminarPair(x1, x3)
-		x4, x10 = laminarPair(x4, x10)
-		x5, x11 = laminarPair(x5, x11)
-		x6, x7 = laminarPair(x6, x7)
-		x8, x9 = laminarPair(x8, x9)
-		x12, x14 = laminarPair(x12, x14)
-		x13, x15 = laminarPair(x13, x15)
-		x1, x2 = laminarPair(x1, x2)
-		x3, x12 = laminarPair(x3, x12)
-		x4, x6 = laminarPair(x4, x6)
-		x5, x7 = laminarPair(x5, x7)
-		x8, x10 = laminarPair(x8, x10)
-		x9, x11 = laminarPair(x9, x11)
-		x13, x14 = laminarPair(x13, x14)
-		x1, x4 = laminarPair(x1, x4)
-		x2, x6 = laminarPair(x2, x6)
-		x5, x8 = laminarPair(x5, x8)
-		x7, x10 = laminarPair(x7, x10)
-		x9, x13 = laminarPair(x9, x13)
-		x11, x14 = laminarPair(x11, x14)
-		x2, x4 = laminarPair(x2, x4)
-		x3, x6 = laminarPair(x3, x6)
-		x9, x12 = laminarPair(x9, x12)
-		x11, x13 = laminarPair(x11, x13)
-		x3, x5 = laminarPair(x3, x5)
-		x6, x8 = laminarPair(x6, x8)
-		x7, x9 = laminarPair(x7, x9)
-		x10, x12 = laminarPair(x10, x12)
-		x3, x4 = laminarPair(x3, x4)
-		x5, x6 = laminarPair(x5, x6)
-		x7, x8 = laminarPair(x7, x8)
-		x9, x10 = laminarPair(x9, x10)
-		x11, x12 = laminarPair(x11, x12)
-		x6, x7 = laminarPair(x6, x7)
-		x8, x9 = laminarPair(x8, x9)
-		dst[0], dst[1], dst[2], dst[3], dst[4], dst[5] = x0, x1, x2, x3, x4, x5
-		dst[6], dst[7], dst[8], dst[9], dst[10], dst[11] = x6, x7, x8, x9, x10, x11
-		dst[12], dst[13], dst[14], dst[15] = x12, x13, x14, x15
 	}
 }

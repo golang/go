@@ -315,3 +315,97 @@ func TestSortStringAllocs(t *testing.T) {
 		t.Fatalf("sorting temporary strings allocated %v times, want 0", got)
 	}
 }
+
+func TestSortHeapFallback(t *testing.T) {
+	r := rand.New(rand.NewSource(3))
+	for _, n := range []int{33, 64, 129, 513} {
+		for _, limit := range []int{0, 1, 2} {
+			x := make([]int, n)
+			for i := range x {
+				x[i] = r.Intn(n) - n/2
+			}
+			want := Clone(x)
+			SortFunc(want, cmp.Compare[int])
+			gotRNG := LaminarQuickLimit(x, limit, 1)
+			if limit == 0 && gotRNG != 1 {
+				t.Fatalf("LaminarQuickLimit([]int) len=%d limit=0 advanced RNG", n)
+			}
+			if !Equal(x, want) {
+				t.Fatalf("LaminarQuickLimit([]int) len=%d limit=%d: not sorted", n, limit)
+			}
+
+			y := make([]float64, n)
+			neg := math.Copysign(0, -1)
+			for i := range y {
+				switch i % 5 {
+				case 0:
+					y[i] = neg
+				case 1:
+					y[i] = 0
+				default:
+					y[i] = float64(r.Intn(n) - n/2)
+				}
+			}
+			counts := make(map[uint64]int)
+			for _, v := range y {
+				counts[math.Float64bits(v)]++
+			}
+			LaminarQuickLimit(y, limit, 1)
+			if !IsSorted(y) {
+				t.Fatalf("LaminarQuickLimit([]float64) len=%d limit=%d: out of order", n, limit)
+			}
+			for _, v := range y {
+				counts[math.Float64bits(v)]--
+			}
+			for bits, c := range counts {
+				if c != 0 {
+					t.Fatalf("LaminarQuickLimit([]float64) len=%d limit=%d: bit count mismatch for %#x (%d)", n, limit, bits, c)
+				}
+			}
+		}
+	}
+
+	// Verify budget decrement on unbalanced splits: for n=66 distinct elements,
+	// height=(bits.Len(66)-2)/3=1 (3 RNG steps per pivot) and max(m, 65-m)>=33>32
+	// always forces a second loop iteration. With limit=1, finishing after exactly
+	// 3 RNG steps proves an unbalanced split decremented limit to 0 and triggered
+	// heapSortOrdered instead of selecting a second pivot.
+	const n = 66
+	hitFallback := false
+	for seed := uint64(1); seed < 200; seed += 2 {
+		x := make([]int, n)
+		for i := range x {
+			x[i] = n - 1 - i
+		}
+		gotRNG := LaminarQuickLimit(x, 1, seed)
+		if !IsSorted(x) {
+			t.Fatalf("LaminarQuickLimit(n=%d, limit=1, seed=%d): not sorted", n, seed)
+		}
+		if gotRNG == XorshiftStep(seed, 3) {
+			hitFallback = true
+		}
+	}
+	if !hitFallback {
+		t.Fatal("limit=1 never triggered heapSortOrdered after a single unbalanced split")
+	}
+}
+
+func TestSortUint8Counting(t *testing.T) {
+	r := rand.New(rand.NewSource(4))
+	for _, n := range []int{0, 1, 16, 127, 128, 129, 256, 1000} {
+		for _, fill := range []func(int) uint8{
+			func(i int) uint8 { return 0 },
+			func(i int) uint8 { return 255 },
+			func(i int) uint8 { return uint8(i) },
+			func(i int) uint8 { return uint8(255 - i) },
+			func(i int) uint8 { return uint8(r.Intn(256)) },
+		} {
+			x := make([]uint8, n)
+			for i := range x {
+				x[i] = fill(i)
+			}
+			checkSortAllocs(t, x)
+			checkSort(t, x)
+		}
+	}
+}

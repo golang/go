@@ -15,18 +15,13 @@ import (
 // When sorting floating-point numbers, NaNs are ordered before other values.
 func Sort[S ~[]E, E cmp.Ordered](x S) {
 	// Only specialize the common numeric slice types. Defined slice
-	// and element types, strings and numbers wider than a word use
-	// pdqsort. Switching on x lets the compiler discard cases that
-	// cannot match the slice type.
+	// and element types, strings, narrow integer types and numbers
+	// wider than a word use pdqsort (long []uint8 slices use a small
+	// counting sort). Switching on x lets the compiler discard cases
+	// that cannot match the slice type.
 	switch s := any(x).(type) {
 	case []int:
 		sortInts(s)
-		return
-	case []int8:
-		sortInt8s(s)
-		return
-	case []int16:
-		sortInt16s(s)
 		return
 	case []int32:
 		sortInt32s(s)
@@ -40,11 +35,10 @@ func Sort[S ~[]E, E cmp.Ordered](x S) {
 		sortUints(s)
 		return
 	case []uint8:
-		sortUint8s(s)
-		return
-	case []uint16:
-		sortUint16s(s)
-		return
+		if len(s) >= 128 {
+			sortUint8s(s)
+			return
+		}
 	case []uint32:
 		sortUint32s(s)
 		return
@@ -53,9 +47,6 @@ func Sort[S ~[]E, E cmp.Ordered](x S) {
 			sortUint64s(s)
 			return
 		}
-	case []uintptr:
-		sortUintptrs(s)
-		return
 	case []float32:
 		sortFloat32s(s)
 		return
