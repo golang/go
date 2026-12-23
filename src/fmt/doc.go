@@ -100,8 +100,8 @@ laid out like this:
 	maps:               map[key1:value1 key2:value2 ...]
 	pointer to above:   &{}, &[], &map[]
 
-The pointer form applies only to non-nil pointers at the top level.
-Pointers nested inside compound objects are not dereferenced by these rules.
+To avoid problems with circular structures, pointers are dereferenced only
+at the top level.
 
 Width is specified by an optional decimal number immediately preceding the verb.
 If absent, the width is whatever is necessary to represent the value.
