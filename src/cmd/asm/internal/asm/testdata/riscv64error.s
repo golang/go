@@ -502,4 +502,10 @@ TEXT errors(SB),$0
 	FLIS	$(1e10), F1				// ERROR "invalid floating point immediate"
 	FLID	$(1e10), F1				// ERROR "invalid floating point immediate"
 
+	// Cache-Block Prefetch Instructions
+	PREFETCHI	X5					// ERROR "expected offset(base) memory operand"
+	PREFETCHI	453(X5)				// ERROR "improper prefetch offset"
+	PREFETCHI	2048(X5)			// ERROR "improper prefetch offset"
+	PREFETCHW	-2080(X5)			// ERROR "improper prefetch offset"
+
 	RET
