@@ -1283,6 +1283,28 @@ func loadstore2(p, q *S1) {
 	q.a, q.b = a, b
 }
 
+// The loads are in different blocks. The combined load must be
+// after the second length check. See issue 84163.
+func loadstoreBlocks(p *[4]uint8, q []uint8, r *int, cond bool) {
+	if len(q) < 1 {
+		return
+	}
+	// amd64:-"MOVL"
+	// arm64:-"MOVWU"
+	x0 := q[0]
+	if len(q) >= 4 {
+		// amd64:"MOVL" -"MOVB"
+		// arm64:"MOVWU" -"MOVBU"
+		x1, x2, x3 := q[1], q[2], q[3]
+		*r = 1
+		if cond {
+			// amd64:"MOVL" -"MOVB"
+			// arm64:"MOVW" -"MOVB"
+			p[0], p[1], p[2], p[3] = x0, x1, x2, x3
+		}
+	}
+}
+
 func wideStore(p *[8]uint64) {
 	if p == nil {
 		return
