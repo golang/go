@@ -156,7 +156,16 @@ func rand32() uint32 {
 // rand returns a random uint64 from the per-m chacha8 state.
 // This is called from compiler-generated code.
 //
-// Do not change signature: used via linkname from other packages.
+// rand should be an internal detail,
+// but widely used packages access it using linkname.
+// Notable members of the hall of shame include:
+//   - pgregory.net/rand
+//   - github.com/jxskiss/gopkg/v2
+//   - github.com/avpetkun/jessy-go
+//   - github.com/kelindar/approx
+//
+// Do not remove or change the type signature.
+// See go.dev/issue/67401.
 //
 //go:nosplit
 //go:linkname rand

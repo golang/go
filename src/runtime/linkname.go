@@ -6,7 +6,15 @@ package runtime
 
 import _ "unsafe"
 
-// used in internal/godebug and syscall
+// write should be an internal detail (used in internal/godebug and syscall),
+// but widely used packages access it using linkname.
+// Notable members of the hall of shame include:
+//   - github.com/ooni/oohttp
+//   - github.com/sw33tLie/oohttp
+//
+// Do not remove or change the type signature.
+// See go.dev/issue/67401.
+//
 //go:linkname write
 
 // used by cgo
