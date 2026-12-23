@@ -18,7 +18,7 @@ import _ "unsafe"
 //go:linkname write
 
 // used by cgo
-//go:linkname _cgo_panic_internal
+//go:linknamestd _cgo_panic_internal
 //go:linkname cgoAlwaysFalse
 //go:linkname cgoUse
 //go:linkname cgoKeepAlive
@@ -29,15 +29,15 @@ import _ "unsafe"
 //go:linkname gostringn
 
 // used in plugin
-//go:linkname doInit
+//go:linknamestd doInit
 
 // used in math/bits
-//go:linkname overflowError
-//go:linkname divideError
+//go:linknamestd overflowError
+//go:linknamestd divideError
 
 // used in tests
 //go:linkname extraMInUse
-//go:linkname blockevent
+//go:linknamestd blockevent
 //go:linkname haveHighResSleep
-//go:linkname blockUntilEmptyFinalizerQueue
-//go:linkname lockedOSThread
+//go:linknamestd blockUntilEmptyFinalizerQueue
+//go:linknamestd lockedOSThread

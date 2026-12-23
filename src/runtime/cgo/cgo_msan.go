@@ -19,6 +19,6 @@ const msanEnabled = 1
 // msanUnpoisonFn is used by x_cgo_call_context and x_cgo_callers in assembly.
 var msanUnpoisonFn = unsafe.Pointer(&_msan_write_go)
 
-//go:linkname msanUnpoison runtime.msanwrite
+//go:linknamestd msanUnpoison runtime.msanwrite
 //go:noescape
 func msanUnpoison(addr unsafe.Pointer, size uintptr)

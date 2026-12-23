@@ -187,7 +187,7 @@ func TestNestedHandle(t *testing.T) {
 //
 // Used only by tests.
 //
-//go:linkname runtime_blockUntilEmptyCleanupQueue
+//go:linknamestd runtime_blockUntilEmptyCleanupQueue
 func runtime_blockUntilEmptyCleanupQueue(timeout int64) bool
 
 var (

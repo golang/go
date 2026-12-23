@@ -37,7 +37,7 @@ import _ "unsafe" // for go:linkname
 // to use that instead of the above pattern, and then we can drop
 // backwards-compatibility from crosscall2 and stop exporting it.
 
-//go:linkname _runtime_cgo_panic_internal runtime._cgo_panic_internal
+//go:linknamestd _runtime_cgo_panic_internal runtime._cgo_panic_internal
 func _runtime_cgo_panic_internal(p *byte)
 
 //go:linkname _cgo_panic _cgo_panic

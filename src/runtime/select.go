@@ -573,7 +573,7 @@ const (
 	selectDefault           // default
 )
 
-//go:linkname reflect_rselect reflect.rselect
+//go:linknamestd reflect_rselect reflect.rselect
 func reflect_rselect(cases []runtimeSelect) (int, bool) {
 	if len(cases) == 0 {
 		block()

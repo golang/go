@@ -43,7 +43,7 @@ func traceClockNow() traceTime {
 // traceClockUnitsPerSecond returns the number of trace clock units per
 // second that elapse.
 //
-//go:linkname traceClockUnitsPerSecond runtime/trace.runtime_traceClockUnitsPerSecond
+//go:linknamestd traceClockUnitsPerSecond runtime/trace.runtime_traceClockUnitsPerSecond
 func traceClockUnitsPerSecond() uint64 {
 	return 1e9 / traceTimeDiv
 }

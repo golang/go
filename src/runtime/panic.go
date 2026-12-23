@@ -1266,47 +1266,47 @@ func recoverablePanic(skip int) *_panic {
 	return p
 }
 
-//go:linkname sync_throw sync.throw
+//go:linknamestd sync_throw sync.throw
 func sync_throw(s string) {
 	throw(s)
 }
 
-//go:linkname sync_fatal sync.fatal
+//go:linknamestd sync_fatal sync.fatal
 func sync_fatal(s string) {
 	fatal(s)
 }
 
-//go:linkname rand_fatal crypto/rand.fatal
+//go:linknamestd rand_fatal crypto/rand.fatal
 func rand_fatal(s string) {
 	fatal(s)
 }
 
-//go:linkname sysrand_fatal crypto/internal/sysrand.fatal
+//go:linknamestd sysrand_fatal crypto/internal/sysrand.fatal
 func sysrand_fatal(s string) {
 	fatal(s)
 }
 
-//go:linkname fips_fatal crypto/internal/fips140.fatal
+//go:linknamestd fips_fatal crypto/internal/fips140.fatal
 func fips_fatal(s string) {
 	fatal(s)
 }
 
-//go:linkname maps_fatal internal/runtime/maps.fatal
+//go:linknamestd maps_fatal internal/runtime/maps.fatal
 func maps_fatal(s string) {
 	fatal(s)
 }
 
-//go:linkname internal_sync_throw internal/sync.throw
+//go:linknamestd internal_sync_throw internal/sync.throw
 func internal_sync_throw(s string) {
 	throw(s)
 }
 
-//go:linkname internal_sync_fatal internal/sync.fatal
+//go:linknamestd internal_sync_fatal internal/sync.fatal
 func internal_sync_fatal(s string) {
 	fatal(s)
 }
 
-//go:linkname cgroup_throw internal/runtime/cgroup.throw
+//go:linknamestd cgroup_throw internal/runtime/cgroup.throw
 func cgroup_throw(s string) {
 	throw(s)
 }

@@ -36,7 +36,7 @@ var Reader io.Reader = rand.Reader
 
 // fatal is [runtime.fatal], pushed via linkname.
 //
-//go:linkname fatal
+//go:linknamestd fatal
 func fatal(string)
 
 // Read fills b with cryptographically secure random bytes. It never returns an

@@ -1412,7 +1412,7 @@ func threadCreateProfileInternal(size int, copyFn func(profilerecord.StackRecord
 	return
 }
 
-//go:linkname pprof_threadCreateInternal
+//go:linknamestd pprof_threadCreateInternal
 func pprof_threadCreateInternal(p []profilerecord.StackRecord) (n int, ok bool) {
 	return threadCreateProfileInternal(len(p), func(r profilerecord.StackRecord) {
 		p[0] = r
@@ -1420,7 +1420,7 @@ func pprof_threadCreateInternal(p []profilerecord.StackRecord) (n int, ok bool) 
 	})
 }
 
-//go:linkname pprof_goroutineProfileWithLabels
+//go:linknamestd pprof_goroutineProfileWithLabels
 func pprof_goroutineProfileWithLabels(p []profilerecord.StackRecord, labels []unsafe.Pointer) (n int, ok bool) {
 	return goroutineProfileWithLabels(p, labels)
 }
@@ -1434,7 +1434,7 @@ func goroutineProfileWithLabels(p []profilerecord.StackRecord, labels []unsafe.P
 	return goroutineProfileWithLabelsConcurrent(p, labels)
 }
 
-//go:linkname pprof_goroutineLeakProfileWithLabels
+//go:linknamestd pprof_goroutineLeakProfileWithLabels
 func pprof_goroutineLeakProfileWithLabels(p []profilerecord.StackRecord, labels []unsafe.Pointer) (n int, ok bool) {
 	return goroutineLeakProfileWithLabels(p, labels)
 }

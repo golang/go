@@ -116,16 +116,16 @@ func ticksPerSecond() int64 {
 var envs []string
 var argslice []string
 
-//go:linkname syscall_runtime_envs syscall.runtime_envs
+//go:linknamestd syscall_runtime_envs syscall.runtime_envs
 func syscall_runtime_envs() []string { return append([]string{}, envs...) }
 
-//go:linkname syscall_Getpagesize syscall.Getpagesize
+//go:linknamestd syscall_Getpagesize syscall.Getpagesize
 func syscall_Getpagesize() int { return int(physPageSize) }
 
-//go:linkname os_runtime_args os.runtime_args
+//go:linknamestd os_runtime_args os.runtime_args
 func os_runtime_args() []string { return append([]string{}, argslice...) }
 
-//go:linkname syscall_Exit syscall.Exit
+//go:linknamestd syscall_Exit syscall.Exit
 //go:nosplit
 func syscall_Exit(code int) {
 	exit(int32(code))
@@ -136,7 +136,7 @@ var godebugUpdate atomic.Pointer[func(string, string)]
 var godebugEnv atomic.Pointer[string] // set by parsedebugvars
 var godebugNewIncNonDefault atomic.Pointer[func(string) func()]
 
-//go:linkname godebug_setUpdate internal/godebug.setUpdate
+//go:linknamestd godebug_setUpdate internal/godebug.setUpdate
 func godebug_setUpdate(update func(string, string)) {
 	p := new(func(string, string))
 	*p = update
@@ -144,7 +144,7 @@ func godebug_setUpdate(update func(string, string)) {
 	godebugNotify(false)
 }
 
-//go:linkname godebug_setNewIncNonDefault internal/godebug.setNewIncNonDefault
+//go:linknamestd godebug_setNewIncNonDefault internal/godebug.setNewIncNonDefault
 func godebug_setNewIncNonDefault(newIncNonDefault func(string) func()) {
 	p := new(func(string) func())
 	*p = newIncNonDefault
@@ -196,7 +196,7 @@ func godebugNotify(envChanged bool) {
 	}
 }
 
-//go:linkname syscall_runtimeSetenv syscall.runtimeSetenv
+//go:linknamestd syscall_runtimeSetenv syscall.runtimeSetenv
 func syscall_runtimeSetenv(key, value string) {
 	setenv_c(key, value)
 	if key == "GODEBUG" {
@@ -207,7 +207,7 @@ func syscall_runtimeSetenv(key, value string) {
 	}
 }
 
-//go:linkname syscall_runtimeUnsetenv syscall.runtimeUnsetenv
+//go:linknamestd syscall_runtimeUnsetenv syscall.runtimeUnsetenv
 func syscall_runtimeUnsetenv(key string) {
 	unsetenv_c(key)
 	if key == "GODEBUG" {
@@ -249,7 +249,7 @@ func writeErrData(data *byte, n int32) {
 // Initialized to -1 in schedinit.
 var crashFD atomic.Uintptr
 
-//go:linkname setCrashFD
+//go:linknamestd setCrashFD
 func setCrashFD(fd uintptr) uintptr {
 	// Don't change the crash FD if a crash is already in progress.
 	//

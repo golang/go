@@ -16,30 +16,30 @@ import (
 
 // Functions below pushed from runtime.
 //
-//go:linkname fatal
+//go:linknamestd fatal
 func fatal(s string)
 
 //go:linknamestd bootstrapRand runtime.bootstrapRand
 func bootstrapRand() uint64
 
-//go:linkname rand
+//go:linknamestd rand
 func rand() uint64
 
-//go:linkname typedmemmove
+//go:linknamestd typedmemmove
 func typedmemmove(typ *abi.Type, dst, src unsafe.Pointer)
 
-//go:linkname typedmemclr
+//go:linknamestd typedmemclr
 func typedmemclr(typ *abi.Type, ptr unsafe.Pointer)
 
-//go:linkname newarray
+//go:linknamestd newarray
 func newarray(typ *abi.Type, n int) unsafe.Pointer
 
-//go:linkname newobject
+//go:linknamestd newobject
 func newobject(typ *abi.Type) unsafe.Pointer
 
 // Pushed from runtime in order to use runtime.plainError
 //
-//go:linkname errNilAssign
+//go:linknamestd errNilAssign
 var errNilAssign error
 
 // TODO: move zeroVal to internal/abi?
@@ -53,7 +53,7 @@ var zeroVal [abi.ZeroValSize]byte
 // NOTE: The returned pointer may keep the whole map live, so don't
 // hold onto it for very long.
 //
-//go:linkname runtime_mapaccess1 runtime.mapaccess1
+//go:linknamestd runtime_mapaccess1 runtime.mapaccess1
 func runtime_mapaccess1(typ *abi.MapType, m *Map, key unsafe.Pointer) unsafe.Pointer {
 	p, _ := runtime_mapaccess2(typ, m, key)
 	return p

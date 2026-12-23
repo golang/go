@@ -319,7 +319,7 @@ func handleEvent() {
 // It returns true if an event was handled.
 var eventHandler func() bool
 
-//go:linkname setEventHandler syscall/js.setEventHandler
+//go:linknamestd setEventHandler syscall/js.setEventHandler
 func setEventHandler(fn func() bool) {
 	eventHandler = fn
 }

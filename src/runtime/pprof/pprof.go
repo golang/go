@@ -1065,10 +1065,10 @@ func writeProfileInternal(w io.Writer, debug int, name string, runtimeProfile fu
 	return b.Flush()
 }
 
-//go:linkname pprof_goroutineProfileWithLabels runtime.pprof_goroutineProfileWithLabels
+//go:linknamestd pprof_goroutineProfileWithLabels runtime.pprof_goroutineProfileWithLabels
 func pprof_goroutineProfileWithLabels(p []profilerecord.StackRecord, labels []unsafe.Pointer) (n int, ok bool)
 
-//go:linkname pprof_goroutineLeakProfileWithLabels runtime.pprof_goroutineLeakProfileWithLabels
+//go:linknamestd pprof_goroutineLeakProfileWithLabels runtime.pprof_goroutineLeakProfileWithLabels
 func pprof_goroutineLeakProfileWithLabels(p []profilerecord.StackRecord, labels []unsafe.Pointer) (n int, ok bool)
 
 //go:linkname pprof_cyclesPerSecond runtime/pprof.runtime_cyclesPerSecond
@@ -1086,13 +1086,13 @@ func pprof_blockProfileInternal(p []profilerecord.BlockProfileRecord) (n int, ok
 //go:linkname pprof_mutexProfileInternal runtime.pprof_mutexProfileInternal
 func pprof_mutexProfileInternal(p []profilerecord.BlockProfileRecord) (n int, ok bool)
 
-//go:linkname pprof_threadCreateInternal runtime.pprof_threadCreateInternal
+//go:linknamestd pprof_threadCreateInternal runtime.pprof_threadCreateInternal
 func pprof_threadCreateInternal(p []profilerecord.StackRecord) (n int, ok bool)
 
-//go:linkname pprof_fpunwindExpand runtime.pprof_fpunwindExpand
+//go:linknamestd pprof_fpunwindExpand runtime.pprof_fpunwindExpand
 func pprof_fpunwindExpand(dst, src []uintptr) int
 
-//go:linkname pprof_makeProfStack runtime.pprof_makeProfStack
+//go:linknamestd pprof_makeProfStack runtime.pprof_makeProfStack
 func pprof_makeProfStack() []uintptr
 
 //go:linknamestd pprof_setCPUProfileRate runtime.pprof_setCPUProfileRate

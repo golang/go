@@ -56,8 +56,8 @@ func WithDataIndependentTiming(f func()) {
 	f()
 }
 
-//go:linkname setDITEnabled
+//go:linknamestd setDITEnabled
 func setDITEnabled() bool
 
-//go:linkname setDITDisabled
+//go:linknamestd setDITDisabled
 func setDITDisabled()

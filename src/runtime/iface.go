@@ -692,7 +692,7 @@ func reflect_ifaceE2I(inter *interfacetype, e eface, dst *iface) {
 	*dst = iface{assertE2I(inter, e._type), e.data}
 }
 
-//go:linkname reflectlite_ifaceE2I internal/reflectlite.ifaceE2I
+//go:linknamestd reflectlite_ifaceE2I internal/reflectlite.ifaceE2I
 func reflectlite_ifaceE2I(inter *interfacetype, e eface, dst *iface) {
 	*dst = iface{assertE2I(inter, e._type), e.data}
 }
@@ -717,7 +717,7 @@ var staticuint64s [256]uint64
 // getStaticuint64s is called by the reflect package to get a pointer
 // to the read-only array.
 //
-//go:linkname getStaticuint64s
+//go:linknamestd getStaticuint64s
 func getStaticuint64s() *[256]uint64 {
 	return &staticuint64s
 }

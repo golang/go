@@ -593,7 +593,7 @@ func GC() {
 
 // goroutineLeakGC runs a GC cycle that performs goroutine leak detection.
 //
-//go:linkname goroutineLeakGC runtime/pprof.runtime_goroutineLeakGC
+//go:linknamestd goroutineLeakGC runtime/pprof.runtime_goroutineLeakGC
 func goroutineLeakGC() {
 	// Set the pending flag to true, instructing the next GC cycle to
 	// perform goroutine leak detection.
@@ -2199,7 +2199,7 @@ func sync_runtime_registerPoolCleanup(f func()) {
 	poolcleanup = f
 }
 
-//go:linkname boring_registerCache crypto/internal/boring/bcache.registerCache
+//go:linknamestd boring_registerCache crypto/internal/boring/bcache.registerCache
 func boring_registerCache(p unsafe.Pointer) {
 	boringCaches = append(boringCaches, p)
 }

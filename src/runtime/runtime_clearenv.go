@@ -31,7 +31,7 @@ func clearenv_c() {
 	asmcgocall(_cgo_clearenv, nil)
 }
 
-//go:linkname syscall_runtimeClearenv syscall.runtimeClearenv
+//go:linknamestd syscall_runtimeClearenv syscall.runtimeClearenv
 func syscall_runtimeClearenv(env map[string]int) {
 	clearenv_c()
 	// Did we just unset GODEBUG?

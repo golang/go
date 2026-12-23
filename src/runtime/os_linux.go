@@ -765,7 +765,7 @@ var perThreadSyscall perThreadSyscallArgs
 // The system call is expected to succeed and return the same value on every
 // thread. If any threads do not match, the runtime throws.
 //
-//go:linkname syscall_runtime_doAllThreadsSyscall syscall.runtime_doAllThreadsSyscall
+//go:linknamestd syscall_runtime_doAllThreadsSyscall syscall.runtime_doAllThreadsSyscall
 //go:uintptrescapes
 func syscall_runtime_doAllThreadsSyscall(trap, a1, a2, a3, a4, a5, a6 uintptr) (r1, r2, err uintptr) {
 	if iscgo {

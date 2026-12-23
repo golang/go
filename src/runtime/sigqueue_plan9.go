@@ -95,7 +95,7 @@ func sendNote(s *byte) bool {
 // Called to receive the next queued signal.
 // Must only be called from a single goroutine at a time.
 //
-//go:linkname signal_recv os/signal.signal_recv
+//go:linknamestd signal_recv os/signal.signal_recv
 func signal_recv() string {
 	for {
 		note := sig.q.pop()
@@ -119,7 +119,7 @@ func signal_recv() string {
 // that all the signals have been delivered to the user channels
 // by the os/signal package.
 //
-//go:linkname signalWaitUntilIdle os/signal.signalWaitUntilIdle
+//go:linknamestd signalWaitUntilIdle os/signal.signalWaitUntilIdle
 func signalWaitUntilIdle() {
 	for {
 		lock(&sig.lock)
@@ -134,7 +134,7 @@ func signalWaitUntilIdle() {
 
 // Must only be called from a single goroutine at a time.
 //
-//go:linkname signal_enable os/signal.signal_enable
+//go:linknamestd signal_enable os/signal.signal_enable
 func signal_enable(s uint32) {
 	if !sig.inuse {
 		// This is the first call to signal_enable. Initialize.
@@ -145,17 +145,17 @@ func signal_enable(s uint32) {
 
 // Must only be called from a single goroutine at a time.
 //
-//go:linkname signal_disable os/signal.signal_disable
+//go:linknamestd signal_disable os/signal.signal_disable
 func signal_disable(s uint32) {
 }
 
 // Must only be called from a single goroutine at a time.
 //
-//go:linkname signal_ignore os/signal.signal_ignore
+//go:linknamestd signal_ignore os/signal.signal_ignore
 func signal_ignore(s uint32) {
 }
 
-//go:linkname signal_ignored os/signal.signal_ignored
+//go:linknamestd signal_ignored os/signal.signal_ignored
 func signal_ignored(s uint32) bool {
 	return false
 }

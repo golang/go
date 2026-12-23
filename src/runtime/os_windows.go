@@ -216,7 +216,7 @@ func initSysDirectory() {
 	sysDirectoryLen = l + 1
 }
 
-//go:linkname windows_GetSystemDirectory internal/syscall/windows.GetSystemDirectory
+//go:linknamestd windows_GetSystemDirectory internal/syscall/windows.GetSystemDirectory
 func windows_GetSystemDirectory() string {
 	return unsafe.String(&sysDirectory[0], sysDirectoryLen)
 }
@@ -226,14 +226,14 @@ func windowsLoadSystemLib(name []uint16) uintptr {
 	return stdcall(_LoadLibraryExW, uintptr(unsafe.Pointer(&name[0])), 0, _LOAD_LIBRARY_SEARCH_SYSTEM32)
 }
 
-//go:linkname windows_QueryPerformanceCounter internal/syscall/windows.QueryPerformanceCounter
+//go:linknamestd windows_QueryPerformanceCounter internal/syscall/windows.QueryPerformanceCounter
 func windows_QueryPerformanceCounter() int64 {
 	var counter int64
 	stdcall(_QueryPerformanceCounter, uintptr(unsafe.Pointer(&counter)))
 	return counter
 }
 
-//go:linkname windows_QueryPerformanceFrequency internal/syscall/windows.QueryPerformanceFrequency
+//go:linknamestd windows_QueryPerformanceFrequency internal/syscall/windows.QueryPerformanceFrequency
 func windows_QueryPerformanceFrequency() int64 {
 	var frequency int64
 	stdcall(_QueryPerformanceFrequency, uintptr(unsafe.Pointer(&frequency)))
@@ -450,7 +450,7 @@ func initHighResTimer() {
 	}
 }
 
-//go:linkname canUseLongPaths internal/syscall/windows.CanUseLongPaths
+//go:linknamestd canUseLongPaths internal/syscall/windows.CanUseLongPaths
 var canUseLongPaths bool
 
 // initLongPathSupport enables long path support.

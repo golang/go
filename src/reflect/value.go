@@ -3856,7 +3856,7 @@ func mapclear(t *abi.Type, m unsafe.Pointer)
 // used in the call frame.
 //
 //go:noescape
-//go:linkname call runtime.reflectcall
+//go:linknamestd call runtime.reflectcall
 func call(stackArgsType *abi.Type, f, stackArgs unsafe.Pointer, stackArgsSize, stackRetOffset, frameSize uint32, regArgs *abi.RegArgs)
 
 func ifaceE2I(t *abi.Type, src any, dst unsafe.Pointer)

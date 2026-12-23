@@ -1232,7 +1232,7 @@ func (t *structType) Field(i int) (f StructField) {
 // defined in the runtime package in read-only memory.
 // staticuint64s[0] == 0, staticuint64s[1] == 1, and so forth.
 //
-//go:linkname getStaticuint64s runtime.getStaticuint64s
+//go:linknamestd getStaticuint64s runtime.getStaticuint64s
 func getStaticuint64s() *[256]uint64
 
 // TODO(gri): Should there be an error/bool indicator if the index

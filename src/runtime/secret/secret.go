@@ -131,14 +131,14 @@ func Enabled() bool {
 
 // implemented in runtime
 
-//go:linkname count
+//go:linknamestd count
 func count() int32
 
-//go:linkname inc
+//go:linknamestd inc
 func inc()
 
-//go:linkname dec
+//go:linknamestd dec
 func dec()
 
-//go:linkname eraseSecrets
+//go:linknamestd eraseSecrets
 func eraseSecrets()

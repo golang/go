@@ -257,7 +257,7 @@ const callbackMaxFrame = 64 * goarch.PtrSize
 // cdecl calling convention; otherwise, it will use stdcall. On amd64,
 // it always uses fastcall.
 //
-//go:linkname compileCallback syscall.compileCallback
+//go:linknamestd compileCallback syscall.compileCallback
 func compileCallback(fn eface, cdecl bool) (code uintptr) {
 	if GOARCH != "386" {
 		// cdecl is only meaningful on 386.
@@ -407,7 +407,7 @@ func callbackWrap(a *callbackArgs) {
 // It shouldn't be used in the runtime package,
 // use [stdcall] instead.
 //
-//go:linkname syscall_syscalln syscall.syscalln
+//go:linknamestd syscall_syscalln syscall.syscalln
 //go:nosplit
 //go:uintptrkeepalive
 func syscall_syscalln(fn, n uintptr, args ...uintptr) (r1, r2, err uintptr) {

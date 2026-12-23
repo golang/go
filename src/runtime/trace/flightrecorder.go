@@ -175,7 +175,7 @@ type FlightRecorderConfig struct {
 	MaxBytes uint64
 }
 
-//go:linkname runtime_traceClockUnitsPerSecond
+//go:linknamestd runtime_traceClockUnitsPerSecond
 func runtime_traceClockUnitsPerSecond() uint64
 
 //go:linkname runtime_traceAdvance runtime.traceAdvance
