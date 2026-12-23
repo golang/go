@@ -805,7 +805,7 @@ func forkAndExecFailureCleanup(attr *ProcAttr, sys *SysProcAttr) {
 // checkClonePidfd verifies that clone(CLONE_PIDFD) works by actually doing a
 // clone.
 //
-//go:linkname os_checkClonePidfd os.checkClonePidfd
+//go:linknamestd os_checkClonePidfd os.checkClonePidfd
 func os_checkClonePidfd() error {
 	pidfd := int32(-1)
 	pid, errno := doCheckClonePidfd(&pidfd)

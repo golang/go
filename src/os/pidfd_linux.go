@@ -198,7 +198,7 @@ func checkPidfd() error {
 
 // Provided by syscall.
 //
-//go:linkname checkClonePidfd
+//go:linknamestd checkClonePidfd
 func checkClonePidfd() error
 
 // Provided by runtime.

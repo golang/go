@@ -189,7 +189,7 @@ type Config struct {
 }
 
 // Linkname for use from srcimporter.
-//go:linkname srcimporter_setUsesCgo
+//go:linknamestd srcimporter_setUsesCgo
 
 func srcimporter_setUsesCgo(conf *Config) {
 	conf.go115UsesCgo = true

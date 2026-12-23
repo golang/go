@@ -187,14 +187,17 @@ var RISCV64 struct {
 }
 
 // CPU feature variables are accessed by assembly code in various packages.
+//
+// X86 is linkname (not linknamestd) for runtime/secret.TestCore's test program.
+//
 //go:linkname X86
-//go:linkname ARM
-//go:linkname ARM64
-//go:linkname Loong64
-//go:linkname MIPS64X
-//go:linkname PPC64
-//go:linkname S390X
-//go:linkname RISCV64
+//go:linknamestd ARM
+//go:linknamestd ARM64
+//go:linknamestd Loong64
+//go:linknamestd MIPS64X
+//go:linknamestd PPC64
+//go:linknamestd S390X
+//go:linknamestd RISCV64
 
 // doDerived, if non-nil, is called after processing GODEBUG to set "derived"
 // feature flags.

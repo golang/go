@@ -2007,7 +2007,7 @@ func (t *T) Parallel() {
 
 // checkParallel is called by [testing/cryptotest.SetGlobalRandom].
 //
-//go:linkname checkParallel testing.checkParallel
+//go:linknamestd checkParallel testing.checkParallel
 func checkParallel(t *T) {
 	t.checkParallel("cryptotest.SetGlobalRandom")
 }
@@ -2309,7 +2309,7 @@ func (t *T) Run(name string, f func(t *T)) bool {
 // testingSynctestTest runs f within a synctest bubble.
 // It is called by synctest.Test, from within an already-created bubble.
 //
-//go:linkname testingSynctestTest testing/synctest.testingSynctestTest
+//go:linknamestd testingSynctestTest testing/synctest.testingSynctestTest
 func testingSynctestTest(t *T, f func(*T)) (ok bool) {
 	if t.cleanupStarted.Load() {
 		panic("testing: synctest.Run called during t.Cleanup")

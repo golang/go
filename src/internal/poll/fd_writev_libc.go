@@ -11,5 +11,5 @@ import (
 	_ "unsafe" // for go:linkname
 )
 
-//go:linkname writev syscall.writev
+//go:linknamestd writev syscall.writev
 func writev(fd int, iovecs []syscall.Iovec) (uintptr, error)

@@ -291,7 +291,7 @@ func fd_fdstat_get(fd int32, buf *fdstat) Errno
 func fd_fdstat_set_flags(fd int32, flags fdflags) Errno
 
 // fd_fdstat_get_flags is accessed from internal/syscall/unix
-//go:linkname fd_fdstat_get_flags
+//go:linknamestd fd_fdstat_get_flags
 
 func fd_fdstat_get_flags(fd int) (uint32, error) {
 	var stat fdstat
@@ -300,7 +300,7 @@ func fd_fdstat_get_flags(fd int) (uint32, error) {
 }
 
 // fd_fdstat_get_type is accessed from net
-//go:linkname fd_fdstat_get_type
+//go:linknamestd fd_fdstat_get_type
 
 func fd_fdstat_get_type(fd int) (uint8, error) {
 	var stat fdstat

@@ -148,8 +148,8 @@ func dtToType(typ uint8) FileMode {
 
 // Implemented in syscall/syscall_darwin.go.
 
-//go:linkname closedir syscall.closedir
+//go:linknamestd closedir syscall.closedir
 func closedir(dir uintptr) (err error)
 
-//go:linkname readdir_r syscall.readdir_r
+//go:linknamestd readdir_r syscall.readdir_r
 func readdir_r(dir uintptr, entry *syscall.Dirent, result **syscall.Dirent) (res syscall.Errno)
