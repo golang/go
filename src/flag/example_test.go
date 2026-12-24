@@ -36,6 +36,9 @@ type interval []time.Duration
 // String is the method to format the flag's value, part of the flag.Value interface.
 // The String method's output will be used in diagnostics.
 func (i *interval) String() string {
+	if i == nil {
+		return "[]"
+	}
 	return fmt.Sprint(*i)
 }
 
