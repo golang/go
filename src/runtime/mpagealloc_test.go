@@ -6,9 +6,15 @@ package runtime_test
 
 import (
 	"fmt"
+	"internal/runtime/sys"
 	. "runtime"
 	"testing"
 )
+
+// Some tests place chunks two jumps beyond BaseChunkIdx. Keep the
+// usual 4 TiB gap where possible, but fit both jumps in half the heap
+// address space on platforms with smaller heaps such as plan9/arm64.
+const chunkIdxBigJump = min(0x100000, (1<<(sys.HeapAddrBits-2))/(PallocChunkPages*PageSize))
 
 func checkPageAlloc(t *testing.T, want, got *PageAlloc) {
 	// Ensure start and end are correct.
@@ -172,11 +178,11 @@ func TestPageAllocGrow(t *testing.T) {
 		tests["ExtremelyDiscontiguous"] = test{
 			chunks: []ChunkIdx{
 				BaseChunkIdx,
-				BaseChunkIdx + 0x100000, // constant translates to O(TiB)
+				BaseChunkIdx + chunkIdxBigJump,
 			},
 			inUse: []AddrRange{
 				MakeAddrRange(PageBase(BaseChunkIdx, 0), PageBase(BaseChunkIdx+1, 0)),
-				MakeAddrRange(PageBase(BaseChunkIdx+0x100000, 0), PageBase(BaseChunkIdx+0x100001, 0)),
+				MakeAddrRange(PageBase(BaseChunkIdx+chunkIdxBigJump, 0), PageBase(BaseChunkIdx+chunkIdxBigJump+1, 0)),
 			},
 		}
 	}
@@ -579,8 +585,6 @@ func TestPageAllocAlloc(t *testing.T) {
 	// See #46860.
 	// OpenBSD/arm64 also has a small address space
 	if PageAlloc64Bit != 0 && GOOS != "ios" && !(GOOS == "openbsd" && GOARCH == "arm64") {
-		const chunkIdxBigJump = 0x100000 // chunk index offset which translates to O(TiB)
-
 		// This test attempts to trigger a bug wherein we look at unmapped summary
 		// memory that isn't just in the case where we exhaust the heap.
 		//

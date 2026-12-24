@@ -224,7 +224,8 @@ type pageAlloc struct {
 	// ----------------------------------------------------
 	// 32               | 0       | 10      | 128 KiB
 	// 32 (WebAssembly) | 0       | 13      | 128 KiB
-	// 33 (iOS)         | 0       | 11      | 256 KiB
+	// 39               | 13      | 4       | 2 KiB
+	// 40               | 13      | 5       | 4 KiB
 	// 48               | 13      | 13      | 1 MiB
 	//
 	// There's no reason to use the L1 part of chunks on 32-bit, the
