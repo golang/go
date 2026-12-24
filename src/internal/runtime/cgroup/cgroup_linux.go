@@ -81,6 +81,7 @@ func OpenCPU(scratch []byte) (CPU, error) {
 			// This may fail if this process was migrated out of
 			// the cgroup found by FindCPU and that cgroup has been
 			// deleted.
+			linux.Close(quotaFD)
 			return CPU{}, errSyscallFailed
 		}
 
