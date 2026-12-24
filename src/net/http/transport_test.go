@@ -4016,6 +4016,60 @@ func testTransportClosesBodyOnError(t *testing.T, mode testMode) {
 	}
 }
 
+// Issue 83619: a request body with a known ContentLength that is closed
+// after all its bytes have been read must not fail the request. This is
+// what a server's request body does when a ReverseProxy handler writes the
+// response headers before the Transport has looked for the body's EOF.
+func TestTransportBodyClosedAfterContentLength(t *testing.T) {
+	runSynctest(t, testTransportBodyClosedAfterContentLength, []testMode{http1Mode})
+}
+func testTransportBodyClosedAfterContentLength(t *testing.T, mode testMode) {
+	const reqBody = "request body"
+	const resBody = "response body"
+	ts := newClientServerTest(t, mode, HandlerFunc(func(w ResponseWriter, r *Request) {
+		if b, err := io.ReadAll(r.Body); err != nil || string(b) != reqBody {
+			t.Errorf("handler read body %q, %v; want %q, nil", b, err, reqBody)
+		}
+		io.WriteString(w, resBody)
+	})).ts
+	c := ts.Client()
+
+	for i := range 2 {
+		body := &closedAfterReadBody{r: strings.NewReader(reqBody)}
+		req, err := NewRequest("POST", ts.URL, body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.ContentLength = int64(len(reqBody))
+		res, err := c.Do(req)
+		if err != nil {
+			t.Fatalf("request %d: Do: %v", i, err)
+		}
+		b, err := io.ReadAll(res.Body)
+		res.Body.Close()
+		if err != nil || string(b) != resBody {
+			t.Fatalf("request %d: response body %q, %v; want %q, nil", i, b, err, resBody)
+		}
+	}
+}
+
+// closedAfterReadBody returns the contents of r, without an io.EOF,
+// and then ErrBodyReadAfterClose, like a server request body that the
+// handler closed once all of it had been read.
+type closedAfterReadBody struct {
+	r io.Reader
+}
+
+func (b *closedAfterReadBody) Read(p []byte) (int, error) {
+	n, err := b.r.Read(p)
+	if err == io.EOF {
+		err = ErrBodyReadAfterClose
+	}
+	return n, err
+}
+
+func (b *closedAfterReadBody) Close() error { return nil }
+
 func TestTransportDialTLS(t *testing.T) {
 	runNoSynctest(t, testTransportDialTLS, []testMode{https1Mode, http2Mode})
 }
