@@ -45,8 +45,6 @@ const IntSize = intSize
 //
 // A sign prefix is not permitted.
 func ParseUint(s string, base int, bitSize int) (uint64, error) {
-	const fnParseUint = "ParseUint"
-
 	if s == "" {
 		return 0, ErrSyntax
 	}
@@ -170,8 +168,6 @@ func ParseUint(s string, base int, bitSize int) (uint64, error) {
 //
 // [integer literals]: https://go.dev/ref/spec#Integer_literals
 func ParseInt(s string, base int, bitSize int) (i int64, err error) {
-	const fnParseInt = "ParseInt"
-
 	if s == "" {
 		return 0, ErrSyntax
 	}
@@ -213,8 +209,6 @@ func ParseInt(s string, base int, bitSize int) (i int64, err error) {
 
 // Atoi is equivalent to ParseInt(s, 10, 0), converted to type int.
 func Atoi(s string) (int, error) {
-	const fnAtoi = "Atoi"
-
 	sLen := len(s)
 	if intSize == 32 && (0 < sLen && sLen < 10) ||
 		intSize == 64 && (0 < sLen && sLen < 19) {

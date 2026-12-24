@@ -571,8 +571,6 @@ func atofHex(s string, flt *floatInfo, mantissa uint64, exp int, neg, trunc bool
 	return float64frombits(bits), err
 }
 
-const fnParseFloat = "ParseFloat"
-
 func atof32(s string) (f float32, n int, err error) {
 	if val, n, ok := special(s); ok {
 		return float32(val), n, nil
