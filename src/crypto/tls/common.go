@@ -551,8 +551,9 @@ func (c *CertificateRequestInfo) Context() context.Context {
 // renegotiation. TLS renegotiation is the act of performing subsequent
 // handshakes on a connection after the first. This significantly complicates
 // the state machine and has been the source of numerous, subtle security
-// issues. Initiating a renegotiation is not supported, but support for
-// accepting renegotiation requests may be enabled.
+// issues. Go TLS clients can be configured to accept renegotiation requests
+// from a server. Go TLS servers do not support renegotiation, and Go TLS
+// clients cannot initiate it.
 //
 // Even when enabled, the server may not change its identity between handshakes
 // (i.e. the leaf certificate must be the same). Additionally, concurrent
@@ -855,8 +856,9 @@ type Config struct {
 	// improve latency.
 	DynamicRecordSizingDisabled bool
 
-	// Renegotiation controls what types of renegotiation are supported.
-	// The default, none, is correct for the vast majority of applications.
+	// Renegotiation controls whether a client accepts renegotiation requests.
+	// It is ignored on the server. The default, RenegotiateNever, is correct
+	// for the vast majority of applications.
 	Renegotiation RenegotiationSupport
 
 	// KeyLogWriter optionally specifies a destination for TLS master secrets

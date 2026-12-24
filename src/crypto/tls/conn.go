@@ -1365,7 +1365,7 @@ func (c *Conn) Write(b []byte) (int, error) {
 	return n + m, c.out.setErrorLocked(err)
 }
 
-// handleRenegotiation processes a HelloRequest handshake message.
+// handleRenegotiation processes a post-handshake message in TLS 1.2 or earlier.
 func (c *Conn) handleRenegotiation() error {
 	if c.vers == VersionTLS13 {
 		return errors.New("tls: internal error: unexpected renegotiation")
@@ -1379,6 +1379,9 @@ func (c *Conn) handleRenegotiation() error {
 	helloReq, ok := msg.(*helloRequestMsg)
 	if !ok {
 		c.sendAlert(alertUnexpectedMessage)
+		if _, ok := msg.(*clientHelloMsg); ok && !c.isClient {
+			return errors.New("tls: server does not support renegotiation")
+		}
 		return unexpectedMessageError(helloReq, msg)
 	}
 
