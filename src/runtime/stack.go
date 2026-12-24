@@ -1431,11 +1431,12 @@ func (r *stackObjectRecord) gcdata() (uintptr, *byte) {
 	return uintptr(r.ptrBytes), (*byte)(unsafe.Pointer(res))
 }
 
-// This is exported as ABI0 via linkname so obj can call it.
+// badmorestackc reports a //go:systemstack function called on a user stack.
+// An assembly morestackc calls it on g0, after saving the state of the
+// function in g.sched so that the traceback can unwind through it.
 //
 //go:nosplit
-//go:linkname morestackc
-func morestackc() {
+func badmorestackc() {
 	throw("attempt to execute system stack code on user stack")
 }
 

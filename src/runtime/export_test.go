@@ -648,6 +648,20 @@ func stackOverflow(x *byte) {
 	stackOverflow(&buf[0])
 }
 
+// SystemstackOnUserStack calls a //go:systemstack function on the user
+// stack, which crashes.
+//
+//go:noinline
+func SystemstackOnUserStack() {
+	systemstackOnUserStack()
+}
+
+//go:systemstack
+//go:noinline
+func systemstackOnUserStack() {
+	println("unreachable")
+}
+
 func RunGetgThreadSwitchTest() {
 	// Test that getg works correctly with thread switch.
 	// With gccgo, if we generate getg inlined, the backend
