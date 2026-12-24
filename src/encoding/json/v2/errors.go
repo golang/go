@@ -58,11 +58,13 @@ func isSyntacticError(err error) bool {
 
 // isFatalError reports whether this error must terminate arshaling.
 // All errors are considered fatal unless operating under
-// [jsonflags.ReportErrorsWithLegacySemantics] in which case only
-// syntactic errors and I/O errors are considered fatal.
+// [jsonflags.ReportErrorsWithLegacySemantics] in which case
+// semantic errors are not fatal.
+// Syntactic errors, I/O errors, and errors reported verbatim
+// by user-defined unmarshal methods (or when parsing a time.Time)
+// are still fatal since v1 also stopped unmarshaling on such errors.
 func isFatalError(err error, flags jsonflags.Flags) bool {
-	return !flags.Get(jsonflags.ReportErrorsWithLegacySemantics) ||
-		isSyntacticError(err) || export.IsIOError(err)
+	return !flags.Get(jsonflags.ReportErrorsWithLegacySemantics) || !isSemanticError(err)
 }
 
 // SemanticError describes an error determining the meaning
