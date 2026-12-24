@@ -25,6 +25,10 @@ cmp stdout why-language.txt
 go mod why -m golang.org...
 cmp stdout why-text-module.txt
 
+# A literal module path with no needed root package falls back to the module.
+go mod why golang.org/x/text
+cmp stdout why-text-module.txt
+
 # Module patterns may contain multiple wildcards.
 go mod why -m golang...org/.../te...
 cmp stdout why-text-module.txt
