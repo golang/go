@@ -132,15 +132,9 @@ func (a HardwareAddr) MarshalText() ([]byte, error) {
 // For backwards compatibility, UnmarshalText additionally supports
 // the base64 encoding of the underlying HardwareAddr bytes,
 // See [HardwareAddr.MarshalText] for details.
+// If text is valid both as base64 and as a hexadecimal string
+// without separators, it is decoded as base64.
 func (a *HardwareAddr) UnmarshalText(text []byte) error {
-	hw, err := ParseMAC(string(text))
-	if err == nil {
-		*a = hw
-		return nil
-	}
-
-	// ParseMAC failed: try base64.
-
 	dst := make([]byte, len(text)/4*3)
 	n, ok := base64Decode(dst, text)
 	if ok {
@@ -148,6 +142,13 @@ func (a *HardwareAddr) UnmarshalText(text []byte) error {
 		return nil
 	}
 
-	// The base64 decode failed: return the ParseMAC error.
+	// The base64 decode failed: try ParseMAC.
+	hw, err := ParseMAC(string(text))
+	if err == nil {
+		*a = hw
+		return nil
+	}
+
+	// ParseMAC failed: return its error.
 	return err
 }
