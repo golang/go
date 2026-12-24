@@ -88,23 +88,24 @@ func setKeepAliveIdleAndIntervalAndCount(fd *netFD, idle, interval time.Duration
 		}
 	}
 
+	// Interval and count share a single abort threshold. Check their
+	// signs before rounding, since a negative interval can round to zero.
+	if interval < 0 && count < 0 {
+		return nil
+	}
+	if interval < 0 || count < 0 {
+		return syscall.ENOPROTOOPT
+	}
+
 	if interval == 0 {
 		interval = defaultTCPKeepAliveInterval
 	}
 	if count == 0 {
 		count = defaultTCPKeepAliveCount
 	}
-	// TCP_KEEPINTVL and TCP_KEEPCNT are not available on Solaris
-	// prior to 11.4, so it's pointless to "leave it unchanged"
-	// with negative value for only one of them. On the other hand,
-	// setting both to negative values should pragmatically leave the
-	// TCP_KEEPALIVE_ABORT_THRESHOLD unchanged.
 	abortIdle := int(roundDurationUp(interval, time.Millisecond)) * count
 	if abortIdle < 0 {
 		return syscall.ENOPROTOOPT
-	}
-	if interval < 0 && count < 0 {
-		abortIdle = -1
 	}
 
 	if abortIdle > 0 {
