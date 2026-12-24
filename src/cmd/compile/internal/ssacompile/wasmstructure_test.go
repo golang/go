@@ -151,6 +151,37 @@ func TestWasmStructureIrreducible(t *testing.T) {
 	}
 }
 
+func TestWasmStructureJumpTable(t *testing.T) {
+	c := testConfig(t)
+	fun := c.Fun("entry",
+		wasmEntry(Goto("loop")),
+		Bloc("loop",
+			Valu("idx", ssaop.OpArg, c.config.Types.Int64, 0, nil),
+			Goto("sw")),
+		Bloc("sw", Exit("mem")),
+		Bloc("a", Goto("merge")),
+		Bloc("b", Goto("merge")),
+		Bloc("merge", Exit("mem")))
+	sw := fun.blocks["sw"]
+	sw.Kind = block.BlockJumpTable
+	sw.SetControl(fun.values["idx"])
+	// Mix inline arms (a, b), a merge arm (merge), and a back edge (loop).
+	sw.AddEdgeTo(fun.blocks["a"])
+	sw.AddEdgeTo(fun.blocks["b"])
+	sw.AddEdgeTo(fun.blocks["merge"])
+	sw.AddEdgeTo(fun.blocks["loop"])
+	sw.AddEdgeTo(fun.blocks["merge"])
+
+	ws, order := structureWasm(fun.f)
+	if ws == nil {
+		t.Fatalf("jump table graph was not structured")
+	}
+	checkWasmStructure(t, fun.f, ws, order)
+	if len(ws.Tables) != 1 || len(ws.Tables[0]) != 5 {
+		t.Fatalf("got %d tables (%v), want 1 table of length 5", len(ws.Tables), ws.Tables)
+	}
+}
+
 // TestWasmStructureRandom structures random control-flow graphs and checks
 // that every normal edge (skipping BlockDefer.Succs[1]) of every reducible
 // one is translated correctly.
@@ -320,6 +351,18 @@ func checkWasmStructure(t *testing.T, f *ssa.Func, ws *ssa.WasmStructure, order 
 			} else if stream[stack[len(stack)-1-d]].in.Op == ssa.WasmIf {
 				t.Fatalf("br %d at %d targets an if", d, i)
 			}
+		case ssa.WasmBrTable:
+			ti := int(it.in.Depth)
+			if ti < 0 || ti >= len(ws.Tables) || len(ws.Tables[ti]) == 0 {
+				t.Fatalf("br_table %d at %d out of range (%d tables)", ti, i, len(ws.Tables))
+			}
+			for _, td := range ws.Tables[ti] {
+				if d := int(td); d < 0 || d >= len(stack) {
+					t.Fatalf("br_table target %d at %d with %d enclosing forms", d, i, len(stack))
+				} else if stream[stack[len(stack)-1-d]].in.Op == ssa.WasmIf {
+					t.Fatalf("br_table target %d at %d targets an if", d, i)
+				}
+			}
 		}
 	}
 	nest[len(stream)] = stack
@@ -327,10 +370,10 @@ func checkWasmStructure(t *testing.T, f *ssa.Func, ws *ssa.WasmStructure, order 
 		t.Fatalf("%d unclosed forms", len(stack))
 	}
 
-	// run executes from position i, using cond as the condition of the
-	// preceding block, until it reaches a block's values or falls off the
-	// end of the function (returning nil).
-	run := func(i int, cond bool) *ssa.Block {
+	// run executes from position i, using cond (or arm for BlockJumpTable)
+	// as the outcome of the preceding block, until it reaches a block's
+	// values or falls off the end of the function (returning nil).
+	run := func(i int, cond bool, arm int) *ssa.Block {
 		stack := append([]int(nil), nest[i]...)
 		br := func(d int) int {
 			target := stack[len(stack)-1-d]
@@ -378,6 +421,10 @@ func checkWasmStructure(t *testing.T, f *ssa.Func, ws *ssa.WasmStructure, order 
 				} else {
 					i++
 				}
+			case ssa.WasmBrTable:
+				targets := ws.Tables[in.Depth]
+				idx := min(arm, len(targets)-1)
+				i = br(int(targets[idx]))
 			}
 		}
 		return nil
@@ -387,17 +434,23 @@ func checkWasmStructure(t *testing.T, f *ssa.Func, ws *ssa.WasmStructure, order 
 		i := start[b]
 		switch b.Kind {
 		case block.BlockPlain:
-			if got, want := run(i, false), b.Succs[0].Block(); got != want {
+			if got, want := run(i, false, 0), b.Succs[0].Block(); got != want {
 				t.Errorf("b%d: reached %v, want b%d", b.ID, got, want.ID)
 			}
 		case block.BlockDefer:
-			if got, want := run(i, false), b.Succs[0].Block(); got != want {
+			if got, want := run(i, false, 0), b.Succs[0].Block(); got != want {
 				t.Errorf("b%d (defer): reached %v, want b%d", b.ID, got, want.ID)
 			}
 		case block.BlockIf:
 			for k, cond := range []bool{true, false} {
-				if got, want := run(i, cond), b.Succs[k].Block(); got != want {
+				if got, want := run(i, cond, 0), b.Succs[k].Block(); got != want {
 					t.Errorf("b%d if %v: reached %v, want b%d", b.ID, cond, got, want.ID)
+				}
+			}
+		case block.BlockJumpTable:
+			for k, e := range b.Succs {
+				if got, want := run(i, false, k), e.Block(); got != want {
+					t.Errorf("b%d jump table arm %d: reached %v, want b%d", b.ID, k, got, want.ID)
 				}
 			}
 		}

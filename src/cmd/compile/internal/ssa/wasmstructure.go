@@ -8,20 +8,22 @@ package ssa
 type WasmOp uint8
 
 const (
-	WasmBlock WasmOp = iota // block
-	WasmLoop                // loop
-	WasmIf                  // if, on the block's condition (or constant false if Never)
-	WasmElse                // else
-	WasmEnd                 // end of the innermost block, loop, or if
-	WasmBr                  // br Depth
-	WasmBrIf                // br_if Depth, on the block's condition
+	WasmBlock   WasmOp = iota // block
+	WasmLoop                  // loop
+	WasmIf                    // if, on the block's condition (or constant false if Never)
+	WasmElse                  // else
+	WasmEnd                   // end of the innermost block, loop, or if
+	WasmBr                    // br Depth
+	WasmBrIf                  // br_if Depth, on the block's condition
+	WasmBrTable               // br_table Tables[Depth], on the block's control value
 )
 
 // A WasmInsn is a structured control-flow instruction to emit.
 type WasmInsn struct {
 	Op WasmOp
-	// Depth is the label index of a WasmBr or WasmBrIf: the number of
-	// enclosing blocks, loops, and ifs to skip.
+	// Depth is the label index of a WasmBr or WasmBrIf (the number of
+	// enclosing blocks, loops, and ifs to skip), or the index into
+	// WasmStructure.Tables for a WasmBrTable.
 	Depth int32
 	// Negate reports whether a WasmIf or WasmBrIf tests the negation of
 	// the block's condition.
@@ -40,4 +42,6 @@ type WasmStructure struct {
 	// After[b.ID] is emitted after the values of block b, in place of jumps
 	// to its successors; a BlockRet emits its return before After[b.ID].
 	After [][]WasmInsn
+	// Tables holds the target label-index slices for WasmBrTable instructions.
+	Tables [][]uint64
 }
