@@ -1014,6 +1014,9 @@ func updatePrunedRoots(ld *Loader, ctx context.Context, direct map[string]bool, 
 	rootsUpgraded := false
 
 	spotCheckRoot := map[module.Version]bool{}
+	getPkgs := map[string]bool{}
+	getTests := false
+	getCoversRoots := true
 
 	// “The selected version of the module providing each package marked with
 	// either pkgInAll or pkgIsRoot is included as a root.”
@@ -1097,6 +1100,15 @@ func updatePrunedRoots(ld *Loader, ctx context.Context, direct map[string]bool, 
 		} else {
 			roots = append(roots, pkg.mod)
 			rootsUpgraded = true
+			if importer := mainModuleImporter(ld, pkg); importer != nil {
+				if importer.testOf != nil {
+					getTests = true
+					importer = importer.testOf
+				}
+				getPkgs[importer.path] = true
+			} else {
+				getCoversRoots = false
+			}
 			// The roots slice was initially sorted because rs.rootModules was sorted,
 			// but the root we just added could be out of order.
 			needSort = true
@@ -1108,6 +1120,7 @@ func updatePrunedRoots(ld *Loader, ctx context.Context, direct map[string]bool, 
 			roots = append(roots, m)
 			rootsUpgraded = true
 			needSort = true
+			getCoversRoots = false
 		}
 	}
 	if needSort {
@@ -1126,6 +1139,9 @@ func updatePrunedRoots(ld *Loader, ctx context.Context, direct map[string]bool, 
 				// the graph-pruning horizon, which could in turn change the selected
 				// versions of other modules. (For pruned modules adding or removing an
 				// explicit root is a semantic change, not just a cosmetic one.)
+				if getCoversRoots && len(getPkgs) > 0 {
+					return rs, goModDirtyError{fix: getCommand(getPkgs, getTests)}
+				}
 				return rs, errGoModDirty
 			}
 
@@ -1361,6 +1377,24 @@ func tidyUnprunedRoots(ld *Loader, ctx context.Context, mainModule module.Versio
 	}
 
 	return newRequirements(ld, unpruned, min, old.direct), nil
+}
+
+func mainModuleImporter(ld *Loader, pkg *loadPkg) *loadPkg {
+	for p := pkg.stack; p != nil; p = p.stack {
+		if ld.MainModules.Contains(p.mod.Path) {
+			return p
+		}
+	}
+	return nil
+}
+
+func getCommand(pkgs map[string]bool, tests bool) string {
+	args := []string{"go", "get"}
+	if tests {
+		args = append(args, "-t")
+	}
+	args = append(args, slices.Sorted(maps.Keys(pkgs))...)
+	return strings.Join(args, " ")
 }
 
 // updateUnprunedRoots returns a set of root requirements that includes the selected

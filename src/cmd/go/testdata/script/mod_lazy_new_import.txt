@@ -50,9 +50,9 @@ cmp go.mod go.mod.117
 cp lazy.go.new lazy.go
 
 ! go list all
-stderr '^go: updates to go.mod needed; to update it:\n\tgo mod tidy$'
+stderr '^go: updates to go.mod needed; to update it:\n\tgo get example.com/lazy$'
 
-go mod tidy
+go get example.com/lazy
 go list all
 go list -m all
 stdout '^example.com/c v0.1.0' # not v0.2.0 as would be resolved by 'latest'
