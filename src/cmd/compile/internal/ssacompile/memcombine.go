@@ -816,18 +816,45 @@ func combineStores(root *ssa.Value, ptrAlignments []int8) {
 		}
 	}
 	if loadMem != nil {
-		// Modify the first load to do a larger load instead.
 		load := a[0].store.Args[1]
 		if !root.Block.Func.Config.UnalignedOK && ptrAlignment(load.Args[0], ptrAlignments) < aTotalSize {
 			return
 		}
-		switch aTotalSize {
-		case 2:
-			load.Type = types.Types[types.TUINT16]
-		case 4:
-			load.Type = types.Types[types.TUINT32]
-		case 8:
-			load.Type = types.Types[types.TUINT64]
+
+		// Find a place to put the larger load.
+		// If the loads are in different blocks, the later ones may be
+		// guarded by a bounds check that the earlier ones don't need.
+		// We must not load all the bytes before that check, so use the
+		// block of the latest load. See issue 84163.
+		loadBlock := load.Block
+		loads := make([]*ssa.Value, len(a), 8)
+		sameBlock := true
+		for i := range a {
+			loads[i] = a[i].store.Args[1]
+			if loads[i].Block != loadBlock {
+				sameBlock = false
+			}
+		}
+		if !sameBlock {
+			loadBlock = mergePoint(root.Block, loads...)
+			if loadBlock == nil {
+				return
+			}
+		}
+
+		if loadBlock == load.Block {
+			// Modify the first load to do a larger load instead.
+			load.Type = sizeType(aTotalSize)
+		} else {
+			// Issue a new load. The original loads are now dead.
+			loadPos := load.Pos
+			for _, l := range loads {
+				if l.Block == loadBlock {
+					loadPos = l.Pos
+					break
+				}
+			}
+			load = loadBlock.NewValue2(loadPos, ssaop.OpLoad, sizeType(aTotalSize), load.Args[0], loadMem)
 		}
 
 		// Modify root to do the store.
