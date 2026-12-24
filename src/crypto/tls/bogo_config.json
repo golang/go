@@ -124,7 +124,7 @@
         "NoSupportedCurves-TLS13": "We send handshake_failure instead of missing_extension when supported_groups is missing",
         "MissingKeyShare-Server-TLS13": "We send a HelloRetryRequest instead of rejecting a missing key_share extension",
         "TLS13-SendNoKEMModesWithPSK-Server": "TODO: first pass, this should be fixed",
-        "TLS13-DuplicateTicketEarlyDataSupport": "TODO: first pass, this should be fixed",
+        "TLS13-DuplicateTicketEarlyDataSupport": "We send decode_error instead of illegal_parameter for a duplicate extension in NewSessionTicket",
         "Basic-Client-NoTicket-TLS-Sync": "TODO: first pass, this should be fixed",
         "Basic-Server-RSA-TLS-Sync": "TODO: first pass, this should be fixed",
         "Basic-Client-NoTicket-TLS-Sync-SplitHandshakeRecords": "TODO: first pass, this should be fixed",
