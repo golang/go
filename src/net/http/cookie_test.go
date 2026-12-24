@@ -255,6 +255,18 @@ func TestAddCookie(t *testing.T) {
 	}
 }
 
+func TestAddCookieNil(t *testing.T) {
+	req, err := NewRequest("GET", "http://example.com/", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.AddCookie(&Cookie{Name: "a", Value: "1"})
+	req.AddCookie(nil)
+	if got := req.Header.Get("Cookie"); got != "a=1" {
+		t.Errorf("Cookie header = %q, want %q", got, "a=1")
+	}
+}
+
 var readSetCookiesTests = []struct {
 	header  Header
 	cookies []*Cookie

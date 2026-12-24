@@ -555,7 +555,11 @@ func (r *Request) Cookie(name string) (*Cookie, error) {
 // separated by semicolon.
 // AddCookie only sanitizes c's name and value, and does not sanitize
 // a Cookie header already present in the request.
+// If c is nil, AddCookie does nothing.
 func (r *Request) AddCookie(c *Cookie) {
+	if c == nil {
+		return
+	}
 	s := fmt.Sprintf("%s=%s", sanitizeCookieName(c.Name), sanitizeCookieValue(c.Value, c.Quoted))
 	if c := r.Header.Get("Cookie"); c != "" {
 		r.Header.Set("Cookie", c+"; "+s)
