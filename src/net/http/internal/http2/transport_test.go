@@ -3156,6 +3156,7 @@ func testTransportPingWhenReadingMultiplePings(t *testing.T) {
 }
 
 func TestTransportPingWhenReadingPingDisabled(t *testing.T) {
+	t.Setenv("GODEBUG", "http2inflightping=0")
 	synctest.Test(t, testTransportPingWhenReadingPingDisabled)
 }
 func testTransportPingWhenReadingPingDisabled(t *testing.T) {
@@ -3182,6 +3183,145 @@ func testTransportPingWhenReadingPingDisabled(t *testing.T) {
 	if f := tc.readFrame(); f != nil {
 		t.Fatalf("unexpected frame: %v", f)
 	}
+}
+
+// TestTransportInFlightPing tests the PING sent on a silent connection with requests
+// in flight when SendPingTimeout is not set.
+func TestTransportInFlightPing(t *testing.T) {
+	send := func(tc *testClientConn) *testRoundTrip {
+		rt := tc.roundTrip(Must(http.NewRequestWithContext(context.Background(), "GET", "https://dummy.tld/", nil)))
+		tc.wantFrameType(FrameHeaders)
+		return rt
+	}
+	respond := func(tc *testClientConn, rt *testRoundTrip) {
+		tc.writeHeaders(HeadersFrameParam{StreamID: rt.streamID(), EndHeaders: true, EndStream: true,
+			BlockFragment: tc.makeHeaderBlockFragment(":status", "200")})
+		rt.wantStatus(200)
+	}
+	// unanswered starts a request and lets its PING time out.
+	unanswered := func(t *testing.T) (tc *testClientConn, rt *testRoundTrip, cancel func()) {
+		tc = newTestClientConn(t)
+		tc.greet()
+		ctx, cancel := context.WithCancel(context.Background())
+		rt = tc.roundTrip(Must(http.NewRequestWithContext(ctx, "GET", "https://dummy.tld/", nil)))
+		tc.wantFrameType(FrameHeaders)
+		time.Sleep(30 * time.Second)
+		tc.wantFrameType(FramePing)
+		if !tc.cc.CanTakeNewRequest() {
+			t.Error("conn not reusable before PingTimeout")
+		}
+		time.Sleep(15 * time.Second)
+		synctest.Wait()
+		if tc.cc.CanTakeNewRequest() {
+			t.Error("conn still reusable after PingTimeout")
+		}
+		if tc.isClosed() || rt.done() {
+			t.Fatal("request in flight was interrupted")
+		}
+		return tc, rt, cancel
+	}
+	t.Run("dead", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			tc, rt, cancel := unanswered(t)
+			cancel()
+			synctest.Wait()
+			if rt.err() == nil || !tc.isClosed() {
+				t.Fatal("conn not closed once idle")
+			}
+		})
+	})
+	t.Run("answered late", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			tc, rt, cancel := unanswered(t)
+			defer cancel()
+			respond(tc, rt)
+			synctest.Wait()
+			if !tc.isClosed() {
+				t.Fatal("conn not closed once idle")
+			}
+		})
+	})
+	t.Run("slow but alive", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			tc := newTestClientConn(t)
+			tc.greet()
+			rt := send(tc)
+			time.Sleep(30 * time.Second)
+			pf := readFrame[*PingFrame](t, tc)
+			tc.writePing(true, pf.Data)
+			time.Sleep(10 * time.Minute)
+			tc.wantIdle() // one PING only
+			respond(tc, rt)
+			rt = send(tc)
+			time.Sleep(30 * time.Second)
+			tc.wantFrameType(FramePing) // HEADERS re-enabled it
+		})
+	})
+	t.Run("delay restarts on new request", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			tc := newTestClientConn(t)
+			tc.greet()
+			respond(tc, send(tc))
+			for _, idle := range []time.Duration{20 * time.Second, time.Hour} {
+				time.Sleep(idle)
+				rt := send(tc)
+				time.Sleep(30*time.Second - 1)
+				tc.wantIdle()
+				time.Sleep(1)
+				pf := readFrame[*PingFrame](t, tc)
+				tc.writePing(true, pf.Data)
+				respond(tc, rt)
+			}
+		})
+	})
+	t.Run("delay restarts on frame read", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			tc := newTestClientConn(t)
+			tc.greet()
+			send(tc)
+			time.Sleep(20 * time.Second)
+			tc.writeWindowUpdate(0, 1)
+			time.Sleep(30*time.Second - 1)
+			tc.wantIdle()
+			time.Sleep(1)
+			tc.wantFrameType(FramePing)
+		})
+	})
+	t.Run("does not affect reset PINGs", func(t *testing.T) {
+		// After the PING is answered, canceled requests must still count
+		// against the concurrency limit until the peer responds.
+		synctest.Test(t, func(t *testing.T) {
+			tc := newTestClientConn(t)
+			tc.greet(Setting{SettingMaxConcurrentStreams, 3})
+			send(tc) // long, silent request
+			time.Sleep(30 * time.Second)
+			pf := readFrame[*PingFrame](t, tc)
+			tc.writePing(true, pf.Data)
+			// The peer stops responding.
+			for i := range 2 {
+				ctx, cancel := context.WithCancel(context.Background())
+				rt := tc.roundTrip(Must(http.NewRequestWithContext(ctx, "GET", "https://dummy.tld/", nil)))
+				tc.wantFrameType(FrameHeaders)
+				cancel()
+				tc.wantRSTStream(rt.streamID(), ErrCodeCancel)
+				if i == 0 {
+					tc.wantFrameType(FramePing)
+				}
+			}
+			if tc.cc.CanTakeNewRequest() {
+				t.Error("unresponsive conn is still used after reaching the concurrency limit")
+			}
+		})
+	})
+	t.Run("idle conn", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			tc := newTestClientConn(t)
+			tc.greet()
+			respond(tc, send(tc))
+			time.Sleep(time.Hour)
+			tc.wantIdle()
+		})
+	})
 }
 
 func TestTransportRetryAfterGOAWAYNoRetry(t *testing.T) {
