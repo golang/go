@@ -151,7 +151,12 @@ func gcPrepareMarkRoots() {
 	// ignore them because they begin life without any roots, so
 	// there's nothing to scan, and any roots they create during
 	// the concurrent phase will be caught by the write barrier.
-	if work.goroutineLeak.enabled {
+	//
+	// The checkmark pass runs after goroutine leak detection is done, when
+	// all stacks have been marked. It must scan every goroutine like a
+	// regular GC: allGsSnapshotSortedForGC would allocate, which isn't
+	// allowed at that point, and would clear the leaked statuses.
+	if work.goroutineLeak.enabled && !useCheckmark {
 		// goroutine leak finder GC --- only prepare runnable
 		// goroutines for marking.
 		work.stackRoots, work.nMaybeRunnableStackRoots = allGsSnapshotSortedForGC()
