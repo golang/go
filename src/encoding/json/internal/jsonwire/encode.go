@@ -16,17 +16,21 @@ import (
 	"encoding/json/internal/jsonflags"
 )
 
-// escapeASCII reports whether the ASCII character needs to be escaped.
-// It conservatively assumes EscapeForHTML.
-var escapeASCII = [...]uint8{
-	1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, // escape control characters
-	1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, // escape control characters
-	0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, // escape '"' and '&'
-	0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 0, // escape '<' and '>'
-	0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-	0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, // escape '\\'
-	0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-	0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+// isSimpleASCII reports whether c is an ASCII byte that never needs escaping,
+// even with EscapeForHTML.
+func isSimpleASCII(c byte) bool {
+	// A constant string avoids instrumenting reads of the shared table in race
+	// builds. Cover all 256 byte values so the lookup needs no bounds check.
+	const special = "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+	const table = special + // control characters
+		"..x...x........." + // " and &
+		"............x.x." + // < and >
+		"................" +
+		"............x..." + // backslash
+		"................" +
+		"................" +
+		special + special + special + special // non-ASCII
+	return table[c] == '.'
 }
 
 // NeedEscape reports whether src needs escaping of any characters.
@@ -36,7 +40,7 @@ func NeedEscape(src []byte) bool {
 	var i int
 	for uint(len(src)) > uint(i) {
 		if c := src[i]; c < utf8.RuneSelf {
-			if escapeASCII[c] > 0 {
+			if !isSimpleASCII(c) {
 				return true
 			}
 			i++
@@ -71,7 +75,7 @@ func AppendQuote(dst, src []byte, flags *jsonflags.Flags) ([]byte, error) {
 		if c := src[n]; c < utf8.RuneSelf {
 			// Handle single-byte ASCII.
 			n++
-			if escapeASCII[c] == 0 {
+			if isSimpleASCII(c) {
 				continue // no escaping possibly needed
 			}
 			// Handle escaping of single-byte ASCII.
