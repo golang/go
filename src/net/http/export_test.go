@@ -61,6 +61,8 @@ func init() {
 	}
 }
 
+const OmitHTTP2Server = omitHTTP2Server
+
 func CondSkipHTTP2(t testing.TB) {
 	if omitHTTP2Server || omitHTTP2Client {
 		t.Skip("skipping HTTP/2 test when HTTP/2 server or client is omitted by build tag")

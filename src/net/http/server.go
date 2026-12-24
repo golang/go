@@ -3955,6 +3955,12 @@ func (s *Server) protocols() Protocols {
 		http2Disabled = true
 	}
 
+	// Likewise if the HTTP/2 server is omitted by a build tag:
+	// don't offer "h2" when there is nothing to serve it.
+	if omitHTTP2Server && !hasH2 {
+		http2Disabled = true
+	}
+
 	var p Protocols
 	p.SetHTTP1(true) // default always includes HTTP/1
 	if !http2Disabled {
