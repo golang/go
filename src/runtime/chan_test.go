@@ -690,6 +690,31 @@ func TestNoShrinkStackWhileParking(t *testing.T) {
 	}
 }
 
+func TestShrinkStackDuringNilSelect(t *testing.T) {
+	// A select with only nil channels holds no channel locks, so it
+	// can be asked to shrink its stack right before it parks.
+	for range 10 {
+		c := make(chan *runtime.G)
+		var start atomic.Bool
+		go func() {
+			c <- runtime.Getg()
+			for !start.Load() {
+				runtime.Gosched()
+			}
+			var c1, c2 chan int
+			select {
+			case <-c1:
+			case <-c2:
+			}
+		}()
+		gp := <-c
+		start.Store(true)
+		for range 100_000 {
+			runtime.PreemptShrink(gp)
+		}
+	}
+}
+
 func TestSelectDuplicateChannel(t *testing.T) {
 	// This test makes sure we can queue a G on
 	// the same channel multiple times.
