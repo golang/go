@@ -84,34 +84,8 @@ func (hs *clientHandshakeStateTLS13) handshake() error {
 		}
 	}
 
-	if hs.echContext != nil {
-		confTranscript := cloneHash(hs.echContext.innerTranscript, hs.suite.hash)
-		confTranscript.Write(hs.serverHello.original[:30])
-		confTranscript.Write(make([]byte, 8))
-		confTranscript.Write(hs.serverHello.original[38:])
-		h := hs.suite.hash.New
-		prk, err := hkdf.Extract(h, hs.echContext.innerHello.random, nil)
-		if err != nil {
-			c.sendAlert(alertInternalError)
-			return err
-		}
-		var acceptConfirmation []byte
-		subtle.WithDataIndependentTiming(func() {
-			acceptConfirmation = tls13.ExpandLabel(h, prk, "ech accept confirmation", confTranscript.Sum(nil), 8)
-		})
-		if subtle.ConstantTimeCompare(acceptConfirmation, hs.serverHello.random[len(hs.serverHello.random)-8:]) == 1 {
-			hs.hello = hs.echContext.innerHello
-			c.serverName = c.config.ServerName
-			hs.transcript = hs.echContext.innerTranscript
-			c.echAccepted = true
-
-			if hs.hello.serverName == "" && hs.serverHello.serverNameAck {
-				c.sendAlert(alertUnsupportedExtension)
-				return errors.New("tls: unexpected server_name extension in server hello")
-			}
-		} else {
-			hs.echContext.echRejected = true
-		}
+	if err := hs.processECHConfirmation(); err != nil {
+		return err
 	}
 
 	if err := transcriptMsg(hs.serverHello, hs.transcript); err != nil {
@@ -177,20 +151,8 @@ func (hs *clientHandshakeStateTLS13) checkServerHelloOrHRR() error {
 		return errors.New("tls: server sent an incorrect legacy version")
 	}
 
-	if hs.serverHello.encryptedClientHello != nil {
-		if hs.hello.encryptedClientHello == nil {
-			c.sendAlert(alertUnsupportedExtension)
-			return errors.New("tls: server sent an unsolicited encrypted_client_hello extension")
-		}
-		// RFC 9849 permits this extension in HelloRetryRequest. A final
-		// ServerHello signals ECH acceptance in its random field.
-		if !bytes.Equal(hs.serverHello.random, helloRetryRequestRandom) {
-			c.sendAlert(alertIllegalParameter)
-			return errors.New("tls: server sent encrypted_client_hello extension in ServerHello")
-		}
-	}
-
-	if hs.serverHello.ocspStapling ||
+	if hs.serverHello.serverNameAck ||
+		hs.serverHello.ocspStapling ||
 		hs.serverHello.ticketSupported ||
 		hs.serverHello.extendedMasterSecret ||
 		hs.serverHello.secureRenegotiationSupported ||
@@ -256,47 +218,59 @@ func (hs *clientHandshakeStateTLS13) processHelloRetryRequest() error {
 		return err
 	}
 
-	var isInnerHello bool
 	hello := hs.hello
-	if hs.echContext != nil {
+	switch {
+	case hs.echContext != nil:
+		if hs.serverHello.encryptedClientHello == nil {
+			hs.echContext.echRejected = true
+			break
+		}
+
+		if len(hs.serverHello.encryptedClientHello) != 8 {
+			hs.c.sendAlert(alertDecodeError)
+			return errors.New("tls: malformed encrypted client hello extension")
+		}
+
 		chHash = hs.echContext.innerTranscript.Sum(nil)
 		hs.echContext.innerTranscript.Reset()
 		hs.echContext.innerTranscript.Write([]byte{typeMessageHash, 0, 0, uint8(len(chHash))})
 		hs.echContext.innerTranscript.Write(chHash)
 
-		if hs.serverHello.encryptedClientHello != nil {
-			if len(hs.serverHello.encryptedClientHello) != 8 {
-				hs.c.sendAlert(alertDecodeError)
-				return errors.New("tls: malformed encrypted client hello extension")
-			}
-
-			confTranscript := cloneHash(hs.echContext.innerTranscript, hs.suite.hash)
-			hrrHello := make([]byte, len(hs.serverHello.original))
-			copy(hrrHello, hs.serverHello.original)
-			hrrHello = bytes.Replace(hrrHello, hs.serverHello.encryptedClientHello, make([]byte, 8), 1)
-			confTranscript.Write(hrrHello)
-			h := hs.suite.hash.New
-			prk, err := hkdf.Extract(h, hs.echContext.innerHello.random, nil)
-			if err != nil {
-				c.sendAlert(alertInternalError)
-				return err
-			}
-			var acceptConfirmation []byte
-			subtle.WithDataIndependentTiming(func() {
-				acceptConfirmation = tls13.ExpandLabel(h, prk, "hrr ech accept confirmation", confTranscript.Sum(nil), 8)
-			})
-			if subtle.ConstantTimeCompare(acceptConfirmation, hs.serverHello.encryptedClientHello) == 1 {
-				hello = hs.echContext.innerHello
-				c.serverName = c.config.ServerName
-				isInnerHello = true
-				c.echAccepted = true
-			}
+		confTranscript := cloneHash(hs.echContext.innerTranscript, hs.suite.hash)
+		hrrHello := make([]byte, len(hs.serverHello.original))
+		copy(hrrHello, hs.serverHello.original)
+		hrrHello = bytes.Replace(hrrHello, hs.serverHello.encryptedClientHello, make([]byte, 8), 1)
+		confTranscript.Write(hrrHello)
+		h := hs.suite.hash.New
+		prk, err := hkdf.Extract(h, hs.echContext.innerHello.random, nil)
+		if err != nil {
+			c.sendAlert(alertInternalError)
+			return err
 		}
+
+		var acceptConfirmation []byte
+		subtle.WithDataIndependentTiming(func() {
+			acceptConfirmation = tls13.ExpandLabel(h, prk, hrrECHAcceptConfirmationLabel, confTranscript.Sum(nil), 8)
+		})
+		if subtle.ConstantTimeCompare(acceptConfirmation, hs.serverHello.encryptedClientHello) != 1 {
+			hs.echContext.echRejected = true
+			break
+		}
+
+		hello = hs.echContext.innerHello
+		c.serverName = c.config.ServerName
+		c.echAccepted = true
 
 		if err := transcriptMsg(hs.serverHello, hs.echContext.innerTranscript); err != nil {
 			return err
 		}
-	} else if hs.serverHello.encryptedClientHello != nil {
+	case hs.serverHello.encryptedClientHello != nil:
+		// Unsolicited ECH extension should be rejected
+		if len(hs.hello.encryptedClientHello) == 0 {
+			c.sendAlert(alertUnsupportedExtension)
+			return errors.New("tls: server sent an unsolicited encrypted_client_hello extension")
+		}
+
 		// RFC 9849, Section 6.2: when GREASE was sent, the client MUST
 		// syntactically validate any ECH extension in HelloRetryRequest and
 		// abort with decode_error if invalid; otherwise it ignores it.
@@ -382,7 +356,7 @@ func (hs *clientHandshakeStateTLS13) processHelloRetryRequest() error {
 		c.quicRejectedEarlyData()
 	}
 
-	if isInnerHello {
+	if c.echAccepted {
 		// Any extensions which have changed in hello, but are mirrored in the
 		// outer hello and compressed, need to be copied to the outer hello, so
 		// they can be properly decompressed by the server. For now, the only
@@ -425,6 +399,53 @@ func (hs *clientHandshakeStateTLS13) processHelloRetryRequest() error {
 	return nil
 }
 
+func (hs *clientHandshakeStateTLS13) processECHConfirmation() error {
+	if hs.echContext == nil {
+		return nil
+	}
+
+	// A HelloRetryRequest that does not confirm ECH rejects ECH for the
+	// remainder of the handshake. In particular, a final ServerHello cannot
+	// accept ECH after an unconfirmed retry.
+	if hs.echContext.echRejected {
+		return nil
+	}
+
+	c := hs.c
+
+	confTranscript := cloneHash(hs.echContext.innerTranscript, hs.suite.hash)
+	confTranscript.Write(hs.serverHello.original[:30])
+	confTranscript.Write(make([]byte, 8))
+	confTranscript.Write(hs.serverHello.original[38:])
+	h := hs.suite.hash.New
+	prk, err := hkdf.Extract(h, hs.echContext.innerHello.random, nil)
+	if err != nil {
+		c.sendAlert(alertInternalError)
+		return err
+	}
+
+	var acceptConfirmation []byte
+	subtle.WithDataIndependentTiming(func() {
+		acceptConfirmation = tls13.ExpandLabel(h, prk, echAcceptConfirmationLabel, confTranscript.Sum(nil), 8)
+	})
+	if subtle.ConstantTimeCompare(acceptConfirmation, hs.serverHello.random[24:]) == 1 {
+		hs.hello = hs.echContext.innerHello
+		hs.transcript = hs.echContext.innerTranscript
+		c.serverName = c.config.ServerName
+		c.echAccepted = true
+		return nil
+	}
+
+	// If the server rejected ECH after accepting it in a HelloRetryRequest, the client must abort the handshake.
+	if c.echAccepted {
+		c.sendAlert(alertIllegalParameter)
+		return errors.New("tls: server rejected ECH after accepting it in HelloRetryRequest")
+	}
+
+	hs.echContext.echRejected = true
+	return nil
+}
+
 func (hs *clientHandshakeStateTLS13) processServerHello() error {
 	c := hs.c
 
@@ -441,6 +462,18 @@ func (hs *clientHandshakeStateTLS13) processServerHello() error {
 	if hs.serverHello.selectedGroup != 0 {
 		c.sendAlert(alertDecodeError)
 		return errors.New("tls: malformed key_share extension")
+	}
+
+	// RFC 9849 permits this extension in HelloRetryRequest. A final
+	// ServerHello signals ECH acceptance in its random field.
+	if hs.serverHello.encryptedClientHello != nil {
+		if len(hs.hello.encryptedClientHello) == 0 {
+			c.sendAlert(alertUnsupportedExtension)
+			return errors.New("tls: server sent an unsolicited encrypted_client_hello extension")
+		}
+
+		c.sendAlert(alertIllegalParameter)
+		return errors.New("tls: server sent encrypted_client_hello extension in ServerHello")
 	}
 
 	if hs.serverHello.serverShare.group == 0 {
@@ -550,6 +583,11 @@ func (hs *clientHandshakeStateTLS13) readServerParameters() error {
 		return unexpectedMessageError(encryptedExtensions, msg)
 	}
 
+	if hs.hello.serverName == "" && encryptedExtensions.serverNameAck {
+		c.sendAlert(alertUnsupportedExtension)
+		return errors.New("tls: server sent an unexpected server_name extension")
+	}
+
 	if err := checkALPN(hs.hello.alpnProtocols, encryptedExtensions.alpnProtocol, c.quic != nil); err != nil {
 		// RFC 8446 specifies that no_application_protocol is sent by servers, but
 		// does not specify how clients handle the selection of an incompatible protocol.
@@ -591,24 +629,26 @@ func (hs *clientHandshakeStateTLS13) readServerParameters() error {
 			return errors.New("tls: server accepted 0-RTT with the wrong ALPN")
 		}
 	}
-	if hs.echContext != nil {
-		if hs.echContext.echRejected {
+	if encryptedExtensions.echRetryConfigs != nil {
+		switch {
+		case hs.echContext != nil:
+			if c.echAccepted {
+				c.sendAlert(alertUnsupportedExtension)
+				return errors.New("tls: server sent encrypted client hello retry configs after accepting encrypted client hello")
+			}
+
 			hs.echContext.retryConfigs = encryptedExtensions.echRetryConfigs
-		} else if encryptedExtensions.echRetryConfigs != nil {
-			c.sendAlert(alertUnsupportedExtension)
-			return errors.New("tls: server sent encrypted client hello retry configs after accepting encrypted client hello")
-		}
-	} else if encryptedExtensions.echRetryConfigs != nil {
-		if !c.echGrease {
+		case len(hs.hello.encryptedClientHello) != 0:
+			// RFC 9849, Section 6.2: when GREASE was sent, the client MUST
+			// syntactically validate retry_configs and abort with decode_error
+			// if invalid; otherwise it ignores them and MUST NOT save them.
+			if _, err := parseECHConfigList(encryptedExtensions.echRetryConfigs); err != nil {
+				c.sendAlert(alertDecodeError)
+				return err
+			}
+		default:
 			c.sendAlert(alertUnsupportedExtension)
 			return errors.New("tls: server sent unsolicited encrypted client hello retry configs")
-		}
-		// RFC 9849, Section 6.2: when GREASE was sent, the client MUST
-		// syntactically validate retry_configs and abort with decode_error
-		// if invalid; otherwise it ignores them and MUST NOT save them.
-		if _, err := parseECHConfigList(encryptedExtensions.echRetryConfigs); err != nil {
-			c.sendAlert(alertDecodeError)
-			return err
 		}
 	}
 
