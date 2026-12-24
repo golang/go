@@ -1,0 +1,56 @@
+go list -mod=vendor -f '{{.ImportPath}} {{.Module.Path}}' example.com/a/x example.com/ab example.com/b
+stdout '^example.com/a/x example.com/a$'
+stdout '^example.com/ab example.com/ab$'
+stdout '^example.com/b example.com/b$'
+
+cp modules.txt.bad vendor/modules.txt
+! go list -mod=vendor example.com/b
+stderr '^go: inconsistent vendoring in '
+stderr '^\texample.com/a@v1.0.0: provides package example.com/ab in vendor/modules.txt, but the package path is not within the module path$'
+stderr '^\texample.com/a@v1.0.0: provides package example.com/b in vendor/modules.txt, but the package path is not within the module path$'
+! stderr 'example.com/a/x'
+
+-- go.mod --
+module example.com/m
+
+go 1.20
+
+require (
+	example.com/a v1.0.0
+	example.com/ab v1.0.0
+	example.com/b v1.0.0
+)
+-- m.go --
+package m
+
+import (
+	_ "example.com/a/x"
+	_ "example.com/ab"
+	_ "example.com/b"
+)
+-- vendor/modules.txt --
+# example.com/a v1.0.0
+## explicit
+example.com/a/x
+# example.com/ab v1.0.0
+## explicit
+example.com/ab
+# example.com/b v1.0.0
+## explicit
+example.com/b
+-- modules.txt.bad --
+# example.com/a v1.0.0
+## explicit
+example.com/a/x
+example.com/ab
+example.com/b
+# example.com/ab v1.0.0
+## explicit
+# example.com/b v1.0.0
+## explicit
+-- vendor/example.com/a/x/x.go --
+package x
+-- vendor/example.com/ab/ab.go --
+package ab
+-- vendor/example.com/b/b.go --
+package b
