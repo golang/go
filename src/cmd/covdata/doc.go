@@ -27,6 +27,13 @@ specifics on usage of a given mode):
 	main	coverage: 87.5% of statements
 	$
 
+With -total, report the percent of statements covered across all
+profiled packages, or across the packages selected with -pkg:
+
+	$ go tool covdata percent -i=profiledir -total
+	coverage: 52.4% of statements
+	$
+
 2. Report import paths of packages profiled
 
 	$ go tool covdata pkglist -i=profiledir
