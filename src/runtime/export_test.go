@@ -2046,6 +2046,27 @@ func GCMarkDoneResetRestartFlag() {
 	releasem(mp)
 }
 
+// AbandonGCMarkDoneAttempt makes gcMarkDone abandon its next mark
+// termination attempt after the ragged barrier, and then spin until
+// nanotime reaches until or StopGCMarkDoneAbandonSpin is called.
+func AbandonGCMarkDoneAttempt(until int64) {
+	gcDebugMarkDone.stopAbandonSpin.Store(false)
+	gcDebugMarkDone.abandonAttemptUntil.Store(until)
+}
+
+// GCMarkDoneAbandonPending reports whether gcMarkDone has yet to abandon
+// the attempt that AbandonGCMarkDoneAttempt asked for.
+func GCMarkDoneAbandonPending() bool {
+	return gcDebugMarkDone.abandonAttemptUntil.Load() != 0
+}
+
+// StopGCMarkDoneAbandonSpin cancels AbandonGCMarkDoneAttempt, and stops
+// gcMarkDone spinning after an abandoned attempt.
+func StopGCMarkDoneAbandonSpin() {
+	gcDebugMarkDone.abandonAttemptUntil.Store(0)
+	gcDebugMarkDone.stopAbandonSpin.Store(true)
+}
+
 type BitCursor struct {
 	b bitCursor
 }

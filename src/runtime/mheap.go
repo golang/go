@@ -2412,8 +2412,9 @@ func internal_weak_runtime_registerWeakPointer(p unsafe.Pointer) unsafe.Pointer 
 func internal_weak_runtime_makeStrongFromWeak(u unsafe.Pointer) unsafe.Pointer {
 	handle := (*atomic.Uintptr)(u)
 
-	// Prevent preemption. We want to make sure that another GC cycle can't start
-	// and that work.strongFromWeak.block can't change out from under us.
+	// Prevent preemption. We want to make sure that another GC cycle can't start,
+	// and that if work.strongFromWeak.block is clear, no mark termination attempt
+	// can get past its ragged barrier until we're done.
 	mp := acquirem()
 
 	// Yield to the GC if necessary.
@@ -2476,12 +2477,25 @@ func internal_weak_runtime_makeStrongFromWeak(u unsafe.Pointer) unsafe.Pointer {
 
 // gcParkStrongFromWeak puts the current goroutine on the weak->strong queue and parks.
 func gcParkStrongFromWeak() *m {
-	// Prevent preemption as we check strongFromWeak, so it can't change out from under us.
+	// Prevent preemption as we check strongFromWeak, so that if we find it
+	// clear, no mark termination attempt can get past its ragged barrier
+	// until we're done.
 	mp := acquirem()
 
 	for work.strongFromWeak.block {
 		lock(&work.strongFromWeak.lock)
 		releasem(mp) // N.B. Holding the lock prevents preemption.
+
+		// gcMarkDone clears block with the world running when it
+		// abandons an attempt at mark termination. It clears block
+		// with the lock held and then wakes the queue, so check again
+		// now. If we queued ourselves after that wake, nothing would
+		// wake us until mark termination next completes.
+		if !work.strongFromWeak.block {
+			mp = acquirem()
+			unlock(&work.strongFromWeak.lock)
+			break
+		}
 
 		// Queue ourselves up.
 		work.strongFromWeak.q.pushBack(getg())
@@ -2492,18 +2506,22 @@ func gcParkStrongFromWeak() *m {
 		// Re-acquire the current M since we're going to check the condition again.
 		mp = acquirem()
 
-		// Re-check condition. We may have awoken in the next GC's mark termination phase.
+		// Re-check condition. We may have awoken during a later mark termination
+		// attempt, in this GC or the next.
 	}
 	return mp
 }
 
-// gcWakeAllStrongFromWeak wakes all currently blocked weak->strong
-// conversions. This is used at the end of a GC cycle.
+// gcWakeAllStrongFromWeak unblocks weak->strong conversions and wakes all
+// currently blocked ones. This is used when mark termination completes,
+// and when gcMarkDone abandons an attempt at it.
 //
-// work.strongFromWeak.block must be false to prevent woken goroutines
-// from immediately going back to sleep.
+// It clears work.strongFromWeak.block with the lock held, before it takes
+// the queue, so a goroutine that checks block with the lock held either
+// sees it clear or is on the queue when it is taken.
 func gcWakeAllStrongFromWeak() {
 	lock(&work.strongFromWeak.lock)
+	work.strongFromWeak.block = false
 	list := work.strongFromWeak.q.popList()
 	injectglist(&list)
 	unlock(&work.strongFromWeak.lock)

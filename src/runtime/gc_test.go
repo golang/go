@@ -885,6 +885,77 @@ func TestWeakToStrongMarkTermination(t *testing.T) {
 	}
 }
 
+// TestWeakToStrongAbandonedMarkTermination checks that weak->strong
+// conversions don't stay blocked after gcMarkDone abandons an attempt at
+// mark termination. gcMarkDone blocks conversions during each attempt, but
+// if the ragged barrier finds more work, marking goes on, and conversions
+// must be able to go on too.
+func TestWeakToStrongAbandonedMarkTermination(t *testing.T) {
+	testenv.MustHaveParallelism(t)
+
+	defer runtime.GOMAXPROCS(runtime.GOMAXPROCS(2))
+	defer debug.SetGCPercent(debug.SetGCPercent(-1))
+
+	x := new(int)
+	w := weak.Make(x)
+
+	// Make sure there's no outstanding GC from a previous test.
+	runtime.GC()
+
+	// Make the next GC abandon a mark termination attempt and then spin,
+	// as if it were still marking. It stops spinning at the deadline even
+	// if we don't stop it, so that a failing test doesn't hang.
+	deadline := runtime.Nanotime() + int64(10*time.Second)
+	runtime.AbandonGCMarkDoneAttempt(deadline)
+	defer runtime.StopGCMarkDoneAbandonSpin()
+
+	// Convert w over and over on a few goroutines. Conversions during the
+	// attempt's ragged barrier block. Each goroutine notes when one of its
+	// conversions began after the attempt was abandoned, and finished
+	// before the deadline, so while gcMarkDone was still spinning.
+	var stop atomic.Bool
+	var wg sync.WaitGroup
+	converted := make([]atomic.Bool, 4)
+	for i := range converted {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for !stop.Load() {
+				abandoned := !runtime.GCMarkDoneAbandonPending()
+				if w.Value() != x {
+					t.Error("weak pointer is unexpectedly nil")
+					return
+				}
+				if abandoned && runtime.Nanotime() < deadline {
+					converted[i].Store(true)
+				}
+			}
+		}()
+	}
+	defer func() {
+		stop.Store(true)
+		wg.Wait()
+	}()
+
+	done := make(chan struct{})
+	go func() {
+		runtime.GC()
+		close(done)
+	}()
+
+	for i := range converted {
+		for !converted[i].Load() {
+			if runtime.Nanotime() >= deadline {
+				t.Fatal("weak->strong conversions still blocked after gcMarkDone abandoned mark termination")
+			}
+			runtime.Gosched()
+		}
+	}
+	runtime.StopGCMarkDoneAbandonSpin()
+	<-done
+	runtime.KeepAlive(x)
+}
+
 func TestDetectFinalizerAndCleanupLeaks(t *testing.T) {
 	got := runTestProg(t, "testprog", "DetectFinalizerAndCleanupLeaks", "GODEBUG=checkfinalizers=1")
 	sp := strings.SplitN(got, "detected possible issues with cleanups and/or finalizers", 2)
