@@ -214,6 +214,132 @@ func TestTransportPoolConnHTTP2CoalescedDialFailure(t *testing.T) {
 	})
 }
 
+func TestTransportPoolConnHTTP2DialFailureAtConnLimit(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		dt := newTransportDialTester(t, http2UnencryptedMode, func(srv *http.Server) {
+			srv.HTTP2 = &http.HTTP2Config{MaxConcurrentStreams: 1}
+		}, func(tr *http.Transport) {
+			tr.MaxConnsPerHost = 2
+		})
+
+		// Hold the only stream on an established connection.
+		active := dt.roundTrip()
+		c1 := dt.wantDial()
+		c1.finish(nil)
+		active.wantDone(c1, "HTTP/2.0")
+
+		// The next request dials. The third waits at MaxConnsPerHost
+		// even if the outstanding dial could otherwise be shared.
+		dialing := dt.roundTrip()
+		c2 := dt.wantDial()
+		queued := dt.roundTrip()
+		dt.wantIdle()
+
+		c2.finish(errors.New("dial failed"))
+		dialing.wantError()
+
+		// The failed dial frees capacity for the queued request to dial.
+		c3 := dt.wantDial()
+		c3.finish(nil)
+		queued.wantDone(c3, "HTTP/2.0")
+
+		active.finish()
+		queued.finish()
+	})
+}
+
+func TestTransportPoolConnHTTP2DialFailureWithBusyConnection(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		dt := newTransportDialTester(t, http2UnencryptedMode, func(srv *http.Server) {
+			srv.HTTP2 = &http.HTTP2Config{MaxConcurrentStreams: 1}
+		})
+
+		active := dt.roundTrip()
+		c1 := dt.wantDial()
+		c1.finish(nil)
+		active.wantDone(c1, "HTTP/2.0")
+
+		dialing := dt.roundTrip()
+		c2 := dt.wantDial()
+		queued := dt.roundTrip()
+		dt.wantIdle()
+
+		errDial := errors.New("dial failed")
+		c2.finish(errDial)
+		dialing.wantError()
+		if !errors.Is(dialing.err, errDial) {
+			t.Fatalf("dialing request: got %v; want %v", dialing.err, errDial)
+		}
+
+		// The queued request can try its own dial. If the older stream frees
+		// first, it can instead reuse that connection while the dial proceeds.
+		c3 := dt.wantDial()
+		active.finish()
+		queued.wantDone(c1, "HTTP/2.0")
+		queued.finish()
+		c3.finish(nil)
+	})
+}
+
+func TestTransportPoolConnHTTP2CancelBeforeDialSlotOpens(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		dt := newTransportDialTester(t, http2UnencryptedMode, func(tr *http.Transport) {
+			tr.MaxConnsPerHost = 1
+		})
+		dialing := dt.roundTrip()
+		c1 := dt.wantDial()
+		canceled := dt.roundTrip()
+		dt.wantIdle()
+		canceled.cancel()
+		canceled.wantError()
+		if !errors.Is(canceled.err, context.Canceled) {
+			t.Fatalf("canceled waiter: got %v; want %v", canceled.err, context.Canceled)
+		}
+
+		next := dt.roundTrip()
+		dt.wantIdle()
+		c1.finish(errors.New("dial failed"))
+		dialing.wantError()
+		c2 := dt.wantDial()
+		c2.finish(nil)
+		next.wantDone(c2, "HTTP/2.0")
+		next.finish()
+		dt.wantIdle()
+	})
+}
+
+func TestTransportPoolConnHTTP2CoalescesWhenDialSlotOpens(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		dt := newTransportDialTester(t, http2UnencryptedMode, func(tr *http.Transport) {
+			tr.MaxConnsPerHost = 2
+		})
+		dialing := dt.roundTrip()
+		c1 := dt.wantDial()
+		exclusive := dt.roundTrip(func(req *http.Request) { req.Close = true })
+		c2 := dt.wantDial()
+
+		queued := dt.roundTrip()
+		dt.wantIdle()
+		c2.finish(errors.New("exclusive dial failed"))
+		exclusive.wantError()
+		dt.wantIdle()
+		if queued.returned {
+			t.Fatalf("queued request returned while its shared dial is pending: %v", queued.err)
+		}
+
+		// Once the exclusive dial leaves, the queued request can coalesce.
+		// With no usable connection yet, both receive the same dial error.
+		errDial := errors.New("shared dial failed")
+		c1.finish(errDial)
+		for _, w := range []*transportDialTesterRoundTrip{dialing, queued} {
+			w.wantError()
+			if !errors.Is(w.err, errDial) {
+				t.Fatalf("RoundTrip %v: got %v; want %v", w.roundTripID, w.err, errDial)
+			}
+		}
+	})
+}
+
 func TestTransportPoolHTTP1IdleConnTimeout(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		const timeout = 1 * time.Minute
@@ -937,12 +1063,15 @@ func (dt *transportDialTester) roundTrip(opts ...any) *transportDialTesterRoundT
 	dt.t.Helper()
 	host := "fake.tld"
 	var trace *httptrace.ClientTrace
+	var config func(*http.Request)
 	for _, o := range opts {
 		switch o := o.(type) {
 		case string:
 			host = o
 		case *httptrace.ClientTrace:
 			trace = o
+		case func(*http.Request):
+			config = o
 		default:
 			dt.t.Fatalf("unknown option type %T", o)
 		}
@@ -977,6 +1106,9 @@ func (dt *transportDialTester) roundTrip(opts ...any) *transportDialTesterRoundT
 		proto, _, _ := strings.Cut(dt.cst.ts.URL, ":")
 		req, _ := http.NewRequestWithContext(ctx, "POST", proto+"://"+host, pr)
 		req.Header.Set("Content-Type", "text/plain")
+		if config != nil {
+			config(req)
+		}
 		rt.res, rt.err = dt.cst.tr.RoundTrip(req)
 		dt.t.Logf("RoundTrip %v: done (err:%v)", rt.roundTripID, rt.err)
 		rt.returned = true
