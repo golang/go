@@ -68,7 +68,9 @@ func addSecret(p unsafe.Pointer, size uintptr) {
 	s.special.kind = _KindSpecialSecret
 	s.size = size
 	unlock(&mheap_.speciallock)
-	addspecial(p, &s.special, false)
+	if !addspecial(p, &s.special, false) {
+		throw("addSecret: object already has a secret special")
+	}
 }
 
 // secret_getStack returns the memory range of the
