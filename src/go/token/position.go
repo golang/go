@@ -106,10 +106,11 @@ type File struct {
 	base int    // Pos value range for this file is [base...base+size]
 	size int    // file size as provided to AddFile
 
-	// lines and infos are protected by mutex
+	// lines, infos, and last are protected by mutex
 	mutex sync.Mutex
 	lines []int // lines contains the offset of the first character for each line (the first entry is always 0)
 	infos []lineInfo
+	last  int // index in lines last found by unpack; only a hint, since lines may have changed
 }
 
 // String returns a brief description of the File.
@@ -342,7 +343,14 @@ func searchLineInfos(a []lineInfo, x int) int {
 func (f *File) unpack(offset int, adjusted bool) (filename string, line, column int) {
 	f.mutex.Lock()
 	filename = f.name
-	if i := searchInts(f.lines, offset); i >= 0 {
+	// Successive lookups are often for the same line (go/printer's are),
+	// so check the last line found before searching for the right one.
+	i := f.last
+	if uint(i) >= uint(len(f.lines)) || offset < f.lines[i] || i+1 < len(f.lines) && f.lines[i+1] <= offset {
+		i = searchInts(f.lines, offset)
+		f.last = i
+	}
+	if i >= 0 {
 		line, column = i+1, offset-f.lines[i]+1
 	}
 	if adjusted && len(f.infos) > 0 {

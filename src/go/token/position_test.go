@@ -272,6 +272,32 @@ func TestFileSetRace2(t *testing.T) {
 	<-ch
 }
 
+// Test that Position is correct when the line table changes between lookups,
+// so that the line found by the previous lookup may be out of date.
+func TestPositionLinesChanged(t *testing.T) {
+	const size = 100
+	r := rand.New(rand.NewSource(1))
+	f := NewFileSet().AddFile("f", -1, size)
+	for range 5000 {
+		switch r.Intn(10) {
+		case 0, 1, 2:
+			f.AddLine(r.Intn(size))
+		case 3, 4, 5:
+			if n := f.LineCount(); n > 1 {
+				f.MergeLine(1 + r.Intn(n-1))
+			}
+		case 6:
+			f.SetLines([]int{0, 10, 20, 30, 40, 50, 60, 70, 80, 90})
+		}
+		offs := r.Intn(size)
+		line, col := linecol(f.Lines(), offs)
+		checkPos(t, fmt.Sprintf("offs = %d, lines = %v", offs, f.Lines()), f.Position(f.Pos(offs)), Position{"f", offs, line, col})
+		if t.Failed() {
+			break
+		}
+	}
+}
+
 func TestPositionFor(t *testing.T) {
 	src := []byte(`
 foo
