@@ -1,0 +1,2 @@
+pkg crypto/tls, const MLKEM768 = 513 #84111
+pkg crypto/tls, const MLKEM768 CurveID #84111

@@ -82,18 +82,20 @@ func _() {
 	_ = x[X25519MLKEM768-4588]
 	_ = x[SecP256r1MLKEM768-4587]
 	_ = x[SecP384r1MLKEM1024-4589]
+	_ = x[MLKEM768-513]
 	_ = x[MLKEM1024-514]
 }
 
 const (
 	_CurveID_name_0 = "CurveP256CurveP384CurveP521"
 	_CurveID_name_1 = "X25519"
-	_CurveID_name_2 = "MLKEM1024"
+	_CurveID_name_2 = "MLKEM768MLKEM1024"
 	_CurveID_name_3 = "SecP256r1MLKEM768X25519MLKEM768SecP384r1MLKEM1024"
 )
 
 var (
 	_CurveID_index_0 = [...]uint8{0, 9, 18, 27}
+	_CurveID_index_2 = [...]uint8{0, 8, 17}
 	_CurveID_index_3 = [...]uint8{0, 17, 31, 49}
 )
 
@@ -104,8 +106,9 @@ func (i CurveID) String() string {
 		return _CurveID_name_0[_CurveID_index_0[i]:_CurveID_index_0[i+1]]
 	case i == 29:
 		return _CurveID_name_1
-	case i == 514:
-		return _CurveID_name_2
+	case 513 <= i && i <= 514:
+		i -= 513
+		return _CurveID_name_2[_CurveID_index_2[i]:_CurveID_index_2[i+1]]
 	case 4587 <= i && i <= 4589:
 		i -= 4587
 		return _CurveID_name_3[_CurveID_index_3[i]:_CurveID_index_3[i+1]]
@@ -129,9 +132,9 @@ const _ClientAuthType_name = "NoClientCertRequestClientCertRequireAnyClientCertV
 var _ClientAuthType_index = [...]uint8{0, 12, 29, 49, 72, 98}
 
 func (i ClientAuthType) String() string {
-	idx := int(i) - 0
-	if i < 0 || idx >= len(_ClientAuthType_index)-1 {
+	if i < 0 || i > 4 {
 		return "ClientAuthType(" + strconv.FormatInt(int64(i), 10) + ")"
 	}
+	idx := int64(i) - 0
 	return _ClientAuthType_name[_ClientAuthType_index[idx]:_ClientAuthType_index[idx+1]]
 }
