@@ -238,6 +238,16 @@ func TestCallbackPanicLoop(t *testing.T) {
 	}
 }
 
+func TestCallbackCalleeSave(t *testing.T) {
+	if runtime.GOARCH != "arm64" {
+		t.Skipf("skipping test: GOARCH=%s", runtime.GOARCH)
+	}
+	got := runTestProg(t, "testprog", "CallbackCalleeSave")
+	if want := "done\n"; got != want {
+		t.Errorf("got:\n%s\nwant:\n%s", got, want)
+	}
+}
+
 func TestBlockingCallback(t *testing.T) {
 	c := make(chan int)
 	go func() {
