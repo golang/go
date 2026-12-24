@@ -268,6 +268,34 @@ func TestDominatorsSimple(t *testing.T) {
 
 }
 
+func TestDominatorsDirectParent(t *testing.T) {
+	// Skipping a's insertion must still link a and resolve other bucket members.
+	entrySuccs := [2]string{"a", "d"}
+	aSuccs := [2]string{"b", "c"}
+	for i := 0; i < 4; i++ {
+		x, y := i&1, i>>1
+		c := testConfig(t)
+		fun := c.Fun("entry",
+			Bloc("entry",
+				Valu("mem", ssaop.OpInitMem, types.TypeMem, 0, nil),
+				Valu("p", ssaop.OpConstBool, types.Types[types.TBOOL], 1, nil),
+				If("p", entrySuccs[x], entrySuccs[1-x])),
+			Bloc("a", If("p", aSuccs[y], aSuccs[1-y])),
+			Bloc("b", Goto("c")),
+			Bloc("c", Exit("mem")),
+			Bloc("d", Goto("b")))
+		doms := map[string]string{
+			"a": "entry",
+			"b": "entry",
+			"c": "entry",
+			"d": "entry",
+		}
+		CheckFunc(fun.f)
+		verifyDominators(t, fun, ssa.Dominators, doms)
+		verifyDominators(t, fun, ssa.DominatorsSimple, doms)
+	}
+}
+
 func TestDominatorsMultPredFwd(t *testing.T) {
 	c := testConfig(t)
 	fun := c.Fun("entry",
