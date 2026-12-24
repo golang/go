@@ -165,12 +165,18 @@ func dnsStreamRoundTrip(c Conn, id uint16, query dnsmessage.Question, b []byte) 
 	return p, h, nil
 }
 
-// exchange sends a query on the connection and hopes for a response.
-func (r *Resolver) exchange(ctx context.Context, server string, q dnsmessage.Question, timeout time.Duration, useTCP, ad bool) (dnsmessage.Parser, dnsmessage.Header, error) {
+// exchange sends a query and returns the reply and the server to report in errors.
+func (r *Resolver) exchange(ctx context.Context, target string, q dnsmessage.Question, timeout time.Duration, useTCP, ad bool) (dnsmessage.Parser, dnsmessage.Header, string, error) {
+	server := target
+	if r != nil && r.Dial != nil {
+		// A custom dialer may ignore target. Only report a server if
+		// the connection provides one.
+		server = ""
+	}
 	q.Class = dnsmessage.ClassINET
 	id, udpReq, tcpReq, err := newRequest(q, ad)
 	if err != nil {
-		return dnsmessage.Parser{}, dnsmessage.Header{}, errCannotMarshalDNSMessage
+		return dnsmessage.Parser{}, dnsmessage.Header{}, server, errCannotMarshalDNSMessage
 	}
 	var networks []string
 	if useTCP {
@@ -182,9 +188,15 @@ func (r *Resolver) exchange(ctx context.Context, server string, q dnsmessage.Que
 		ctx, cancel := context.WithDeadline(ctx, time.Now().Add(timeout))
 		defer cancel()
 
-		c, err := r.dial(ctx, network, server)
+		c, err := r.dial(ctx, network, target)
 		if err != nil {
-			return dnsmessage.Parser{}, dnsmessage.Header{}, err
+			return dnsmessage.Parser{}, dnsmessage.Header{}, server, err
+		}
+		remote := server
+		if remote == "" {
+			if addr := c.RemoteAddr(); addr != nil {
+				remote = addr.String()
+			}
 		}
 		if d, ok := ctx.Deadline(); ok && !d.IsZero() {
 			c.SetDeadline(d)
@@ -198,10 +210,10 @@ func (r *Resolver) exchange(ctx context.Context, server string, q dnsmessage.Que
 		}
 		c.Close()
 		if err != nil {
-			return dnsmessage.Parser{}, dnsmessage.Header{}, mapErr(err)
+			return dnsmessage.Parser{}, dnsmessage.Header{}, remote, mapErr(err)
 		}
 		if err := p.SkipQuestion(); err != dnsmessage.ErrSectionDone {
-			return dnsmessage.Parser{}, dnsmessage.Header{}, errInvalidDNSResponse
+			return dnsmessage.Parser{}, dnsmessage.Header{}, remote, errInvalidDNSResponse
 		}
 		// RFC 5966 indicates that when a client receives a UDP response with
 		// the TC flag set, it should take the TC flag as an indication that it
@@ -213,9 +225,9 @@ func (r *Resolver) exchange(ctx context.Context, server string, q dnsmessage.Que
 		if h.Truncated && network == "udp" {
 			continue
 		}
-		return p, h, nil
+		return p, h, remote, nil
 	}
-	return dnsmessage.Parser{}, dnsmessage.Header{}, errNoAnswerFromDNSServer
+	return dnsmessage.Parser{}, dnsmessage.Header{}, server, errNoAnswerFromDNSServer
 }
 
 // checkHeader performs basic sanity checks on the header.
@@ -311,9 +323,9 @@ func (r *Resolver) tryOneName(ctx context.Context, cfg *dnsConfig, name string, 
 
 	for i := 0; i < cfg.attempts; i++ {
 		for j := uint32(0); j < sLen; j++ {
-			server := cfg.servers[(serverOffset+j)%sLen]
+			target := cfg.servers[(serverOffset+j)%sLen]
 
-			p, h, err := r.exchange(ctx, server, q, cfg.timeout, cfg.useTCP, cfg.trustAD)
+			p, h, server, err := r.exchange(ctx, target, q, cfg.timeout, cfg.useTCP, cfg.trustAD)
 			if err != nil {
 				dnsErr := newDNSError(err, name, server)
 				// Set IsTemporary for socket-level errors. Note that this flag
