@@ -1516,6 +1516,24 @@ var trimTests = []TrimTest{
 	{"Trim", "\x80test\xff", "\xff", "test"},
 	{"Trim", " Ġ ", " ", "Ġ"},
 	{"Trim", " Ġİ0", "0 ", "Ġİ"},
+	{"Trim", " \t a \t ", " \t", "a"},
+	{"TrimLeft", "\r\n\r\nx\r\n", "\r\n", "x\r\n"},
+	{"TrimRight", "\r\nx\r\n\r\n", "\n\r", "\r\nx"},
+	{"Trim", "ĠaĠ", "Ġ", "a"},
+	{"Trim", "Ġa", "\xa0\xc4", "Ġa"},
+	{"Trim", "a\xff", "a\xff", ""},
+	{"Trim", strings.Repeat(" \t", 40) + "a" + strings.Repeat("\t ", 40), " \t", "a"},
+	{"Trim", strings.Repeat(" \t", 40), " \t", ""},
+	{"Trim", "a" + strings.Repeat(" \t", 40) + "a", "\t ", "a" + strings.Repeat(" \t", 40) + "a"},
+	{"TrimLeft", strings.Repeat(" ", 32) + "a ", " \t", "a "},
+	{"TrimLeft", strings.Repeat("\t", 33) + "a\t", " \t", "a\t"},
+	{"TrimRight", " a" + strings.Repeat(" ", 32), " \t", " a"},
+	{"TrimRight", "\ta" + strings.Repeat("\t", 33), " \t", "\ta"},
+	{"Trim", strings.Repeat(" ", 33) + "a", " \t", "a"},
+	{"Trim", "a" + strings.Repeat(" ", 33), " \t", "a"},
+	{"Trim", "ax\xfe", "a\xff", "x"},
+	{"TrimLeft", "\xfex", "\xffa", "x"},
+	{"TrimRight", "x\xfe", "a\xff", "x"},
 	//empty string tests
 	{"Trim", "abba", "", "abba"},
 	{"Trim", "", "123", ""},
@@ -1547,6 +1565,7 @@ var trimNilTests = []TrimNilTest{
 	{"Trim", []byte{'a', 'a'}, "a", nil},
 	{"Trim", []byte{'a'}, "ab", nil},
 	{"Trim", []byte{'a', 'b'}, "ab", nil},
+	{"Trim", []byte("abc"), "abc", nil},
 	{"Trim", []byte("☺"), "☺", nil},
 	{"TrimLeft", nil, "", nil},
 	{"TrimLeft", []byte{}, "", nil},
@@ -1554,6 +1573,7 @@ var trimNilTests = []TrimNilTest{
 	{"TrimLeft", []byte{'a', 'a'}, "a", nil},
 	{"TrimLeft", []byte{'a'}, "ab", nil},
 	{"TrimLeft", []byte{'a', 'b'}, "ab", nil},
+	{"TrimLeft", []byte("abc"), "abc", nil},
 	{"TrimLeft", []byte("☺"), "☺", nil},
 	{"TrimRight", nil, "", nil},
 	{"TrimRight", []byte{}, "", []byte{}},
@@ -1561,6 +1581,7 @@ var trimNilTests = []TrimNilTest{
 	{"TrimRight", []byte{'a', 'a'}, "a", []byte{}},
 	{"TrimRight", []byte{'a'}, "ab", []byte{}},
 	{"TrimRight", []byte{'a', 'b'}, "ab", []byte{}},
+	{"TrimRight", []byte("abc"), "abc", []byte{}},
 	{"TrimRight", []byte("☺"), "☺", []byte{}},
 	{"TrimPrefix", nil, "", nil},
 	{"TrimPrefix", []byte{}, "", []byte{}},
@@ -2497,6 +2518,13 @@ func BenchmarkTrimByte(b *testing.B) {
 	x := []byte("  the quick brown fox   ")
 	for i := 0; i < b.N; i++ {
 		Trim(x, " ")
+	}
+}
+
+func BenchmarkTrimTwoBytes(b *testing.B) {
+	x := []byte(" \tthe quick brown fox\t \t")
+	for b.Loop() {
+		Trim(x, " \t")
 	}
 }
 

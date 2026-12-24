@@ -1008,6 +1008,17 @@ func Trim(s []byte, cutset string) []byte {
 	if len(cutset) == 1 && cutset[0] < utf8.RuneSelf {
 		return trimLeftByte(trimRightByte(s, cutset[0]), cutset[0])
 	}
+	if len(cutset) == 2 && cutset[0] < utf8.RuneSelf && cutset[1] < utf8.RuneSelf {
+		a, b := cutset[0], cutset[1]
+		s = trimLeftTwoBytes(trimRightTwoBytes(s, a, b), a, b)
+		if len(s) == 0 {
+			// This is what we've historically done.
+			return nil
+		}
+		if first, last := s[0], s[len(s)-1]; first != a && first != b && last != a && last != b {
+			return s
+		}
+	}
 	if as, ok := makeASCIISet(cutset); ok {
 		return trimLeftASCII(trimRightASCII(s, &as), &as)
 	}
@@ -1027,6 +1038,16 @@ func TrimLeft(s []byte, cutset string) []byte {
 	if len(cutset) == 1 && cutset[0] < utf8.RuneSelf {
 		return trimLeftByte(s, cutset[0])
 	}
+	if len(cutset) == 2 && cutset[0] < utf8.RuneSelf && cutset[1] < utf8.RuneSelf {
+		s = trimLeftTwoBytes(s, cutset[0], cutset[1])
+		if len(s) == 0 {
+			// This is what we've historically done.
+			return nil
+		}
+		if s[0] != cutset[0] && s[0] != cutset[1] {
+			return s
+		}
+	}
 	if as, ok := makeASCIISet(cutset); ok {
 		return trimLeftASCII(s, &as)
 	}
@@ -1042,6 +1063,20 @@ func trimLeftByte(s []byte, c byte) []byte {
 		return nil
 	}
 	return s
+}
+
+// twoBytesCutoff is how many bytes trimLeftTwoBytes and trimRightTwoBytes
+// cut at most. Longer runs are faster to trim with an asciiSet.
+const twoBytesCutoff = 32
+
+func trimLeftTwoBytes(s []byte, a, b byte) []byte {
+	n := min(len(s), twoBytesCutoff)
+	for i, c := range s[:n] {
+		if c != a && c != b {
+			return s[i:]
+		}
+	}
+	return s[n:]
 }
 
 func trimLeftASCII(s []byte, as *asciiSet) []byte {
@@ -1082,6 +1117,12 @@ func TrimRight(s []byte, cutset string) []byte {
 	if len(cutset) == 1 && cutset[0] < utf8.RuneSelf {
 		return trimRightByte(s, cutset[0])
 	}
+	if len(cutset) == 2 && cutset[0] < utf8.RuneSelf && cutset[1] < utf8.RuneSelf {
+		s = trimRightTwoBytes(s, cutset[0], cutset[1])
+		if len(s) == 0 || s[len(s)-1] != cutset[0] && s[len(s)-1] != cutset[1] {
+			return s
+		}
+	}
 	if as, ok := makeASCIISet(cutset); ok {
 		return trimRightASCII(s, &as)
 	}
@@ -1093,6 +1134,14 @@ func trimRightByte(s []byte, c byte) []byte {
 		s = s[:len(s)-1]
 	}
 	return s
+}
+
+func trimRightTwoBytes(s []byte, a, b byte) []byte {
+	i := len(s)
+	for lo := max(i-twoBytesCutoff, 0); i > lo && (s[i-1] == a || s[i-1] == b); {
+		i--
+	}
+	return s[:i]
 }
 
 func trimRightASCII(s []byte, as *asciiSet) []byte {
