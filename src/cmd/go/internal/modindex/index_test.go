@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"internal/diff"
+	"os"
 	"path/filepath"
 	"reflect"
 	"runtime"
@@ -101,5 +102,48 @@ func TestImportRaw_IgnoreNonGo(t *testing.T) {
 	if !reflect.DeepEqual(gotFiles, wantFiles) {
 		t.Errorf("names of files in importRaw(testdata/ignore_non_source): got %v; want %v",
 			gotFiles, wantFiles)
+	}
+}
+
+func TestImportNonGoTestFiles(t *testing.T) {
+	modroot := t.TempDir()
+	dir := filepath.Join(modroot, "pkg")
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	files := map[string]string{
+		"p.go":             "package p\n",
+		"foo_test.s":       "",
+		"foo_test.syso":    "",
+		"foo_linux_test.c": "",
+		"bar.s":            "",
+		"bar.syso":         "",
+	}
+	for name, content := range files {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	raw := importRaw(modroot, "pkg")
+	data := encodeModuleBytes([]*rawPackage{raw})
+	m, err := fromBytes(modroot, data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := build.Default
+	ctx.GOOS = "linux"
+	ctx.GOARCH = "amd64"
+	bp, err := m.Package("pkg").Import(ctx, build.ImportComment)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bp1, err := ctx.ImportDir(dir, build.ImportComment)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(bp, bp1) {
+		j1, _ := json.MarshalIndent(bp, "", "  ")
+		j2, _ := json.MarshalIndent(bp1, "", "  ")
+		t.Errorf("mismatch between index and build.Context:\n%s", diff.Diff("index", j1, "direct", j2))
 	}
 }
