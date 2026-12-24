@@ -83,6 +83,45 @@ func BenchmarkFileSet_Position(b *testing.B) {
 	})
 }
 
+func BenchmarkFile_Position(b *testing.B) {
+	// Use the line table of a large file.
+	pkg, err := build.Default.Import("net/http", "", build.FindOnly)
+	if err != nil {
+		b.Fatal(err)
+	}
+	src, err := os.ReadFile(filepath.Join(pkg.Dir, "server.go"))
+	if err != nil {
+		b.Fatal(err)
+	}
+	file := token.NewFileSet().AddFile("server.go", -1, len(src))
+	file.SetLinesForContent(src)
+
+	bench := func(name string, next func(offset int) int) {
+		b.Run(name, func(b *testing.B) {
+			offset := 0
+			for b.Loop() {
+				_ = file.Position(file.Pos(offset))
+				offset = next(offset)
+			}
+		})
+	}
+
+	// Measure lookups in source order, about four per line.
+	bench("forward", func(offset int) int {
+		if offset += 8; offset < len(src) {
+			return offset
+		}
+		return 0
+	})
+
+	// Measure randomly distributed lookups.
+	rng := rand.New(rand.NewPCG(1, 2))
+	bench("random", func(int) int { return rng.IntN(len(src)) })
+
+	// Measure lookups that alternate between two distant lines.
+	bench("alternating", func(offset int) int { return len(src) - 1 - offset })
+}
+
 func BenchmarkFileSet_AddExistingFiles(b *testing.B) {
 	rng := rand.New(rand.NewPCG(rand.Uint64(), rand.Uint64()))
 
