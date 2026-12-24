@@ -151,6 +151,14 @@ type (
 		FizzBuzz int
 		*structNestedAddr
 	}
+	structUnexportedEmbeddedStructNamed struct {
+		structNestedAddr `json:"emb"`
+		FizzBuzz         int
+	}
+	structUnexportedEmbeddedStructPointerNamed struct {
+		*structNestedAddr `json:"emb"`
+		FizzBuzz          int
+	}
 	structUnexportedEmbeddedPointerMapStringInt struct {
 		A int `json:",omitzero"`
 		*structEmbedMapStringInt
@@ -7451,6 +7459,44 @@ func TestUnmarshal(t *testing.T) {
 		inBuf:   `{"FizzBuzz":5,"Addr":"192.168.0.1"}`,
 		inVal:   new(structUnexportedEmbeddedStructPointer{}),
 		wantErr: EU(errNilField).withPos(`{"FizzBuzz":5,"Addr":`, "/Addr").withType(0, T[structUnexportedEmbeddedStructPointer]()),
+	}, {
+		name:  jsontest.Name("Structs/UnexportedEmbeddedStructNamed"),
+		inBuf: `{"emb":{"Addr":"192.168.0.1"},"FizzBuzz":5}`,
+		inVal: new(structUnexportedEmbeddedStructNamed),
+		want:  new(structUnexportedEmbeddedStructNamed{structNestedAddr{netip.AddrFrom4([4]byte{192, 168, 0, 1})}, 5}),
+	}, {
+		name:  jsontest.Name("Structs/UnexportedEmbeddedStructNamed/Null/Zero"),
+		inBuf: `{"emb":null,"FizzBuzz":5}`,
+		inVal: new(structUnexportedEmbeddedStructNamed),
+		want:  new(structUnexportedEmbeddedStructNamed{FizzBuzz: 5}),
+	}, {
+		name:    jsontest.Name("Structs/UnexportedEmbeddedStructNamed/Null/NonZero"),
+		inBuf:   `{"emb":null,"FizzBuzz":5}`,
+		inVal:   new(structUnexportedEmbeddedStructNamed{structNestedAddr{netip.AddrFrom4([4]byte{192, 168, 0, 1})}, 0}),
+		want:    new(structUnexportedEmbeddedStructNamed{structNestedAddr{netip.AddrFrom4([4]byte{192, 168, 0, 1})}, 0}),
+		wantErr: EU(errUnsettableField).withPos(`{"emb":`, "/emb").withType('n', T[structNestedAddr]()),
+	}, {
+		name:    jsontest.Name("Structs/UnexportedEmbeddedStructPointerNamed/Nil"),
+		inBuf:   `{"emb":{"Addr":"192.168.0.1"},"FizzBuzz":5}`,
+		inVal:   new(structUnexportedEmbeddedStructPointerNamed),
+		want:    new(structUnexportedEmbeddedStructPointerNamed),
+		wantErr: EU(errNilField).withPos(`{"emb":`, "/emb").withType(0, T[*structNestedAddr]()),
+	}, {
+		name:  jsontest.Name("Structs/UnexportedEmbeddedStructPointerNamed/Nil/Null"),
+		inBuf: `{"emb":null,"FizzBuzz":5}`,
+		inVal: new(structUnexportedEmbeddedStructPointerNamed),
+		want:  new(structUnexportedEmbeddedStructPointerNamed{FizzBuzz: 5}),
+	}, {
+		name:  jsontest.Name("Structs/UnexportedEmbeddedStructPointerNamed/NonNil"),
+		inBuf: `{"emb":{"Addr":"192.168.0.1"},"FizzBuzz":5}`,
+		inVal: new(structUnexportedEmbeddedStructPointerNamed{structNestedAddr: new(structNestedAddr)}),
+		want:  new(structUnexportedEmbeddedStructPointerNamed{&structNestedAddr{netip.AddrFrom4([4]byte{192, 168, 0, 1})}, 5}),
+	}, {
+		name:    jsontest.Name("Structs/UnexportedEmbeddedStructPointerNamed/NonNil/Null"),
+		inBuf:   `{"emb":null,"FizzBuzz":5}`,
+		inVal:   new(structUnexportedEmbeddedStructPointerNamed{structNestedAddr: new(structNestedAddr)}),
+		want:    new(structUnexportedEmbeddedStructPointerNamed{structNestedAddr: new(structNestedAddr)}),
+		wantErr: EU(errNilField).withPos(`{"emb":`, "/emb").withType('n', T[*structNestedAddr]()),
 	}, {
 		name:    jsontest.Name("Structs/UnexportedEmbeddedPointer/MapStringInt/Nil"),
 		inBuf:   `{"A":1,"fizz":2,"buzz":3}`,
