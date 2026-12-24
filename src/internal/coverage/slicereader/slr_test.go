@@ -79,6 +79,12 @@ func TestSliceReader(t *testing.T) {
 	}
 }
 
+func TestReadEOF(t *testing.T) {
+	if n, err := NewReader(nil, false).Read(make([]byte, 1)); n != 0 || err != io.EOF {
+		t.Errorf("Read = %d, %v; want 0, EOF", n, err)
+	}
+}
+
 func appendUleb128(b []byte, v uint) []byte {
 	for {
 		c := uint8(v & 0x7f)
