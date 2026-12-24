@@ -51,7 +51,7 @@ func MatchPattern(pattern string) func(name string) bool {
 // MatchSimplePattern returns a function that can be used to check
 // whether a given name matches a pattern, where pattern is a limited
 // glob pattern in which '...' means 'any string', with no other
-// special syntax. There is one special case for MatchPatternSimple:
+// special syntax. There is one special case for MatchSimplePattern:
 // according to the rules in "go help packages": a /... at the end of
 // the pattern can match an empty string, so that net/... matches both
 // net and packages in its subdirectories, like net/http.
