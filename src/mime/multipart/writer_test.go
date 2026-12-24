@@ -173,6 +173,35 @@ func TestSortedHeader(t *testing.T) {
 	}
 }
 
+func TestCreatePartHeaderNewlines(t *testing.T) {
+	tests := []struct {
+		header textproto.MIMEHeader
+		ok     bool
+	}{
+		{textproto.MIMEHeader{"Content-Type": {"text/plain"}}, true},
+		{textproto.MIMEHeader{"Content-Type": {"text/plain\r\n\r\ninjected"}}, false},
+		{textproto.MIMEHeader{"Content-Type": {"text/plain\rX-Injected: 1"}}, false},
+		{textproto.MIMEHeader{"Content-Type": {"text/plain\nX-Injected: 1"}}, false},
+		{textproto.MIMEHeader{"X-Multi": {"ok", "bad\r\nX-Injected: 1"}}, false},
+		{textproto.MIMEHeader{"X-Bad\r\nX-Injected": {"1"}}, false},
+	}
+	for _, tt := range tests {
+		var b strings.Builder
+		w := NewWriter(&b)
+		if err := w.SetBoundary("MIMEBOUNDARY"); err != nil {
+			t.Fatalf("SetBoundary: %v", err)
+		}
+		_, err := w.CreatePart(tt.header)
+		if got := err == nil; got != tt.ok {
+			t.Errorf("CreatePart(%q) error = %v; want error: %v", tt.header, err, !tt.ok)
+			continue
+		}
+		if err != nil && b.String() != "" {
+			t.Errorf("CreatePart(%q) failed but wrote %q", tt.header, b.String())
+		}
+	}
+}
+
 func TestFileContentDisposition(t *testing.T) {
 	tests := []struct {
 		fieldname string
