@@ -77,6 +77,22 @@ func ExampleCopy() {
 	// m4 is: map[one:[100 2 3] two:[4 5 6]]
 }
 
+func ExampleGrow() {
+	// register adds entries to a map owned by its caller. It cannot
+	// replace dst with a larger map, because the caller keeps using dst,
+	// so it uses Grow to make room in place before copying.
+	register := func(dst, src map[string]int) {
+		maps.Grow(dst, len(src))
+		maps.Copy(dst, src)
+	}
+
+	ports := map[string]int{"ssh": 22}
+	register(ports, map[string]int{"http": 80, "https": 443})
+	fmt.Println(ports)
+	// Output:
+	// map[http:80 https:443 ssh:22]
+}
+
 func ExampleDeleteFunc() {
 	m := map[string]int{
 		"one":   1,
