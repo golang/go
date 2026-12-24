@@ -161,6 +161,31 @@ func TestWriter(t *testing.T) {
 	}
 }
 
+// imageOnly hides an image's optional RGBA64At method.
+type imageOnly struct{ image.Image }
+
+func TestEncodeNRGBA(t *testing.T) {
+	// Include fractional alpha, nonzero origins and partial edge blocks.
+	bounds := image.Rect(7, 3, 38, 32)
+	m8, m16 := image.NewNRGBA(bounds), image.NewNRGBA64(bounds)
+	rnd := rand.New(rand.NewSource(1))
+	rnd.Read(m8.Pix)
+	rnd.Read(m16.Pix)
+	crop := image.Rect(11, 7, 34, 25)
+	for _, m := range []image.Image{m8.SubImage(crop), m16.SubImage(crop)} {
+		var got, want bytes.Buffer
+		if err := Encode(&got, m, nil); err != nil {
+			t.Fatal(err)
+		}
+		if err := Encode(&want, imageOnly{m}, nil); err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(got.Bytes(), want.Bytes()) {
+			t.Errorf("%T encoded differently from its image.Image view", m)
+		}
+	}
+}
+
 // TestWriteGrayscale tests that a grayscale images survives a round-trip
 // through encode/decode cycle.
 func TestWriteGrayscale(t *testing.T) {
@@ -262,6 +287,17 @@ func BenchmarkEncodeRGBA(b *testing.B) {
 	b.ResetTimer()
 	options := &Options{Quality: 90}
 	for i := 0; i < b.N; i++ {
+		Encode(io.Discard, img, options)
+	}
+}
+
+func BenchmarkEncodeNRGBA(b *testing.B) {
+	img := image.NewNRGBA(image.Rect(0, 0, 640, 480))
+	rand.New(rand.NewSource(123)).Read(img.Pix)
+	b.SetBytes(int64(len(img.Pix)))
+	b.ReportAllocs()
+	options := &Options{Quality: 90}
+	for b.Loop() {
 		Encode(io.Discard, img, options)
 	}
 }
