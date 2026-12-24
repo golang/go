@@ -1063,8 +1063,8 @@ func bounded(n ir.Node, max int64) bool {
 	return false
 }
 
-// usemethod checks calls for uses of Method and MethodByName of reflect.Value,
-// reflect.Type, reflect.(*rtype), and reflect.(*interfaceType).
+// usemethod checks calls for uses of Method, MethodByName and Methods of
+// reflect.Value, reflect.Type, reflect.(*rtype), and reflect.(*interfaceType).
 func (w *walkState) usemethod(n *ir.CallExpr) {
 	// Don't mark reflect.(*rtype).Method, etc. themselves in the reflect package.
 	// Those functions may be alive via the itab, which should not cause all methods
@@ -1078,6 +1078,9 @@ func (w *walkState) usemethod(n *ir.CallExpr) {
 			return
 		case fn == "Value.Method", fn == "Value.MethodByName":
 			return
+		case strings.HasPrefix(fn, "(*rtype).Methods.func"), strings.HasPrefix(fn, "Value.Methods.func"):
+			// Callers of Methods are marked instead.
+			return
 		}
 	}
 
@@ -1089,11 +1092,26 @@ func (w *walkState) usemethod(n *ir.CallExpr) {
 	// looking for either direct method calls and interface method calls of:
 	//	reflect.Type.Method        - func(int) reflect.Method
 	//	reflect.Type.MethodByName  - func(string) (reflect.Method, bool)
+	//	reflect.Type.Methods       - func() iter.Seq[reflect.Method]
 	//
 	//	reflect.Value.Method       - func(int) reflect.Value
 	//	reflect.Value.MethodByName - func(string) reflect.Value
+	//	reflect.Value.Methods      - func() iter.Seq2[reflect.Method, reflect.Value]
 	methodName := dot.Sel.Name
 	t := dot.Selection.Type
+
+	// Calls of a method wrapper are checked as calls of the method it wraps,
+	// except for an interface method's, through which generic code calls.
+	if fn := w.curfunc; fn.Wrapper() && fn.OClosure == nil && strings.HasSuffix(fn.Nname.Sym().Name, "."+methodName) {
+		if r := fn.Type().Recv(); r != nil && !r.Type.IsInterface() {
+			return
+		}
+	}
+
+	if methodName == "Methods" && methodsIter(t) {
+		w.curfunc.LSym.Set(obj.AttrReflectMethod, true)
+		return
+	}
 
 	// Check the number of arguments and return values.
 	if t.NumParams() != 1 || (t.NumResults() != 1 && t.NumResults() != 2) {
@@ -1146,6 +1164,24 @@ func (w *walkState) usemethod(n *ir.CallExpr) {
 	} else {
 		w.curfunc.LSym.Set(obj.AttrReflectMethod, true)
 	}
+}
+
+// methodsIter reports whether t is the type of a Methods method of
+// reflect.Type or reflect.Value: an iterator over reflect.Method values.
+func methodsIter(t *types.Type) bool {
+	if t.NumParams() != 0 || t.NumResults() != 1 {
+		return false
+	}
+	seq := t.Result(0).Type
+	if seq.Kind() != types.TFUNC || seq.NumParams() != 1 || seq.NumResults() != 0 {
+		return false
+	}
+	yield := seq.Param(0).Type
+	if yield.Kind() != types.TFUNC || yield.NumParams() == 0 {
+		return false
+	}
+	s := yield.Param(0).Type.Sym()
+	return s != nil && types.ReflectSymName(s) == "Method"
 }
 
 func (w *walkState) usefield(n *ir.SelectorExpr) {
