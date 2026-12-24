@@ -7,6 +7,7 @@ package textproto
 import (
 	"bufio"
 	"bytes"
+	"errors"
 	"io"
 	"net"
 	"reflect"
@@ -66,6 +67,82 @@ func TestReadContinuedLine(t *testing.T) {
 	s, err = r.ReadContinuedLine()
 	if s != "" || err != io.EOF {
 		t.Fatalf("EOF: %s, %v", s, err)
+	}
+}
+
+// errThenEOFReader returns a reader that delivers s, then returns err
+// once, and then returns io.EOF forever.
+func errThenEOFReader(s string, err error) io.Reader {
+	sr := strings.NewReader(s)
+	errReturned := false
+	return testReader{read: func(p []byte) (int, error) {
+		if sr.Len() > 0 {
+			return sr.Read(p)
+		}
+		if !errReturned {
+			errReturned = true
+			return 0, err
+		}
+		return 0, io.EOF
+	}}
+}
+
+// TestReadContinuedLineReadError checks that an error from the underlying
+// reader that arrives while looking for a continuation line is not lost.
+// See issue 53858.
+func TestReadContinuedLineReadError(t *testing.T) {
+	errRead := errors.New("read error")
+	for _, input := range []string{
+		"line one\r\n",
+		"line one\r\n two\r\n",
+	} {
+		r := NewReader(bufio.NewReader(errThenEOFReader(input, errRead)))
+		s, err := r.ReadContinuedLine()
+		if s != "" || err != errRead {
+			t.Errorf("ReadContinuedLine(%q) = %q, %v; want \"\", %v", input, s, err, errRead)
+		}
+		s, err = r.ReadContinuedLine()
+		if s != "" || err != io.EOF {
+			t.Errorf("ReadContinuedLine(%q) after error = %q, %v; want \"\", %v", input, s, err, io.EOF)
+		}
+	}
+}
+
+// TestReadMIMEHeaderReadError is like TestReadContinuedLineReadError
+// for ReadMIMEHeader. See issue 53858.
+func TestReadMIMEHeaderReadError(t *testing.T) {
+	errRead := errors.New("read error")
+	for _, input := range []string{
+		"A: 1\r\n",
+		"A: 1\r\nB: 2\r\n",
+		"A: 1\r\n 2\r\n",
+	} {
+		r := NewReader(bufio.NewReader(errThenEOFReader(input, errRead)))
+		_, err := r.ReadMIMEHeader()
+		if err != errRead {
+			t.Errorf("ReadMIMEHeader(%q) error = %v; want %v", input, err, errRead)
+		}
+	}
+}
+
+// TestReadContinuedLineEOF checks that a plain EOF while looking for a
+// continuation line still ends the line without an error, and that the
+// following read reports the EOF.
+func TestReadContinuedLineEOF(t *testing.T) {
+	r := NewReader(bufio.NewReader(errThenEOFReader("line one\r\n", io.EOF)))
+	s, err := r.ReadContinuedLine()
+	if s != "line one" || err != nil {
+		t.Fatalf("Line 1: %q, %v; want %q, nil", s, err, "line one")
+	}
+	s, err = r.ReadContinuedLine()
+	if s != "" || err != io.EOF {
+		t.Fatalf("EOF: %q, %v; want \"\", %v", s, err, io.EOF)
+	}
+
+	r = NewReader(bufio.NewReader(errThenEOFReader("A: 1\r\n", io.EOF)))
+	h, err := r.ReadMIMEHeader()
+	if err != io.EOF || !reflect.DeepEqual(h, MIMEHeader{"A": {"1"}}) {
+		t.Fatalf("ReadMIMEHeader = %v, %v; want %v, %v", h, err, MIMEHeader{"A": {"1"}}, io.EOF)
 	}
 }
 
