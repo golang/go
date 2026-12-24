@@ -1,0 +1,34 @@
+# Regression test for https://go.dev/issue/52263.
+# When the module is in a git repository with no commits yet,
+# 'go build -v' should not print git's message
+# "fatal: your current branch '...' does not have any commits yet".
+# If git status is also clean, the build used to fail.
+
+[short] skip 'builds and links a binary'
+[!git] skip
+
+exec git init
+exec git config user.email gopher@golang.org
+exec git config user.name 'J.R. Gopher'
+
+go build -v
+stderr example.com/test
+! stderr 'fatal:.*does not have any commits yet'
+
+# Ignore every file so that 'git status --porcelain' is clean.
+cp excludes .git/info/exclude
+exec git status --porcelain
+! stdout .
+go build
+! stderr 'error obtaining VCS status'
+
+-- excludes --
+*
+-- go.mod --
+module example.com/test
+
+go 1.18
+-- main.go --
+package main
+
+func main() {}
