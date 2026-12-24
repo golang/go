@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 type testQUICConn struct {
@@ -744,6 +745,76 @@ func TestQUICEarlyData(t *testing.T) {
 	}
 	if cliSecret.suite != srvSecret.suite || !bytes.Equal(cliSecret.secret, srvSecret.secret) {
 		t.Errorf("client early data secret does not match server")
+	}
+}
+
+func TestQUICEarlyDataTicketAge(t *testing.T) {
+	for _, test := range []struct {
+		name      string
+		skew      time.Duration // how far the server clock runs ahead of the client
+		earlyData bool
+	}{
+		{"same clock", 0, true},
+		{"server ahead within window", 5 * time.Second, true},
+		{"server behind within window", -5 * time.Second, true},
+		{"replayed later", 1 * time.Minute, false},
+		{"replayed much later", 1 * time.Hour, false},
+		{"server behind", -1 * time.Minute, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			testQUICEarlyDataTicketAge(t, test.skew, test.earlyData)
+		})
+	}
+}
+
+func testQUICEarlyDataTicketAge(t *testing.T, skew time.Duration, wantEarlyData bool) {
+	clientConfig := &QUICConfig{TLSConfig: testConfigClient()}
+	issued := clientConfig.TLSConfig.time()
+	resumed := issued.Add(2 * time.Hour)
+
+	clientConfig.TLSConfig.MinVersion = VersionTLS13
+	clientConfig.TLSConfig.ClientSessionCache = NewLRUClientSessionCache(1)
+	clientConfig.TLSConfig.NextProtos = []string{"h3"}
+	clientConfig.TLSConfig.Time = func() time.Time { return issued }
+
+	serverConfig := &QUICConfig{TLSConfig: testConfigServer()}
+	serverConfig.TLSConfig.MinVersion = VersionTLS13
+	serverConfig.TLSConfig.NextProtos = []string{"h3"}
+	serverConfig.TLSConfig.Time = func() time.Time { return issued }
+
+	cli := newTestQUICClient(t, clientConfig)
+	cli.conn.SetTransportParameters(nil)
+	srv := newTestQUICServer(t, serverConfig)
+	srv.conn.SetTransportParameters(nil)
+	srv.ticketOpts.EarlyData = true
+	if err := runTestQUICConnection(context.Background(), cli, srv, nil); err != nil {
+		t.Fatalf("error during first connection handshake: %v", err)
+	}
+
+	// The client measures the ticket age with its own clock. A ClientHello
+	// replayed later carries the same age, so the server sees it as skew.
+	clientConfig.TLSConfig.Time = func() time.Time { return resumed }
+	serverConfig.TLSConfig.Time = func() time.Time { return resumed.Add(skew) }
+
+	cli2 := newTestQUICClient(t, clientConfig)
+	cli2.conn.SetTransportParameters(nil)
+	srv2 := newTestQUICServer(t, serverConfig)
+	srv2.conn.SetTransportParameters(nil)
+	if err := runTestQUICConnection(context.Background(), cli2, srv2, nil); err != nil {
+		t.Fatalf("error during second connection handshake: %v", err)
+	}
+	if !cli2.conn.ConnectionState().DidResume {
+		t.Errorf("second connection did not use session resumption")
+	}
+	if _, ok := cli2.writeSecret[QUICEncryptionLevelEarly]; !ok {
+		t.Errorf("client did not offer early data")
+	}
+	_, srvEarlyData := srv2.readSecret[QUICEncryptionLevelEarly]
+	if srvEarlyData != wantEarlyData {
+		t.Errorf("server accepted early data = %v, want %v", srvEarlyData, wantEarlyData)
+	}
+	if cli2.earlyDataRejected == wantEarlyData {
+		t.Errorf("client got QUICEarlyDataRejected = %v, want %v", cli2.earlyDataRejected, !wantEarlyData)
 	}
 }
 
