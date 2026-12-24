@@ -220,6 +220,9 @@ func TestCounterDataAppendSegment(t *testing.T) {
 			}
 		}
 		funcs := allfuncs[sidx]
+		if n := cdr.NumFunctionsInSegment(); n != uint32(len(funcs)) {
+			t.Errorf("segment %d: NumFunctionsInSegment() = %d, want %d", sidx, n, len(funcs))
+		}
 		for i := range funcs {
 			var fp decodecounter.FuncPayload
 			if ok, err := cdr.NextFunc(&fp); err != nil {
