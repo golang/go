@@ -167,6 +167,23 @@ func TestReaderReset(t *testing.T) {
 	}
 }
 
+func TestReaderClose(t *testing.T) {
+	var buf bytes.Buffer
+	w := NewWriter(&buf, LSB, 8)
+	w.Write([]byte("AB"))
+	w.Close()
+
+	r := NewReader(&buf, LSB, 8)
+	p := make([]byte, 1)
+	if _, err := r.Read(p); err != nil {
+		t.Fatalf("Read: %v", err)
+	}
+	r.Close()
+	if n, err := r.Read(p); n != 0 || err != errClosed {
+		t.Errorf("Read after Close = %d, %v; want 0, %v", n, err, errClosed)
+	}
+}
+
 type devZero struct{}
 
 func (devZero) Read(p []byte) (int, error) {
