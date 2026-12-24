@@ -195,7 +195,10 @@ func stripTags(html string) string {
 			if c.state == stateText || c.state == stateRCDATA {
 				// Emit text up to the start of the tag or comment.
 				j := i1
-				if d.state != c.state {
+				// tText stops after the tag name or comment start,
+				// so back up to its '<'. tSpecialTagEnd stops at the
+				// "</" of the end tag, and any '<' before it is text.
+				if d.state != c.state && st == stateText {
 					for j1 := j - 1; j1 >= i; j1-- {
 						if s[j1] == '<' {
 							j = j1
