@@ -6,7 +6,10 @@
 
 package codegen
 
-import "encoding/binary"
+import (
+	"encoding/binary"
+	"unsafe"
+)
 
 // From issue #77720: cmd/compile: field access on struct-returning method copies entire struct
 
@@ -53,4 +56,23 @@ func moveLoadCombine(k [4]byte) uint32 {
 	// arm64:`REVW` -`MOVBU` -`ORR`
 	q := k
 	return binary.BigEndian.Uint32(q[:])
+}
+
+type moveLoadBytes struct{ data [16]byte }
+
+// Neither forwarding loads through a Move nor decomposing it may
+// introduce misaligned loads from the source.
+func moveLoadUnaligned(src *moveLoadBytes) (uint64, uint64) {
+	var dst [2]uint64
+	// riscv64:-`MOV [0-9]*\(X[0-9]+\),`
+	*(*moveLoadBytes)(unsafe.Pointer(&dst)) = *src
+	// riscv64:-`MOV [0-9]*\(X[0-9]+\),`
+	return dst[0], dst[1]
+}
+
+// Decomposing a Move must not introduce misaligned stores to the destination.
+func moveStoreUnaligned(dst *moveLoadBytes, first, second uint64) {
+	src := [2]uint64{first, second}
+	// riscv64:-`MOV X[0-9]+, [0-9]*\(X[0-9]+\)`
+	*dst = *(*moveLoadBytes)(unsafe.Pointer(&src))
 }
