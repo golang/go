@@ -2,7 +2,7 @@
 // Use of this source code is governed by a BSD-style
 // license that can be found in the LICENSE file.
 
-//go:build goexperiment.runtimecgopurego && freebsd && amd64 && !(msan || asan || tsan)
+//go:build goexperiment.runtimecgopurego && freebsd && !(msan || asan || tsan)
 
 package cgo
 
@@ -15,7 +15,7 @@ var libc_sigaction = unsafe.Pointer(&_cgo_libc_sigaction)
 //go:cgo_import_dynamic _cgo_libc_sigaction sigaction "libc.so.7"
 
 // freebsdSigaction matches both runtime.sigactiont (os_freebsd.go) and
-// FreeBSD's C struct sigaction on freebsd/amd64.
+// FreeBSD's C struct sigaction.
 type freebsdSigaction struct {
 	handler uintptr
 	flags   int32
