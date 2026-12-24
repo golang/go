@@ -16,8 +16,9 @@
  */
 .globl crosscall1
 crosscall1:
-	sd	x1, -200(sp)
-	addi	sp, sp, -200
+	// 200 is enough but C ABI requires 16 bytes alignment
+	sd	x1, -208(sp)
+	addi	sp, sp, -208
 	sd	x8, 8(sp)
 	sd	x9, 16(sp)
 	sd	x18, 24(sp)
@@ -75,7 +76,7 @@ crosscall1:
 	fld	f25, 176(sp)
 	fld	f26, 184(sp)
 	fld	f27, 192(sp)
-	addi	sp, sp, 200
+	addi	sp, sp, 208
 
 	jr	ra
 

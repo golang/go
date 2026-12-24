@@ -471,7 +471,10 @@ TEXT runtime·sigfwd(SB),NOSPLIT,$0-32
 	MOV	info+16(FP), A1
 	MOV	ctx+24(FP), A2
 	MOV	fn+0(FP), T1
+	MOV	X2, X9		// Save SP in X9 (callee-saved in C ABI)
+	AND	$~15, X2	// Align SP to 16 bytes per C ABI
 	JALR	RA, T1
+	MOV	X9, X2
 	RET
 
 // func sigtramp(signo, ureg, ctxt unsafe.Pointer)
