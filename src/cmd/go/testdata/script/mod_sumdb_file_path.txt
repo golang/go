@@ -14,6 +14,16 @@ cp supported $WORK/sumproxy/sumdb/$TESTGO_SUMDB/supported
 [!GOOS:windows] env GOPROXY=file://$WORK/sumproxy,$TESTPROXY
 ! go get rsc.io/quote@v1.5.2
 stderr '^go: rsc.io/quote@v1.5.2: verifying module: rsc.io/quote@v1.5.2: reading file://.*/sumdb/.*/lookup/rsc.io/quote@v1.5.2: (no such file or directory|.*cannot find the path specified.*)'
+stderr '^The module could not be verified using the checksum database '$TESTGO_SUMDB'\.$'
+stderr '^For modules that are not publicly accessible, see ''go help private''\.$'
+stderr '^For more information, see ''go help module-auth''\.$'
+
+env sumdb=$GOSUMDB
+env GOSUMDB=invalid
+! go get rsc.io/quote@v1.5.2
+stderr '^go: rsc.io/quote@v1.5.2: verifying module: invalid GOSUMDB: '
+! stderr 'could not be verified using the checksum database'
+env GOSUMDB=$sumdb
 
 # If the proxy does not claim to support the database,
 # checksum verification should fall through to the next proxy,
