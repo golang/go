@@ -751,6 +751,10 @@
 (AND x (NORconst [0] y)) => (ANDN x y)
 (OR x (NORconst [0] y)) => (ORN x y)
 
+// Count leading/trailing zeros of ^x => count leading/trailing ones of x.
+(CLZ(V|W) (NORconst [0] x)) => (CLO(V|W) x)
+(CTZ(V|W) (NORconst [0] x)) => (CTO(V|W) x)
+
 // Fold negation into subtraction.
 (NEGV (SUBV x y)) => (SUBV y x)
 (NEGV <t> s:(ADDVconst [c] (SUBV x y))) && s.Uses == 1 && ssa.Is12Bit(-c) => (ADDVconst [-c] (SUBV <t> y x))

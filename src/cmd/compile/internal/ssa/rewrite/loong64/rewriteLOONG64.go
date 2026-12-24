@@ -334,6 +334,14 @@ func RewriteValue(v *ssa.Value) bool {
 		return rewriteValue_OpLOONG64AND(v)
 	case ssaop.OpLOONG64ANDconst:
 		return rewriteValue_OpLOONG64ANDconst(v)
+	case ssaop.OpLOONG64CLZV:
+		return rewriteValue_OpLOONG64CLZV(v)
+	case ssaop.OpLOONG64CLZW:
+		return rewriteValue_OpLOONG64CLZW(v)
+	case ssaop.OpLOONG64CTZV:
+		return rewriteValue_OpLOONG64CTZV(v)
+	case ssaop.OpLOONG64CTZW:
+		return rewriteValue_OpLOONG64CTZW(v)
 	case ssaop.OpLOONG64DIVV:
 		return rewriteValue_OpLOONG64DIVV(v)
 	case ssaop.OpLOONG64DIVVU:
@@ -2317,6 +2325,66 @@ func rewriteValue_OpLOONG64ANDconst(v *ssa.Value) bool {
 		x := v_0.Args[0]
 		v.Reset(ssaop.OpLOONG64ANDconst)
 		v.AuxInt = ssa.Int64ToAuxInt(c & d)
+		v.AddArg(x)
+		return true
+	}
+	return false
+}
+func rewriteValue_OpLOONG64CLZV(v *ssa.Value) bool {
+	v_0 := v.Args[0]
+	// match: (CLZV (NORconst [0] x))
+	// result: (CLOV x)
+	for {
+		if v_0.Op != ssaop.OpLOONG64NORconst || ssa.AuxIntToInt64(v_0.AuxInt) != 0 {
+			break
+		}
+		x := v_0.Args[0]
+		v.Reset(ssaop.OpLOONG64CLOV)
+		v.AddArg(x)
+		return true
+	}
+	return false
+}
+func rewriteValue_OpLOONG64CLZW(v *ssa.Value) bool {
+	v_0 := v.Args[0]
+	// match: (CLZW (NORconst [0] x))
+	// result: (CLOW x)
+	for {
+		if v_0.Op != ssaop.OpLOONG64NORconst || ssa.AuxIntToInt64(v_0.AuxInt) != 0 {
+			break
+		}
+		x := v_0.Args[0]
+		v.Reset(ssaop.OpLOONG64CLOW)
+		v.AddArg(x)
+		return true
+	}
+	return false
+}
+func rewriteValue_OpLOONG64CTZV(v *ssa.Value) bool {
+	v_0 := v.Args[0]
+	// match: (CTZV (NORconst [0] x))
+	// result: (CTOV x)
+	for {
+		if v_0.Op != ssaop.OpLOONG64NORconst || ssa.AuxIntToInt64(v_0.AuxInt) != 0 {
+			break
+		}
+		x := v_0.Args[0]
+		v.Reset(ssaop.OpLOONG64CTOV)
+		v.AddArg(x)
+		return true
+	}
+	return false
+}
+func rewriteValue_OpLOONG64CTZW(v *ssa.Value) bool {
+	v_0 := v.Args[0]
+	// match: (CTZW (NORconst [0] x))
+	// result: (CTOW x)
+	for {
+		if v_0.Op != ssaop.OpLOONG64NORconst || ssa.AuxIntToInt64(v_0.AuxInt) != 0 {
+			break
+		}
+		x := v_0.Args[0]
+		v.Reset(ssaop.OpLOONG64CTOW)
 		v.AddArg(x)
 		return true
 	}
