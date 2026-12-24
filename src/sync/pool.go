@@ -36,6 +36,11 @@ import (
 // load (when many goroutines are actively printing) and shrinks when
 // quiescent.
 //
+// Items stored in a Pool should have roughly similar memory cost. If an
+// item can grow without bound, such as a bytes.Buffer, drop unusually
+// large items instead of returning them with Put; otherwise a rare large
+// item can be retained in the Pool and reused for many small operations.
+//
 // On the other hand, a free list maintained as part of a short-lived object is
 // not a suitable use for a Pool, since the overhead does not amortize well in
 // that scenario. It is more efficient to have such objects implement their own
