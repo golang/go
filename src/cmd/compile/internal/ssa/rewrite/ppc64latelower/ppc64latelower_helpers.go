@@ -75,7 +75,9 @@ func convertPPC64RldiclAndccconst(sauxint int64) int64 {
 // be merged, and returns an encoded rotate+mask value of the combined RLDICL.
 func mergePPC64RLDICLandSRDconst(encoded, s int64) int64 {
 	mb := s
-	r := 64 - s
+	// A right shift by s is a rotate left by 64-s. A shift by 0, which
+	// later passes such as sccp can leave behind, is a rotate by 0, not 64.
+	r := (64 - s) & 63
 	// A larger mb is a smaller mask.
 	if (encoded>>8)&0xFF < mb {
 		encoded = (encoded &^ 0xFF00) | mb<<8
