@@ -42,6 +42,15 @@ func TestLargeText(t *testing.T) {
 		"arm":     "\tMOVW\tR0,R1\n",
 	}
 	inst := instOnArch[buildcfg.GOARCH]
+	// A small function placed after all of the large ones. main calls it
+	// unconditionally, and the call is a forward call within the package
+	// that is too far for a direct branch, so it needs a trampoline
+	// (issue 84212).
+	farOnArch := map[string]string{
+		"ppc64":   "TEXT ·far(SB),$0-8\n\tMOVD\t$42,R3\n\tMOVD\tR3,ret+0(FP)\n\tRET\n",
+		"ppc64le": "TEXT ·far(SB),$0-8\n\tMOVD\t$42,R3\n\tMOVD\tR3,ret+0(FP)\n\tRET\n",
+		"arm":     "TEXT ·far(SB),$0-4\n\tMOVW\t$42,R0\n\tMOVW\tR0,ret+0(FP)\n\tRET\n",
+	}
 	for j := 0; j < FN; j++ {
 		testname := fmt.Sprintf("bigfn%d", j)
 		fmt.Fprintf(&w, "TEXT ·%s(SB),$0\n", testname)
@@ -49,6 +58,9 @@ func TestLargeText(t *testing.T) {
 			w.WriteString(inst)
 		}
 		fmt.Fprintf(&w, "\tRET\n")
+		if j == FN-1 {
+			w.WriteString(farOnArch[buildcfg.GOARCH])
+		}
 		err := os.WriteFile(tmpdir+"/"+testname+".s", w.Bytes(), 0666)
 		if err != nil {
 			t.Fatalf("can't write output: %v\n", err)
@@ -64,6 +76,7 @@ func TestLargeText(t *testing.T) {
 	for i := 0; i < FN; i++ {
 		fmt.Fprintf(&w, "func bigfn%d()\n", i)
 	}
+	fmt.Fprintf(&w, "func far() int\n")
 	fmt.Fprintf(&w, "\nfunc main() {\n")
 
 	// There are lots of dummy code generated in the .s files just to generate a lot
@@ -73,6 +86,9 @@ func TestLargeText(t *testing.T) {
 	for i := 0; i < FN; i++ {
 		fmt.Fprintf(&w, "\t\tbigfn%d()\n", i)
 	}
+	fmt.Fprintf(&w, "\t}\n")
+	fmt.Fprintf(&w, "\tif got := far(); got != 42 {\n")
+	fmt.Fprintf(&w, "\t\tpanic(fmt.Sprintf(\"far() = %%d, want 42\", got))\n")
 	fmt.Fprintf(&w, "\t}\n")
 	fmt.Fprintf(&w, "\tfmt.Printf(\"PASS\\n\")\n")
 	fmt.Fprintf(&w, "}")

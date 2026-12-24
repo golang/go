@@ -1257,25 +1257,20 @@ func gentramp(ctxt *ld.Link, ldr *loader.Loader, tramp *loader.SymbolBuilder, ta
 		o1 = uint32(OP_LIS_R12)      // lis  r12,targetaddr hi
 		o2 = uint32(OP_ADDI_R12_R12) // addi r12,r12,targetaddr lo
 
-		t := ldr.SymValue(target)
-		if t == 0 || r2Valid(ctxt) || ctxt.IsExternal() {
-			// Target address is unknown, generate relocations
-			r, _ := tramp.AddRel(objabi.R_ADDRPOWER)
-			if r2Valid(ctxt) {
-				// Use a TOC relative address if R2 holds the TOC pointer
-				o1 |= uint32(2 << 16) // Transform lis r31,ha into addis r31,r2,ha
-				r.SetType(objabi.R_ADDRPOWER_TOCREL)
-			}
-			r.SetOff(0)
-			r.SetSiz(8) // generates 2 relocations: HA + LO
-			r.SetSym(target)
-			r.SetAdd(offset)
-		} else {
-			// The target address is known, resolve it
-			t += offset
-			o1 |= (uint32(t) + 0x8000) >> 16 // HA
-			o2 |= uint32(t) & 0xFFFF         // LO
+		// Always use a relocation, even if the target already has an
+		// address: textaddress assigns temporary addresses to the text
+		// of the current package before laying it out, so the target's
+		// address may not be final yet.
+		r, _ := tramp.AddRel(objabi.R_ADDRPOWER)
+		if r2Valid(ctxt) {
+			// Use a TOC relative address if R2 holds the TOC pointer
+			o1 |= uint32(2 << 16) // Transform lis r31,ha into addis r31,r2,ha
+			r.SetType(objabi.R_ADDRPOWER_TOCREL)
 		}
+		r.SetOff(0)
+		r.SetSiz(8) // generates 2 relocations: HA + LO
+		r.SetSym(target)
+		r.SetAdd(offset)
 	}
 
 	o3 := uint32(OP_MTCTR_R12) // mtctr r12
