@@ -792,6 +792,30 @@ func TestDialTCPDefaultKeepAlive(t *testing.T) {
 	}
 }
 
+func TestRoundDurationUp(t *testing.T) {
+	const maxDuration = 1<<63 - 1
+	// last is the largest d for which d + (time.Second - 1) fits in a Duration.
+	const last = maxDuration - (time.Second - 1)
+	for _, tt := range []struct {
+		d, to, want time.Duration
+	}{
+		{-time.Millisecond - 1, time.Millisecond, -1},
+		{-time.Millisecond, time.Millisecond, -1},
+		{-1, time.Millisecond, 0},
+		{0, time.Second, 0},
+		{time.Second, time.Second, 1},
+		{time.Second + 1, time.Second, 2},
+		{last, time.Second, 9_223_372_036},
+		{last + 1, time.Second, 9_223_372_036},
+		{maxDuration, time.Second, 9_223_372_037},
+		{maxDuration, time.Millisecond, 9_223_372_036_855},
+	} {
+		if got := roundDurationUp(tt.d, tt.to); got != tt.want {
+			t.Errorf("roundDurationUp(%v, %v) = %d, want %d", tt.d, tt.to, got, tt.want)
+		}
+	}
+}
+
 func TestTCPListenAfterClose(t *testing.T) {
 	// Regression test for https://go.dev/issue/50216:
 	// after calling Close on a Listener, the fake net implementation would
