@@ -307,6 +307,52 @@ func testFSRedirect(t *testing.T, mode testMode) {
 	}
 }
 
+// Issue #83462: the relative redirects FileServer sends must be escaped.
+func TestFileServerRedirectEscapesNames(t *testing.T) {
+	fsys := fstest.MapFS{}
+	for _, name := range []string{"测试", "a?b", "a#b", "a%b", "a b", "a:b"} {
+		fsys[name+"/index.html"] = &fstest.MapFile{Data: []byte("index")}
+		fsys["file"+name] = &fstest.MapFile{Data: []byte("file")}
+	}
+	h := FileServer(FS(fsys))
+	for _, tt := range []struct {
+		path, location, resolved string
+	}{
+		{"/%E6%B5%8B%E8%AF%95", "%E6%B5%8B%E8%AF%95/", "/测试/"},
+		{"/file%E6%B5%8B%E8%AF%95/", "../file%E6%B5%8B%E8%AF%95", "/file测试"},
+		{"/%E6%B5%8B%E8%AF%95/index.html", "./", "/测试/"},
+		{"/a%3Fb", "a%3Fb/", "/a?b/"},
+		{"/a%3Fb?x=1", "a%3Fb/?x=1", "/a?b/"},
+		{"/filea%3Fb/", "../filea%3Fb", "/filea?b"},
+		{"/a%23b", "a%23b/", "/a#b/"},
+		{"/a%25b", "a%25b/", "/a%b/"},
+		{"/filea%25b/", "../filea%25b", "/filea%b"},
+		{"/a%20b", "a%20b/", "/a b/"},
+		{"/a:b", "./a:b/", "/a:b/"},
+		{"/filea:b/", "../filea:b", "/filea:b"},
+	} {
+		req := httptest.NewRequest("GET", tt.path, nil)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != StatusMovedPermanently {
+			t.Errorf("GET %s: status %d, want %d", tt.path, rec.Code, StatusMovedPermanently)
+			continue
+		}
+		loc := rec.Header().Get("Location")
+		if loc != tt.location {
+			t.Errorf("GET %s: Location %q, want %q", tt.path, loc, tt.location)
+		}
+		ref, err := url.Parse(loc)
+		if err != nil {
+			t.Errorf("GET %s: Location %q: %v", tt.path, loc, err)
+			continue
+		}
+		if got := req.URL.ResolveReference(ref).Path; got != tt.resolved {
+			t.Errorf("GET %s: Location %q resolves to %q, want %q", tt.path, loc, got, tt.resolved)
+		}
+	}
+}
+
 type testFileSystem struct {
 	open func(name string) (File, error)
 }
