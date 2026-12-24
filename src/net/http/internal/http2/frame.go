@@ -1926,7 +1926,7 @@ func (fr *Framer) readMetaFrame(hf *HeadersFrame) (Frame, error) {
 		// exceeded the max header list size (if so, both budgets are 0), or a
 		// frame whose encoded size is more than twice the remaining header
 		// list bytes we're willing to accept.
-		if int64(len(frag)) > 2*int64(headers.remainSize+trailers.remainSize) {
+		if int64(len(frag)) > 2*(int64(headers.remainSize)+int64(trailers.remainSize)) {
 			if VerboseLogs {
 				log.Printf("http2: header list too large")
 			}
