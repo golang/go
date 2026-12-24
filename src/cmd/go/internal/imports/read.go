@@ -150,15 +150,19 @@ func (r *importReader) readKeyword(kw string) {
 
 // readIdent reads an identifier from the input.
 // If an identifier is not present, readIdent records a syntax error.
-func (r *importReader) readIdent() {
+func (r *importReader) readIdent() string {
 	c := r.peekByte(true)
 	if !isIdent(c) {
 		r.syntaxError()
-		return
+		return ""
 	}
+	start := len(r.buf) - 1
+	end := len(r.buf)
 	for isIdent(r.peekByte(false)) {
+		end = len(r.buf)
 		r.peek = 0
 	}
+	return string(r.buf[start:end])
 }
 
 // readString reads a quoted string literal from the input.
@@ -227,10 +231,15 @@ func ReadComments(f io.Reader) ([]byte, error) {
 // ReadImports is like io.ReadAll, except that it expects a Go file as input
 // and stops reading the input once the imports have completed.
 func ReadImports(f io.Reader, reportSyntaxError bool, imports *[]string) ([]byte, error) {
+	data, _, err := readImports(f, reportSyntaxError, imports)
+	return data, err
+}
+
+func readImports(f io.Reader, reportSyntaxError bool, imports *[]string) (data []byte, pkgName string, err error) {
 	r := newImportReader(bufio.NewReader(f))
 
 	r.readKeyword("package")
-	r.readIdent()
+	pkgName = r.readIdent()
 	for r.peekByte(true) == 'i' {
 		r.readKeyword("import")
 		if r.peekByte(true) == '(' {
@@ -247,17 +256,18 @@ func ReadImports(f io.Reader, reportSyntaxError bool, imports *[]string) ([]byte
 	// If we stopped successfully before EOF, we read a byte that told us we were done.
 	// Return all but that last byte, which would cause a syntax error if we let it through.
 	if r.err == nil && !r.eof {
-		return r.buf[:len(r.buf)-1], nil
+		return r.buf[:len(r.buf)-1], pkgName, nil
 	}
 
 	// If we stopped for a syntax error, consume the whole file so that
 	// we are sure we don't change the errors that go/parser returns.
 	if r.err == errSyntax && !reportSyntaxError {
+		pkgName = ""
 		r.err = nil
 		for r.err == nil && !r.eof {
 			r.readByte()
 		}
 	}
 
-	return r.buf, r.err
+	return r.buf, pkgName, r.err
 }
