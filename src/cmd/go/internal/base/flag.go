@@ -79,7 +79,11 @@ func AddModCommonFlags(flags *flag.FlagSet) {
 }
 
 func ChdirFlag(s string) error {
-	// main handles -C by removing it from the command line.
-	// If we see one during flag parsing, that's an error.
+	// main handles -C by removing it from the command line, except for -C=off,
+	// which main leaves in place for child toolchains and records via cfg.ChdirOff.
+	if s == "off" && cfg.ChdirOff {
+		return nil
+	}
+	// If we see any other -C during flag parsing, that's an error.
 	return fmt.Errorf("-C flag must be first flag on command line")
 }
