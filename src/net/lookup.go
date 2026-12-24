@@ -182,6 +182,7 @@ func (r *Resolver) getLookupGroup() *singleflight.Group {
 
 // LookupHost looks up the given host using the local resolver.
 // It returns a slice of that host's addresses.
+// If the returned error is nil, the slice contains at least one address.
 //
 // LookupHost uses [context.Background] internally; to specify the context, use
 // [Resolver.LookupHost].
@@ -191,6 +192,7 @@ func LookupHost(host string) (addrs []string, err error) {
 
 // LookupHost looks up the given host using the local resolver.
 // It returns a slice of that host's addresses.
+// If the returned error is nil, the slice contains at least one address.
 func (r *Resolver) LookupHost(ctx context.Context, host string) (addrs []string, err error) {
 	// Make sure that no matter what we do later, host=="" is rejected.
 	if host == "" {
@@ -204,6 +206,7 @@ func (r *Resolver) LookupHost(ctx context.Context, host string) (addrs []string,
 
 // LookupIP looks up host using the local resolver.
 // It returns a slice of that host's IPv4 and IPv6 addresses.
+// If the returned error is nil, the slice contains at least one address.
 func LookupIP(host string) ([]IP, error) {
 	addrs, err := DefaultResolver.LookupIPAddr(context.Background(), host)
 	if err != nil {
@@ -218,6 +221,7 @@ func LookupIP(host string) ([]IP, error) {
 
 // LookupIPAddr looks up host using the local resolver.
 // It returns a slice of that host's IPv4 and IPv6 addresses.
+// If the returned error is nil, the slice contains at least one address.
 func (r *Resolver) LookupIPAddr(ctx context.Context, host string) ([]IPAddr, error) {
 	return r.lookupIPAddr(ctx, "ip", host)
 }
@@ -226,6 +230,7 @@ func (r *Resolver) LookupIPAddr(ctx context.Context, host string) ([]IPAddr, err
 // It returns a slice of that host's IP addresses of the type specified by
 // network.
 // network must be one of "ip", "ip4" or "ip6".
+// If the returned error is nil, the slice contains at least one address.
 func (r *Resolver) LookupIP(ctx context.Context, network, host string) ([]IP, error) {
 	addrs, err := r.lookupIPAddrList(ctx, network, host)
 	if err != nil {
@@ -260,6 +265,7 @@ func (r *Resolver) lookupIPAddrList(ctx context.Context, network, host string) (
 // It returns a slice of that host's IP addresses of the type specified by
 // network.
 // The network must be one of "ip", "ip4" or "ip6".
+// If the returned error is nil, the slice contains at least one address.
 func (r *Resolver) LookupNetIP(ctx context.Context, network, host string) ([]netip.Addr, error) {
 	// TODO(bradfitz): make this efficient, making the internal net package
 	// type throughout be netip.Addr and only converting to the net.IP slice
