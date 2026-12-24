@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 
+	"encoding/json/internal/jsonflags"
 	"encoding/json/internal/jsonwire"
 	"encoding/json/jsontext"
 	jsonv2 "encoding/json/v2"
@@ -264,7 +265,21 @@ func (n *Number) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
 	case '"':
 		verbatim := jsonwire.ConsumeSimpleString(val) == len(val)
 		val = jsonwire.UnquoteMayCopy(val, verbatim)
-		if n, err := jsonwire.ConsumeNumber(val); n != len(val) || err != nil {
+		flags := &export.Decoder(dec).Flags
+		if flags.Get(jsonflags.StringTag) && flags.Get(jsonflags.StringifyWithLegacySemantics) {
+			// v1 removes the tag's outer quotes before decoding a Number,
+			// which itself accepts both a number and a quoted number.
+			if string(val) == "null" {
+				if !flags.Get(jsonflags.MergeWithLegacySemantics) {
+					*n = ""
+				}
+				return nil
+			}
+			if len(val) > 0 && val[0] == '"' {
+				val, err = jsonwire.AppendUnquote(nil, val)
+			}
+		}
+		if size, numErr := jsonwire.ConsumeNumber(val); err != nil || size != len(val) || numErr != nil {
 			return &jsonv2.SemanticError{JSONKind: val0.Kind(), JSONValue: val0.Clone(), GoType: numberType, Err: strconv.ErrSyntax}
 		}
 		*n = Number(val)
