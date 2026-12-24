@@ -1,0 +1,58 @@
+# Test 'go list -m -u=patch' and 'go list -m -u=major'.
+
+# Populate go.sum.
+go list -m -mod=mod all
+
+# -u reports the latest release.
+go list -m -u rsc.io/quote
+stdout '^rsc.io/quote v1.2.0 \[v1\.5\.2\]$'
+
+# -u=patch reports the latest patch release instead.
+go list -m -u=patch rsc.io/quote
+stdout '^rsc.io/quote v1.2.0 \[v1\.2\.1\]$'
+
+# -u=major also reports the latest release of the newest major version.
+go list -m -u=major rsc.io/quote
+stdout '^rsc.io/quote v1.2.0 \[v1\.5\.2\] \[rsc.io/quote/v3 v3\.0\.0\]$'
+go list -m -u=major -f '{{.Update.Version}} {{.MajorUpdate.Path}} {{.MajorUpdate.Version}}' rsc.io/quote
+stdout '^v1.5.2 rsc.io/quote/v3 v3.0.0$'
+go list -m -u=major -json rsc.io/quote
+stdout '"MajorUpdate": {'
+stdout '"Path": "rsc.io/quote/v3"'
+
+# Only -u=major sets MajorUpdate.
+go list -m -u -f '{{if .MajorUpdate}}{{.MajorUpdate.Path}}{{else}}none{{end}}' rsc.io/quote
+stdout '^none$'
+
+# A module on its newest major version has no MajorUpdate.
+go list -m -u=major rsc.io/quote/v3
+stdout '^rsc.io/quote/v3 v3.0.0$'
+
+# The search for newer major versions starts after a +incompatible version,
+# whether it is the current version or the update.
+go list -m -u=major example.com/majorincompat
+stdout '^example.com/majorincompat v3.0.0\+incompatible \[example.com/majorincompat/v4 v4\.0\.0\]$'
+go list -m -u=major example.com/majorincompat@v1.0.0
+stdout '^example.com/majorincompat v1.0.0 \[v3\.0\.0\+incompatible\] \[example.com/majorincompat/v4 v4\.0\.0\]$'
+
+# gopkg.in paths name the major version with a .vN suffix.
+go list -m -u=major gopkg.in/majorupdate.v1
+stdout '^gopkg.in/majorupdate.v1 v1.0.0 \[gopkg.in/majorupdate.v2 v2\.0\.0\]$'
+
+# -u=false turns -u off, and other values are rejected.
+go list -m -u=false rsc.io/quote
+stdout '^rsc.io/quote v1.2.0$'
+! go list -m -u=minor rsc.io/quote
+stderr '^go: unknown upgrade flag -u=minor$'
+
+-- go.mod --
+module x
+
+go 1.21
+
+require (
+	example.com/majorincompat v3.0.0+incompatible
+	gopkg.in/majorupdate.v1 v1.0.0
+	rsc.io/quote v1.2.0
+	rsc.io/quote/v3 v3.0.0
+)
