@@ -472,12 +472,11 @@ func ListenTCP(network string, laddr *TCPAddr) (*TCPListener, error) {
 	return ln, nil
 }
 
-// roundDurationUp returns d/to rounded up for d >= 0 and to > 0.
-func roundDurationUp(d time.Duration, to time.Duration) time.Duration {
-	if d > 0 {
-		// Subtract before dividing to avoid overflow for large durations.
-		return (d-1)/to + 1
+// roundDurationUp returns d/to rounded up. The divisor to must be positive.
+func roundDurationUp(d, to time.Duration) time.Duration {
+	q := d / to
+	if d%to > 0 {
+		q++
 	}
-	// Preserve the handling of negative keep-alive intervals on Solaris.
-	return (d + to - 1) / to
+	return q
 }

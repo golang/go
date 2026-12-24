@@ -799,6 +799,8 @@ func TestRoundDurationUp(t *testing.T) {
 	for _, tt := range []struct {
 		d, to, want time.Duration
 	}{
+		{-time.Millisecond - 1, time.Millisecond, -1},
+		{-time.Millisecond, time.Millisecond, -1},
 		{-1, time.Millisecond, 0},
 		{0, time.Second, 0},
 		{time.Second, time.Second, 1},
