@@ -28,6 +28,9 @@ var v7 = S{}
 // Test that #define'd type is fully defined
 var _ = issue38649{X: 0}
 
+// Test that #cgo CFLAGS and CPPFLAGS are honored in -godefs mode.
+var _ = Issue41072{A: 1, B: 2}
+
 // Test that prefixes do not cause duplicate field names.
 var _ = Issue48396{Fd: 1, Bpf_fd: 2}
 
@@ -50,6 +53,11 @@ func main() {
 	check("Short1")
 	check("Short2")
 	check("Short3")
+
+	if Issue41072Const != 42 || Issue41072Cond != 1 || Issue41072Header != 7 {
+		fmt.Fprintf(os.Stderr, "unexpected issue41072 constants: const=%d cond=%d header=%d\n", Issue41072Const, Issue41072Cond, Issue41072Header)
+		pass = false
+	}
 
 	if !pass {
 		os.Exit(1)

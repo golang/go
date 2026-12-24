@@ -79,8 +79,10 @@ func cname(s string) string {
 // ProcessCgoDirectives processes the import C preamble:
 //  1. discards all #cgo CFLAGS, LDFLAGS, nocallback and noescape directives,
 //     so they don't make their way into _cgo_export.h.
-//  2. parse the nocallback and noescape directives.
-func (f *File) ProcessCgoDirectives(p *Package) {
+//  2. parses the nocallback and noescape directives.
+//  3. in -gen-binding and -godefs modes, parses #cgo flag directives and adds
+//     them to p.
+func (f *File) ProcessCgoDirectives(p *Package, srcDir string) {
 	linesIn := strings.Split(f.Preamble, "\n")
 	linesOut := make([]string, 0, len(linesIn))
 	f.NoCallbacks = make(map[string]bool)
@@ -104,7 +106,7 @@ func (f *File) ProcessCgoDirectives(p *Package) {
 				continue
 			}
 
-			if *genBinding {
+			if *genBinding || *godefs {
 				verb, flags, matched, ok := parseCgoDirective(l)
 				if !ok {
 					fatalf("invalid #cgo line: %s", line)
@@ -113,16 +115,19 @@ func (f *File) ProcessCgoDirectives(p *Package) {
 					continue
 				}
 				if verb == "pkg-config" {
-					fatalf("-gen-binding does not support #cgo pkg-config")
+					if *genBinding {
+						fatalf("-gen-binding does not support #cgo pkg-config")
+					}
+					fatalf("-godefs does not support #cgo pkg-config")
 				}
 				args, err := splitQuoted(flags)
 				if err != nil {
 					fatalf("invalid #cgo %s: %v", verb, err)
 				}
-				if f.gen != nil && f.gen.srcDir != "" {
-					srcDir := filepath.ToSlash(f.gen.srcDir)
+				if srcDir != "" {
+					slashDir := filepath.ToSlash(srcDir)
 					for i, arg := range args {
-						args[i] = strings.ReplaceAll(arg, "${SRCDIR}", srcDir)
+						args[i] = strings.ReplaceAll(arg, "${SRCDIR}", slashDir)
 					}
 				}
 				if len(args) > 0 {
