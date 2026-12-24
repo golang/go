@@ -461,3 +461,54 @@ type S struct {
 	}
 	wg.Wait()
 }
+
+// TestIssue84178 checks that a generic alias referred to from a method
+// of its own aliased type round-trips.
+func TestIssue84178(t *testing.T) {
+	const src = `package p
+
+type N struct{}
+
+type A[T any] = N
+
+func (N) M() A[int] { return N{} }
+
+type B = N2
+
+type N2 struct{}
+
+func (N2) M() B { return N2{} }
+`
+	fset := token.NewFileSet()
+	f, err := goparser.ParseFile(fset, "p.go", src, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pkg1, err := new(types.Config).Check("p", fset, []*ast.File{f}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := exportdata.Encode(fset, pkg1, exportdata.EncodeOptions{})
+	if err != nil {
+		t.Fatalf("export: %v", err)
+	}
+	pkg2, err := exportdata.Decode(token.NewFileSet(), "p", data, exportdata.PackagesFromMap(make(map[string]*types.Package)), exportdata.DecodeOptions{})
+	if err != nil {
+		t.Fatalf("import: %v", err)
+	}
+	for _, name := range []string{"A", "B"} {
+		alias, ok := pkg2.Scope().Lookup(name).Type().(*types.Alias)
+		if !ok {
+			t.Fatalf("%s is %T, want *types.Alias", name, pkg2.Scope().Lookup(name).Type())
+		}
+		named := types.Unalias(alias).(*types.Named)
+		res := named.Method(0).Signature().Results().At(0).Type().(*types.Alias)
+		// The result type must refer to the declared alias.
+		if got := res.Origin().Obj(); got != alias.Obj() {
+			t.Errorf("%s.M result refers to %v (%p), want declared %v (%p)", named, got, got, alias.Obj(), alias.Obj())
+		}
+	}
+	if got, want := types.ObjectString(pkg2.Scope().Lookup("A"), types.RelativeTo(pkg2)), "type A[T any] = N"; got != want {
+		t.Errorf("A = %q, want %q", got, want)
+	}
+}
