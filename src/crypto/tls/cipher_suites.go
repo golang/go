@@ -361,7 +361,9 @@ var disabledCipherSuites = map[uint16]bool{
 
 var (
 	// Keep in sync with crypto/internal/fips140/aes/gcm.supportsAESGCM.
-	hasGCMAsmAMD64   = cpu.X86.HasAES && cpu.X86.HasPCLMULQDQ && cpu.X86.HasSSE41 && cpu.X86.HasSSSE3
+	// The X86 flags are also set on 386, which has no AES-GCM assembly.
+	hasGCMAsmAMD64 = runtime.GOARCH == "amd64" && cpu.X86.HasAES && cpu.X86.HasPCLMULQDQ &&
+		cpu.X86.HasSSE41 && cpu.X86.HasSSSE3
 	hasGCMAsmARM64   = cpu.ARM64.HasAES && cpu.ARM64.HasPMULL
 	hasGCMAsmS390X   = cpu.S390X.HasAES && cpu.S390X.HasAESCTR && cpu.S390X.HasGHASH
 	hasGCMAsmPPC64   = runtime.GOARCH == "ppc64" || runtime.GOARCH == "ppc64le"
