@@ -79,171 +79,172 @@ var runtimeDecls = [...]struct {
 	{"concatstring4", funcTag, 38},
 	{"concatstring5", funcTag, 39},
 	{"concatstrings", funcTag, 41},
-	{"concatbyte2", funcTag, 43},
-	{"concatbyte3", funcTag, 44},
-	{"concatbyte4", funcTag, 45},
-	{"concatbyte5", funcTag, 46},
-	{"concatbytes", funcTag, 47},
-	{"cmpstring", funcTag, 48},
-	{"intstring", funcTag, 51},
-	{"slicebytetostring", funcTag, 52},
-	{"slicebytetostringtmp", funcTag, 53},
-	{"slicerunetostring", funcTag, 56},
-	{"stringtoslicebyte", funcTag, 57},
-	{"stringtoslicerune", funcTag, 60},
-	{"slicecopy", funcTag, 61},
-	{"decoderune", funcTag, 62},
-	{"countrunes", funcTag, 63},
-	{"convT", funcTag, 64},
-	{"convTnoptr", funcTag, 64},
-	{"convT16", funcTag, 66},
-	{"convT32", funcTag, 68},
-	{"convT64", funcTag, 69},
-	{"convTstring", funcTag, 70},
-	{"convTslice", funcTag, 73},
-	{"assertE2I", funcTag, 74},
-	{"assertE2I2", funcTag, 74},
-	{"panicdottypeE", funcTag, 75},
-	{"panicdottypeI", funcTag, 75},
-	{"panicnildottype", funcTag, 76},
-	{"typeAssert", funcTag, 74},
-	{"interfaceSwitch", funcTag, 77},
-	{"ifaceeq", funcTag, 79},
-	{"efaceeq", funcTag, 79},
-	{"panicrangestate", funcTag, 80},
+	{"concatstringstmp", funcTag, 43},
+	{"concatbyte2", funcTag, 45},
+	{"concatbyte3", funcTag, 46},
+	{"concatbyte4", funcTag, 47},
+	{"concatbyte5", funcTag, 48},
+	{"concatbytes", funcTag, 49},
+	{"cmpstring", funcTag, 50},
+	{"intstring", funcTag, 53},
+	{"slicebytetostring", funcTag, 54},
+	{"slicebytetostringtmp", funcTag, 55},
+	{"slicerunetostring", funcTag, 58},
+	{"stringtoslicebyte", funcTag, 59},
+	{"stringtoslicerune", funcTag, 62},
+	{"slicecopy", funcTag, 63},
+	{"decoderune", funcTag, 64},
+	{"countrunes", funcTag, 65},
+	{"convT", funcTag, 66},
+	{"convTnoptr", funcTag, 66},
+	{"convT16", funcTag, 68},
+	{"convT32", funcTag, 69},
+	{"convT64", funcTag, 70},
+	{"convTstring", funcTag, 71},
+	{"convTslice", funcTag, 74},
+	{"assertE2I", funcTag, 75},
+	{"assertE2I2", funcTag, 75},
+	{"panicdottypeE", funcTag, 76},
+	{"panicdottypeI", funcTag, 76},
+	{"panicnildottype", funcTag, 77},
+	{"typeAssert", funcTag, 75},
+	{"interfaceSwitch", funcTag, 78},
+	{"ifaceeq", funcTag, 80},
+	{"efaceeq", funcTag, 80},
+	{"panicrangestate", funcTag, 81},
 	{"deferrangefunc", funcTag, 12},
-	{"gorecoverat", funcTag, 81},
+	{"gorecoverat", funcTag, 82},
 	{"recoverrangefunc", funcTag, 12},
-	{"rand", funcTag, 82},
-	{"rand32", funcTag, 83},
-	{"makemap64", funcTag, 85},
-	{"makemap", funcTag, 86},
-	{"makemap_small", funcTag, 87},
-	{"mapaccess1", funcTag, 88},
-	{"mapaccess1_fast32", funcTag, 89},
-	{"mapaccess1_fast64", funcTag, 90},
-	{"mapaccess1_faststr", funcTag, 91},
-	{"mapaccess1_fat", funcTag, 92},
-	{"mapaccess2", funcTag, 93},
-	{"mapaccess2_fast32", funcTag, 94},
-	{"mapaccess2_fast64", funcTag, 95},
-	{"mapaccess2_faststr", funcTag, 96},
-	{"mapaccess2_fat", funcTag, 97},
-	{"mapassign", funcTag, 88},
-	{"mapassign_fast32", funcTag, 89},
-	{"mapassign_fast32ptr", funcTag, 98},
-	{"mapassign_fast64", funcTag, 90},
-	{"mapassign_fast64ptr", funcTag, 98},
-	{"mapassign_faststr", funcTag, 91},
-	{"mapIterStart", funcTag, 99},
-	{"mapdelete", funcTag, 99},
-	{"mapdelete_fast32", funcTag, 100},
-	{"mapdelete_fast64", funcTag, 101},
-	{"mapdelete_faststr", funcTag, 102},
-	{"mapIterNext", funcTag, 103},
-	{"mapclear", funcTag, 104},
-	{"makechan64", funcTag, 106},
-	{"makechan", funcTag, 107},
-	{"chanrecv1", funcTag, 109},
-	{"chanrecv2", funcTag, 110},
-	{"chansend1", funcTag, 112},
-	{"closechan", funcTag, 113},
-	{"chanlen", funcTag, 114},
-	{"chancap", funcTag, 114},
-	{"writeBarrier", varTag, 116},
-	{"typedmemmove", funcTag, 117},
-	{"typedmemclr", funcTag, 118},
-	{"typedslicecopy", funcTag, 119},
-	{"selectnbsend", funcTag, 120},
-	{"selectnbrecv", funcTag, 121},
-	{"selectsetpc", funcTag, 122},
-	{"selectgo", funcTag, 123},
+	{"rand", funcTag, 83},
+	{"rand32", funcTag, 84},
+	{"makemap64", funcTag, 86},
+	{"makemap", funcTag, 87},
+	{"makemap_small", funcTag, 88},
+	{"mapaccess1", funcTag, 89},
+	{"mapaccess1_fast32", funcTag, 90},
+	{"mapaccess1_fast64", funcTag, 91},
+	{"mapaccess1_faststr", funcTag, 92},
+	{"mapaccess1_fat", funcTag, 93},
+	{"mapaccess2", funcTag, 94},
+	{"mapaccess2_fast32", funcTag, 95},
+	{"mapaccess2_fast64", funcTag, 96},
+	{"mapaccess2_faststr", funcTag, 97},
+	{"mapaccess2_fat", funcTag, 98},
+	{"mapassign", funcTag, 89},
+	{"mapassign_fast32", funcTag, 90},
+	{"mapassign_fast32ptr", funcTag, 99},
+	{"mapassign_fast64", funcTag, 91},
+	{"mapassign_fast64ptr", funcTag, 99},
+	{"mapassign_faststr", funcTag, 92},
+	{"mapIterStart", funcTag, 100},
+	{"mapdelete", funcTag, 100},
+	{"mapdelete_fast32", funcTag, 101},
+	{"mapdelete_fast64", funcTag, 102},
+	{"mapdelete_faststr", funcTag, 103},
+	{"mapIterNext", funcTag, 104},
+	{"mapclear", funcTag, 105},
+	{"makechan64", funcTag, 107},
+	{"makechan", funcTag, 108},
+	{"chanrecv1", funcTag, 110},
+	{"chanrecv2", funcTag, 111},
+	{"chansend1", funcTag, 113},
+	{"closechan", funcTag, 114},
+	{"chanlen", funcTag, 115},
+	{"chancap", funcTag, 115},
+	{"writeBarrier", varTag, 117},
+	{"typedmemmove", funcTag, 118},
+	{"typedmemclr", funcTag, 119},
+	{"typedslicecopy", funcTag, 120},
+	{"selectnbsend", funcTag, 121},
+	{"selectnbrecv", funcTag, 122},
+	{"selectsetpc", funcTag, 123},
+	{"selectgo", funcTag, 124},
 	{"block", funcTag, 9},
-	{"makeslice", funcTag, 124},
-	{"makeslice64", funcTag, 125},
-	{"makeslicecopy", funcTag, 126},
-	{"growslice", funcTag, 128},
-	{"growsliceBuf", funcTag, 129},
-	{"growsliceBufNoAlias", funcTag, 129},
-	{"growsliceNoAlias", funcTag, 128},
-	{"unsafeslicecheckptr", funcTag, 130},
+	{"makeslice", funcTag, 125},
+	{"makeslice64", funcTag, 126},
+	{"makeslicecopy", funcTag, 127},
+	{"growslice", funcTag, 129},
+	{"growsliceBuf", funcTag, 130},
+	{"growsliceBufNoAlias", funcTag, 130},
+	{"growsliceNoAlias", funcTag, 129},
+	{"unsafeslicecheckptr", funcTag, 131},
 	{"panicunsafeslicelen", funcTag, 9},
 	{"panicunsafeslicenilptr", funcTag, 9},
-	{"unsafestringcheckptr", funcTag, 131},
+	{"unsafestringcheckptr", funcTag, 132},
 	{"panicunsafestringlen", funcTag, 9},
 	{"panicunsafestringnilptr", funcTag, 9},
-	{"moveSlice", funcTag, 132},
-	{"moveSliceNoScan", funcTag, 133},
-	{"moveSliceNoCap", funcTag, 134},
-	{"moveSliceNoCapNoScan", funcTag, 135},
-	{"memmove", funcTag, 136},
-	{"memclrNoHeapPointers", funcTag, 137},
-	{"memclrHasPointers", funcTag, 137},
-	{"memequal", funcTag, 138},
-	{"memequal0", funcTag, 139},
-	{"memequal8", funcTag, 139},
-	{"memequal16", funcTag, 139},
-	{"memequal32", funcTag, 139},
-	{"memequal64", funcTag, 139},
-	{"memequal128", funcTag, 139},
-	{"f32equal", funcTag, 139},
-	{"f64equal", funcTag, 139},
-	{"c64equal", funcTag, 139},
-	{"c128equal", funcTag, 139},
-	{"strequal", funcTag, 139},
-	{"interequal", funcTag, 139},
-	{"nilinterequal", funcTag, 139},
-	{"memhash", funcTag, 140},
-	{"memhash0", funcTag, 141},
-	{"memhash8", funcTag, 141},
-	{"memhash16", funcTag, 141},
-	{"memhash32", funcTag, 141},
-	{"memhash64", funcTag, 141},
-	{"memhash128", funcTag, 141},
-	{"f32hash", funcTag, 141},
-	{"f64hash", funcTag, 141},
-	{"c64hash", funcTag, 141},
-	{"c128hash", funcTag, 141},
-	{"strhash", funcTag, 141},
-	{"interhash", funcTag, 141},
-	{"nilinterhash", funcTag, 141},
-	{"int64div", funcTag, 142},
-	{"uint64div", funcTag, 143},
-	{"int64mod", funcTag, 142},
-	{"uint64mod", funcTag, 143},
-	{"float64toint64", funcTag, 144},
-	{"float64touint64", funcTag, 145},
-	{"float64touint32", funcTag, 146},
-	{"int64tofloat64", funcTag, 147},
-	{"int64tofloat32", funcTag, 148},
-	{"uint64tofloat64", funcTag, 149},
-	{"uint64tofloat32", funcTag, 150},
-	{"uint32tofloat64", funcTag, 151},
-	{"complex128div", funcTag, 152},
+	{"moveSlice", funcTag, 133},
+	{"moveSliceNoScan", funcTag, 134},
+	{"moveSliceNoCap", funcTag, 135},
+	{"moveSliceNoCapNoScan", funcTag, 136},
+	{"memmove", funcTag, 137},
+	{"memclrNoHeapPointers", funcTag, 138},
+	{"memclrHasPointers", funcTag, 138},
+	{"memequal", funcTag, 139},
+	{"memequal0", funcTag, 140},
+	{"memequal8", funcTag, 140},
+	{"memequal16", funcTag, 140},
+	{"memequal32", funcTag, 140},
+	{"memequal64", funcTag, 140},
+	{"memequal128", funcTag, 140},
+	{"f32equal", funcTag, 140},
+	{"f64equal", funcTag, 140},
+	{"c64equal", funcTag, 140},
+	{"c128equal", funcTag, 140},
+	{"strequal", funcTag, 140},
+	{"interequal", funcTag, 140},
+	{"nilinterequal", funcTag, 140},
+	{"memhash", funcTag, 141},
+	{"memhash0", funcTag, 142},
+	{"memhash8", funcTag, 142},
+	{"memhash16", funcTag, 142},
+	{"memhash32", funcTag, 142},
+	{"memhash64", funcTag, 142},
+	{"memhash128", funcTag, 142},
+	{"f32hash", funcTag, 142},
+	{"f64hash", funcTag, 142},
+	{"c64hash", funcTag, 142},
+	{"c128hash", funcTag, 142},
+	{"strhash", funcTag, 142},
+	{"interhash", funcTag, 142},
+	{"nilinterhash", funcTag, 142},
+	{"int64div", funcTag, 143},
+	{"uint64div", funcTag, 144},
+	{"int64mod", funcTag, 143},
+	{"uint64mod", funcTag, 144},
+	{"float64toint64", funcTag, 145},
+	{"float64touint64", funcTag, 146},
+	{"float64touint32", funcTag, 147},
+	{"int64tofloat64", funcTag, 148},
+	{"int64tofloat32", funcTag, 149},
+	{"uint64tofloat64", funcTag, 150},
+	{"uint64tofloat32", funcTag, 151},
+	{"uint32tofloat64", funcTag, 152},
+	{"complex128div", funcTag, 153},
 	{"racefuncenter", funcTag, 33},
 	{"racefuncexit", funcTag, 9},
 	{"raceread", funcTag, 33},
 	{"racewrite", funcTag, 33},
-	{"racereadrange", funcTag, 153},
-	{"racewriterange", funcTag, 153},
-	{"msanread", funcTag, 153},
-	{"msanwrite", funcTag, 153},
-	{"msanmove", funcTag, 154},
-	{"asanread", funcTag, 153},
-	{"asanwrite", funcTag, 153},
-	{"checkptrAlignment", funcTag, 155},
-	{"checkptrArithmetic", funcTag, 157},
-	{"libfuzzerTraceCmp1", funcTag, 158},
-	{"libfuzzerTraceCmp2", funcTag, 159},
-	{"libfuzzerTraceCmp4", funcTag, 160},
-	{"libfuzzerTraceCmp8", funcTag, 161},
-	{"libfuzzerTraceConstCmp1", funcTag, 158},
-	{"libfuzzerTraceConstCmp2", funcTag, 159},
-	{"libfuzzerTraceConstCmp4", funcTag, 160},
-	{"libfuzzerTraceConstCmp8", funcTag, 161},
-	{"libfuzzerHookStrCmp", funcTag, 162},
-	{"libfuzzerHookEqualFold", funcTag, 162},
-	{"addCovMeta", funcTag, 164},
+	{"racereadrange", funcTag, 154},
+	{"racewriterange", funcTag, 154},
+	{"msanread", funcTag, 154},
+	{"msanwrite", funcTag, 154},
+	{"msanmove", funcTag, 155},
+	{"asanread", funcTag, 154},
+	{"asanwrite", funcTag, 154},
+	{"checkptrAlignment", funcTag, 156},
+	{"checkptrArithmetic", funcTag, 158},
+	{"libfuzzerTraceCmp1", funcTag, 159},
+	{"libfuzzerTraceCmp2", funcTag, 160},
+	{"libfuzzerTraceCmp4", funcTag, 161},
+	{"libfuzzerTraceCmp8", funcTag, 162},
+	{"libfuzzerTraceConstCmp1", funcTag, 159},
+	{"libfuzzerTraceConstCmp2", funcTag, 160},
+	{"libfuzzerTraceConstCmp4", funcTag, 161},
+	{"libfuzzerTraceConstCmp8", funcTag, 162},
+	{"libfuzzerHookStrCmp", funcTag, 163},
+	{"libfuzzerHookEqualFold", funcTag, 163},
+	{"addCovMeta", funcTag, 165},
 	{"x86HasAVX", varTag, 6},
 	{"x86HasFMA", varTag, 6},
 	{"x86HasPOPCNT", varTag, 6},
@@ -256,12 +257,12 @@ var runtimeDecls = [...]struct {
 	{"loong64HasLSX", varTag, 6},
 	{"loong64HasLASX", varTag, 6},
 	{"riscv64HasZbb", varTag, 6},
-	{"asanregisterglobals", funcTag, 137},
+	{"asanregisterglobals", funcTag, 138},
 	{"KeepAlive", funcTag, 11},
 }
 
 func runtimeTypes() []*types.Type {
-	var typs [165]*types.Type
+	var typs [166]*types.Type
 	typs[0] = types.ByteType
 	typs[1] = types.NewPtr(typs[0])
 	typs[2] = types.Types[types.TANY]
@@ -304,129 +305,130 @@ func runtimeTypes() []*types.Type {
 	typs[39] = newSig(params(typs[35], typs[30], typs[30], typs[30], typs[30], typs[30]), params(typs[30]))
 	typs[40] = types.NewSlice(typs[30])
 	typs[41] = newSig(params(typs[35], typs[40]), params(typs[30]))
-	typs[42] = types.NewSlice(typs[0])
-	typs[43] = newSig(params(typs[35], typs[30], typs[30]), params(typs[42]))
-	typs[44] = newSig(params(typs[35], typs[30], typs[30], typs[30]), params(typs[42]))
-	typs[45] = newSig(params(typs[35], typs[30], typs[30], typs[30], typs[30]), params(typs[42]))
-	typs[46] = newSig(params(typs[35], typs[30], typs[30], typs[30], typs[30], typs[30]), params(typs[42]))
-	typs[47] = newSig(params(typs[35], typs[40]), params(typs[42]))
-	typs[48] = newSig(params(typs[30], typs[30]), params(typs[13]))
-	typs[49] = types.NewArray(typs[0], 4)
-	typs[50] = types.NewPtr(typs[49])
-	typs[51] = newSig(params(typs[50], typs[22]), params(typs[30]))
-	typs[52] = newSig(params(typs[35], typs[1], typs[13]), params(typs[30]))
-	typs[53] = newSig(params(typs[1], typs[13]), params(typs[30]))
-	typs[54] = types.RuneType
-	typs[55] = types.NewSlice(typs[54])
-	typs[56] = newSig(params(typs[35], typs[55]), params(typs[30]))
-	typs[57] = newSig(params(typs[35], typs[30]), params(typs[42]))
-	typs[58] = types.NewArray(typs[54], 32)
-	typs[59] = types.NewPtr(typs[58])
-	typs[60] = newSig(params(typs[59], typs[30]), params(typs[55]))
-	typs[61] = newSig(params(typs[3], typs[13], typs[3], typs[13], typs[5]), params(typs[13]))
-	typs[62] = newSig(params(typs[30], typs[13]), params(typs[54], typs[13]))
-	typs[63] = newSig(params(typs[30]), params(typs[13]))
-	typs[64] = newSig(params(typs[1], typs[3]), params(typs[7]))
-	typs[65] = types.Types[types.TUINT16]
-	typs[66] = newSig(params(typs[65]), params(typs[7]))
-	typs[67] = types.Types[types.TUINT32]
+	typs[42] = types.Types[types.TUINT32]
+	typs[43] = newSig(params(typs[35], typs[40], typs[42]), params(typs[30]))
+	typs[44] = types.NewSlice(typs[0])
+	typs[45] = newSig(params(typs[35], typs[30], typs[30]), params(typs[44]))
+	typs[46] = newSig(params(typs[35], typs[30], typs[30], typs[30]), params(typs[44]))
+	typs[47] = newSig(params(typs[35], typs[30], typs[30], typs[30], typs[30]), params(typs[44]))
+	typs[48] = newSig(params(typs[35], typs[30], typs[30], typs[30], typs[30], typs[30]), params(typs[44]))
+	typs[49] = newSig(params(typs[35], typs[40]), params(typs[44]))
+	typs[50] = newSig(params(typs[30], typs[30]), params(typs[13]))
+	typs[51] = types.NewArray(typs[0], 4)
+	typs[52] = types.NewPtr(typs[51])
+	typs[53] = newSig(params(typs[52], typs[22]), params(typs[30]))
+	typs[54] = newSig(params(typs[35], typs[1], typs[13]), params(typs[30]))
+	typs[55] = newSig(params(typs[1], typs[13]), params(typs[30]))
+	typs[56] = types.RuneType
+	typs[57] = types.NewSlice(typs[56])
+	typs[58] = newSig(params(typs[35], typs[57]), params(typs[30]))
+	typs[59] = newSig(params(typs[35], typs[30]), params(typs[44]))
+	typs[60] = types.NewArray(typs[56], 32)
+	typs[61] = types.NewPtr(typs[60])
+	typs[62] = newSig(params(typs[61], typs[30]), params(typs[57]))
+	typs[63] = newSig(params(typs[3], typs[13], typs[3], typs[13], typs[5]), params(typs[13]))
+	typs[64] = newSig(params(typs[30], typs[13]), params(typs[56], typs[13]))
+	typs[65] = newSig(params(typs[30]), params(typs[13]))
+	typs[66] = newSig(params(typs[1], typs[3]), params(typs[7]))
+	typs[67] = types.Types[types.TUINT16]
 	typs[68] = newSig(params(typs[67]), params(typs[7]))
-	typs[69] = newSig(params(typs[24]), params(typs[7]))
-	typs[70] = newSig(params(typs[30]), params(typs[7]))
-	typs[71] = types.Types[types.TUINT8]
-	typs[72] = types.NewSlice(typs[71])
-	typs[73] = newSig(params(typs[72]), params(typs[7]))
-	typs[74] = newSig(params(typs[1], typs[1]), params(typs[1]))
-	typs[75] = newSig(params(typs[1], typs[1], typs[1]), nil)
-	typs[76] = newSig(params(typs[1]), nil)
-	typs[77] = newSig(params(typs[1], typs[1]), params(typs[13], typs[1]))
-	typs[78] = types.NewPtr(typs[5])
-	typs[79] = newSig(params(typs[78], typs[7], typs[7]), params(typs[6]))
-	typs[80] = newSig(params(typs[13]), nil)
-	typs[81] = newSig(params(typs[10]), params(typs[10]))
-	typs[82] = newSig(nil, params(typs[24]))
-	typs[83] = newSig(nil, params(typs[67]))
-	typs[84] = types.NewMap(typs[2], typs[2])
-	typs[85] = newSig(params(typs[1], typs[22], typs[3]), params(typs[84]))
-	typs[86] = newSig(params(typs[1], typs[13], typs[3]), params(typs[84]))
-	typs[87] = newSig(nil, params(typs[84]))
-	typs[88] = newSig(params(typs[1], typs[84], typs[3]), params(typs[3]))
-	typs[89] = newSig(params(typs[1], typs[84], typs[67]), params(typs[3]))
-	typs[90] = newSig(params(typs[1], typs[84], typs[24]), params(typs[3]))
-	typs[91] = newSig(params(typs[1], typs[84], typs[30]), params(typs[3]))
-	typs[92] = newSig(params(typs[1], typs[84], typs[3], typs[1]), params(typs[3]))
-	typs[93] = newSig(params(typs[1], typs[84], typs[3]), params(typs[3], typs[6]))
-	typs[94] = newSig(params(typs[1], typs[84], typs[67]), params(typs[3], typs[6]))
-	typs[95] = newSig(params(typs[1], typs[84], typs[24]), params(typs[3], typs[6]))
-	typs[96] = newSig(params(typs[1], typs[84], typs[30]), params(typs[3], typs[6]))
-	typs[97] = newSig(params(typs[1], typs[84], typs[3], typs[1]), params(typs[3], typs[6]))
-	typs[98] = newSig(params(typs[1], typs[84], typs[7]), params(typs[3]))
-	typs[99] = newSig(params(typs[1], typs[84], typs[3]), nil)
-	typs[100] = newSig(params(typs[1], typs[84], typs[67]), nil)
-	typs[101] = newSig(params(typs[1], typs[84], typs[24]), nil)
-	typs[102] = newSig(params(typs[1], typs[84], typs[30]), nil)
-	typs[103] = newSig(params(typs[3]), nil)
-	typs[104] = newSig(params(typs[1], typs[84]), nil)
-	typs[105] = types.NewChan(typs[2], types.Cboth)
-	typs[106] = newSig(params(typs[1], typs[22]), params(typs[105]))
-	typs[107] = newSig(params(typs[1], typs[13]), params(typs[105]))
-	typs[108] = types.NewChan(typs[2], types.Crecv)
-	typs[109] = newSig(params(typs[108], typs[3]), nil)
-	typs[110] = newSig(params(typs[108], typs[3]), params(typs[6]))
-	typs[111] = types.NewChan(typs[2], types.Csend)
-	typs[112] = newSig(params(typs[111], typs[3]), nil)
-	typs[113] = newSig(params(typs[111]), nil)
-	typs[114] = newSig(params(typs[2]), params(typs[13]))
-	typs[115] = types.NewArray(typs[0], 3)
-	typs[116] = types.NewStruct([]*types.Field{types.NewField(src.NoXPos, Lookup("enabled"), typs[6]), types.NewField(src.NoXPos, Lookup("pad"), typs[115]), types.NewField(src.NoXPos, Lookup("cgo"), typs[6]), types.NewField(src.NoXPos, Lookup("alignme"), typs[24])})
-	typs[117] = newSig(params(typs[1], typs[3], typs[3]), nil)
-	typs[118] = newSig(params(typs[1], typs[3]), nil)
-	typs[119] = newSig(params(typs[1], typs[3], typs[13], typs[3], typs[13]), params(typs[13]))
-	typs[120] = newSig(params(typs[111], typs[3]), params(typs[6]))
-	typs[121] = newSig(params(typs[3], typs[108]), params(typs[6], typs[6]))
-	typs[122] = newSig(params(typs[78]), nil)
-	typs[123] = newSig(params(typs[1], typs[1], typs[78], typs[13], typs[13], typs[6]), params(typs[13], typs[6]))
-	typs[124] = newSig(params(typs[1], typs[13], typs[13]), params(typs[7]))
-	typs[125] = newSig(params(typs[1], typs[22], typs[22]), params(typs[7]))
-	typs[126] = newSig(params(typs[1], typs[13], typs[13], typs[7]), params(typs[7]))
-	typs[127] = types.NewSlice(typs[2])
-	typs[128] = newSig(params(typs[3], typs[13], typs[13], typs[13], typs[1]), params(typs[127]))
-	typs[129] = newSig(params(typs[3], typs[13], typs[13], typs[13], typs[1], typs[3], typs[13]), params(typs[127]))
-	typs[130] = newSig(params(typs[1], typs[7], typs[22]), nil)
-	typs[131] = newSig(params(typs[7], typs[22]), nil)
-	typs[132] = newSig(params(typs[1], typs[1], typs[13], typs[13]), params(typs[1], typs[13], typs[13]))
-	typs[133] = newSig(params(typs[5], typs[1], typs[13], typs[13]), params(typs[1], typs[13], typs[13]))
-	typs[134] = newSig(params(typs[1], typs[1], typs[13]), params(typs[1], typs[13], typs[13]))
-	typs[135] = newSig(params(typs[5], typs[1], typs[13]), params(typs[1], typs[13], typs[13]))
-	typs[136] = newSig(params(typs[3], typs[3], typs[5]), nil)
-	typs[137] = newSig(params(typs[7], typs[5]), nil)
-	typs[138] = newSig(params(typs[7], typs[7], typs[5]), params(typs[6]))
-	typs[139] = newSig(params(typs[7], typs[7]), params(typs[6]))
-	typs[140] = newSig(params(typs[7], typs[5], typs[5]), params(typs[5]))
-	typs[141] = newSig(params(typs[7], typs[5]), params(typs[5]))
-	typs[142] = newSig(params(typs[22], typs[22]), params(typs[22]))
-	typs[143] = newSig(params(typs[24], typs[24]), params(typs[24]))
-	typs[144] = newSig(params(typs[18]), params(typs[22]))
-	typs[145] = newSig(params(typs[18]), params(typs[24]))
-	typs[146] = newSig(params(typs[18]), params(typs[67]))
-	typs[147] = newSig(params(typs[22]), params(typs[18]))
-	typs[148] = newSig(params(typs[22]), params(typs[20]))
-	typs[149] = newSig(params(typs[24]), params(typs[18]))
-	typs[150] = newSig(params(typs[24]), params(typs[20]))
-	typs[151] = newSig(params(typs[67]), params(typs[18]))
-	typs[152] = newSig(params(typs[26], typs[26]), params(typs[26]))
-	typs[153] = newSig(params(typs[5], typs[5]), nil)
-	typs[154] = newSig(params(typs[5], typs[5], typs[5]), nil)
-	typs[155] = newSig(params(typs[7], typs[1], typs[5]), nil)
-	typs[156] = types.NewSlice(typs[7])
-	typs[157] = newSig(params(typs[7], typs[156]), nil)
-	typs[158] = newSig(params(typs[71], typs[71], typs[15]), nil)
-	typs[159] = newSig(params(typs[65], typs[65], typs[15]), nil)
+	typs[69] = newSig(params(typs[42]), params(typs[7]))
+	typs[70] = newSig(params(typs[24]), params(typs[7]))
+	typs[71] = newSig(params(typs[30]), params(typs[7]))
+	typs[72] = types.Types[types.TUINT8]
+	typs[73] = types.NewSlice(typs[72])
+	typs[74] = newSig(params(typs[73]), params(typs[7]))
+	typs[75] = newSig(params(typs[1], typs[1]), params(typs[1]))
+	typs[76] = newSig(params(typs[1], typs[1], typs[1]), nil)
+	typs[77] = newSig(params(typs[1]), nil)
+	typs[78] = newSig(params(typs[1], typs[1]), params(typs[13], typs[1]))
+	typs[79] = types.NewPtr(typs[5])
+	typs[80] = newSig(params(typs[79], typs[7], typs[7]), params(typs[6]))
+	typs[81] = newSig(params(typs[13]), nil)
+	typs[82] = newSig(params(typs[10]), params(typs[10]))
+	typs[83] = newSig(nil, params(typs[24]))
+	typs[84] = newSig(nil, params(typs[42]))
+	typs[85] = types.NewMap(typs[2], typs[2])
+	typs[86] = newSig(params(typs[1], typs[22], typs[3]), params(typs[85]))
+	typs[87] = newSig(params(typs[1], typs[13], typs[3]), params(typs[85]))
+	typs[88] = newSig(nil, params(typs[85]))
+	typs[89] = newSig(params(typs[1], typs[85], typs[3]), params(typs[3]))
+	typs[90] = newSig(params(typs[1], typs[85], typs[42]), params(typs[3]))
+	typs[91] = newSig(params(typs[1], typs[85], typs[24]), params(typs[3]))
+	typs[92] = newSig(params(typs[1], typs[85], typs[30]), params(typs[3]))
+	typs[93] = newSig(params(typs[1], typs[85], typs[3], typs[1]), params(typs[3]))
+	typs[94] = newSig(params(typs[1], typs[85], typs[3]), params(typs[3], typs[6]))
+	typs[95] = newSig(params(typs[1], typs[85], typs[42]), params(typs[3], typs[6]))
+	typs[96] = newSig(params(typs[1], typs[85], typs[24]), params(typs[3], typs[6]))
+	typs[97] = newSig(params(typs[1], typs[85], typs[30]), params(typs[3], typs[6]))
+	typs[98] = newSig(params(typs[1], typs[85], typs[3], typs[1]), params(typs[3], typs[6]))
+	typs[99] = newSig(params(typs[1], typs[85], typs[7]), params(typs[3]))
+	typs[100] = newSig(params(typs[1], typs[85], typs[3]), nil)
+	typs[101] = newSig(params(typs[1], typs[85], typs[42]), nil)
+	typs[102] = newSig(params(typs[1], typs[85], typs[24]), nil)
+	typs[103] = newSig(params(typs[1], typs[85], typs[30]), nil)
+	typs[104] = newSig(params(typs[3]), nil)
+	typs[105] = newSig(params(typs[1], typs[85]), nil)
+	typs[106] = types.NewChan(typs[2], types.Cboth)
+	typs[107] = newSig(params(typs[1], typs[22]), params(typs[106]))
+	typs[108] = newSig(params(typs[1], typs[13]), params(typs[106]))
+	typs[109] = types.NewChan(typs[2], types.Crecv)
+	typs[110] = newSig(params(typs[109], typs[3]), nil)
+	typs[111] = newSig(params(typs[109], typs[3]), params(typs[6]))
+	typs[112] = types.NewChan(typs[2], types.Csend)
+	typs[113] = newSig(params(typs[112], typs[3]), nil)
+	typs[114] = newSig(params(typs[112]), nil)
+	typs[115] = newSig(params(typs[2]), params(typs[13]))
+	typs[116] = types.NewArray(typs[0], 3)
+	typs[117] = types.NewStruct([]*types.Field{types.NewField(src.NoXPos, Lookup("enabled"), typs[6]), types.NewField(src.NoXPos, Lookup("pad"), typs[116]), types.NewField(src.NoXPos, Lookup("cgo"), typs[6]), types.NewField(src.NoXPos, Lookup("alignme"), typs[24])})
+	typs[118] = newSig(params(typs[1], typs[3], typs[3]), nil)
+	typs[119] = newSig(params(typs[1], typs[3]), nil)
+	typs[120] = newSig(params(typs[1], typs[3], typs[13], typs[3], typs[13]), params(typs[13]))
+	typs[121] = newSig(params(typs[112], typs[3]), params(typs[6]))
+	typs[122] = newSig(params(typs[3], typs[109]), params(typs[6], typs[6]))
+	typs[123] = newSig(params(typs[79]), nil)
+	typs[124] = newSig(params(typs[1], typs[1], typs[79], typs[13], typs[13], typs[6]), params(typs[13], typs[6]))
+	typs[125] = newSig(params(typs[1], typs[13], typs[13]), params(typs[7]))
+	typs[126] = newSig(params(typs[1], typs[22], typs[22]), params(typs[7]))
+	typs[127] = newSig(params(typs[1], typs[13], typs[13], typs[7]), params(typs[7]))
+	typs[128] = types.NewSlice(typs[2])
+	typs[129] = newSig(params(typs[3], typs[13], typs[13], typs[13], typs[1]), params(typs[128]))
+	typs[130] = newSig(params(typs[3], typs[13], typs[13], typs[13], typs[1], typs[3], typs[13]), params(typs[128]))
+	typs[131] = newSig(params(typs[1], typs[7], typs[22]), nil)
+	typs[132] = newSig(params(typs[7], typs[22]), nil)
+	typs[133] = newSig(params(typs[1], typs[1], typs[13], typs[13]), params(typs[1], typs[13], typs[13]))
+	typs[134] = newSig(params(typs[5], typs[1], typs[13], typs[13]), params(typs[1], typs[13], typs[13]))
+	typs[135] = newSig(params(typs[1], typs[1], typs[13]), params(typs[1], typs[13], typs[13]))
+	typs[136] = newSig(params(typs[5], typs[1], typs[13]), params(typs[1], typs[13], typs[13]))
+	typs[137] = newSig(params(typs[3], typs[3], typs[5]), nil)
+	typs[138] = newSig(params(typs[7], typs[5]), nil)
+	typs[139] = newSig(params(typs[7], typs[7], typs[5]), params(typs[6]))
+	typs[140] = newSig(params(typs[7], typs[7]), params(typs[6]))
+	typs[141] = newSig(params(typs[7], typs[5], typs[5]), params(typs[5]))
+	typs[142] = newSig(params(typs[7], typs[5]), params(typs[5]))
+	typs[143] = newSig(params(typs[22], typs[22]), params(typs[22]))
+	typs[144] = newSig(params(typs[24], typs[24]), params(typs[24]))
+	typs[145] = newSig(params(typs[18]), params(typs[22]))
+	typs[146] = newSig(params(typs[18]), params(typs[24]))
+	typs[147] = newSig(params(typs[18]), params(typs[42]))
+	typs[148] = newSig(params(typs[22]), params(typs[18]))
+	typs[149] = newSig(params(typs[22]), params(typs[20]))
+	typs[150] = newSig(params(typs[24]), params(typs[18]))
+	typs[151] = newSig(params(typs[24]), params(typs[20]))
+	typs[152] = newSig(params(typs[42]), params(typs[18]))
+	typs[153] = newSig(params(typs[26], typs[26]), params(typs[26]))
+	typs[154] = newSig(params(typs[5], typs[5]), nil)
+	typs[155] = newSig(params(typs[5], typs[5], typs[5]), nil)
+	typs[156] = newSig(params(typs[7], typs[1], typs[5]), nil)
+	typs[157] = types.NewSlice(typs[7])
+	typs[158] = newSig(params(typs[7], typs[157]), nil)
+	typs[159] = newSig(params(typs[72], typs[72], typs[15]), nil)
 	typs[160] = newSig(params(typs[67], typs[67], typs[15]), nil)
-	typs[161] = newSig(params(typs[24], typs[24], typs[15]), nil)
-	typs[162] = newSig(params(typs[30], typs[30], typs[15]), nil)
-	typs[163] = types.NewArray(typs[0], 16)
-	typs[164] = newSig(params(typs[7], typs[67], typs[163], typs[30], typs[13], typs[71], typs[71]), params(typs[67]))
+	typs[161] = newSig(params(typs[42], typs[42], typs[15]), nil)
+	typs[162] = newSig(params(typs[24], typs[24], typs[15]), nil)
+	typs[163] = newSig(params(typs[30], typs[30], typs[15]), nil)
+	typs[164] = types.NewArray(typs[0], 16)
+	typs[165] = newSig(params(typs[7], typs[42], typs[164], typs[30], typs[13], typs[72], typs[72]), params(typs[42]))
 	return typs[:]
 }
 

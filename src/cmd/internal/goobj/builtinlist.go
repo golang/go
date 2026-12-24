@@ -58,6 +58,7 @@ var builtins = [...]struct {
 	{"runtime.concatstring4", 1},
 	{"runtime.concatstring5", 1},
 	{"runtime.concatstrings", 1},
+	{"runtime.concatstringstmp", 1},
 	{"runtime.concatbyte2", 1},
 	{"runtime.concatbyte3", 1},
 	{"runtime.concatbyte4", 1},

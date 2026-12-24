@@ -91,6 +91,18 @@ func BenchmarkConcatStringAndBytes(b *testing.B) {
 	}
 }
 
+func BenchmarkConcatBytesAndString(b *testing.B) {
+	for _, n := range []int{8, 32, 128, 4096} {
+		b.Run(strconv.Itoa(n), func(b *testing.B) {
+			b.ReportAllocs()
+			x, s := make([]byte, n), " Gophers!"
+			for i := 0; i < b.N; i++ {
+				escapeString = string(x) + s
+			}
+		})
+	}
+}
+
 var escapeString string
 
 func BenchmarkSliceByteToString(b *testing.B) {
@@ -233,6 +245,48 @@ func TestConcatTempString(t *testing.T) {
 	})
 	if n != 0 {
 		t.Fatalf("want 0 allocs, got %v", n)
+	}
+}
+
+func TestConcatTempBytes(t *testing.T) {
+	const s = "0123456789"
+	for _, n := range []int{0, 1, 10, sizeNoStack} {
+		want := strings.Repeat("x", n)
+		b := []byte(want)
+		empty, tail := s[:0], s[:]
+		var r [6]string
+		check := func(i int, want string, allocs float64) {
+			t.Helper()
+			if r[i] != want {
+				t.Errorf("n=%d: result %d is %q, want %q", n, i, r[i], want)
+			}
+			if allocs > 1 {
+				t.Errorf("n=%d: result %d needed %v allocs, want at most 1", n, i, allocs)
+			}
+		}
+		allocs := [len(r)]float64{
+			testing.AllocsPerRun(10, func() { r[0] = string(b) + empty }),
+			testing.AllocsPerRun(10, func() { r[1] = empty + string(b) }),
+			testing.AllocsPerRun(10, func() { r[2] = string(b) + tail }),
+			testing.AllocsPerRun(10, func() { r[3] = string(b) + string(b) }),
+			testing.AllocsPerRun(10, func() { r[4] = empty + empty + string(b) + empty + empty + empty }),
+			testing.AllocsPerRun(10, func() { r[5] = string(b[:0]) + tail }),
+		}
+		// The results must not change with b.
+		local := string(b) + empty
+		clear(b)
+		check(0, want, allocs[0])
+		check(1, want, allocs[1])
+		check(2, want+s, allocs[2])
+		check(3, want+want, allocs[3])
+		check(4, want, allocs[4])
+		check(5, s, allocs[5])
+		if allocs[5] != 0 {
+			t.Errorf("n=%d: concatenation with empty bytes allocates", n)
+		}
+		if local != want {
+			t.Errorf("n=%d: local result is %q, want %q", n, local, want)
+		}
 	}
 }
 
