@@ -2983,12 +2983,34 @@ func TestNilDeref(t *testing.T) {
 		func() { (*Uintptr)(nil).Store(0) },
 		func() { StorePointer(nil, nil) },
 		func() { (*Pointer[byte])(nil).Store(nil) },
+		func() { AndInt32(nil, 0) },
+		func() { (*Int32)(nil).And(0) },
+		func() { AndUint32(nil, 0) },
+		func() { (*Uint32)(nil).And(0) },
+		func() { AndInt64(nil, 0) },
+		func() { (*Int64)(nil).And(0) },
+		func() { AndUint64(nil, 0) },
+		func() { (*Uint64)(nil).And(0) },
+		func() { AndUintptr(nil, 0) },
+		func() { (*Uintptr)(nil).And(0) },
+		func() { OrInt32(nil, 0) },
+		func() { (*Int32)(nil).Or(0) },
+		func() { OrUint32(nil, 0) },
+		func() { (*Uint32)(nil).Or(0) },
+		func() { OrInt64(nil, 0) },
+		func() { (*Int64)(nil).Or(0) },
+		func() { OrUint64(nil, 0) },
+		func() { (*Uint64)(nil).Or(0) },
+		func() { OrUintptr(nil, 0) },
+		func() { (*Uintptr)(nil).Or(0) },
 	}
-	for _, f := range funcs {
+	for i, f := range funcs {
 		func() {
 			defer func() {
 				runtime.GC()
-				recover()
+				if recover() == nil {
+					t.Errorf("funcs[%d] did not panic", i)
+				}
 			}()
 			f()
 		}()
