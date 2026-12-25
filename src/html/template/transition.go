@@ -179,6 +179,8 @@ var attrStartStates = [...]state{
 	attrURL:         stateURL,
 	attrSrcset:      stateSrcset,
 	attrMetaContent: stateMetaContent,
+
+	attrScriptTypePartial: stateAttr,
 }
 
 // tBeforeValue is the context transition function for stateBeforeValue.

@@ -308,4 +308,7 @@ const (
 	attrSrcset
 	// attrMetaContent corresponds to the content attribute in meta HTML element.
 	attrMetaContent
+	// attrScriptTypePartial corresponds to the type attribute in script HTML
+	// element after a part of its value that the escaper does not track.
+	attrScriptTypePartial
 )

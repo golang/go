@@ -256,6 +256,9 @@ func (e *escaper) escapeAction(c context, n *parse.ActionNode) context {
 		s = append(s, "_html_template_rcdataescaper")
 	case stateAttr:
 		// Handled below in delim check.
+		if c.attr == attrScriptType {
+			c.attr = attrScriptTypePartial
+		}
 	case stateAttrName, stateTag:
 		c.state = stateAttrName
 		s = append(s, "_html_template_htmlnamefilter")
@@ -499,6 +502,15 @@ func join(a, b context, node parse.Node, nodeName string) context {
 	if c.eq(b) {
 		// The contexts differ only by jsCtx.
 		c.jsCtx = jsCtxUnknown
+		return c
+	}
+
+	c = a
+	c.attr = b.attr
+	if c.eq(b) && (a.attr == attrScriptType && b.attr == attrScriptTypePartial ||
+		a.attr == attrScriptTypePartial && b.attr == attrScriptType) {
+		// The contexts differ only by whether part of a script type was seen.
+		c.attr = attrScriptTypePartial
 		return c
 	}
 
@@ -877,13 +889,20 @@ func contextAfterText(c context, s []byte) (context, int) {
 			c1, i1 := transitionFunc[c.state](c, u)
 			c, u = c1, u[i1:]
 		}
+		if c.attr == attrScriptType {
+			c.attr = attrScriptTypePartial
+		}
 		return c, len(s)
 	}
 
 	element := c.element
 
 	// If this is a non-JS "type" attribute inside "script" tag, do not treat the contents as JS.
-	if c.state == stateAttr && c.element == elementScript && c.attr == attrScriptType && !isJSType(string(s[:i])) {
+	if c.attr == attrScriptType && !isJSType(html.UnescapeString(string(s[:i]))) {
+		element = elementNone
+	}
+	// If only the end of the value is known, the contents are JS unless no JS type ends like that.
+	if c.attr == attrScriptTypePartial && !isJSTypeSuffix(html.UnescapeString(string(s[:i]))) {
 		element = elementNone
 	}
 
