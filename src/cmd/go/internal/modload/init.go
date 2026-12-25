@@ -375,7 +375,7 @@ func (ld *Loader) InitWorkfile() {
 // It is exported mainly for Go toolchain switching, which must process
 // the go.work very early at startup.
 func (ld *Loader) FindGoWork(wd string) string {
-	if ld.RootMode == NoRoot {
+	if ld.RootMode == NoRoot || cfg.ChdirOff {
 		return ""
 	}
 
@@ -554,7 +554,10 @@ func Init(ld *Loader) {
 	if ld.modRoots != nil {
 		// modRoot set before Init was called ("go mod init" does this).
 		// No need to search for go.mod.
-	} else if ld.RootMode == NoRoot {
+	} else if ld.RootMode == NoRoot || cfg.ChdirOff {
+		if cfg.ChdirOff && cfg.ModFile != "" {
+			base.Fatalf("go: -modfile cannot be used with -C=off")
+		}
 		if cfg.ModFile != "" && !base.InGOFLAGS("-modfile") {
 			base.Fatalf("go: -modfile cannot be used with commands that ignore the current module")
 		}
@@ -669,6 +672,9 @@ func (ld *Loader) WillBeEnabled() bool {
 // It is exported mainly for Go toolchain switching, which must process
 // the go.mod very early at startup.
 func FindGoMod(wd string) string {
+	if cfg.ChdirOff {
+		return ""
+	}
 	modRoot := findModuleRoot(wd)
 	if modRoot == "" {
 		return ""
@@ -774,6 +780,9 @@ func modFilePath(modRoot string) string {
 }
 
 func die(ld *Loader) {
+	if cfg.ChdirOff {
+		base.Fatalf("go: no main module with -C=off: the current directory is ignored; see 'go help packages'")
+	}
 	if cfg.Getenv("GO111MODULE") == "off" {
 		base.Fatalf("go: modules disabled by GO111MODULE=off; see 'go help modules'")
 	}
