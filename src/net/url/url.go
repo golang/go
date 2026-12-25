@@ -1183,6 +1183,7 @@ func (u *URL) ResolveReference(ref *URL) *URL {
 	// The "abs_path" or "rel_path" cases.
 	url.Host = u.Host
 	url.User = u.User
+	url.OmitHost = u.OmitHost
 	url.setPath(resolvePath(u.EscapedPath(), ref.EscapedPath()))
 	return &url
 }
