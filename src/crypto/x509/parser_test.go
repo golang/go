@@ -732,3 +732,75 @@ func TestEmptySANEntries(t *testing.T) {
 		})
 	}
 }
+
+func TestCertificatePoliciesQualifiers(t *testing.T) {
+	tests := []struct {
+		name    string
+		der     string
+		wantErr string
+	}{
+		{
+			// id-qt-unotice with a UserNotice containing explicitText (valid).
+			name: "valid user notice",
+			der: "3027302506072b06010401833e301a301806082b06010505070202300c0c0a" +
+				"4e6f7469636520343436",
+		},
+		{
+			// id-qt-unotice with a bare UTF8String instead of UserNotice (invalid).
+			name:    "user notice not a sequence",
+			der:     "3025302306072b06010401833e3018301606082b060105050702020c0a4e6f7469636520343436",
+			wantErr: "x509: invalid user notice policy qualifier",
+		},
+		{
+			// id-qt-cps with an IA5String (valid).
+			name: "valid cps",
+			der: "3033303106072b06010401833e3026302406082b060105050702011618" +
+				"68747470733a2f2f6578616d706c652e746573742f637073",
+		},
+		{
+			// id-qt-cps with a SEQUENCE instead of IA5String (invalid).
+			name: "cps not an IA5String",
+			der: "3035303306072b06010401833e3028302606082b06010505070201301a1618" +
+				"68747470733a2f2f6578616d706c652e746573742f637073",
+			wantErr: "x509: invalid cps policy qualifier",
+		},
+		{
+			// Unknown qualifier OID with an arbitrary ASN.1 value is allowed.
+			name: "unknown qualifier",
+			der:  "3016301406072b06010401833e3009300706032a03040500",
+		},
+		{
+			// Trailing data inside PolicyQualifierInfo.
+			name:    "trailing data in qualifier info",
+			der:     "3035303306072b06010401833e3028302606082b06010505070201161868747470733a2f2f6578616d706c652e746573742f6370730500",
+			wantErr: "x509: invalid certificate policies",
+		},
+		{
+			// Trailing data inside PolicyInformation.
+			name:    "trailing data in policy information",
+			der:     "300d300b06072b06010401833e0500",
+			wantErr: "x509: invalid certificate policies",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			der, err := hex.DecodeString(tt.der)
+			if err != nil {
+				t.Fatal(err)
+			}
+			oids, err := parseCertificatePoliciesExtension(der)
+			if tt.wantErr != "" {
+				if err == nil || err.Error() != tt.wantErr {
+					t.Fatalf("parseCertificatePoliciesExtension() error = %v, want %q", err, tt.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("parseCertificatePoliciesExtension() unexpected error: %v", err)
+			}
+			if len(oids) != 1 || oids[0].String() != "1.3.6.1.4.1.446" {
+				t.Errorf("parseCertificatePoliciesExtension() = %v, want [1.3.6.1.4.1.446]", oids)
+			}
+		})
+	}
+}
