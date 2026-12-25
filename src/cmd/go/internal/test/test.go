@@ -2125,6 +2125,8 @@ func computeTestInputsID(a *work.Action, testlog []byte, inputs *bytes.Buffer) (
 	h := cache.NewHash("testInputs")
 	// The runtime always looks at GODEBUG, without telling us in the testlog.
 	fmt.Fprintf(h, "getenv GODEBUG %x\n", hashGetenv("GODEBUG"))
+	// On Unix, time reads TZ through syscall.Getenv, bypassing the test log.
+	fmt.Fprintf(h, "getenv TZ %x\n", hashGetenv("TZ"))
 	pwd := a.Package.Dir
 
 	// We do two passes. First, we build up the list of test log ops and resolve those concurrently.

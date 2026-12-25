@@ -1,0 +1,30 @@
+# Changing TZ must invalidate cached test results that depend on time.Local.
+[!GOOS:linux] skip
+[GODEBUG:gocacheverify=1] skip
+
+env TZ=UTC
+go test -v .
+stdout 'zone: UTC'
+
+env TZ=Asia/Tokyo
+go test -v .
+stdout 'zone: Asia/Tokyo'
+go test -v .
+stdout '\(cached\)'
+
+-- go.mod --
+module example.com/tz
+
+go 1.26
+
+-- tz_test.go --
+package tz
+
+import (
+	"testing"
+	"time"
+)
+
+func TestZone(t *testing.T) {
+	t.Log("zone:", time.Local)
+}
