@@ -219,7 +219,7 @@ var specialTagEndMarkers = [...][]byte{
 
 var (
 	specialTagEndPrefix = []byte("</")
-	tagEndSeparators    = []byte("> \t\n\f/")
+	tagEndSeparators    = []byte("> \t\n\f\r/")
 )
 
 // tSpecialTagEnd is the context transition function for raw text and RCDATA
