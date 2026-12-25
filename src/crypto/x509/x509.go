@@ -2792,11 +2792,19 @@ func CreateRevocationList(rand io.Reader, template *RevocationList, issuer *Cert
 		},
 	}
 	if len(revokedCerts) > 0 {
+		for _, rc := range revokedCerts {
+			if oid := duplicateExtension(rc.Extensions); oid != nil {
+				return nil, fmt.Errorf("x509: template contains entry with duplicate extension with OID %q", oid)
+			}
+		}
 		tbsCertList.RevokedCertificates = revokedCerts
 	}
 
 	if len(template.ExtraExtensions) > 0 {
 		tbsCertList.Extensions = append(tbsCertList.Extensions, template.ExtraExtensions...)
+	}
+	if oid := duplicateExtension(tbsCertList.Extensions); oid != nil {
+		return nil, fmt.Errorf("x509: template contains duplicate extension with OID %q", oid)
 	}
 
 	tbsCertListContents, err := asn1.Marshal(tbsCertList)
