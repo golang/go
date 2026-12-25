@@ -326,7 +326,7 @@ func tcStructLitKey(typ *types.Type, kv *ir.KeyExpr) *ir.StructKeyExpr {
 			base.Errorf("ambiguous promoted field '%v' in struct literal of type %v", sym, typ)
 			return nil
 		}
-		if f.IsMethod() {
+		if f == nil || f.IsMethod() {
 			base.Errorf("cannot use method '%v' in struct literal of type %v", sym, typ)
 			return nil
 		}
@@ -345,7 +345,7 @@ func tcStructLitKey(typ *types.Type, kv *ir.KeyExpr) *ir.StructKeyExpr {
 	}
 
 	p, _ := dotpath(sym, typ, &f, true)
-	if p == nil || f.IsMethod() {
+	if p == nil || f == nil || f.IsMethod() {
 		base.Errorf("unknown field '%v' in struct literal of type %v", sym, typ)
 		return nil
 	}
