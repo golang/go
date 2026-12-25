@@ -525,7 +525,7 @@ func (st *relocSymState) relocsym(s loader.Sym, P []byte) {
 				o = r.Add()
 				break
 			}
-			if target.Is386() && target.IsExternal() && target.IsELF {
+			if target.Is386() && target.IsExternal() && target.IsELF && !target.IsFreebsd() {
 				nExtReloc++ // need two ELF relocations on 386, see ../x86/asm.go:elfreloc1
 			}
 			fallthrough
