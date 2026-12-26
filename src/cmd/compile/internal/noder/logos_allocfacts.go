@@ -167,6 +167,9 @@ func (g *logosAllocGraph) addCall(in *lint.Input, k escape.LogosFuncKey, call *s
 			}
 		}
 	case *syntax.SelectorExpr:
+		if isCoverAtomicSelector(fun) {
+			return
+		}
 		if sel := in.Info.Selections[fun]; sel != nil {
 			if sel.Kind() != types2.MethodVal && sel.Kind() != types2.MethodExpr {
 				if sel.Kind() == types2.FieldVal {
@@ -211,6 +214,17 @@ func (g *logosAllocGraph) addEdge(in *lint.Input, k escape.LogosFuncKey, fn *typ
 		imported: true,
 	}
 	g.edges[k] = append(g.edges[k], edge)
+}
+
+func isCoverAtomicSelector(sel *syntax.SelectorExpr) bool {
+	if base.Flag.Cfg.CoverageInfo == nil || sel == nil || sel.Sel == nil {
+		return false
+	}
+	pkgName, ok := sel.X.(*syntax.Name)
+	if !ok || pkgName.Value != "_cover_atomic_" {
+		return false
+	}
+	return sel.Sel.Value == "AddUint32" || sel.Sel.Value == "StoreUint32"
 }
 
 func logosGenericRecv(in *lint.Input, fn *syntax.FuncDecl) bool {

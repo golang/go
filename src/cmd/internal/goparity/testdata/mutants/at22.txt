@@ -6,3 +6,16 @@ config: K1
 		*dst = (*dst)&^(((1<<bits)-1)<<j) | (src << j)
 -- new --
 		*dst = (*dst) &^ (((1 << bits) - 1) << j)
+
+kind: runtime
+file: src/runtime/mbitmap.go
+expect: at22_gc_churn
+config: K1
+-- old --
+		for i := range b {
+			b[i] = ^uintptr(0)
+		}
+-- new --
+		for i := range len(b) - 1 {
+			b[i] = ^uintptr(0)
+		}

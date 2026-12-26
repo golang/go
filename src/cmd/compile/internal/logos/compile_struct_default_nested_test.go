@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 )
 
@@ -67,5 +68,221 @@ func TestCompileNestedStructDefault(t *testing.T) {
 		out := filepath.Join(t.TempDir(), "ejected")
 		run(t, dir, logosTool, "eject", "-o", out)
 		check(t, run(t, out, testenv.GoToolPath(t), "run", "-p=1", "-buildvcs=false", "."))
+	})
+}
+
+func TestCompileAnonymousContainerDefaults(t *testing.T) {
+	testenv.MustHaveGoBuild(t)
+	testenv.MustHaveExec(t)
+	logosTool := wasmLogos(t)
+
+	dir := t.TempDir()
+	mustWrite := func(rel, content string) {
+		t.Helper()
+		full := filepath.Join(dir, rel)
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mustWrite("go.mod", "module example.com/anoncontainers\n\ngo 1.27\n")
+	mustWrite("producer/alias.lgo", `package producer
+
+const secret = 17
+const hiddenSeed = 23
+
+type row = struct {
+	N      int   = secret
+	Tags   []int = []int{secret}
+	hidden int   = hiddenSeed
+}
+`)
+	mustWrite("producer/containers.lgo", `package producer
+
+import "cmp"
+
+type RowsA []row
+type RowsB map[string]row
+type RowsC[Seed cmp.Ordered] []row
+type Grid [][]*struct {
+	V      int = secret + 4
+	hidden int = hiddenSeed + 2
+}
+
+func HiddenA(r RowsA) int { return r[0].hidden }
+func HiddenB(r RowsB, k string) int { v, _ := r[k]; return v.hidden }
+func HiddenGrid(g Grid) int { cell := g[0][0]; if cell == nil { return -1 }; return cell.hidden }
+`)
+	mustWrite("main.lgo", `package main
+
+import (
+	"fmt"
+
+	"example.com/anoncontainers/producer"
+)
+
+const secret = 999
+
+func main() {
+	_ = secret
+	a := producer.RowsA{{}, {N: 42}}
+	a[0].Tags[0] = 88
+	b := producer.RowsB{"k": {}}
+	c := producer.RowsC[int]{{}}
+	bk, _ := b["k"]
+	g := producer.Grid{{{}}}
+	g00 := g[0][0]
+	if g00 == nil {
+		panic("nil grid cell")
+	}
+	fmt.Println(a[0].N, a[1].N, a[1].Tags[0], producer.HiddenA(a), bk.N, producer.HiddenB(b, "k"), g00.V, producer.HiddenGrid(g), c[0].N)
+}
+`)
+
+	run := func(t *testing.T, workdir, tool string, args ...string) string {
+		t.Helper()
+		cmd := testenv.Command(t, tool, args...)
+		cmd.Dir = workdir
+		cmd.Env = append(archDiffEnv(cmd, runtime.GOOS, runtime.GOARCH), "GOPROXY=off", "GOSUMDB=off", "GOTOOLCHAIN=local")
+		var stderr bytes.Buffer
+		cmd.Stderr = &stderr
+		out, err := cmd.Output()
+		if err != nil {
+			t.Fatalf("%s %v: %v\nstdout:\n%s\nstderr:\n%s", tool, args, err, out, stderr.Bytes())
+		}
+		return strings.TrimSpace(string(out))
+	}
+	const want = "17 42 17 23 17 23 21 25 17"
+	t.Run("native", func(t *testing.T) {
+		if got := run(t, dir, logosTool, "run", "-p=1", "-buildvcs=false", "."); got != want {
+			t.Fatalf("native output = %q, want %q", got, want)
+		}
+	})
+	t.Run("ejected", func(t *testing.T) {
+		out := filepath.Join(t.TempDir(), "ejected")
+		run(t, dir, logosTool, "eject", "-o", out)
+		if got := run(t, out, testenv.GoToolPath(t), "run", "-p=1", "-buildvcs=false", "."); got != want {
+			t.Fatalf("ejected output = %q, want %q", got, want)
+		}
+	})
+	t.Run("recursive_element_rejected", func(t *testing.T) {
+		recDir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(recDir, "go.mod"), []byte("module example.com/reccycle\n\ngo 1.27\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		src := "package main\n\ntype Cycle []struct {\n\tNext Cycle = Cycle{{}}\n}\n\nfunc main() { _ = Cycle{{}} }\n"
+		if err := os.WriteFile(filepath.Join(recDir, "main.lgo"), []byte(src), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		cmd := testenv.Command(t, logosTool, "build", "-p=1", "-buildvcs=false", ".")
+		cmd.Dir = recDir
+		cmd.Env = append(archDiffEnv(cmd, runtime.GOOS, runtime.GOARCH), "GOPROXY=off", "GOSUMDB=off", "GOTOOLCHAIN=local")
+		out, err := cmd.CombinedOutput()
+		if err == nil || !strings.Contains(string(out), "recursive") {
+			t.Fatalf("expected recursive field default diagnostic, got err=%v output:\n%s", err, out)
+		}
+	})
+}
+
+func TestCompileStructAliasCrossFileGenericAndOrderIndependent(t *testing.T) {
+	testenv.MustHaveGoBuild(t)
+	testenv.MustHaveExec(t)
+	logosTool := wasmLogos(t)
+
+	dir := t.TempDir()
+	mustWrite := func(rel, content string) {
+		t.Helper()
+		full := filepath.Join(dir, rel)
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mustWrite("go.mod", "module example.com/aliasorder\n\ngo 1.27\n")
+	// alias.lgo has NO import of "cmp" and defines const seed = 17.
+	mustWrite("producer/alias.lgo", `package producer
+
+const seed = 17
+const hiddenSeed = 23
+
+type row = struct {
+	N      int = seed
+	hidden int = hiddenSeed
+}
+
+type PublicRow = struct {
+	N      int = seed
+	hidden int = hiddenSeed
+}
+
+func HiddenPublic(r PublicRow) int { return r.hidden }
+`)
+	// containers.lgo imports "cmp" (absent from alias.lgo) and also declares a generic wrapper whose type param is named "seed".
+	mustWrite("producer/containers.lgo", `package producer
+
+import "cmp"
+
+type OrderedRows[T cmp.Ordered] []row
+type ShadowRows[seed any] []row
+type PublicRows []PublicRow
+
+func HiddenOrdered[T cmp.Ordered](r OrderedRows[T]) int { return r[0].hidden }
+func HiddenShadow[S any](r ShadowRows[S]) int { return r[0].hidden }
+`)
+	mustWrite("main.lgo", `package main
+
+import (
+	"fmt"
+
+	"example.com/aliasorder/producer"
+)
+
+func main() {
+	before := []producer.PublicRow{{}}
+	direct := producer.PublicRow{}
+	wrapped := producer.PublicRows{{}}
+	after := []producer.PublicRow{{}}
+	ord := producer.OrderedRows[string]{{}}
+	sh := producer.ShadowRows[int]{{}}
+	fmt.Println(
+		before[0].N, producer.HiddenPublic(before[0]),
+		direct.N, producer.HiddenPublic(direct),
+		wrapped[0].N, producer.HiddenPublic(wrapped[0]),
+		after[0].N, producer.HiddenPublic(after[0]),
+		ord[0].N, producer.HiddenOrdered(ord),
+		sh[0].N, producer.HiddenShadow(sh),
+	)
+}
+`)
+
+	run := func(t *testing.T, workdir, tool string, args ...string) string {
+		t.Helper()
+		cmd := testenv.Command(t, tool, args...)
+		cmd.Dir = workdir
+		cmd.Env = append(archDiffEnv(cmd, runtime.GOOS, runtime.GOARCH), "GOPROXY=off", "GOSUMDB=off", "GOTOOLCHAIN=local")
+		var stderr bytes.Buffer
+		cmd.Stderr = &stderr
+		out, err := cmd.Output()
+		if err != nil {
+			t.Fatalf("%s %v: %v\nstdout:\n%s\nstderr:\n%s", tool, args, err, out, stderr.Bytes())
+		}
+		return strings.TrimSpace(string(out))
+	}
+	const want = "17 23 17 23 17 23 17 23 17 23 17 23"
+	t.Run("native", func(t *testing.T) {
+		if got := run(t, dir, logosTool, "run", "-p=1", "-buildvcs=false", "."); got != want {
+			t.Fatalf("native output = %q, want %q", got, want)
+		}
+	})
+	t.Run("ejected", func(t *testing.T) {
+		out := filepath.Join(t.TempDir(), "ejected")
+		run(t, dir, logosTool, "eject", "-o", out)
+		if got := run(t, out, testenv.GoToolPath(t), "run", "-p=1", "-buildvcs=false", "."); got != want {
+			t.Fatalf("ejected output = %q, want %q", got, want)
+		}
 	})
 }

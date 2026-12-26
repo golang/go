@@ -1,0 +1,12 @@
+kind: compiler
+file: src/cmd/compile/internal/syntax/parser_group_logos.go
+expect: at13_contextual_words
+config: K5
+-- old --
+	if p.mode&LogosMode == 0 || p.tok != _Go {
+-- new --
+	if p.tok != _Go {
+-- old --
+	return p.ordinaryGoStmt(goPos, p.pexpr(call, false))
+-- new --
+	return new(EmptyStmt)

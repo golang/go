@@ -71,7 +71,7 @@ func ZeroAllocFuncs(in *Input) ([]ZeroAllocFunc, []Result) {
 func fileZeroAlloc(f *syntax.File, src []byte, mode syntax.Mode) ([]ZeroAllocFunc, []Result) {
 	lines := strings.Split(string(src), "\n")
 	decls := funcDeclsByLine(f)
-	fileBase := f.Pos().FileBase()
+	fileBase := f.Pos().Base()
 	var funcs []ZeroAllocFunc
 	var misplaced []Result
 	syntax.CommentsDoMode(bytes.NewReader(src), mode, func(line, col uint, text string) {

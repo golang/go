@@ -1,0 +1,9 @@
+kind: compiler
+mode: inverted
+file: src/cmd/compile/internal/logos/gocall.go
+expect: at15_nil_args
+config: K5
+-- old --
+		if arg == nil || isMustNonNilCall(arg) {
+-- new --
+		if arg == nil || isNilLiteral(arg) || isMustNonNilCall(arg) {

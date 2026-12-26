@@ -16,13 +16,14 @@ import (
 )
 
 const (
-	rounds     = 50
-	listLen    = 3000
-	mapLen     = 1500
-	ifaceLen   = 1500
-	chainLen   = 12
-	weakCount  = 64
-	finalCount = 64
+	rounds       = 50
+	listLen      = 3000
+	mapLen       = 1500
+	ifaceLen     = 1500
+	chainLen     = 12
+	weakCount    = 64
+	finalCount   = 64
+	ptrCellCount = 1024
 )
 
 var (
@@ -236,21 +237,61 @@ func bigIntact(b bigShape, pad int) bool {
 	return count == chainLen
 }
 
+type ptrCellTrack struct {
+	cell **node
+	weak weak.Pointer[node]
+	want uint64
+}
+
+//go:noinline
+func allocPtrCell(id uint64) ptrCellTrack {
+	n := &node{id: id, sum: mix(99, id)}
+	cell := new(*node)
+	*cell = n
+	return ptrCellTrack{cell: cell, weak: weak.Make(n), want: mix(99, id)}
+}
+
+func buildPtrCells(n int, seed uint64) []ptrCellTrack {
+	out := make([]ptrCellTrack, n)
+	for i := range n {
+		out[i] = allocPtrCell(seed + uint64(i))
+	}
+	return out
+}
+
+func ptrCellsIntact(cells []ptrCellTrack) bool {
+	if len(cells) != ptrCellCount {
+		return false
+	}
+	for _, c := range cells {
+		if c.cell == nil {
+			return false
+		}
+		live := c.weak.Value()
+		if live == nil || *c.cell != live || live.sum != c.want {
+			return false
+		}
+	}
+	return true
+}
+
 type world struct {
-	list    *node
-	items   map[int]*item
-	ifaces  []any
-	bigs    []bigShape
-	weaks   []weak.Pointer[node]
-	pinned  []*node
-	garbage any
+	list     *node
+	items    map[int]*item
+	ifaces   []any
+	bigs     []bigShape
+	weaks    []weak.Pointer[node]
+	pinned   []*node
+	ptrCells []ptrCellTrack
+	garbage  any
 }
 
 func newWorld() *world {
 	w := &world{
-		list:   buildList(listLen, 7),
-		items:  buildMap(mapLen),
-		ifaces: buildIfaces(ifaceLen),
+		list:     buildList(listLen, 7),
+		items:    buildMap(mapLen),
+		ifaces:   buildIfaces(ifaceLen),
+		ptrCells: buildPtrCells(ptrCellCount, 1000),
 	}
 	for _, pad := range bigPads {
 		w.bigs = append(w.bigs, buildBig(pad))
@@ -277,7 +318,8 @@ func (w *world) churn(round int) {
 	for _, pad := range bigPads {
 		bigs = append(bigs, buildBig(pad))
 	}
-	w.garbage = []any{g, m, v, bigs}
+	cells := buildPtrCells(ptrCellCount/2, uint64(round)*1000+50000)
+	w.garbage = []any{g, m, v, bigs, cells}
 	w.garbage = nil
 }
 
@@ -289,6 +331,8 @@ func (w *world) intact() (shape string, ok bool) {
 		return "map", false
 	case !ifacesIntact(w.ifaces, ifaceLen):
 		return "ifaces", false
+	case !ptrCellsIntact(w.ptrCells):
+		return "ptrcells", false
 	}
 	for i, b := range w.bigs {
 		if !bigIntact(b, bigPads[i]) {
@@ -317,6 +361,7 @@ func main() {
 	emit("list", listIntact(w.list, listLen), fmt.Sprint("len=", listLen, " head=", w.list.sum))
 	emit("map", mapIntact(w.items, mapLen), fmt.Sprint("len=", mapLen))
 	emit("ifaces", ifacesIntact(w.ifaces, ifaceLen), fmt.Sprint("len=", ifaceLen))
+	emit("ptrcells", ptrCellsIntact(w.ptrCells), fmt.Sprint("len=", ptrCellCount))
 	for i, b := range w.bigs {
 		emit(fmt.Sprint("big", bigPads[i]), bigIntact(b, bigPads[i]), fmt.Sprint("chain=", chainLen))
 	}

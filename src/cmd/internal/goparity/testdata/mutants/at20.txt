@@ -1,0 +1,10 @@
+kind: compiler
+mode: buildlog
+wantlog: leaking param: mid
+file: src/cmd/compile/internal/escape/pointee_logos.go
+expect: at20_pointee_escape
+config: K18
+-- old --
+		if len(dests) != 1 || source == target || t.refs[source] != t.sources[source] {
+-- new --
+		if len(dests) != 1 || source == target {

@@ -26,7 +26,7 @@ func logosHintsBegin(pkg *types2.Package, info *types2.Info, files []*syntax.Fil
 	sources, _ := nextInputs(files)
 	h := logos.NewHints(pkg.Path())
 	for _, file := range files {
-		if !isCgoOutput(file.Pos().RelFilename()) {
+		if !isCgoOutput(file.Pos().RelFilename()) && !isCoverVarsOutput(file.Pos().FileBase().Filename()) {
 			h.AddFile(pkg, info, file, sources[file])
 		}
 	}

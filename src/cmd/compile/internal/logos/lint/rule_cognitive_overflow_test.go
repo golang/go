@@ -35,11 +35,57 @@ func measureFuncs(t *testing.T, kind Kind, name, src string) map[string]cogMetri
 				literals++
 				key = "literal" + strconv.Itoa(literals)
 			}
-			out[key] = fn.measure()
+			out[key] = fn.measure(in.Sources[f])
 			return true
 		})
 	}
 	return out
+}
+
+func TestCognitiveOverflowCoverageElseShape(t *testing.T) {
+	const explicit = `package p
+
+var goCover_0 [1]int
+
+func work() {}
+
+func explicit(a, b bool) {
+	if a {
+		work()
+	} else {
+		goCover_0[0] = 1
+		if b {
+			work()
+		}
+	}
+}
+`
+	got := measureFuncs(t, KindGo, "x.go", explicit)
+	if got["explicit"].depth != 2 {
+		t.Fatalf("explicit covered else nesting depth = %d, want 2", got["explicit"].depth)
+	}
+
+	const chained = `package p
+
+var goCover_0 [1]int
+
+func work() {}
+
+func chained(a, b bool) {
+	if a {
+		work()
+	} else/*logos:cover-else-if*/{
+		goCover_0[0] = 1
+		if b {
+			work()
+		}
+	}
+}
+`
+	got = measureFuncs(t, KindGo, "x.go", chained)
+	if got["chained"].depth != 1 {
+		t.Fatalf("covered else-if nesting depth = %d, want 1", got["chained"].depth)
+	}
 }
 
 // wantMetrics is the expected depth, params, lines, and score of a function.

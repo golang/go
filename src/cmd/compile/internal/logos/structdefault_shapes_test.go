@@ -125,3 +125,40 @@ func main() {
 		}
 	})
 }
+
+func TestStructDefaultGenericContainerAliasBinding(t *testing.T) {
+	const src = `package main
+
+const Seed = 17
+
+type row = struct { N int = Seed; hidden int = Seed + 1 }
+type Rows[Seed any] []row
+
+func main() {
+	rows := Rows[int]{{}}
+	if rows[0].N != 17 || rows[0].hidden != 18 {
+		panic("generic container captured the alias default binding")
+	}
+	println("ok generic alias defaults")
+}
+`
+	runStructDefaultLowerings(t, src, "ok generic alias defaults\n")
+}
+
+func TestStructDefaultShadowedAnyConstraint(t *testing.T) {
+	const src = `package main
+
+const any = 0
+type row = struct { N int = 17 }
+type Rows[T comparable] []row
+
+func main() {
+	rows := Rows[int]{{}}
+	if rows[0].N != 17 {
+		panic("shadowed any changed the external default factory constraint")
+	}
+	println("ok shadowed any defaults")
+}
+`
+	runStructDefaultLowerings(t, src, "ok shadowed any defaults\n")
+}

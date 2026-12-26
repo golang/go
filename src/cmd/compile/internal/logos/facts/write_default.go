@@ -13,6 +13,9 @@ import (
 	"cmd/compile/internal/types2"
 )
 
+// AliasDefaultPath tags default facts owned directly by an exported struct alias.
+const AliasDefaultPath = "A"
+
 func writeDefaults(pkg *types2.Package, info *types2.Info, f *Facts) {
 	if pkg == nil || pkg.Scope() == nil || info == nil || len(info.LogosFieldDefaults) == 0 && len(pkg.Imports()) == 0 {
 		return
@@ -47,6 +50,40 @@ func writeDefaults(pkg *types2.Package, info *types2.Info, f *Facts) {
 		obj, ok := pkg.Scope().Lookup(name).(*types2.TypeName)
 		if !ok || obj == nil || !obj.Exported() {
 			continue
+		}
+		if alias, ok := obj.Type().(*types2.Alias); ok && alias.Obj().Pkg() == pkg {
+			unaliased := types2.Unalias(alias.Origin())
+			if _, isNamed := unaliased.(*types2.Named); !isNamed {
+				owner := alias.Obj().Name()
+				if st, isStruct := unaliased.(*types2.Struct); isStruct {
+					factories := make(map[string]string)
+					for _, d := range info.LogosFieldDefaults[st] {
+						if d.Owner == "" && d.Field != "_" {
+							factory := ElementDefaultName(owner, AliasDefaultPath, d.Field)
+							factories[d.Field] = factory
+							add(DefaultFact{Type: owner + "." + AliasDefaultPath, Field: d.Field, Text: owner + "/" + factory})
+						}
+					}
+					if len(factories) != 0 {
+						writeElementOpts(f, owner, AliasDefaultPath, st, factories)
+					}
+				} else {
+					for path, elem := range DefaultElements(alias.Origin().Rhs()) {
+						factories := make(map[string]string)
+						for _, d := range info.LogosFieldDefaults[elem] {
+							if d.Owner == "" && d.Field != "_" {
+								factory := ElementDefaultName(owner, path, d.Field)
+								factories[d.Field] = factory
+								add(DefaultFact{Type: owner + "." + path, Field: d.Field, Text: owner + "/" + factory})
+							}
+						}
+						if len(factories) != 0 {
+							writeElementOpts(f, owner, path, elem, factories)
+						}
+					}
+				}
+				continue
+			}
 		}
 		named, ok := types2.Unalias(obj.Type()).(*types2.Named)
 		if !ok || named.Obj().Pkg() != pkg {
@@ -171,7 +208,10 @@ func writeElementOpts(f *Facts, owner, path string, elem *types2.Struct, factori
 	emit := func(object, at string) {
 		f.Opts = appendUnique(f.Opts, PathFact{Object: object, Path: at})
 	}
-	prefix := strings.Join(strings.Split(path, ""), ".") + "."
+	prefix := ""
+	if path != AliasDefaultPath {
+		prefix = strings.Join(strings.Split(path, ""), ".") + "."
+	}
 	seen := make(map[*types2.Named]bool)
 	for i := range elem.NumFields() {
 		field := elem.Field(i)
@@ -202,7 +242,7 @@ func DefaultElements(typ types2.Type) iter.Seq2[string, *types2.Struct] {
 }
 
 func walkDefaultElements(typ types2.Type, path string, yield func(string, *types2.Struct) bool) bool {
-	switch t := typ.(type) {
+	switch t := types2.Unalias(typ).(type) {
 	case *types2.Array:
 		return walkDefaultElements(t.Elem(), path+"E", yield)
 	case *types2.Slice:

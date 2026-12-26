@@ -613,6 +613,18 @@ func corpusFails(t *testing.T) []string {
 	return out
 }
 
+func corpusLogosPrograms(t *testing.T) []string {
+	t.Helper()
+	if _, err := os.Stat("testdata/logos"); os.IsNotExist(err) {
+		return nil
+	}
+	out, err := listPrograms("testdata/logos")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
 func listPrograms(dir string) ([]string, error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -2056,14 +2068,23 @@ func TestParityFailCorpus(t *testing.T) {
 	}
 }
 
+type mutantHunk struct {
+	file string
+	old  string
+	new  string
+}
+
 type mutant struct {
-	id     string
-	kind   string
-	file   string
-	expect string
-	cfg    string
-	old    string
-	new    string
+	id      string
+	kind    string
+	mode    string
+	wantLog string
+	file    string
+	expect  string
+	cfg     string
+	old     string
+	new     string
+	hunks   []mutantHunk
 }
 
 func loadMutants(t *testing.T) []mutant {
@@ -2131,7 +2152,7 @@ func isMutantHeader(ln string) bool {
 		return false
 	}
 	switch k {
-	case "kind", "file", "expect", "config":
+	case "kind":
 		return true
 	}
 	return false
@@ -2139,14 +2160,57 @@ func isMutantHeader(ln string) bool {
 
 func parseMutant(data string) (mutant, error) {
 	var m mutant
+	curFile := ""
 	var oldLines, newLines []string
+	hasOld, hasNew := false, false
+	flushHunk := func() error {
+		if !hasOld && !hasNew {
+			return nil
+		}
+		if !hasOld || !hasNew {
+			return errors.New("incomplete -- old -- / -- new -- hunk")
+		}
+		h := mutantHunk{file: curFile, old: joinSection(oldLines), new: joinSection(newLines)}
+		if h.file == "" {
+			return errors.New("missing file for mutant hunk")
+		}
+		if h.old == "" || h.new == "" {
+			return errors.New("empty old or new edit")
+		}
+		if h.old == h.new {
+			return errors.New("identical old and new edits")
+		}
+		m.hunks = append(m.hunks, h)
+		oldLines, newLines = nil, nil
+		hasOld, hasNew = false, false
+		return nil
+	}
 	section := ""
 	for _, ln := range strings.Split(data, "\n") {
+		if strings.HasPrefix(ln, "-- file:") && strings.HasSuffix(ln, "--") {
+			if err := flushHunk(); err != nil {
+				return m, err
+			}
+			f := strings.TrimSuffix(strings.TrimPrefix(ln, "-- file:"), "--")
+			curFile = strings.TrimSpace(f)
+			section = "between"
+			continue
+		}
 		switch ln {
 		case "-- old --":
+			if hasNew {
+				if err := flushHunk(); err != nil {
+					return m, err
+				}
+			}
+			hasOld = true
 			section = "old"
 			continue
 		case "-- new --":
+			if !hasOld || hasNew {
+				return m, errors.New("unexpected -- new --")
+			}
+			hasNew = true
 			section = "new"
 			continue
 		}
@@ -2163,8 +2227,13 @@ func parseMutant(data string) (mutant, error) {
 			switch strings.TrimSpace(k) {
 			case "kind":
 				m.kind = v
+			case "mode":
+				m.mode = v
+			case "wantlog":
+				m.wantLog = v
 			case "file":
 				m.file = v
+				curFile = v
 			case "expect":
 				m.expect = v
 			case "config":
@@ -2172,23 +2241,36 @@ func parseMutant(data string) (mutant, error) {
 			default:
 				return m, fmt.Errorf("unknown header key %q", strings.TrimSpace(k))
 			}
+		case "between":
+			if strings.TrimSpace(ln) != "" {
+				return m, fmt.Errorf("unexpected text before -- old --: %q", ln)
+			}
 		case "old":
 			oldLines = append(oldLines, ln)
 		case "new":
 			newLines = append(newLines, ln)
 		}
 	}
-	m.old = joinSection(oldLines)
-	m.new = joinSection(newLines)
+	if err := flushHunk(); err != nil {
+		return m, err
+	}
 	if m.kind == "" || m.file == "" || m.expect == "" || m.cfg == "" {
 		return m, errors.New("missing kind, file, expect, or config header")
 	}
-	if m.old == "" || m.new == "" {
+	if len(m.hunks) == 0 {
 		return m, errors.New("empty old or new edit")
 	}
-	if m.old == m.new {
-		return m, errors.New("identical old and new edits")
+	switch m.mode {
+	case "", "inverted":
+	case "buildlog":
+		if m.wantLog == "" {
+			return m, errors.New("buildlog mode requires wantlog header")
+		}
+	default:
+		return m, fmt.Errorf("unsupported mutant mode %q", m.mode)
 	}
+	m.old = m.hunks[0].old
+	m.new = m.hunks[0].new
 	return m, nil
 }
 
@@ -2362,7 +2444,7 @@ func TestParityEveryAttackHasAMutant(t *testing.T) {
 	for _, m := range matches {
 		stems = append(stems, strings.TrimSuffix(filepath.Base(m), ".txt"))
 	}
-	for _, id := range attacksWithoutMutant(slices.Concat(corpusPrograms(t), corpusFails(t)), stems) {
+	for _, id := range attacksWithoutMutant(slices.Concat(corpusPrograms(t), corpusLogosPrograms(t), corpusFails(t)), stems) {
 		t.Errorf("attack %s has corpus entries and no testdata/mutants/%s.txt", id, id)
 	}
 }
@@ -2377,9 +2459,67 @@ func TestParseMutantRejectsNoOp(t *testing.T) {
 	}
 }
 
+func buildMutantOverlay(goroot, scratch string, m mutant) (string, error) {
+	contents := make(map[string]string)
+	order := make([]string, 0, len(m.hunks))
+	for _, h := range m.hunks {
+		target := filepath.Join(goroot, filepath.FromSlash(h.file))
+		cur, ok := contents[target]
+		if !ok {
+			src, err := os.ReadFile(target)
+			if err != nil {
+				return "", fmt.Errorf("reading mutant target %s: %w", h.file, err)
+			}
+			cur = string(src)
+			order = append(order, target)
+		}
+		if h.old == h.new {
+			return "", fmt.Errorf("mutant %s: identical old and new edits in %s", m.id, h.file)
+		}
+		if n := strings.Count(cur, h.old); n != 1 {
+			return "", fmt.Errorf("mutant %s: old text occurs %d times in %s: stale probe", m.id, n, h.file)
+		}
+		contents[target] = strings.Replace(cur, h.old, h.new, 1)
+	}
+	replaces := make(map[string]string, len(order))
+	for i, target := range order {
+		mutPath := filepath.Join(scratch, fmt.Sprintf("with-%d-%s", i, filepath.Base(target)))
+		if err := os.WriteFile(mutPath, []byte(contents[target]), 0o644); err != nil {
+			return "", fmt.Errorf("writing mutant copy: %w", err)
+		}
+		replaces[target] = mutPath
+	}
+	overlayBytes, err := json.Marshal(map[string]map[string]string{"Replace": replaces})
+	if err != nil {
+		return "", fmt.Errorf("marshalling overlay: %w", err)
+	}
+	overlayPath := filepath.Join(scratch, "overlay.json")
+	if err := os.WriteFile(overlayPath, overlayBytes, 0o644); err != nil {
+		return "", fmt.Errorf("writing overlay: %w", err)
+	}
+	return overlayPath, nil
+}
+
+func TestParseMutantMultiHunkAndModes(t *testing.T) {
+	multi := "kind: compiler\nfile: src/cmd/compile/internal/syntax/parser_group_logos.go\nexpect: at13_contextual_words\nconfig: K5\n-- old --\na\n-- new --\nb\n-- file: src/cmd/compile/internal/noder/logos.go --\n-- old --\nc\n-- new --\nd\n"
+	m, err := parseMutant(multi)
+	if err != nil || len(m.hunks) != 2 || m.hunks[1].file != "src/cmd/compile/internal/noder/logos.go" {
+		t.Fatalf("parseMutant(multi) = %+v, %v", m, err)
+	}
+	buildlogMissing := "kind: compiler\nmode: buildlog\nfile: src/a.go\nexpect: at20_pointee_escape\nconfig: K18\n-- old --\na\n-- new --\nb\n"
+	if _, err := parseMutant(buildlogMissing); err == nil {
+		t.Fatal("accepted buildlog mutant without wantlog")
+	}
+	inverted := "kind: compiler\nmode: inverted\nfile: src/a.go\nexpect: at15_nil_args\nconfig: K5\n-- old --\na\n-- new --\nb\n"
+	if m, err := parseMutant(inverted); err != nil || m.mode != "inverted" {
+		t.Fatalf("parseMutant(inverted) = %+v, %v", m, err)
+	}
+}
+
 func TestParityMutantProbesDefined(t *testing.T) {
 	fork := forkTool(t)
 	progs := corpusPrograms(t)
+	logosProgs := corpusLogosPrograms(t)
 	fails := corpusFails(t)
 	ms := loadMutants(t)
 	if len(ms) == 0 {
@@ -2394,19 +2534,11 @@ func TestParityMutantProbesDefined(t *testing.T) {
 			if _, ok := cfgs[m.cfg]; !ok {
 				t.Errorf("mutant %s: unknown config %s", m.id, m.cfg)
 			}
-			if !slices.Contains(progs, m.expect) && !slices.Contains(fails, strings.TrimSuffix(m.expect, ".go")) {
-				t.Errorf("mutant %s: expect target %q is neither a run program nor a fail corpus file", m.id, m.expect)
+			if !slices.Contains(progs, m.expect) && !slices.Contains(logosProgs, m.expect) && !slices.Contains(fails, strings.TrimSuffix(m.expect, ".go")) {
+				t.Errorf("mutant %s: expect target %q is neither a run/logos program nor a fail corpus file", m.id, m.expect)
 			}
-			target := filepath.Join(fork.goroot, filepath.FromSlash(m.file))
-			src, err := os.ReadFile(target)
-			if err != nil {
-				t.Fatalf("reading mutant target: %v", err)
-			}
-			if m.old == m.new {
-				t.Errorf("mutant %s: identical old and new edits in %s", m.id, m.file)
-			}
-			if n := strings.Count(string(src), m.old); n != 1 {
-				t.Errorf("mutant %s: old text occurs %d times in %s: stale probe", m.id, n, m.file)
+			if _, err := buildMutantOverlay(fork.goroot, t.TempDir(), m); err != nil {
+				t.Error(err)
 			}
 		})
 	}
@@ -2419,6 +2551,7 @@ func TestParityMutants(t *testing.T) {
 	fork := forkTool(t)
 	up, upOn := upstreamTool(t)
 	progs := corpusPrograms(t)
+	logosProgs := corpusLogosPrograms(t)
 	fails := corpusFails(t)
 	ms := loadMutants(t)
 	if len(ms) == 0 {
@@ -2452,32 +2585,63 @@ func TestParityMutants(t *testing.T) {
 	upOnce := &upOnceBuild{up: up, base: base, progs: progs, on: upOn}
 	for _, m := range ms {
 		t.Run(m.id+"-"+m.expect, func(t *testing.T) {
+			t.Cleanup(func() {
+				os.RemoveAll(mutantCache(m.id))
+				os.RemoveAll(mutantCache(m.id) + "-path")
+			})
 			cfg, ok := cfgs[m.cfg]
 			if !ok {
 				t.Fatalf("mutant %s names unknown config %s", m.id, m.cfg)
 			}
-			target := filepath.Join(fork.goroot, filepath.FromSlash(m.file))
-			src, err := os.ReadFile(target)
-			if err != nil {
-				t.Fatalf("reading mutant target: %v", err)
-			}
-			if n := strings.Count(string(src), m.old); n != 1 {
-				t.Fatalf("mutant %s: old text occurs %d times in %s: stale mutant", m.id, n, m.file)
-			}
 			scratch := t.TempDir()
-			mutPath := filepath.Join(scratch, "with-"+filepath.Base(target))
-			if err := os.WriteFile(mutPath, []byte(strings.Replace(string(src), m.old, m.new, 1)), 0o644); err != nil {
-				t.Fatalf("writing mutant copy: %v", err)
-			}
-			overlayBytes, err := json.Marshal(map[string]map[string]string{"Replace": {target: mutPath}})
+			overlayPath, err := buildMutantOverlay(fork.goroot, scratch, m)
 			if err != nil {
-				t.Fatalf("marshalling overlay: %v", err)
-			}
-			overlayPath := filepath.Join(scratch, "overlay.json")
-			if err := os.WriteFile(overlayPath, overlayBytes, 0o644); err != nil {
-				t.Fatalf("writing overlay: %v", err)
+				t.Fatal(err)
 			}
 			mb := &mutBuild{fork: fork, cfg: cfg, stage: filepath.Join(scratch, "src"), scratch: scratch, shim: shim, overlayPath: overlayPath}
+			if slices.Contains(logosProgs, m.expect) {
+				logosStage := filepath.Join(scratch, "logos-stage")
+				if err := copyTree(filepath.Join("testdata", "logos", m.expect), logosStage); err != nil {
+					t.Fatalf("staging logos module %s: %v", m.expect, err)
+				}
+				mb.env = appendEnv(baseEnv(forkCache(), fork.goroot), cfg.env...)
+				mb.args = slices.Clone(cfg.args)
+				cleanBin := filepath.Join(scratch, "clean-logos-"+m.expect)
+				cleanArgs := append([]string{"build"}, append(slices.Clone(cfg.args), "-o", cleanBin, ".")...)
+				if out, cerr := goBuild(mb.driverBin(), logosStage, cleanArgs, mb.env, moduleBuildBudget); cerr != nil {
+					t.Fatalf("mutant %s: clean logos build failed: %v\n%s", m.id, cerr, clip(out))
+				}
+				cleanObs, cerr := runBinary(cleanBin, "4", cfg.args)
+				if cerr != nil {
+					t.Fatalf("mutant %s: clean logos run: %v", m.id, cerr)
+				}
+				mb.apply(t, m)
+				mutBin := filepath.Join(scratch, "mut-logos-"+m.expect)
+				mutArgs := append([]string{"build"}, append(slices.Clone(mb.args), "-o", mutBin, ".")...)
+				if out, merr := goBuild(mb.driverBin(), logosStage, mutArgs, mb.env, moduleBuildBudget); merr != nil {
+					t.Fatalf("mutant %s: mutant logos build failed: %v\n%s", m.id, merr, clip(out))
+				}
+				mutObs, merr := runBinary(mutBin, "4", mb.args)
+				if merr != nil {
+					t.Fatalf("mutant %s: mutant logos run: %v", m.id, merr)
+				}
+				if m.mode == "inverted" {
+					if !corpusDefect(cleanObs) {
+						t.Fatalf("mutant %s unevaluable: %s did not trap under clean %s (%s)", m.id, m.expect, m.cfg, obsDesc(cleanObs))
+					}
+					if corpusDefect(mutObs) {
+						t.Errorf("mutant %s survived: %s still trapped under mutant %s (%s)", m.id, m.expect, m.cfg, obsDesc(mutObs))
+					}
+					return
+				}
+				if corpusDefect(cleanObs) {
+					t.Fatalf("mutant %s unevaluable: %s already red under clean %s (%s)", m.id, m.expect, m.cfg, obsDesc(cleanObs))
+				}
+				if !corpusDefect(mutObs) && obsEqual(cleanObs, mutObs) {
+					t.Errorf("mutant %s survived: %s stayed green under %s", m.id, m.expect, m.cfg)
+				}
+				return
+			}
 			mb.corpus(t, progs)
 			mb.apply(t, m)
 			failStem := strings.TrimSuffix(m.expect, ".go")
@@ -2495,6 +2659,27 @@ func TestParityMutants(t *testing.T) {
 			}
 			if !slices.Contains(progs, m.expect) {
 				t.Fatalf("mutant %s: expect target %q is neither a run program nor a fail corpus file", m.id, m.expect)
+			}
+			if m.mode == "buildlog" {
+				cleanCache := filepath.Join(scratch, "clean-buildlog-cache")
+				cleanEnv := appendEnv(baseEnv(cleanCache, fork.goroot), cfg.env...)
+				cleanArgs := append([]string{"build", "-gcflags=-m"}, append(slices.Clone(cfg.args), "-o", filepath.Join(scratch, "clean-log-"+m.expect), "./"+m.expect)...)
+				cleanLog, cerr := goBuild(mb.driverBin(), mb.stage, cleanArgs, cleanEnv, moduleBuildBudget)
+				if cerr != nil {
+					t.Fatalf("mutant %s: clean buildlog build failed: %v\n%s", m.id, cerr, clip(cleanLog))
+				}
+				if !strings.Contains(cleanLog, m.wantLog) {
+					t.Fatalf("mutant %s unevaluable: clean buildlog under %s lacked %q\n%s", m.id, m.cfg, m.wantLog, clip(cleanLog))
+				}
+				mutArgs := append([]string{"build", "-gcflags=-m"}, append(slices.Clone(mb.args), "-o", filepath.Join(scratch, "mut-log-"+m.expect), "./"+m.expect)...)
+				mutLog, merr := goBuild(mb.driverBin(), mb.stage, mutArgs, mb.env, moduleBuildBudget)
+				if merr != nil {
+					t.Fatalf("mutant %s: mutant buildlog build failed: %v\n%s", m.id, merr, clip(mutLog))
+				}
+				if strings.Contains(mutLog, m.wantLog) {
+					t.Errorf("mutant %s survived: mutant buildlog under %s still contained %q", m.id, m.cfg, m.wantLog)
+				}
+				return
 			}
 			buildOut, buildErr := mb.run(t)
 			if buildErr != nil {

@@ -255,7 +255,7 @@ func logosLintInputs(files []*syntax.File) ([]*syntax.File, map[*syntax.File][]b
 	stashed, _ := nextInputs(files)
 	var lintable []*syntax.File
 	for _, f := range files {
-		if !isCgoOutput(f.Pos().RelFilename()) {
+		if !isCgoOutput(f.Pos().RelFilename()) && !isCoverVarsOutput(f.Pos().FileBase().Filename()) {
 			lintable = append(lintable, f)
 		}
 		if _, ok := stashed[f]; !ok {

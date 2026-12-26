@@ -7,49 +7,68 @@ cp ../compat/adjust.lgo ../compat/original
 logos test -count=1 -v .
 stdout '^--- PASS: TestGood '
 stdout '^--- PASS: TestBad '
-# Until ? has source mappings, identify the input and how to run the tests.
-cp empty.cover out.cover
-! logos test -count=1 -coverprofile=out.cover .
-stderr 'parse\.lgo.*coverage.*\?.*without -cover'
-! stderr 'illegal character|expected .*, found'
-! stdout 'coverage:'
-cmp out.cover empty.cover
-! logos test -count=1 -coverpkg=./...,example.com/plain -cover .
-stderr 'parse\.lgo.*coverage.*\?.*without -cover'
-! stderr 'illegal character|expected .*, found'
-! stdout 'coverage:'
+
+# Partial coverage: running only TestBad executes `strconv.Atoi(s)?` and returns early (50.0% of Parse).
+logos test -count=1 -run '^TestBad$' -coverprofile=bad.cover .
+stdout 'coverage: 50\.0% of statements'
+logos tool cover -func=bad.cover
+stdout 'parse\.lgo:9:.*Parse.*50\.0%'
+
+# Full coverage: running both TestGood and TestBad covers 100.0% of Parse, and -coverpkg spans native + compat + plain.
+logos test -count=1 -coverprofile=out.cover .
+stdout 'coverage: 100\.0% of statements'
+logos tool cover -func=out.cover
+stdout 'parse\.lgo:9:.*Parse.*100\.0%'
+logos tool cover -html=out.cover -o=out.html
+exists out.html
+
+logos test -count=1 -coverpkg=example.com/m/compat,example.com/m/native,example.com/plain -coverprofile=all.cover .
+logos tool cover -func=all.cover
+stdout 'parse\.lgo:9:.*Parse.*100\.0%'
+stdout 'adjust\.lgo:5:.*Adjust.*100\.0%'
+stdout 'plain\.go:3:.*Double.*100\.0%'
 cmp parse.lgo original
 cmp ../compat/adjust.lgo ../compat/original
 
+# Concurrent `go group` coverage in both default set mode and atomic mode.
 cd ../group
 cp group.lgo original
-logos test -count=1 -v .
-stdout '^--- PASS: TestGroup '
-cp ../native/empty.cover out.cover
-! logos test -count=1 -coverprofile=out.cover .
-stderr 'group\.lgo:6:[0-9]+: .*coverage.*without -cover'
-! stderr 'illegal character|expected |syntax error|expression in go must be function call|other errors'
-! stdout 'coverage:'
-cmp out.cover ../native/empty.cover
-cmp group.lgo original
-! logos test -count=1 -coverpkg=example.com/m/group -cover .
-stderr 'group\.lgo:6:[0-9]+: .*coverage.*without -cover'
-! stderr 'illegal character|expected |syntax error|expression in go must be function call|other errors'
-! stdout 'coverage:'
+logos test -count=1 -coverprofile=out.cover .
+stdout 'coverage: 100\.0% of statements'
+logos tool cover -func=out.cover
+stdout 'group\.lgo:5:.*Run.*100\.0%'
+logos test -count=1 -covermode=atomic -coverpkg=example.com/m/group -coverprofile=atomic.cover .
+stdout 'coverage: 100\.0% of statements'
+logos tool cover -func=atomic.cover
+stdout 'group\.lgo:5:.*Run.*100\.0%'
 cmp group.lgo original
 
+# Rich native syntax: options/coalesce, errdefer, scope defer, multiline $"...", lambdas, const fn/const if, zeroalloc + else-if cognitive lint under -covermode=atomic.
+cd ../rich
+logos test -count=1 -covermode=atomic -coverprofile=rich.cover .
+stdout 'coverage: 100\.0% of statements'
+logos tool cover -func=rich.cover
+stdout 'rich\.lgo:[0-9]+:.*Format.*100\.0%'
+stdout 'rich\.lgo:[0-9]+:.*Classify.*100\.0%'
+stdout 'rich\.lgo:[0-9]+:.*FastClamp.*100\.0%'
+! stdout 'constBias'
+
+# Grouped fields share one parsed default expression; coverage must instrument it once.
+cd ../groupdefault
+logos test -count=1 -coverprofile=grouped.cover .
+exists grouped.cover
+
+# Malformed .lgo sources still fail cleanly with exact line:column diagnostics.
 cd ../stray
 cp stray.lgo original
 ! logos test -count=1 -cover .
 stderr 'stray\.lgo:3:14: (illegal character|expected operand|syntax error)'
-! stderr 'coverage requires Go-compatible LoGOs syntax|without -cover'
 ! stdout 'coverage:'
 cmp stray.lgo original
 
 cd ../broken
 ! logos test -count=1 -cover .
-stderr 'broken\.lgo:3:14: expected operand, found \x27\)\x27'
-! stderr 'coverage requires Go-compatible LoGOs syntax'
+stderr 'broken\.lgo:3:14: expected operand, found ''\)'''
 ! stdout 'coverage:'
 
 cd ../../plain
@@ -65,17 +84,15 @@ logos tool cover -func=out.cover
 stdout 'adjust.lgo:5:.*Adjust.*100.0%'
 cmp adjust.lgo original
 
-# Native code can run when only its dependencies are selected.
+# Selecting only dependencies with -coverpkg continues to work cleanly.
 cd ../native
-logos test -count=1 -v .
-stdout '^--- PASS: TestGood '
-stdout '^--- PASS: TestBad '
 logos test -count=1 -v -coverpkg=example.com/plain,example.com/m/compat -coverprofile=deps.cover .
 stdout '^--- PASS: TestGood '
 stdout '^--- PASS: TestBad '
 go run ../../check.go deps.cover example.com/plain ../../plain/plain.go example.com/m/compat ../compat/adjust.lgo
 cmp parse.lgo original
 cmp ../compat/adjust.lgo ../compat/original
+
 [cgo] cd ../cgobridge
 [cgo] cp bridge.lgo original
 [cgo] logos test -count=1 -coverprofile=out.cover .
@@ -161,6 +178,9 @@ replace example.com/plain => ../plain
 [build]
 cgo = "restricted"
 cgo_allowlist = ["example.com/m/cgobridge"]
+
+[lints.thresholds]
+max_cognitive_complexity = 3
 -- m/group/group.lgo --
 package group
 
@@ -184,6 +204,166 @@ func TestGroup(t *testing.T) {
 	}
 	if !done {
 		t.Fatal("group returned before work completed")
+	}
+}
+-- m/rich/rich.lgo --
+package rich
+
+const func constBias() int {
+	return 10
+}
+
+//logos:zeroalloc
+func FastClamp(v int) int {
+	if v < 0 {
+		return 0
+	} else if v > 100 {
+		return 100
+	} else {
+		return v
+	}
+}
+
+const biasConst = constBias()
+
+func Classify(opt int?) string {
+	val := opt ??
+		biasConst
+	label := "raw"
+	const if biasConst == 10 {
+		label = "val"
+	}
+	return $"{label}={val}"
+}
+
+func Format(items []int, fail func() error) (string, error) {
+	cleaned := false
+	errdefer func() { cleaned = true }()
+	{
+		scope defer func() { _ = cleaned }()
+		fail()?
+	}
+	mapped := items.map(x => FastClamp(x)).sum()
+	msg := $"sum={{ok}}:{mapped}"
+	return msg, nil
+}
+
+func DeclAfterIf(x int) int {
+	if x > 0 {
+		x++
+	}
+	var result = x
+	values := []int{0}
+	values[0:1][0] = result
+	return values[0]
+}
+
+func LabelAfterIf(x int) int {
+	result := 0
+	if x <= 0 {
+		goto done
+	}
+	result++
+done:
+	result++
+	return result
+}
+
+func ElseComment(x bool) int {
+	if x {
+		return 1
+	} else/* fallback */ {
+		return 0
+	}
+}
+
+func InterpolatedBranch(n int) string {
+	return $"{func() int { if n == 0 { return 1 } else if n == 1 { return 2 }; return 3 }()}"
+}
+
+func ConstDead() int {
+	const if true {
+		return 1
+	} else {
+		return 2
+	}
+}
+
+func NumericConstDead() int {
+	const if 1 == 2 {
+		return 1
+	} else {
+		return 2
+	}
+}
+-- m/rich/rich_test.lgo --
+package rich
+
+import (
+	"errors"
+	"testing"
+)
+
+func TestRichClamp(t *testing.T) {
+	if FastClamp(-1) != 0 {
+		t.Fatal("bad low")
+	}
+	if FastClamp(200) != 100 || FastClamp(7) != 7 {
+		t.Fatal("bad high")
+	}
+}
+
+func TestRichClassify(t *testing.T) {
+	var none int?
+	var some int? = 5
+	if Classify(none) != "val=10" {
+		t.Fatal("bad none")
+	}
+	if Classify(some) != "val=5" {
+		t.Fatal("bad some")
+	}
+}
+
+func TestDeclCoveragePositions(t *testing.T) {
+	if DeclAfterIf(-1) != -1 || DeclAfterIf(1) != 2 {
+		t.Fatal("bad declaration result")
+	}
+}
+
+func TestLabelCoveragePositions(t *testing.T) {
+	if LabelAfterIf(-1) != 1 || LabelAfterIf(1) != 2 {
+		t.Fatal("bad label result")
+	}
+}
+
+func TestElseCoveragePositions(t *testing.T) {
+	if ElseComment(true) != 1 || ElseComment(false) != 0 {
+		t.Fatal("bad else result")
+	}
+}
+
+func TestInterpolationCoveragePositions(t *testing.T) {
+	if InterpolatedBranch(0) != "1" || InterpolatedBranch(1) != "2" || InterpolatedBranch(2) != "3" {
+		t.Fatal("bad interpolation result")
+	}
+}
+
+func TestConstIfCoveragePositions(t *testing.T) {
+	if ConstDead() != 1 || NumericConstDead() != 2 {
+		t.Fatal("bad const-if result")
+	}
+}
+
+func TestRichFormat(t *testing.T) {
+	if _, err := Format([]int{1, 2}, func() error { return errors.New("boom") }); err == nil {
+		t.Fatal("expected error")
+	}
+	got, err := Format([]int{3, 4}, func() error { return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != "sum={ok}:7" {
+		t.Fatalf("unexpected format: %q", got)
 	}
 }
 -- m/stray/stray.lgo --
@@ -226,8 +406,6 @@ func TestAdjust(t *testing.T) {
 		t.Fatal("wrong adjustment")
 	}
 }
--- m/native/empty.cover --
-mode: set
 -- m/native/parse.lgo --
 package native
 
@@ -263,6 +441,25 @@ func TestGood(t *testing.T) {
 func TestBad(t *testing.T) {
 	if _, err := Parse("bad"); !errors.Is(err, strconv.ErrSyntax) {
 		t.Fatalf("got %v, want syntax error", err)
+	}
+}
+-- m/groupdefault/groupdefault.lgo --
+package groupdefault
+
+import "unsafe"
+
+func Value() uintptr {
+	type Defaults struct { A, B uintptr = unsafe.Sizeof(func() { println(1) }) }
+	return Defaults{}.A
+}
+-- m/groupdefault/groupdefault_test.lgo --
+package groupdefault
+
+import "testing"
+
+func TestValue(t *testing.T) {
+	if Value() == 0 {
+		t.Fatal("wrong grouped default")
 	}
 }
 -- m/cgobridge/bridge.lgo --

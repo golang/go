@@ -1,0 +1,10 @@
+package dep
+
+import "unsafe"
+
+func DerefNil(p *int) int {
+	if uintptr(unsafe.Pointer(p)) == 0 {
+		return -1
+	}
+	return *p
+}

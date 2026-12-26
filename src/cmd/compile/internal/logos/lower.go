@@ -26,7 +26,8 @@ import (
 // names exactly as before.
 func isGeneratedFile(name string) bool {
 	bn := filepath.Base(name)
-	return strings.HasPrefix(bn, "_cgo_") || strings.HasSuffix(bn, ".cgo1.go")
+	return strings.HasPrefix(bn, "_cgo_") || strings.HasSuffix(bn, ".cgo1.go") ||
+		strings.HasSuffix(bn, ".cover.lgo") || strings.HasSuffix(bn, ".cover.go")
 }
 
 // siteDisplay reports the file and line a generated check site names:

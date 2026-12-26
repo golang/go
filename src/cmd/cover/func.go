@@ -95,6 +95,9 @@ func findFuncs(name string) ([]*FuncExtent, error) {
 	fset := token.NewFileSet()
 	parsedFile, err := parser.ParseFile(fset, name, nil, parser.SkipObjectResolution)
 	if err != nil {
+		if funcs, ok, lerr := findLogosFuncs(name); ok && lerr == nil {
+			return funcs, nil
+		}
 		return nil, err
 	}
 	visitor := &FuncVisitor{

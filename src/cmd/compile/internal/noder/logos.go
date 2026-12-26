@@ -28,6 +28,12 @@ func isCgoOutput(name string) bool {
 	return strings.HasPrefix(bn, "_cgo_") || strings.HasSuffix(bn, ".cgo1.go")
 }
 
+// isCoverVarsOutput reports whether name is the synthetic covervars.lgo file
+// emitted by cmd/cover when -coveragecfg is active.
+func isCoverVarsOutput(name string) bool {
+	return base.Flag.Cfg.CoverageInfo != nil && filepath.Base(name) == "covervars.lgo"
+}
+
 // isLogosCgoUser reports whether name is the rewritten user output of a
 // loGo/s cgo input. cmd/cgo names it from the source file (M20-S0), so
 // "c_bridge.lgo" becomes "c_bridge.lgo.cgo1.go". Unlike the other cgo

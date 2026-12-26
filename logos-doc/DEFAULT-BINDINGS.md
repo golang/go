@@ -1,13 +1,17 @@
-# Struct defaults: retained validator and blocked binding work
+# Struct defaults: retained validator and historical Candidate 1-3 binding audit
 
 ## Status and scope
 
-The declaration validator, M6-S3a, is retained. The binding implementation,
-M6-S3b, is blocked and has been removed after its third implementation
-attempt failed installed-compiler tests on 2026-11-16. This follows G1's
-three-attempt limit, required by AGENTS.md. The following source-level
-results describe the rejected candidates; they do not establish a working
-native binding implementation.
+This document preserves the 2026-11-16 Candidate 1-3 audit and the frozen
+`blocked/M6-S3b.patch` replay artifact from the initial three binding
+attempts, during which M6-S3a declaration validation was retained and M6-S3b
+was rolled back under G1's three-attempt limit. Subsequent approved Candidate 4
+work (`4a8b7ffee312838f1acb4f6267a435aa07d3d23e`, recorded in
+[IMPLEMENTATION.md](IMPLEMENTATION.md) M6-S3b and tested rows `#403`–`#405` of
+[REDTEAM.md](REDTEAM.md)) landed producer-helper default bindings, nested
+struct-in-struct defaults, and exported anonymous container element provenance
+preserving `blocked/M6-S3b.patch` unmodified through Candidate 4 (`4a8b7ffee312`); the patch was subsequently retired in `#834` (`fcc30911b06a0c9d12f8a5e0908aa6ff9c4e3b44`). Sections below record the historical
+Candidate 1-3 baseline and rollback state.
 
 The rejected snapshot is commit
 `96a5a8cc599cbcc55263d32c4ceb2348abc6f0fd`. Its direct lowering suite passed,
@@ -639,9 +643,9 @@ The first final types2 run, using a tmpfs build cache, ended with
 `signal: killed` at 24.651s and no source diagnostic. Its log is
 `default-validator-final-types2-facts-killed.log`. The uncached test rerun
 with a disk build cache, `GOGC=20`, and `GOMEMLIMIT=768MiB` passed as shown
-above. The observed kill does not establish its cause. All source, frozen
-test, and blocked-patch hashes remain unchanged. M6-S3b remains blocked;
-no fourth binding attempt was made.
+above. The observed kill does not establish its cause. At the close of the 2026-11-16 Candidate 3 rollback, all source, frozen
+test, and blocked-patch hashes remained unchanged; approved Candidate 4
+subsequently landed separately on `4a8b7ffee312838f1acb4f6267a435aa07d3d23e` (see [IMPLEMENTATION.md](IMPLEMENTATION.md) M6-S3b).
 
 ## Retained validator and unresolved binding behavior
 
@@ -773,8 +777,7 @@ the unsuccessful local bootstrap; subsequent hosted child builds and
 LoGOs gates also passed. The independent runner repair and its local proof
 are recorded in [WASM-ENVIRONMENT.md](WASM-ENVIRONMENT.md); combined full
 upstream acceptance is determined by the candidate's PR #54 checks.
-M6-S3b remains blocked under the third-attempt limit. No fourth binding
-repair was attempted.
+At that 2026-11-16 checkpoint M6-S3b remained rolled back under the third-attempt limit; approved Candidate 4 and follow-up nested/anonymous container provenance subsequently landed (see [IMPLEMENTATION.md](IMPLEMENTATION.md) M6-S3b and [REDTEAM.md](REDTEAM.md) `#403`–`#405`), preserving `blocked/M6-S3b.patch` unmodified through Candidate 4 (`4a8b7ffee312`) until it was retired in `#834` (`fcc30911b06a0c9d12f8a5e0908aa6ff9c4e3b44`).
 
 The exact allocation workload is also checked in as
 [struct-default-allocations.lgo](benchmarks/struct-default-allocations.lgo).

@@ -103,7 +103,7 @@ func pinPos(in *Input, f PinFinding) (syntax.Pos, bool) {
 func filePos(in *Input, file string, line, col uint) (syntax.Pos, bool) {
 	for _, f := range in.Files {
 		if f.Pos().RelFilename() == file {
-			return syntax.MakePos(f.Pos().FileBase(), line, col), true
+			return syntax.MakePos(f.Pos().Base(), line, col), true
 		}
 	}
 	return syntax.Pos{}, false
