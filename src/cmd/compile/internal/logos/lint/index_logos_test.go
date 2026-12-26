@@ -6,6 +6,7 @@ package lint
 
 import (
 	"internal/testenv"
+	"sync"
 	"testing"
 )
 
@@ -36,18 +37,22 @@ func greet(s string) string {
 	in := check(t, KindGo, "p_unsafe.go", src)
 	_ = Run(in)
 
-	if in.pkgDirs == nil {
-		t.Fatal("expected Input.pkgDirs to be memoized during Run")
+	c := in.cache.Load()
+	if c == nil {
+		t.Fatal("expected Input.cache to be populated during Run")
 	}
-	if in.locks == nil {
-		t.Fatal("expected Input.locks to be memoized across lock rules during Run")
+	if c.pkgDirs == nil {
+		t.Fatal("expected pkgDirs to be memoized during Run")
 	}
-	if in.idx == nil {
-		t.Fatal("expected Input.idx to be memoized during Run")
+	if c.locks == nil {
+		t.Fatal("expected locks to be memoized across lock rules during Run")
 	}
-	firstLocks := in.locks
-	firstDirs := in.pkgDirs
-	firstIdx := in.idx
+	if c.idx == nil {
+		t.Fatal("expected idx to be memoized during Run")
+	}
+	firstLocks := c.locks
+	firstDirs := c.pkgDirs
+	firstIdx := c.idx
 
 	if !firstIdx.hasSyntaxImport("unsafe") {
 		t.Fatal("expected syntax import of unsafe")
@@ -87,12 +92,69 @@ func greet(s string) string {
 	}
 	p2 := &Pass{Pkg: in.Pkg, Info: in.Info, Files: in.Files, Kind: in.Kind, in: in}
 	if got := cachedLocks(p2); got != firstLocks {
-		t.Fatal("expected cachedLocks on sibling Pass to reuse Input.locks")
+		t.Fatal("expected cachedLocks on sibling Pass to reuse memoized locks")
 	}
 
 	_ = Run(in)
-	if in.locks == firstLocks || in.pkgDirs == firstDirs || in.idx == firstIdx {
+	c2 := in.cache.Load()
+	if c2 == nil || c2 == c || c2.locks == firstLocks || c2.pkgDirs == firstDirs || c2.idx == firstIdx {
 		t.Fatal("expected second Run(in) to refresh per-run memoized caches")
+	}
+}
+
+func TestConcurrentInputMemoization(t *testing.T) {
+	testenv.MustHaveGoBuild(t)
+
+	src := `package p
+
+import "sync"
+
+type counter struct {
+	mu sync.Mutex
+
+	//logos:guardedby mu
+	n int
+}
+
+//logos:requires c.mu
+func (c *counter) inc() {
+	c.n++
+}
+`
+	in := check(t, KindGo, "conc.go", src)
+
+	const workers = 16
+	dirsOut := make([]*packageDirectives, workers)
+	idxOut := make([]*packageIndex, workers)
+	locksOut := make([]*lockAudit, workers)
+
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	wg.Add(workers)
+	for i := range workers {
+		go func(slot int) {
+			defer wg.Done()
+			<-start
+			dirsOut[slot] = scanDirectives(in)
+			idxOut[slot] = in.index()
+			_ = LockFacts(in)
+			p := &Pass{Pkg: in.Pkg, Info: in.Info, Files: in.Files, Kind: in.Kind, Policy: in.Policy, in: in}
+			locksOut[slot] = cachedLocks(p)
+		}(i)
+	}
+	close(start)
+	wg.Wait()
+
+	for i := 1; i < workers; i++ {
+		if dirsOut[i] == nil || dirsOut[i] != dirsOut[0] {
+			t.Fatalf("worker %d observed distinct packageDirectives pointer", i)
+		}
+		if idxOut[i] == nil || idxOut[i] != idxOut[0] {
+			t.Fatalf("worker %d observed distinct packageIndex pointer", i)
+		}
+		if locksOut[i] == nil || locksOut[i] != locksOut[0] {
+			t.Fatalf("worker %d observed distinct lockAudit pointer", i)
+		}
 	}
 }
 

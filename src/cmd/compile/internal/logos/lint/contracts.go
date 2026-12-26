@@ -99,10 +99,20 @@ func directiveOf(text string) (string, string) {
 // something the rule cannot resolve, is a misplaced result under the rule
 // the directive serves.
 func scanDirectives(in *Input) *packageDirectives {
-	if in != nil && in.pkgDirs != nil {
-		return in.pkgDirs
+	if c := in.ensureCache(); c != nil {
+		c.dirsOnce.Do(func() {
+			c.pkgDirs = computeDirectives(in)
+		})
+		return c.pkgDirs
 	}
+	return computeDirectives(in)
+}
+
+func computeDirectives(in *Input) *packageDirectives {
 	out := &packageDirectives{}
+	if in == nil {
+		return out
+	}
 	mode := syntax.Mode(0)
 	if in.Kind == KindLgo {
 		mode = syntax.LogosMode
@@ -113,9 +123,6 @@ func scanDirectives(in *Input) *packageDirectives {
 			continue
 		}
 		scanFileDirectives(in, out, directiveFile{file: f, src: src, mode: mode, index: in.buildFileIndex(f)})
-	}
-	if in != nil {
-		in.pkgDirs = out
 	}
 	return out
 }

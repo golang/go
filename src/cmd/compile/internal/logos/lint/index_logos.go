@@ -6,6 +6,7 @@ package lint
 
 import (
 	"bytes"
+	"sync"
 
 	"cmd/compile/internal/logos/facts"
 	"cmd/compile/internal/syntax"
@@ -13,6 +14,29 @@ import (
 )
 
 var linknameMarker = []byte("//go:linkname ")
+
+type inputCache struct {
+	dirsOnce  sync.Once
+	pkgDirs   *packageDirectives
+	idxOnce   sync.Once
+	idx       *packageIndex
+	locksOnce sync.Once
+	locks     *lockAudit
+}
+
+func (in *Input) ensureCache() *inputCache {
+	if in == nil {
+		return nil
+	}
+	if c := in.cache.Load(); c != nil {
+		return c
+	}
+	fresh := &inputCache{}
+	if in.cache.CompareAndSwap(nil, fresh) {
+		return fresh
+	}
+	return in.cache.Load()
+}
 
 type packageIndex struct {
 	syntaxImports        map[string]bool
@@ -153,16 +177,31 @@ func (idx *packageIndex) mayMatch(ruleID string) bool {
 }
 
 func cachedLocks(pass *Pass) *lockAudit {
+	if pass == nil {
+		return &lockAudit{}
+	}
 	if pass.locks != nil {
 		return pass.locks
 	}
-	if pass.in != nil && pass.in.locks != nil {
-		pass.locks = pass.in.locks
-		return pass.locks
+	if c := pass.in.ensureCache(); c != nil {
+		c.locksOnce.Do(func() {
+			c.locks = computeLocks(pass.in)
+		})
+		pass.locks = c.locks
+		return c.locks
 	}
-	dirs := scanDirectives(pass.in)
-	if len(dirs.Guards) == 0 && len(dirs.Atomics) == 0 && len(dirs.Contracts) == 0 && !pass.index().hasImportedLockFacts {
-		c := &lockAudit{in: pass.in, dirs: dirs}
+	c := computeLocks(pass.in)
+	pass.locks = c
+	return c
+}
+
+func computeLocks(in *Input) *lockAudit {
+	dirs := scanDirectives(in)
+	if in == nil {
+		return &lockAudit{dirs: dirs}
+	}
+	if len(dirs.Guards) == 0 && len(dirs.Atomics) == 0 && len(dirs.Contracts) == 0 && !in.index().hasImportedLockFacts {
+		c := &lockAudit{in: in, dirs: dirs}
 		for _, r := range dirs.Misplaced {
 			switch r.Rule {
 			case guardedByRule:
@@ -173,36 +212,34 @@ func cachedLocks(pass *Pass) *lockAudit {
 				c.unmet = append(c.unmet, diagOf(r))
 			}
 		}
-		pass.locks = c
-		if pass.in != nil {
-			pass.in.locks = c
-		}
 		return c
 	}
-	c := analyzeLocks(pass)
-	if pass.in != nil {
-		pass.in.locks = c
+	scratch := &Pass{
+		Pkg:    in.Pkg,
+		Info:   in.Info,
+		Files:  in.Files,
+		Kind:   in.Kind,
+		Policy: in.Policy,
+		in:     in,
 	}
-	return c
+	return analyzeLocks(scratch)
 }
 
 func (in *Input) resetCache() {
 	if in == nil {
 		return
 	}
-	in.locks = nil
-	in.pkgDirs = nil
-	in.idx = nil
+	in.cache.Store(&inputCache{})
 }
 
 func (in *Input) index() *packageIndex {
-	if in == nil {
-		return &packageIndex{unknownGraph: true, hasImportedLockFacts: true}
+	if c := in.ensureCache(); c != nil {
+		c.idxOnce.Do(func() {
+			c.idx = buildPackageIndex(in)
+		})
+		return c.idx
 	}
-	if in.idx == nil {
-		in.idx = buildPackageIndex(in)
-	}
-	return in.idx
+	return &packageIndex{unknownGraph: true, hasImportedLockFacts: true}
 }
 
 func (p *Pass) index() *packageIndex {

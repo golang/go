@@ -45,7 +45,7 @@ func FormatLogos(filename string, src []byte) ([]byte, error) {
 	}
 
 	var raw bytes.Buffer
-	tw := tabwriter.NewWriter(&raw, 0, 8, 1, ' ', tabwriter.DiscardEmptyColumns|tabwriter.TabIndent)
+	tw := tabwriter.NewWriter(&raw, 0, 8, 1, ' ', tabwriter.StripEscape|tabwriter.DiscardEmptyColumns|tabwriter.TabIndent)
 	f := &logosFormatter{
 		tw:          tw,
 		src:         norm,
@@ -86,6 +86,11 @@ func FormatLogos(filename string, src []byte) ([]byte, error) {
 	}
 	if len(outComments) != len(comments) {
 		return nil, fmt.Errorf("internal format comment count mismatch: got %d, want %d", len(outComments), len(comments))
+	}
+	for i := range comments {
+		if outComments[i].text != comments[i].text {
+			return nil, fmt.Errorf("internal format comment mismatch at %d: got %q, want %q", i, outComments[i].text, comments[i].text)
+		}
 	}
 	return out, nil
 }
@@ -140,13 +145,151 @@ func computeLineOffsets(src []byte) []int {
 	return offs
 }
 
+// protectedLiteralLines marks 0-based line indices in b that lie inside a raw
+// string literal (`...` or $`...` text segments) or a /*...*/ block comment so
+// cleanBlankLines never alters whitespace-only lines inside literals or comments.
+func protectedLiteralLines(b []byte) []bool {
+	totalLines := bytes.Count(b, []byte{'\n'}) + 1
+	protected := make([]bool, totalLines)
+	type interpFrame struct {
+		raw        bool
+		braceDepth int
+	}
+	var stack []interpFrame
+	line := 0
+	for i := 0; i < len(b); {
+		if len(stack) > 0 && stack[len(stack)-1].braceDepth == 0 {
+			top := &stack[len(stack)-1]
+			ch := b[i]
+			if !top.raw && ch == '\\' {
+				if i+1 < len(b) && b[i+1] == '\n' {
+					line++
+				}
+				i += 2
+				continue
+			}
+			if (top.raw && ch == '`') || (!top.raw && ch == '"') {
+				stack = stack[:len(stack)-1]
+				i++
+				continue
+			}
+			if ch == '{' {
+				if i+1 < len(b) && b[i+1] == '{' {
+					i += 2
+					continue
+				}
+				top.braceDepth = 1
+				i++
+				continue
+			}
+			if ch == '}' && i+1 < len(b) && b[i+1] == '}' {
+				i += 2
+				continue
+			}
+			if ch == '\n' {
+				line++
+				if top.raw && line < len(protected) {
+					protected[line] = true
+				}
+			}
+			i++
+			continue
+		}
+
+		if i+1 < len(b) && b[i] == '$' && (b[i+1] == '"' || b[i+1] == '`') {
+			stack = append(stack, interpFrame{raw: b[i+1] == '`'})
+			i += 2
+			continue
+		}
+
+		switch b[i] {
+		case '\n':
+			line++
+			i++
+		case '/':
+			if i+1 < len(b) && b[i+1] == '/' {
+				i += 2
+				for i < len(b) && b[i] != '\n' {
+					i++
+				}
+			} else if i+1 < len(b) && b[i+1] == '*' {
+				i += 2
+				for i < len(b) {
+					if i+1 < len(b) && b[i] == '*' && b[i+1] == '/' {
+						i += 2
+						break
+					}
+					if b[i] == '\n' {
+						line++
+						if line < len(protected) {
+							protected[line] = true
+						}
+					}
+					i++
+				}
+			} else {
+				i++
+			}
+		case '\'', '"':
+			q := b[i]
+			i++
+			for i < len(b) {
+				if b[i] == '\\' {
+					if i+1 < len(b) && b[i+1] == '\n' {
+						line++
+					}
+					i += 2
+					continue
+				}
+				if b[i] == q {
+					i++
+					break
+				}
+				if b[i] == '\n' {
+					line++
+				}
+				i++
+			}
+		case '`':
+			i++
+			for i < len(b) {
+				if b[i] == '`' {
+					i++
+					break
+				}
+				if b[i] == '\n' {
+					line++
+					if line < len(protected) {
+						protected[line] = true
+					}
+				}
+				i++
+			}
+		case '{':
+			if len(stack) > 0 {
+				stack[len(stack)-1].braceDepth++
+			}
+			i++
+		case '}':
+			if len(stack) > 0 {
+				stack[len(stack)-1].braceDepth--
+			}
+			i++
+		default:
+			i++
+		}
+	}
+	return protected
+}
+
 // cleanBlankLines strips spaces/tabs from lines that contain only whitespace,
-// while leaving raw string literals and multiline comments untouched because
-// those were escaped or carry non-whitespace content.
+// while leaving raw string literals and multiline comments untouched.
 func cleanBlankLines(b []byte) []byte {
+	protected := protectedLiteralLines(b)
 	var out bytes.Buffer
 	out.Grow(len(b))
 	i := 0
+	lineIdx := 0
 	for i < len(b) {
 		nl := bytes.IndexByte(b[i:], '\n')
 		var line []byte
@@ -157,19 +300,22 @@ func cleanBlankLines(b []byte) []byte {
 			line = b[i : i+nl]
 			i += nl + 1
 		}
-		onlyWS := true
-		for _, ch := range line {
-			if ch != ' ' && ch != '\t' {
-				onlyWS = false
-				break
+		keep := lineIdx < len(protected) && protected[lineIdx]
+		if !keep {
+			for _, ch := range line {
+				if ch != ' ' && ch != '\t' {
+					keep = true
+					break
+				}
 			}
 		}
-		if !onlyWS {
+		if keep {
 			out.Write(line)
 		}
 		if nl >= 0 {
 			out.WriteByte('\n')
 		}
+		lineIdx++
 	}
 	return out.Bytes()
 }
@@ -201,7 +347,7 @@ func (f *logosFormatter) writeEscaped(s string) {
 	if s == "" {
 		return
 	}
-	if (strings.IndexByte(s, '\t') >= 0 || strings.IndexByte(s, '\n') >= 0) && strings.IndexByte(s, tabwriter.Escape) < 0 {
+	if (strings.IndexByte(s, '\t') >= 0 || strings.IndexByte(s, '\n') >= 0 || strings.IndexByte(s, '\v') >= 0) && strings.IndexByte(s, tabwriter.Escape) < 0 {
 		_, _ = f.tw.Write([]byte{tabwriter.Escape})
 		_, _ = f.tw.Write([]byte(s))
 		_, _ = f.tw.Write([]byte{tabwriter.Escape})
@@ -329,7 +475,7 @@ func (f *logosFormatter) emitOneComment(c fmtComment, nextTokLine uint) {
 		if isLine {
 			f.vtab()
 			f.prepareWrite(false)
-			f.writeRaw(c.text)
+			f.writeEscaped(c.text)
 			f.lastSrcLine = c.endLine
 			f.newline()
 			return
@@ -356,7 +502,7 @@ func (f *logosFormatter) emitOneComment(c fmtComment, nextTokLine uint) {
 	noIndent := strings.HasPrefix(c.text, "//line ")
 	f.prepareWrite(noIndent)
 	if isLine {
-		f.writeRaw(c.text)
+		f.writeEscaped(c.text)
 		f.lastSrcLine = c.endLine
 		f.newline()
 		return

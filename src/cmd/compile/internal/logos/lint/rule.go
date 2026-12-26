@@ -7,6 +7,7 @@ package lint
 import (
 	"fmt"
 	"strings"
+	"sync/atomic"
 
 	"cmd/compile/internal/syntax"
 	"cmd/compile/internal/types2"
@@ -85,7 +86,7 @@ type Fix struct {
 	InsertBeforeLine int
 	// Note states the behavior rule the candidate applies, or why a
 	// candidate is absent.
-	Note string
+	Note  string
 	edits *spanEdits
 }
 
@@ -138,9 +139,7 @@ type Input struct {
 	// intermediate package references.
 	Importer types2.Importer
 
-	locks   *lockAudit
-	pkgDirs *packageDirectives
-	idx     *packageIndex
+	cache atomic.Pointer[inputCache]
 }
 
 func (r Rule) active(in *Input) bool {

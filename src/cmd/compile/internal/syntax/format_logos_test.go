@@ -102,6 +102,52 @@ return res, nil
 	}
 }
 
+func TestFormatLogosPreservesMultilineLiteralsAndCommentTabs(t *testing.T) {
+	input := "package demo\n\n" +
+		"/* block header\n   \n\tindented detail */\n" +
+		"// vertical\vtab\n" +
+		"//logos:sizeof\tBox\n" +
+		"const boxSize = 8\n\n" +
+		"type Box struct {\n" +
+		"\t//logos:guardedby\tmu\n" +
+		"\tval int64\n" +
+		"}\n\n" +
+		"func Render(name string) string {\n" +
+		"\traw := `first\n   \n\tthird`\n" +
+		"\tinterp := $\"hello {`first\n   \n\tthird`} end\"\n" +
+		"\treturn raw + interp\n" +
+		"}\n"
+
+	out, err := FormatLogos("literals.lgo", []byte(input))
+	if err != nil {
+		t.Fatalf("FormatLogos failed: %v", err)
+	}
+	if bytes.IndexByte(out, 0xff) >= 0 {
+		t.Fatalf("FormatLogos leaked tabwriter.Escape (0xff) bytes:\n%q", out)
+	}
+	got := string(out)
+	for _, want := range []string{
+		"/* block header\n   \n\tindented detail */",
+		"//logos:sizeof\tBox\n",
+		"\t//logos:guardedby\tmu\n",
+		"`first\n   \n\tthird`",
+		"// vertical\vtab\n",
+		"$\"hello {`first\n   \n\tthird`} end\"",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("formatted output missing verbatim %q:\n%s", want, got)
+		}
+	}
+
+	again, err := FormatLogos("literals.lgo", out)
+	if err != nil {
+		t.Fatalf("second FormatLogos failed: %v", err)
+	}
+	if !bytes.Equal(out, again) {
+		t.Fatalf("FormatLogos is not idempotent on multiline literals:\nfirst:\n%s\nsecond:\n%s", out, again)
+	}
+}
+
 func TestFormatLogosRejectsSyntaxErrors(t *testing.T) {
 	if out, err := FormatLogos("bad.lgo", []byte("package p\nfunc f( {\n")); err == nil {
 		t.Fatalf("FormatLogos accepted invalid source with output:\n%s", out)
