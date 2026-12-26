@@ -1899,6 +1899,7 @@ func TestCheckLinkname(t *testing.T) {
 		{"coro2.go", false},
 		// pull linkname of a builtin symbol is not ok
 		{"builtin.go", false},
+		{"builtin_std.go", false},
 		// using a linkname to reference a runtime assembly
 		// function is not ok (except on non-regabi platforms)
 		{"systemstack.go", !buildcfg.Experiment.RegabiWrappers},
