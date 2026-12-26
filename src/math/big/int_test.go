@@ -2139,3 +2139,19 @@ func TestFloat64(t *testing.T) {
 		}
 	}
 }
+
+// BenchmarkIntSetString parses decimal numbers like the program in go.dev/issue/84375.
+// The time per digit should grow much more slowly than the number of digits.
+func BenchmarkIntSetString(b *testing.B) {
+	for _, n := range []int{10000, 100000, 1000000, 4000000} {
+		s := strings.Repeat("9", n)
+		b.Run(fmt.Sprint(n), func(b *testing.B) {
+			for b.Loop() {
+				if _, ok := new(Int).SetString(s, 10); !ok {
+					b.Fatal("SetString failed")
+				}
+			}
+			b.ReportMetric(float64(b.Elapsed().Nanoseconds())/float64(b.N)/float64(n), "ns/digit")
+		})
+	}
+}

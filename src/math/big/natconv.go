@@ -163,7 +163,9 @@ func (z nat) scan(r io.ByteScanner, base int, fracOk bool) (res nat, b, count in
 	// For bases that pack exactly into words (2, 4, 16), append di's
 	// directly to the int representation and then reverse at the end (bn==0 marks this case).
 	// For other bases, use mulAddWW for every such group to shift
-	// z up one group and add di to the result.
+	// z up one group and add di to the result. That takes quadratic time,
+	// so do it only for blocks of up to scanLeafSize groups, and let a
+	// blockJoiner join the blocks.
 	// With more cleverness we could also handle binary bases like 8 and 32
 	// (corresponding to 3-bit and 5-bit chunks) that don't pack nicely into
 	// words, but those are not too important.
@@ -183,7 +185,9 @@ func (z nat) scan(r io.ByteScanner, base int, fracOk bool) (res nat, b, count in
 	}
 	di := Word(0) // 0 <= di < b1**i < bn
 	i := 0        // 0 <= i < n
+	groups := 0   // number of groups added to z (if bn != 0); 0 <= groups < scanLeafSize
 	dp := -1      // position of decimal point
+	var blocks blockJoiner
 	for err == nil {
 		if ch == '.' && fracOk {
 			fracOk = false
@@ -231,6 +235,12 @@ func (z nat) scan(r io.ByteScanner, base int, fracOk bool) (res nat, b, count in
 					z = append(z, di)
 				} else {
 					z = z.mulAddWW(z, bn, di)
+					groups++
+					if groups >= scanLeafSize {
+						blocks.add(z, bn)
+						z = nil // now owned by blocks
+						groups = 0
+					}
 				}
 				di = 0
 				i = 0
@@ -275,6 +285,9 @@ func (z nat) scan(r io.ByteScanner, base int, fracOk bool) (res nat, b, count in
 			// Add remaining digit chunk to result.
 			z = z.mulAddWW(z, pow(b1, i), di)
 		}
+		if len(blocks.blocks) > 0 {
+			z = blocks.finish(z, bn, groups, pow(b1, i))
+		}
 	}
 	res = z
 
@@ -285,6 +298,70 @@ func (z nat) scan(r io.ByteScanner, base int, fracOk bool) (res nat, b, count in
 	}
 
 	return
+}
+
+// scanLeafSize is the number of digit groups that [nat.scan] converts
+// iteratively, for bases other than 2, 4, and 16.
+// Benchmark and configure scanLeafSize using: go test -bench=ScanLeafSize
+var scanLeafSize = 100
+
+// A blockJoiner computes the value of a long number from the values of
+// consecutive blocks of scanLeafSize digit groups, most significant block
+// first. A digit group is a digit in base bn; see [nat.scan].
+//
+// Like a binary counter, it always joins the last two blocks if they have
+// the same length, so that most multiplications have operands of similar
+// lengths and can take advantage of fast multiplication.
+type blockJoiner struct {
+	blocks []digitBlock // in order of decreasing level
+	pows   []nat        // pows[i] = bn**(scanLeafSize<<i)
+}
+
+// A digitBlock is a block of scanLeafSize<<level digit groups with value x.
+type digitBlock struct {
+	x     nat
+	level int
+}
+
+// add appends a block of scanLeafSize digit groups with value x.
+// It takes ownership of x.
+func (j *blockJoiner) add(x nat, bn Word) {
+	b := digitBlock{x, 0}
+	for k := len(j.blocks) - 1; k >= 0 && j.blocks[k].level == b.level; k-- {
+		b.x = j.join(j.blocks[k].x, b, bn)
+		b.level++
+		j.blocks = j.blocks[:k]
+	}
+	j.blocks = append(j.blocks, b)
+}
+
+// join returns the value of the number that consists of
+// the digits of x followed by the digits of b.
+func (j *blockJoiner) join(x nat, b digitBlock, bn Word) nat {
+	for len(j.pows) <= b.level {
+		if k := len(j.pows); k == 0 {
+			j.pows = append(j.pows, nat(nil).expWW(nil, bn, Word(scanLeafSize)))
+		} else {
+			j.pows = append(j.pows, nat(nil).sqr(nil, j.pows[k-1]))
+		}
+	}
+	z := nat(nil).mul(nil, x, j.pows[b.level])
+	return z.add(z, b.x)
+}
+
+// finish returns the value of the number that consists of all the blocks,
+// followed by the given number of digit groups and by a partial group with
+// a total value of x. The multiplier for the partial group is m.
+// There must be at least one block.
+func (j *blockJoiner) finish(x nat, bn Word, groups int, m Word) nat {
+	z := j.blocks[0].x
+	for _, b := range j.blocks[1:] {
+		z = j.join(z, b, bn)
+	}
+	p := nat(nil).expWW(nil, bn, Word(groups))
+	p = p.mulAddWW(p, m, 0)
+	z = nat(nil).mul(nil, z, p)
+	return z.add(z, x)
 }
 
 // utoa converts x to an ASCII representation in the given base;
