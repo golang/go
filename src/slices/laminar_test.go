@@ -6,6 +6,7 @@ package slices_test
 
 import (
 	"cmp"
+	"fmt"
 	"math"
 	"math/rand"
 	. "slices"
@@ -316,16 +317,26 @@ func TestSortStringAllocs(t *testing.T) {
 	}
 }
 
+// The heapsort fallback is unreachable from Sort in practice: spend the
+// budget of bad splits by hand.
 func TestSortHeapFallback(t *testing.T) {
 	r := rand.New(rand.NewSource(3))
 	for _, n := range []int{33, 64, 129, 513} {
 		for _, limit := range []int{0, 1, 2} {
 			x := make([]int, n)
+			y := make([]float64, n)
 			for i := range x {
 				x[i] = r.Intn(n) - n/2
+				y[i] = float64(x[i])
+				switch i % 5 {
+				case 0:
+					y[i] = math.Copysign(0, -1)
+				case 1:
+					y[i] = 0
+				}
 			}
 			want := Clone(x)
-			SortFunc(want, cmp.Compare[int])
+			Sort(want)
 			gotRNG := LaminarQuickLimit(x, limit, 1)
 			if limit == 0 && gotRNG != 1 {
 				t.Fatalf("LaminarQuickLimit([]int) len=%d limit=0 advanced RNG", n)
@@ -333,43 +344,15 @@ func TestSortHeapFallback(t *testing.T) {
 			if !Equal(x, want) {
 				t.Fatalf("LaminarQuickLimit([]int) len=%d limit=%d: not sorted", n, limit)
 			}
-
-			y := make([]float64, n)
-			neg := math.Copysign(0, -1)
-			for i := range y {
-				switch i % 5 {
-				case 0:
-					y[i] = neg
-				case 1:
-					y[i] = 0
-				default:
-					y[i] = float64(r.Intn(n) - n/2)
-				}
-			}
-			counts := make(map[uint64]int)
-			for _, v := range y {
-				counts[math.Float64bits(v)]++
-			}
-			LaminarQuickLimit(y, limit, 1)
-			if !IsSorted(y) {
-				t.Fatalf("LaminarQuickLimit([]float64) len=%d limit=%d: out of order", n, limit)
-			}
-			for _, v := range y {
-				counts[math.Float64bits(v)]--
-			}
-			for bits, c := range counts {
-				if c != 0 {
-					t.Fatalf("LaminarQuickLimit([]float64) len=%d limit=%d: bit count mismatch for %#x (%d)", n, limit, bits, c)
-				}
-			}
+			checkFloatBits(t, y, math.Float64bits, func(y []float64) { LaminarQuickLimit(y, limit, 1) })
 		}
 	}
 
-	// Verify budget decrement on unbalanced splits: for n=66 distinct elements,
-	// height=(bits.Len(66)-2)/3=1 (3 RNG steps per pivot) and max(m, 65-m)>=33>32
-	// always forces a second loop iteration. With limit=1, finishing after exactly
-	// 3 RNG steps proves an unbalanced split decremented limit to 0 and triggered
-	// heapSortOrdered instead of selecting a second pivot.
+	// A pivot for 66 elements is the median of three samples packed in
+	// one random word, and the larger side of every split is longer than
+	// a leaf. With a budget of one bad split, returning after a single
+	// RNG step therefore proves that the first split was charged and
+	// that heapsort, not a second pivot, sorted the larger side.
 	const n = 66
 	hitFallback := false
 	for seed := uint64(1); seed < 200; seed += 2 {
@@ -381,12 +364,453 @@ func TestSortHeapFallback(t *testing.T) {
 		if !IsSorted(x) {
 			t.Fatalf("LaminarQuickLimit(n=%d, limit=1, seed=%d): not sorted", n, seed)
 		}
-		if gotRNG == XorshiftStep(seed, 3) {
+		if gotRNG == XorshiftStep(seed, 1) {
 			hitFallback = true
 		}
 	}
 	if !hitFallback {
 		t.Fatal("limit=1 never triggered heapSortOrdered after a single unbalanced split")
+	}
+}
+
+// Slices of 2^16 elements or more draw each pivot sample from its own
+// random word.
+func TestSortLarge(t *testing.T) {
+	r := rand.New(rand.NewSource(4))
+	x := make([]int, 1<<17+1)
+	y := make([]float64, len(x))
+	for i := range x {
+		x[i] = r.Int()
+		y[i] = r.NormFloat64()
+	}
+	checkSort(t, x)
+	checkSortFloat(t, y, math.Float64bits)
+}
+
+// checkProbe runs the run scanner on a copy of x and checks its contract:
+// the run is monotone and keeps the order it had in x, the elements that
+// it skipped follow it, and the rest of x is untouched.
+func checkProbe(t *testing.T, x []int) (w, end int, desc bool) {
+	t.Helper()
+	got := Clone(x)
+	w, end, desc = LaminarProbe(got)
+	if w < 0 || w > end || end > len(x) {
+		t.Fatalf("LaminarProbe len=%d: w=%d end=%d", len(x), w, end)
+	}
+	if !Equal(got[end:], x[end:]) {
+		t.Fatalf("LaminarProbe len=%d: changed elements after end=%d", len(x), end)
+	}
+	run := got[:w]
+	if desc {
+		run = Clone(run)
+		Reverse(run)
+	}
+	if !IsSorted(run) {
+		t.Fatalf("LaminarProbe len=%d: run of %d (desc=%v) is not monotone", len(x), w, desc)
+	}
+	i := 0
+	for _, v := range x[:end] {
+		if i < w && v == got[i] {
+			i++
+		}
+	}
+	if i != w {
+		t.Fatalf("LaminarProbe len=%d: run of %d is not a subsequence of the input", len(x), w)
+	}
+	a, b := Clone(x[:end]), got[:end]
+	Sort(a)
+	Sort(b)
+	if !Equal(a, b) {
+		t.Fatalf("LaminarProbe len=%d: lost elements", len(x))
+	}
+	return w, end, desc
+}
+
+func TestProbe(t *testing.T) {
+	ramp := func(n int) []int {
+		x := make([]int, n)
+		for i := range x {
+			x[i] = i
+		}
+		return x
+	}
+	mirror := func(x []int) []int {
+		for i := range x {
+			x[i] = -x[i]
+		}
+		return x
+	}
+	check := func(name string, x []int, wantW, wantEnd int, wantDesc bool) {
+		t.Helper()
+		if w, end, desc := checkProbe(t, x); w != wantW || end != wantEnd || desc != wantDesc {
+			t.Errorf("%s: LaminarProbe = %d, %d, %v, want %d, %d, %v", name, w, end, desc, wantW, wantEnd, wantDesc)
+		}
+	}
+	for _, desc := range []bool{false, true} {
+		dir := func(x []int) []int {
+			if desc {
+				return mirror(x)
+			}
+			return x
+		}
+		check("monotone", dir(ramp(200)), 200, 200, desc)
+
+		// A stray value is evicted by its successor.
+		x := ramp(200)
+		x[100] = 5000
+		check("one outlier", dir(x), 199, 200, desc)
+
+		// A stray value that the run accepted drags two of its
+		// successors in. The second rejection in a row starts to pop
+		// them; the two elements rejected meanwhile are lost to the run.
+		x = Concat(ramp(50), []int{1000, 1001, 1002}, ramp(200)[50:])
+		check("dragged outliers", dir(x), 198, 203, desc)
+
+		// Bursts of outliers, both above and below the run.
+		x = ramp(2000)
+		for i := 100; i < len(x); i += 100 {
+			x[i], x[i+1], x[i+2] = 9000-i, -i, 5000+i
+		}
+		check("bursts", dir(x), 2000-3*19, 2000, desc)
+
+		// Noise that cannot extend the run stops the scan after 32
+		// steps. The rejected elements are handed back unread and the
+		// run elements popped on their account are restored.
+		r := rand.New(rand.NewSource(6))
+		x = ramp(1000)
+		for i := 600; i < len(x); i++ {
+			x[i] = r.Intn(500)
+		}
+		check("noise below the run", dir(x), 600, 600, desc)
+
+		// Noise in the range of the run goes on feeding it, until the
+		// outliers outnumber half the run.
+		for i := 600; i < len(x); i++ {
+			x[i] = r.Intn(1000)
+		}
+		if w, end, _ := checkProbe(t, dir(x)); end == len(x) || end-w > w/2+1 {
+			t.Errorf("noise after a run (desc=%v): LaminarProbe = %d, %d", desc, w, end)
+		}
+	}
+
+	// A drop after a constant prefix starts a descending run, whether
+	// or not the prefix fills the five elements that are examined first.
+	for _, plateau := range []int{2, 4, 5, 6, 40} {
+		x := make([]int, 100)
+		for i := plateau; i < len(x); i++ {
+			x[i] = plateau - 1 - i
+		}
+		check(fmt.Sprintf("plateau of %d, descent", plateau), x, 100, 100, true)
+		check(fmt.Sprintf("plateau of %d, ascent", plateau), mirror(x), 100, 100, false)
+	}
+	check("constant", make([]int, 100), 100, 100, false)
+
+	// Unstructured input is rejected after five elements.
+	check("zigzag", []int{0, 2, 1, 3, 2, 4, 3, 5, 4, 6, 5, 7, 6, 8, 7, 9, 8, 10, 9, 11, 10, 12, 11, 13, 12, 14, 13, 15, 14, 16, 15, 17}, 0, 0, false)
+
+	r := rand.New(rand.NewSource(7))
+	for range 2000 {
+		checkProbe(t, structured(r, 32+r.Intn(600)))
+	}
+}
+
+// structured returns n elements made of ascending, descending, constant
+// and random stretches, some of them with few distinct values, and then
+// disturbed by scattered or clustered outliers.
+func structured(r *rand.Rand, n int) []int {
+	x := make([]int, 0, n)
+	for len(x) < n {
+		m := min(1+r.Intn(max(1, n/(1+r.Intn(20)))), n-len(x))
+		base, slope, distinct := r.Intn(1000), 1+r.Intn(4), 1+r.Intn(6)
+		kind := r.Intn(6)
+		for i := range m {
+			switch kind {
+			case 0:
+				x = append(x, base+i*slope/2)
+			case 1:
+				x = append(x, base-i*slope/2)
+			case 2:
+				x = append(x, base)
+			case 3:
+				x = append(x, r.Intn(2000))
+			case 4:
+				x = append(x, base+i*distinct/m)
+			case 5:
+				x = append(x, base-i*distinct/m)
+			}
+		}
+	}
+	if n == 0 {
+		return x
+	}
+	switch r.Intn(4) {
+	case 0:
+		for range n / (10 + r.Intn(200)) {
+			x[r.Intn(n)] = r.Intn(3000)
+		}
+	case 1:
+		for range n / (10 + r.Intn(200)) {
+			i, j := r.Intn(n), r.Intn(n)
+			x[i], x[j] = x[j], x[i]
+		}
+	case 2:
+		for range 1 + n/(50+r.Intn(500)) {
+			i := r.Intn(n)
+			for j := i; j < min(n, i+1+r.Intn(40)); j++ {
+				x[j] = r.Intn(3000)
+			}
+		}
+	}
+	return x
+}
+
+func TestSortStructured(t *testing.T) {
+	r := rand.New(rand.NewSource(8))
+	iters := 10000
+	if testing.Short() {
+		iters = 1000
+	}
+	for range iters {
+		n := r.Intn(600)
+		switch r.Intn(10) {
+		case 0:
+			n = r.Intn(5000)
+		case 1:
+			n = r.Intn(40000)
+		}
+		checkSort(t, structured(r, n))
+	}
+}
+
+// Sorted input disturbed by outliers must stay on the run-merging path
+// without allocating, whether the outliers are scattered or clustered.
+func TestSortOutliers(t *testing.T) {
+	r := rand.New(rand.NewSource(9))
+	neg := math.Copysign(0, -1)
+	for _, n := range []int{65, 100, 1000, 4097, 50000} {
+		for name, disturb := range map[string]func(x []int){
+			"1% swaps": func(x []int) {
+				for range max(1, n/100) {
+					i, j := r.Intn(n), r.Intn(n)
+					x[i], x[j] = x[j], x[i]
+				}
+			},
+			"1% overwrites": func(x []int) {
+				for range max(1, n/100) {
+					x[r.Intn(n)] = r.Intn(n)
+				}
+			},
+			"5% overwrites": func(x []int) {
+				for range max(1, n/20) {
+					x[r.Intn(n)] = r.Intn(n)
+				}
+			},
+			"bursts": func(x []int) {
+				for range max(1, n/400) {
+					i := r.Intn(n)
+					for j := i; j < min(n, i+1+r.Intn(16)); j++ {
+						x[j] = r.Intn(n)
+					}
+				}
+			},
+			"displaced blocks": func(x []int) {
+				for range max(1, n/500) {
+					i, j := r.Intn(n), r.Intn(n)
+					for k := 0; k < 3 && max(i, j)+k < n; k++ {
+						x[i+k], x[j+k] = x[j+k], x[i+k]
+					}
+				}
+			},
+		} {
+			for _, fill := range []func(int) int{
+				func(i int) int { return i },
+				func(i int) int { return n - i },
+				func(i int) int { return i / 7 },
+				func(i int) int { return (n - i) / 7 },
+			} {
+				x := make([]int, n)
+				y := make([]float64, n)
+				for i := range x {
+					x[i] = fill(i)
+				}
+				disturb(x)
+				for i, v := range x {
+					y[i] = float64(v - n/14)
+					if v == n/14 && i%2 == 0 {
+						y[i] = neg
+					}
+				}
+				t.Run(fmt.Sprintf("n=%d/%s", n, name), func(t *testing.T) {
+					checkSortAllocs(t, x)
+					checkSort(t, x)
+					checkSortFloat(t, y, math.Float64bits)
+				})
+			}
+		}
+	}
+}
+
+// Inputs made of a few runs exercise the merge policy: equal and skewed
+// run lengths, every direction, and runs with few distinct values, which
+// a merge consumes in long stretches from one side.
+func TestSortRuns(t *testing.T) {
+	r := rand.New(rand.NewSource(10))
+	for _, n := range []int{100, 1000, 4097, 50000} {
+		var profiles [][]int
+		for _, runs := range []int{2, 3, 5, 16, 17, 40} {
+			profiles = append(profiles, Repeat([]int{n / runs}, runs))
+		}
+		var halving, ragged []int
+		for m := n / 2; m > 0; m /= 2 {
+			halving = append(halving, m)
+		}
+		for m := 0; m < n-n/3; m += len(profiles) {
+			ragged = append(ragged, 1+r.Intn(n/8))
+			m += ragged[len(ragged)-1]
+		}
+		rising := Clone(halving)
+		Reverse(rising)
+		profiles = append(profiles, halving, rising, ragged, append([]int{n / 2}, Repeat([]int{3}, n/8)...))
+		for _, lengths := range profiles {
+			for _, distinct := range []int{4, 1 << 30} {
+				for kind := range 4 {
+					var x []int
+					for i, m := range lengths {
+						run := make([]int, m)
+						for j := range run {
+							run[j] = r.Intn(distinct)
+						}
+						Sort(run)
+						switch {
+						case kind == 1, kind == 2 && i%2 == 1:
+							Reverse(run)
+						case kind == 3:
+							// A plateau, then a descent.
+							Reverse(run)
+							for j := range run[:m/3] {
+								run[j] = run[0]
+							}
+						}
+						x = append(x, run...)
+					}
+					y := make([]float64, len(x))
+					for i, v := range x {
+						y[i] = float64(v)
+						if v == 0 && i%2 == 0 {
+							y[i] = math.Copysign(0, -1)
+						}
+					}
+					checkSortAllocs(t, x)
+					checkSort(t, x)
+					checkSortFloat(t, y, math.Float64bits)
+				}
+			}
+		}
+	}
+}
+
+// checkFloatBits checks that sort orders x without changing the bit
+// patterns in it.
+func checkFloatBits[F ~float32 | ~float64](t *testing.T, x []F, bits func(F) uint64, sort func([]F)) {
+	t.Helper()
+	counts := make(map[uint64]int)
+	for _, v := range x {
+		counts[bits(v)]++
+	}
+	sort(x)
+	if !IsSorted(x) {
+		t.Fatalf("%T len=%d: out of order", x, len(x))
+	}
+	for i, v := range x {
+		k := bits(v)
+		if counts[k] == 0 {
+			t.Fatalf("%T len=%d: unexpected bits %#x at %d", x, len(x), k, i)
+		}
+		counts[k]--
+	}
+}
+
+// Merge sorted runs directly: every kernel, with run lengths on both
+// sides of the merge buffer and of the ratio at which a merge turns
+// sparse, and with values that interleave finely, in long blocks or not
+// at all.
+func TestMerge(t *testing.T) {
+	r := rand.New(rand.NewSource(11))
+	iters := 20000
+	if testing.Short() {
+		iters = 2000
+	}
+	for it := range iters {
+		nl, nr := 1+r.Intn(700), 1+r.Intn(700)
+		switch r.Intn(8) {
+		case 0:
+			nl, nr = 1+r.Intn(40), 500+r.Intn(6000)
+		case 1:
+			nl, nr = 500+r.Intn(6000), 1+r.Intn(40)
+		case 2:
+			nl, nr = 1+r.Intn(5000), 1+r.Intn(5000)
+		case 3:
+			nl, nr = 1+r.Intn(70), 1+r.Intn(70)
+		}
+		x := make([]int, nl+nr)
+		span := 1 + r.Intn(3*len(x))
+		block := 1 + span%300
+		mode := r.Intn(6)
+		for i := range x {
+			switch mode {
+			case 0: // interleaved
+				x[i] = r.Intn(span)
+			case 1: // few distinct values
+				x[i] = r.Intn(1 + span%8)
+			case 2: // the left run mostly precedes the right
+				x[i] = r.Intn(span)
+				if i >= nl {
+					x[i] += span / 2
+				}
+			case 3: // the right run mostly precedes the left
+				x[i] = r.Intn(span)
+				if i < nl {
+					x[i] += span / 2
+				}
+			case 4: // the right run entirely precedes the left
+				x[i] = r.Intn(span)
+				if i < nl {
+					x[i] += span
+				}
+			case 5: // alternating blocks
+				x[i] = i / block * 2
+				if i >= nl {
+					x[i] = (i-nl)/block*2 + 1
+				}
+			}
+		}
+		Sort(x[:nl])
+		Sort(x[nl:])
+		want := Clone(x)
+		Sort(want)
+		y := make([]float64, len(x))
+		for i, v := range x {
+			y[i] = float64(v - span/2)
+			if y[i] == 0 && r.Intn(2) == 0 {
+				y[i] = math.Copysign(0, -1)
+			}
+		}
+		LaminarMerge(x, nl)
+		if !Equal(x, want) {
+			t.Fatalf("iteration %d: LaminarMerge of %d and %d elements (mode %d) is wrong", it, nl, nr, mode)
+		}
+		if it%8 == 0 {
+			checkFloatBits(t, y, math.Float64bits, func(y []float64) { LaminarMerge(y, nl) })
+		}
+	}
+	x := make([]int, 20000)
+	if got := testing.AllocsPerRun(10, func() {
+		for i := range x {
+			x[i] = i % 10000 * 3 / 2
+		}
+		LaminarMerge(x, 10000)
+	}); got != 0 {
+		t.Errorf("LaminarMerge allocated %v times, want 0", got)
 	}
 }
 

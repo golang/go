@@ -23,3 +23,10 @@ func XorshiftStep(seed uint64, n int) uint64 {
 	}
 	return uint64(rng)
 }
+
+// LaminarMerge merges the sorted, non-empty runs x[:mid] and x[mid:].
+func LaminarMerge[E cmp.Ordered](x []E, mid int) { laminarMerge(x, mid) }
+
+// LaminarProbe exposes the run scanner: the run found at the start of x
+// is x[:w], its outliers are x[w:end].
+func LaminarProbe[E cmp.Ordered](x []E) (w, end int, desc bool) { return laminarProbe(x) }
