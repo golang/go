@@ -3,11 +3,23 @@
 # Use of this source code is governed by a BSD-style
 # license that can be found in the LICENSE file.
 
+set -eo pipefail
+
 SOURCE="${BASH_SOURCE[0]}"
-while [ -h "$SOURCE" ]; do
-	DIR="$( cd -P "$( dirname "$SOURCE" )" && pwd )"
-	SOURCE="$(readlink "$SOURCE")"
-	[[ $SOURCE != /* ]] && SOURCE="$DIR/$SOURCE"
+DEPTH=0
+while [ -L "$SOURCE" ]; do
+	DEPTH=$((DEPTH + 1))
+	if [ "$DEPTH" -gt 40 ]; then
+		echo "$0: too many levels of symbolic links" >&2
+		exit 1
+	fi
+	DIR="$(CDPATH='' cd -P -- "$(dirname -- "$SOURCE")" >/dev/null && pwd)"
+	TARGET="$(readlink -- "$SOURCE")"
+	if [[ "$TARGET" != /* ]]; then
+		SOURCE="$DIR/$TARGET"
+	else
+		SOURCE="$TARGET"
+	fi
 done
-DIR="$( cd -P "$( dirname "$SOURCE" )" && pwd )"
+DIR="$(CDPATH='' cd -P -- "$(dirname -- "$SOURCE")" >/dev/null && pwd)"
 exec "$DIR/go_wasip1_wasm_exec" "$@"
