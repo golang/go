@@ -4,6 +4,8 @@
 
 package net
 
+import "internal/bytealg"
+
 const hexDigit = "0123456789abcdef"
 
 // A HardwareAddr represents a physical hardware address.
@@ -128,26 +130,34 @@ func (a HardwareAddr) MarshalText() ([]byte, error) {
 }
 
 // UnmarshalText implements the [encoding.TextUnmarshaler] interface.
-// See [ParseMAC] for supported formats.
-// For backwards compatibility, UnmarshalText additionally supports
-// the base64 encoding of the underlying HardwareAddr bytes,
+// See [ParseMAC] for supported formats, except that an empty slice
+// returns nil, and, for backwards compatibility, UnmarshalText treats
+// a string with no colon, dash, or dot delimiters to be the base64
+// encoding of the underlying HardwareAddr bytes,
 // See [HardwareAddr.MarshalText] for details.
 func (a *HardwareAddr) UnmarshalText(text []byte) error {
+	switch {
+	case len(text) == 0:
+		*a = nil
+		return nil
+	case len(text) > 2 && text[2] == ':': // the normal case, for speed
+	case bytealg.IndexByte(text, ':') >= 0:
+	case bytealg.IndexByte(text, '-') >= 0:
+	case bytealg.IndexByte(text, '.') >= 0:
+	default:
+		// No delimiters; try base64.
+		dst := make([]byte, len(text)/4*3)
+		n, ok := base64Decode(dst, text)
+		if ok {
+			*a = HardwareAddr(dst[:n])
+			return nil
+		}
+	}
+
 	hw, err := ParseMAC(string(text))
 	if err == nil {
 		*a = hw
 		return nil
 	}
-
-	// ParseMAC failed: try base64.
-
-	dst := make([]byte, len(text)/4*3)
-	n, ok := base64Decode(dst, text)
-	if ok {
-		*a = HardwareAddr(dst[:n])
-		return nil
-	}
-
-	// The base64 decode failed: return the ParseMAC error.
 	return err
 }
