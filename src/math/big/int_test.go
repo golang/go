@@ -1741,6 +1741,24 @@ func TestModInverse(t *testing.T) {
 	}
 }
 
+func TestModInverseZeroModulus(t *testing.T) {
+	// Issue #47606: ModInverse with a zero modulus must consistently return nil
+	// and leave z unchanged for all g, rather than panicking or returning 1 for g=1.
+	for _, gs := range []string{"-100", "-3", "-1", "0", "1", "2", "3", "100000000000000000000"} {
+		for _, z := range []string{"0", "1", "99", "-42"} {
+			g, _ := new(Int).SetString(gs, 10)
+			want, _ := new(Int).SetString(z, 10)
+			z := new(Int).Set(want)
+			if r := z.ModInverse(g, new(Int)); r != nil {
+				t.Errorf("ModInverse(%s, 0) = %v, want nil", gs, r)
+			}
+			if z.Cmp(want) != 0 {
+				t.Errorf("ModInverse(%s, 0) modified receiver z: got %v, want %v", gs, z, want)
+			}
+		}
+	}
+}
+
 func BenchmarkModInverse(b *testing.B) {
 	p := new(Int).SetInt64(1) // Mersenne prime 2**1279 -1
 	p.abs = p.abs.lsh(p.abs, 1279)
