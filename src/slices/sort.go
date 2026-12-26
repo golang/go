@@ -14,6 +14,48 @@ import (
 // Sort sorts a slice of any ordered type in ascending order.
 // When sorting floating-point numbers, NaNs are ordered before other values.
 func Sort[S ~[]E, E cmp.Ordered](x S) {
+	// Only specialize the common numeric slice types. Defined slice
+	// and element types, strings, narrow integer types and numbers
+	// wider than a word use pdqsort (long []uint8 slices use a small
+	// counting sort). Switching on x lets the compiler discard cases
+	// that cannot match the slice type.
+	switch s := any(x).(type) {
+	case []int:
+		sortInts(s)
+		return
+	case []int32:
+		sortInt32s(s)
+		return
+	case []int64:
+		if bits.UintSize == 64 {
+			sortInt64s(s)
+			return
+		}
+	case []uint:
+		sortUints(s)
+		return
+	case []uint8:
+		if len(s) >= 128 {
+			sortUint8s(s)
+			return
+		}
+	case []uint32:
+		sortUint32s(s)
+		return
+	case []uint64:
+		if bits.UintSize == 64 {
+			sortUint64s(s)
+			return
+		}
+	case []float32:
+		sortFloat32s(s)
+		return
+	case []float64:
+		if bits.UintSize == 64 {
+			sortFloat64s(s)
+			return
+		}
+	}
 	n := len(x)
 	pdqsortOrdered(x, 0, n, bits.Len(uint(n)))
 }
