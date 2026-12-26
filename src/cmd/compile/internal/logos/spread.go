@@ -143,7 +143,7 @@ func (fl *fileLower) spreadComposite(c *syntax.CompositeLit, addr bool) syntax.E
 			helper, producer = fl.privateDefaultHelper(&site, c, ctDefaultBase(typ))
 		}
 		b.elided = site.elementType
-		if addr {
+		if addr && c.Type == nil {
 			b.resultPtr = site.elementPtr
 		}
 		if c.Type == nil && b.elided == "" {

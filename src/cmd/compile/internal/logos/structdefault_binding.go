@@ -319,14 +319,17 @@ func (fl *fileLower) privateDefaultHelper(site *defaultSite, lit *syntax.Composi
 			pkg := e.owner.Obj().Pkg()
 			alias := facts.ElementDefaultName(e.owner.Obj().Name(), e.path, "")
 			args := e.owner.TypeArgs()
-			if fl.validPrivateElementHelper(e.owner, e.path, elem) {
+			if sig := fl.privateElementHelperSig(e.owner, e.path, elem); sig != nil {
 				symbol := fl.defaultSymbol(site, alias, pkg)
 				suffix := fl.defaultTypeArgs(site, args)
 				elemType := symbol + suffix
 				if lit.Type == nil {
 					site.elementType = elemType
-				} else if args.Len() != 0 {
-					producer = elemType
+				} else {
+					ptr := types2.NewPointer(elem)
+					if !types2.Identical(sig.Params().At(0).Type(), ptr) || !types2.Identical(sig.Results().At(0).Type(), ptr) {
+						producer = elemType
+					}
 				}
 				site.elementPtr = fl.defaultSymbol(site, elementResultAlias(e.owner.Obj().Name(), e.path, ""), pkg) + suffix
 				return symbol + "_" + suffix, producer
@@ -420,17 +423,24 @@ func matchesElementType(typ types2.Type, owner defaultOwner, symbol string) bool
 	return true
 }
 
-func (fl *fileLower) validPrivateElementHelper(owner defaultOwner, path string, elem types2.Type) bool {
+func (fl *fileLower) privateElementHelperSig(owner defaultOwner, path string, elem types2.Type) *types2.Signature {
 	name := facts.ElementDefaultName(owner.Obj().Name(), path, "")
 	fn := generatedDefaultFunc(owner.Obj().Pkg(), name+"_")
 	sig := fl.privateDefaultSig(fn, owner.TypeArgs())
 	if sig == nil {
-		return false
+		return nil
 	}
 	in, ok := types2.Unalias(sig.Params().At(0).Type()).(*types2.Pointer)
 	out := sig.Results().At(0).Type()
-	return ok && matchesElementType(in.Elem(), owner, name) && types2.Identical(in.Elem().Underlying(), elem) &&
-		matchesElementType(out, owner, elementResultAlias(owner.Obj().Name(), path, "")) && types2.Identical(out.Underlying(), types2.NewPointer(elem))
+	if !ok || !matchesElementType(in.Elem(), owner, name) || !types2.Identical(in.Elem().Underlying(), elem) ||
+		!matchesElementType(out, owner, elementResultAlias(owner.Obj().Name(), path, "")) || !types2.Identical(out.Underlying(), types2.NewPointer(elem)) {
+		return nil
+	}
+	return sig
+}
+
+func (fl *fileLower) validPrivateElementHelper(owner defaultOwner, path string, elem types2.Type) bool {
+	return fl.privateElementHelperSig(owner, path, elem) != nil
 }
 
 // wrapPrivateDefaults passes a literal of another package's type through
@@ -444,20 +454,28 @@ func (fl *fileLower) validPrivateElementHelper(owner defaultOwner, path string, 
 // *(*D)(H((*P)(&D{...}))).
 func (fl *fileLower) wrapPrivateDefaults(lit *syntax.CompositeLit, wraps map[syntax.Expr]syntax.Expr, site *defaultSite) {
 	pos := lit.Pos()
-	elem, ptr := ctLiteralType(lit, fl.pkg.info.TypeOf(lit))
+	rawType := fl.pkg.info.TypeOf(lit)
+	elem, ptr := ctLiteralType(lit, rawType)
 	helper, producer := fl.privateDefaultHelper(site, lit, elem)
 	if helper == "" {
 		return
 	}
+	spellElem := elem
+	for a, ok := unwrapLitRawType(lit, rawType).(*types2.Alias); ok && a != nil; a, ok = a.Rhs().(*types2.Alias) {
+		if typeObjectsAllow(a, func(obj types2.Object) bool { return spellableObject(obj, fl.pkg.tpkg) }) {
+			spellElem = a
+			break
+		}
+	}
 	typeText := site.elementType
 	if lit.Type == nil && typeText == "" {
-		typeText = fl.defaultTypeText(elem, pos)
+		typeText = fl.defaultTypeText(spellElem, pos)
 	}
 	prefix, suffix := helper+"(&"+typeText, ")"
 	back := typeText
 	if producer != "" {
 		if back == "" {
-			back = fl.defaultTypeText(elem, pos)
+			back = fl.defaultTypeText(spellElem, pos)
 		}
 		prefix, suffix = "(*"+back+")("+helper+"((*"+producer+")(&"+typeText, ")))"
 	}
@@ -501,7 +519,17 @@ func (fl *fileLower) emitPrivateDefaultHelpers() {
 	plan := fl.pkg.defaultFactoryPlan()
 	for _, decl := range fl.file.DeclList {
 		td, ok := decl.(*syntax.TypeDecl)
-		if !ok || td.Alias || td.Name == nil || td.Name.Value == "_" {
+		if !ok || td.Name == nil || td.Name.Value == "_" {
+			continue
+		}
+		if td.Alias {
+			if token.IsExported(td.Name.Value) {
+				if obj, ok := info.Defs[td.Name].(*types2.TypeName); ok {
+					if alias, ok := obj.Type().(*types2.Alias); ok {
+						fl.emitDerivedAliasDefaults(td, alias)
+					}
+				}
+			}
 			continue
 		}
 		if obj, ok := info.Defs[td.Name].(*types2.TypeName); ok {
@@ -554,6 +582,31 @@ func (fl *fileLower) defaultForwarderInstance(named *types2.Named) *types2.Named
 		base.Fatalf("logos: cannot instantiate derived collection %s: %v", named, err)
 	}
 	return instance.(*types2.Named)
+}
+
+func (fl *fileLower) defaultAliasForwarderInstance(alias *types2.Alias) *types2.Alias {
+	list := alias.TypeParams()
+	if list.Len() == 0 {
+		return alias
+	}
+	targs := make([]types2.Type, list.Len())
+	for i := range targs {
+		tp := list.At(i)
+		obj := types2.NewTypeName(tp.Obj().Pos(), fl.pkg.tpkg, blankTypeParam(i), nil)
+		targs[i] = types2.NewTypeParam(obj, tp.Constraint())
+	}
+	instance, err := types2.Instantiate(fl.pkg.info.LogosContext, alias, targs, false)
+	if err != nil {
+		base.Fatalf("logos: cannot instantiate derived alias %s: %v", alias, err)
+	}
+	return instance.(*types2.Alias)
+}
+
+func typeMentionsTypeParam(typ types2.Type) bool {
+	return !typeObjectsAllow(typ, func(obj types2.Object) bool {
+		_, ok := obj.Type().(*types2.TypeParam)
+		return !ok
+	})
 }
 
 func elementTypeDecl(name, params, typ string) string {
@@ -645,6 +698,93 @@ func (fl *fileLower) emitDerivedElementDefaults(td *syntax.TypeDecl, named *type
 				}
 			}
 			fl.addGeneratedDecls(td.Pos(), fl.exportElementResult(typ, alias, aliasParams, result)+
+				"func "+target+field+params+"() "+result+" { return "+qual+source+field+args+"() }\n")
+		}
+		if !private {
+			continue
+		}
+		if pkg != fl.pkg.tpkg && !fl.validPrivateElementHelper(elem.Owner, elem.Path, elem.Type) {
+			base.Errorf("%s: logos: missing or incompatible private default helper for %s", td.Pos().String(), elem.Owner)
+			continue
+		}
+		result := elementResultAlias(td.Name.Value, elem.Path, "")
+		baseResult := elementResultAlias(elem.Owner.Obj().Name(), elem.Path, "")
+		fl.addGeneratedDecls(td.Pos(), elementTypeDecl(target, params, qual+source+args)+
+			elementTypeDecl(result, params, qual+baseResult+args)+
+			"func "+target+"_"+params+"(_logos_value *"+target+self+") "+result+self+" {\n"+
+			"\treturn "+result+self+"("+qual+source+"_"+args+"((*"+qual+source+args+")(_logos_value)))\n}\n")
+	}
+}
+
+func (fl *fileLower) emitDerivedAliasDefaults(td *syntax.TypeDecl, alias *types2.Alias) {
+	alias = alias.Origin()
+	if facts.AliasBase(alias) == alias {
+		return
+	}
+	if _, isNamed := types2.Unalias(alias).(*types2.Named); isNamed {
+		return
+	}
+	renamed := fl.defaultAliasForwarderInstance(alias)
+	renamedOwner := facts.AliasBase(renamed)
+	var renamedElems map[string]*types2.Struct
+	if st, isStruct := types2.Unalias(renamedOwner).(*types2.Struct); isStruct {
+		renamedElems = map[string]*types2.Struct{facts.AliasDefaultPath: st}
+	} else {
+		renamedElems = make(map[string]*types2.Struct)
+		for path, st := range facts.DefaultElements(types2.Unalias(renamedOwner)) {
+			renamedElems[path] = st
+		}
+	}
+	params := fl.defaultHelperParams(alias.TypeParams())
+	self := fl.defaultTypeArgs(&defaultSite{}, renamed.TypeArgs())
+	args := fl.defaultTypeArgs(&defaultSite{}, renamedOwner.TypeArgs())
+	ownerHasTP := typeMentionsTypeParam(renamedOwner)
+	for elem := range facts.AliasDefaults(fl.pkg.info, alias) {
+		if !elem.HasDefaults() {
+			continue
+		}
+		renamedSt := renamedElems[elem.Path]
+		if renamedSt == nil {
+			continue
+		}
+		pkg := elem.Owner.Obj().Pkg()
+		qual := fl.typeQualifier()(pkg)
+		if qual != "" {
+			qual += "."
+		}
+		target := facts.ElementDefaultName(td.Name.Value, elem.Path, "")
+		source := facts.ElementDefaultName(elem.Owner.Obj().Name(), elem.Path, "")
+		private := false
+		for field, fact := range elem.Fields {
+			if fact != nil {
+				factOwner, factory := factDefaultFactory(elem.Owner, *fact)
+				if fl.checkedDefaultField(td.Pos(), elem.Type, field, factOwner, factory) == nil {
+					continue
+				}
+			}
+			private = private || !token.IsExported(field)
+			typ := ctDefaultField(renamedSt, field).Type()
+			aliasName := elementResultAlias(td.Name.Value, elem.Path, field)
+			var baseAlias types2.Object
+			if fact != nil {
+				baseAlias = pkg.Scope().Lookup(elementResultAlias(elem.Owner.Obj().Name(), elem.Path, field))
+			}
+			var result, aliasParams string
+			if baseAlias != nil {
+				result = qual + baseAlias.Name()
+				if a, ok := baseAlias.Type().(*types2.Alias); ok && a.TypeParams().Len() != 0 {
+					result += args
+					if ownerHasTP {
+						aliasParams = params
+					}
+				}
+			} else {
+				result = fl.defaultTypeText(typ, syntax.Pos{})
+				if typeMentionsTypeParam(typ) {
+					aliasParams = params
+				}
+			}
+			fl.addGeneratedDecls(td.Pos(), fl.exportElementResult(typ, aliasName, aliasParams, result)+
 				"func "+target+field+params+"() "+result+" { return "+qual+source+field+args+"() }\n")
 		}
 		if !private {

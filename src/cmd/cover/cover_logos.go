@@ -5,19 +5,63 @@
 package main
 
 import (
+	"flag"
 	"fmt"
 	"go/token"
 	"internal/coverage"
 	"internal/logosfile"
 	"io"
 	"log"
+	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 
 	"cmd/compile/logosparse"
 	"cmd/internal/edit"
 )
+
+var (
+	logosPeersOnce       sync.Once
+	logosPeers           []logosparse.CoverPeerFile
+	logosPeersIncomplete bool
+)
+
+func targetCoverWordBytes() int {
+	arch := os.Getenv("GOARCH")
+	if arch == "" {
+		arch = runtime.GOARCH
+	}
+	return logosparse.CoverWordBytesForArch(arch)
+}
+
+func loadLogosPeerFiles() ([]logosparse.CoverPeerFile, bool) {
+	logosPeersOnce.Do(func() {
+		if *pkgcfg == "" {
+			logosPeersIncomplete = true
+		}
+		args := flag.Args()
+		logosPeers = make([]logosparse.CoverPeerFile, 0, len(args))
+		for _, peerName := range args {
+			actual, ok := pkgconfig.Overlay[peerName]
+			if !ok {
+				actual = peerName
+			}
+			data, err := os.ReadFile(actual)
+			if err != nil {
+				logosPeersIncomplete = true
+				continue
+			}
+			logosPeers = append(logosPeers, logosparse.CoverPeerFile{
+				Name:    peerName,
+				Content: data,
+			})
+		}
+	})
+	return logosPeers, logosPeersIncomplete
+}
 
 func (p *Package) annotateLogosFile(name string, fset *token.FileSet, content []byte, fd io.Writer, parseErr error) bool {
 	if !logosfile.Is(name) {
@@ -48,8 +92,12 @@ func (p *Package) annotateLogosFile(name string, fset *token.FileSet, content []
 		return origFile.Pos(off)
 	}
 
+	peers, incomplete := loadLogosPeerFiles()
 	hooks := &logosparse.CoverHooks{
 		Content:       content,
+		PeerFiles:     peers,
+		IncompletePkg: incomplete,
+		WordBytes:     targetCoverWordBytes(),
 		PkgPath:       pkgconfig.PkgPath,
 		PkgName:       pkgconfig.PkgName,
 		Mode:          *mode,

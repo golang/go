@@ -11,15 +11,30 @@ import (
 	"go/constant"
 	"go/scanner"
 	"go/token"
+	"internal/logosfile"
+	"math"
 	"slices"
+	"strconv"
+	"strings"
 
 	"cmd/compile/internal/syntax"
 )
+
+// CoverPeerFile holds the logical filename and source bytes of a sibling file
+// in the same package so package-level declarations across files participate
+// in constant and type resolution before falling back to universe names.
+type CoverPeerFile struct {
+	Name    string
+	Content []byte
+}
 
 // CoverHooks supplies cmd/cover callbacks to AnnotateCover without exposing
 // cmd/compile/internal/syntax outside cmd/compile.
 type CoverHooks struct {
 	Content       []byte
+	PeerFiles     []CoverPeerFile
+	IncompletePkg bool
+	WordBytes     int
 	PkgPath       string
 	PkgName       string
 	Mode          string
@@ -35,6 +50,21 @@ type CoverHooks struct {
 	PreFunc     func()
 	PostFunc    func(fnOff int, funcName string, flit bool, bodyBraceOff int)
 	InFuncScope func() bool
+}
+
+// CoverWordBytesForArch returns the word size in bytes (4 or 8) for a known
+// Go target architecture, or 0 when the architecture is unknown.
+func CoverWordBytesForArch(arch string) int {
+	switch arch {
+	case "386", "amd64p32", "arm", "armbe", "mips", "mipsle",
+		"mips64p32", "mips64p32le", "ppc", "riscv", "s390", "sparc":
+		return 4
+	case "amd64", "arm64", "arm64be", "loong64", "mips64", "mips64le",
+		"ppc64", "ppc64le", "riscv64", "s390x", "sparc64", "wasm":
+		return 8
+	default:
+		return 0
+	}
 }
 
 // CoverFuncExtent describes a function's 1-based line/column extent for cover -func.
@@ -110,7 +140,7 @@ func AnnotateCover(name string, h *CoverHooks, emitCounters bool, goParseErr err
 	}
 
 	if emitCounters {
-		lf.walkFile(astFile)
+		lf.walkFile(name, astFile)
 	}
 	return false, nil
 }
@@ -140,11 +170,121 @@ type coverRangeStmts struct {
 
 const coverElseIfMarker = "/*logos:cover-else-if*/"
 
+type coverBindingKind uint8
+
+const (
+	coverBindOther coverBindingKind = iota
+	coverBindConst
+	coverBindType
+)
+
+type coverConstVal struct {
+	val constant.Value
+	typ *coverType
+}
+
+func (c coverConstVal) basic() string {
+	if c.typ == nil {
+		return ""
+	}
+	u := c.typ.underlying()
+	if u == nil || u.kind != coverTypeBasic {
+		return ""
+	}
+	return u.basic
+}
+
+type coverConstSpec struct {
+	expr    syntax.Expr
+	typExpr syntax.Expr
+	iota    int
+	scope   *coverScope
+	done    bool
+	ok      bool
+	val     coverConstVal
+}
+
+type coverTypeBinding struct {
+	decl     *syntax.TypeDecl
+	scope    *coverScope
+	param    bool
+	resolved *coverType
+}
+
+type coverBinding struct {
+	kind      coverBindingKind
+	hasVal    bool
+	val       coverConstVal
+	constSpec *coverConstSpec
+	typ       *coverTypeBinding
+}
+
+type coverScope struct {
+	parent    *coverScope
+	bindings  map[string]coverBinding
+	dotImport bool
+}
+
+func newCoverScope(parent *coverScope) *coverScope {
+	return &coverScope{parent: parent}
+}
+
+func (s *coverScope) bind(name string, b coverBinding) {
+	if s == nil || name == "" || name == "_" {
+		return
+	}
+	if s.bindings == nil {
+		s.bindings = make(map[string]coverBinding)
+	}
+	s.bindings[name] = b
+}
+
+func (s *coverScope) lookup(name string) (coverBinding, bool) {
+	for cur := s; cur != nil; cur = cur.parent {
+		if b, ok := cur.bindings[name]; ok {
+			return b, true
+		}
+	}
+	return coverBinding{}, false
+}
+
+func (s *coverScope) hasDotImport() bool {
+	for cur := s; cur != nil; cur = cur.parent {
+		if cur.dotImport {
+			return true
+		}
+	}
+	return false
+}
+
 type coverWalker struct {
-	h          *CoverHooks
-	content    []byte
-	masked     []byte
-	lineStarts []int
+	h             *CoverHooks
+	content       []byte
+	masked        []byte
+	lineStarts    []int
+	seenDefaults  map[*syntax.FieldDefault]bool
+	scope         *coverScope
+	resolving     map[*coverConstSpec]bool
+	incompletePkg bool
+}
+
+func (lf *coverWalker) unresolvedUniverse(scope *coverScope) bool {
+	if lf.h != nil && lf.h.IncompletePkg {
+		return true
+	}
+	return lf.incompletePkg || scope.hasDotImport()
+}
+
+func (lf *coverWalker) wordBytes() int {
+	if lf.h == nil {
+		return 0
+	}
+	switch lf.h.WordBytes {
+	case 4, 8:
+		return lf.h.WordBytes
+	default:
+		return 0
+	}
 }
 
 func computeLineStarts(src []byte) []int {
@@ -235,9 +375,282 @@ func (lf *coverWalker) posOffset(pos syntax.Pos) int {
 	return off
 }
 
-func (lf *coverWalker) walkFile(f *syntax.File) {
+func (lf *coverWalker) walkFile(name string, f *syntax.File) {
+	pkgScope := newCoverScope(nil)
+	if lf.h != nil {
+		for _, peer := range lf.h.PeerFiles {
+			if peer.Name == name {
+				continue
+			}
+			var peerFirstErr error
+			peerErrh := func(err error) {
+				if peerFirstErr == nil {
+					peerFirstErr = err
+				}
+			}
+			var mode syntax.Mode
+			if logosfile.Is(peer.Name) {
+				mode = syntax.LogosMode
+			}
+			peerFile, err := syntax.Parse(syntax.NewFileBase(peer.Name), bytes.NewReader(peer.Content), peerErrh, nil, mode)
+			if err != nil || peerFirstErr != nil || peerFile == nil {
+				lf.incompletePkg = true
+				continue
+			}
+			peerScope := newCoverScope(pkgScope)
+			lf.initFileScopes(peerFile, pkgScope, peerScope)
+		}
+	}
+	fileScope := newCoverScope(pkgScope)
+	lf.initFileScopes(f, pkgScope, fileScope)
+	lf.scope = fileScope
 	for _, d := range f.DeclList {
 		lf.walkDecl(d)
+	}
+}
+
+func coverImportPkgName(d *syntax.ImportDecl) string {
+	if d == nil {
+		return ""
+	}
+	if d.LocalPkgName != nil {
+		return d.LocalPkgName.Value
+	}
+	if d.Path == nil || d.Path.Bad {
+		return ""
+	}
+	path, err := strconv.Unquote(d.Path.Value)
+	if err != nil || path == "" {
+		return ""
+	}
+	if i := strings.LastIndexByte(path, '/'); i >= 0 {
+		path = path[i+1:]
+	}
+	if !token.IsIdentifier(path) {
+		return ""
+	}
+	return path
+}
+
+func coverUnpackListExpr(e syntax.Expr) []syntax.Expr {
+	if e == nil {
+		return nil
+	}
+	if list, ok := e.(*syntax.ListExpr); ok {
+		return list.ElemList
+	}
+	return []syntax.Expr{e}
+}
+
+func (lf *coverWalker) initFileScopes(f *syntax.File, pkgScope, fileScope *coverScope) {
+	var prevGroup *syntax.Group
+	var prevValues syntax.Expr
+	var prevType syntax.Expr
+	constIota := 0
+	for _, d := range f.DeclList {
+		switch n := d.(type) {
+		case *syntax.ImportDecl:
+			if n.LocalPkgName != nil && n.LocalPkgName.Value == "." {
+				fileScope.dotImport = true
+			} else if name := coverImportPkgName(n); name != "" && name != "_" && name != "." {
+				fileScope.bind(name, coverBinding{kind: coverBindOther})
+			}
+		case *syntax.ConstFuncDecl:
+			if n.Func != nil && n.Func.Recv == nil && n.Func.Name != nil && n.Func.Name.Value != "_" {
+				pkgScope.bind(n.Func.Name.Value, coverBinding{kind: coverBindOther})
+			}
+		case *syntax.FuncDecl:
+			if n.Recv == nil && n.Name != nil && n.Name.Value != "_" {
+				pkgScope.bind(n.Name.Value, coverBinding{kind: coverBindOther})
+			}
+		case *syntax.VarDecl:
+			for _, name := range n.NameList {
+				if name != nil && name.Value != "_" {
+					pkgScope.bind(name.Value, coverBinding{kind: coverBindOther})
+				}
+			}
+		case *syntax.TypeDecl:
+			if n.Name != nil && n.Name.Value != "_" {
+				pkgScope.bind(n.Name.Value, coverBinding{
+					kind: coverBindType,
+					typ:  &coverTypeBinding{decl: n, scope: fileScope},
+				})
+			}
+		case *syntax.ConstDecl:
+			var vals, typExpr syntax.Expr
+			if n.Group == nil {
+				prevGroup = nil
+				prevValues = nil
+				prevType = nil
+				constIota = 0
+				vals = n.Values
+				typExpr = n.Type
+			} else {
+				if n.Group != prevGroup {
+					prevGroup = n.Group
+					prevValues = nil
+					prevType = nil
+					constIota = 0
+				} else {
+					constIota++
+				}
+				if n.Values != nil {
+					prevValues = n.Values
+					prevType = n.Type
+				}
+				vals = prevValues
+				typExpr = prevType
+			}
+			exprs := coverUnpackListExpr(vals)
+			for i, name := range n.NameList {
+				if name == nil || name.Value == "_" {
+					continue
+				}
+				if i < len(exprs) {
+					pkgScope.bind(name.Value, coverBinding{
+						kind: coverBindConst,
+						constSpec: &coverConstSpec{
+							expr:    exprs[i],
+							typExpr: typExpr,
+							iota:    constIota,
+							scope:   fileScope,
+						},
+					})
+				} else {
+					pkgScope.bind(name.Value, coverBinding{kind: coverBindOther})
+				}
+			}
+		}
+	}
+}
+
+func (lf *coverWalker) walkTypeDefaults(t syntax.Expr) {
+	if t == nil {
+		return
+	}
+	syntax.Inspect(t, func(cur syntax.Node) bool {
+		if fd, ok := cur.(*syntax.FieldDefault); ok {
+			lf.walkTypeDefaults(fd.Type)
+			if !lf.seenDefaults[fd] {
+				if lf.seenDefaults == nil {
+					lf.seenDefaults = make(map[*syntax.FieldDefault]bool)
+				}
+				lf.seenDefaults[fd] = true
+				lf.walkExpr(fd.Default)
+			}
+			return false
+		}
+		return true
+	})
+}
+
+func (lf *coverWalker) walkFieldListDefaults(list []*syntax.Field) {
+	for _, f := range list {
+		if f != nil {
+			lf.walkTypeDefaults(f.Type)
+		}
+	}
+}
+
+func (lf *coverWalker) bindTypeParamList(scope *coverScope, list []*syntax.Field) {
+	if scope == nil {
+		return
+	}
+	for _, tp := range list {
+		if tp != nil && tp.Name != nil && tp.Name.Value != "_" {
+			scope.bind(tp.Name.Value, coverBinding{
+				kind: coverBindType,
+				typ:  &coverTypeBinding{param: true},
+			})
+		}
+	}
+}
+
+func (lf *coverWalker) walkTypeDeclDefaults(n *syntax.TypeDecl) {
+	if len(n.TParamList) == 0 {
+		lf.walkTypeDefaults(n.Type)
+		return
+	}
+	saved := lf.scope
+	tpScope := newCoverScope(saved)
+	lf.bindTypeParamList(tpScope, n.TParamList)
+	lf.scope = tpScope
+	lf.walkFieldListDefaults(n.TParamList)
+	lf.walkTypeDefaults(n.Type)
+	lf.scope = saved
+}
+
+func (lf *coverWalker) bindFuncDeclScope(n *syntax.FuncDecl) {
+	if n.Recv != nil {
+		lf.bindRecvTypeParams(n.Recv.Type)
+		if n.Recv.Name != nil && n.Recv.Name.Value != "_" {
+			lf.scope.bind(n.Recv.Name.Value, coverBinding{kind: coverBindOther})
+		}
+	}
+	lf.bindTypeParamList(lf.scope, n.TParamList)
+	lf.bindFuncTypeScope(n.Type)
+}
+
+func (lf *coverWalker) bindRecvTypeParams(t syntax.Expr) {
+	lf.bindRecvTypeParamsIn(lf.scope, t)
+}
+
+func (lf *coverWalker) bindRecvTypeParamsIn(scope *coverScope, t syntax.Expr) {
+	if scope == nil {
+		return
+	}
+	for {
+		switch x := t.(type) {
+		case *syntax.ParenExpr:
+			t = x.X
+		case *syntax.ConstType:
+			t = x.Elem
+		case *syntax.Operation:
+			if x.Op == syntax.Mul && x.Y == nil {
+				t = x.X
+				continue
+			}
+			return
+		case *syntax.IndexExpr:
+			for _, elem := range coverUnpackListExpr(x.Index) {
+				if id, ok := syntax.Unparen(elem).(*syntax.Name); ok && id.Value != "_" {
+					scope.bind(id.Value, coverBinding{
+						kind: coverBindType,
+						typ:  &coverTypeBinding{param: true},
+					})
+				}
+			}
+			return
+		default:
+			return
+		}
+	}
+}
+
+func (lf *coverWalker) bindFuncTypeScope(ft *syntax.FuncType) {
+	if ft == nil {
+		return
+	}
+	for _, p := range ft.ParamList {
+		if p.Name != nil && p.Name.Value != "_" {
+			lf.scope.bind(p.Name.Value, coverBinding{kind: coverBindOther})
+		}
+	}
+	for _, r := range ft.ResultList {
+		if r.Name != nil && r.Name.Value != "_" {
+			lf.scope.bind(r.Name.Value, coverBinding{kind: coverBindOther})
+		}
+	}
+}
+
+func (lf *coverWalker) bindLhsNames(lhs syntax.Expr) {
+	if lf.scope == nil {
+		return
+	}
+	for _, elem := range coverUnpackListExpr(lhs) {
+		if id, ok := elem.(*syntax.Name); ok && id.Value != "_" {
+			lf.scope.bind(id.Value, coverBinding{kind: coverBindOther})
+		}
 	}
 }
 
@@ -246,11 +659,27 @@ func (lf *coverWalker) walkDecl(d syntax.Decl) {
 	case *syntax.ConstFuncDecl:
 		return
 	case *syntax.FuncDecl:
-		if n.Name.Value == "_" || n.Body == nil {
-			return
-		}
 		fname := n.Name.Value
 		if lf.h.AtomicSelf && (fname == "AddUint32" || fname == "StoreUint32") {
+			return
+		}
+		sigScope := lf.scope
+		if n.Recv != nil || len(n.TParamList) > 0 {
+			sigScope = newCoverScope(lf.scope)
+			if n.Recv != nil {
+				lf.bindRecvTypeParamsIn(sigScope, n.Recv.Type)
+			}
+			lf.bindTypeParamList(sigScope, n.TParamList)
+		}
+		savedSigScope := lf.scope
+		lf.scope = sigScope
+		if n.Recv != nil {
+			lf.walkTypeDefaults(n.Recv.Type)
+		}
+		lf.walkFieldListDefaults(n.TParamList)
+		lf.walkTypeDefaults(n.Type)
+		lf.scope = savedSigScope
+		if fname == "_" || n.Body == nil {
 			return
 		}
 		if n.Recv != nil && n.Recv.Type != nil {
@@ -266,31 +695,132 @@ func (lf *coverWalker) walkDecl(d syntax.Decl) {
 			}
 		}
 		if walkBody {
+			saved := lf.scope
+			lf.scope = newCoverScope(saved)
+			lf.bindFuncDeclScope(n)
 			lf.walkBlock(n.Body)
+			lf.scope = saved
 		}
 		if lf.h.PostFunc != nil {
 			lf.h.PostFunc(lf.posOffset(n.Pos()), fname, false, lf.posOffset(n.Body.Pos()))
 		}
 	case *syntax.VarDecl:
+		lf.walkTypeDefaults(n.Type)
 		if n.Values != nil {
 			lf.walkExpr(n.Values)
 		}
 	case *syntax.ConstDecl:
+		lf.walkTypeDefaults(n.Type)
 		if n.Values != nil {
 			lf.walkExpr(n.Values)
 		}
 	case *syntax.TypeDecl:
-		seenDefaults := make(map[*syntax.FieldDefault]bool)
-		syntax.Inspect(n.Type, func(cur syntax.Node) bool {
-			if fd, ok := cur.(*syntax.FieldDefault); ok {
-				if !seenDefaults[fd] {
-					seenDefaults[fd] = true
-					lf.walkExpr(fd.Default)
-				}
-				return false
+		lf.walkTypeDeclDefaults(n)
+	}
+}
+
+func (lf *coverWalker) walkLocalDecls(list []syntax.Decl) {
+	var prevGroup *syntax.Group
+	var prevValues syntax.Expr
+	var prevType syntax.Expr
+	constIota := 0
+	for _, d := range list {
+		switch n := d.(type) {
+		case *syntax.ConstDecl:
+			lf.walkTypeDefaults(n.Type)
+			if n.Values != nil {
+				lf.walkExpr(n.Values)
 			}
-			return true
-		})
+			var vals, typExpr syntax.Expr
+			if n.Group == nil {
+				prevGroup = nil
+				prevValues = nil
+				prevType = nil
+				constIota = 0
+				vals = n.Values
+				typExpr = n.Type
+			} else {
+				if n.Group != prevGroup {
+					prevGroup = n.Group
+					prevValues = nil
+					prevType = nil
+					constIota = 0
+				} else {
+					constIota++
+				}
+				if n.Values != nil {
+					prevValues = n.Values
+					prevType = n.Type
+				}
+				vals = prevValues
+				typExpr = prevType
+			}
+			var declTyp *coverType
+			declTypOK := true
+			if typExpr != nil {
+				r := &coverTypeResolver{lf: lf}
+				declTyp, declTypOK = r.resolve(typExpr, lf.scope)
+			}
+			exprs := coverUnpackListExpr(vals)
+			evaluated := make([]coverBinding, len(n.NameList))
+			for i := range n.NameList {
+				if i < len(exprs) && declTypOK {
+					if v, ok := lf.constValueInScope(exprs[i], lf.scope, constIota); ok {
+						if declTyp != nil {
+							v, ok = coerceConstToType(v, declTyp, false, lf.wordBytes())
+						}
+						if ok {
+							evaluated[i] = coverBinding{kind: coverBindConst, hasVal: true, val: v}
+							continue
+						}
+					}
+				}
+				evaluated[i] = coverBinding{kind: coverBindOther}
+			}
+			for i, name := range n.NameList {
+				if name != nil && name.Value != "_" {
+					lf.scope.bind(name.Value, evaluated[i])
+				}
+			}
+		case *syntax.VarDecl:
+			lf.walkTypeDefaults(n.Type)
+			if n.Values != nil {
+				lf.walkExpr(n.Values)
+			}
+			for _, name := range n.NameList {
+				if name != nil && name.Value != "_" {
+					lf.scope.bind(name.Value, coverBinding{kind: coverBindOther})
+				}
+			}
+		case *syntax.TypeDecl:
+			prior := lf.scope
+			next := prior
+			if n.Name != nil && n.Name.Value != "_" {
+				next = newCoverScope(prior)
+				tb := &coverTypeBinding{decl: n, scope: prior}
+				binding := coverBinding{kind: coverBindType, typ: tb}
+				if !n.Alias {
+					declScope := newCoverScope(prior)
+					tb.scope = declScope
+					declScope.bind(n.Name.Value, binding)
+				}
+				next.bind(n.Name.Value, binding)
+			}
+			walkScope := next
+			if n.Alias {
+				walkScope = prior
+			}
+			if len(n.TParamList) > 0 {
+				walkScope = newCoverScope(walkScope)
+				lf.bindTypeParamList(walkScope, n.TParamList)
+			}
+			lf.scope = walkScope
+			lf.walkFieldListDefaults(n.TParamList)
+			lf.walkTypeDefaults(n.Type)
+			lf.scope = next
+		default:
+			lf.walkDecl(d)
+		}
 	}
 }
 
@@ -322,6 +852,9 @@ func (lf *coverWalker) walkBlock(b *syntax.BlockStmt) {
 	if b == nil {
 		return
 	}
+	saved := lf.scope
+	lf.scope = newCoverScope(saved)
+	defer func() { lf.scope = saved }()
 	lbraceOff := lf.posOffset(b.Pos())
 	rbraceEndOff := lf.posOffset(b.Rbrace) + 1
 	lf.addCounters(lbraceOff, lbraceOff+1, rbraceEndOff, b.List, true)
@@ -345,13 +878,14 @@ func (lf *coverWalker) walkStmt(s syntax.Stmt) {
 		lf.walkExpr(n.Chan)
 		lf.walkExpr(n.Value)
 	case *syntax.DeclStmt:
-		for _, d := range n.DeclList {
-			lf.walkDecl(d)
-		}
+		lf.walkLocalDecls(n.DeclList)
 	case *syntax.AssignStmt:
 		lf.walkExpr(n.Lhs)
 		if n.Rhs != nil {
 			lf.walkExpr(n.Rhs)
+		}
+		if n.Op == syntax.Def {
+			lf.bindLhsNames(n.Lhs)
 		}
 	case *syntax.CallStmt:
 		lf.walkExpr(n.Call)
@@ -368,6 +902,9 @@ func (lf *coverWalker) walkStmt(s syntax.Stmt) {
 			lf.walkExpr(n.Value)
 		}
 	case *syntax.IfStmt:
+		saved := lf.scope
+		lf.scope = newCoverScope(saved)
+		defer func() { lf.scope = saved }()
 		if n.Init != nil {
 			lf.walkStmt(n.Init)
 		}
@@ -394,7 +931,7 @@ func (lf *coverWalker) walkStmt(s syntax.Stmt) {
 		}
 	case *syntax.ConstIfStmt:
 		lf.walkExpr(n.Cond)
-		if live, known := coverConstBool(n.Cond); known {
+		if live, known := lf.constBool(n.Cond); known {
 			if live {
 				lf.walkBlock(n.Then)
 			} else if n.Else != nil {
@@ -407,6 +944,9 @@ func (lf *coverWalker) walkStmt(s syntax.Stmt) {
 			}
 		}
 	case *syntax.ForStmt:
+		saved := lf.scope
+		lf.scope = newCoverScope(saved)
+		defer func() { lf.scope = saved }()
 		if n.Init != nil {
 			lf.walkSimpleOrRange(n.Init)
 		}
@@ -418,9 +958,21 @@ func (lf *coverWalker) walkStmt(s syntax.Stmt) {
 		}
 		lf.walkBlock(n.Body)
 	case *syntax.ConstForStmt:
+		saved := lf.scope
+		lf.scope = newCoverScope(saved)
+		defer func() { lf.scope = saved }()
 		lf.walkExpr(n.Range)
+		if n.Index != nil && n.Index.Value != "_" {
+			lf.scope.bind(n.Index.Value, coverBinding{kind: coverBindOther})
+		}
+		if n.Field != nil && n.Field.Value != "_" {
+			lf.scope.bind(n.Field.Value, coverBinding{kind: coverBindOther})
+		}
 		lf.walkBlock(n.Body)
 	case *syntax.SwitchStmt:
+		saved := lf.scope
+		lf.scope = newCoverScope(saved)
+		defer func() { lf.scope = saved }()
 		if n.Init != nil {
 			lf.walkStmt(n.Init)
 		}
@@ -430,6 +982,7 @@ func (lf *coverWalker) walkStmt(s syntax.Stmt) {
 		if len(n.Body) == 0 {
 			return
 		}
+		switchScope := lf.scope
 		for _, clause := range n.Body {
 			if clause.Cases != nil {
 				lf.walkExpr(clause.Cases)
@@ -440,22 +993,34 @@ func (lf *coverWalker) walkStmt(s syntax.Stmt) {
 				clauseEnd = lf.stmtEndOffset(clause.Body[len(clause.Body)-1])
 			}
 			lf.addCounters(colonAfter, colonAfter, clauseEnd, clause.Body, false)
+			lf.scope = newCoverScope(switchScope)
+			if tsg, ok := n.Tag.(*syntax.TypeSwitchGuard); ok && tsg.Lhs != nil && tsg.Lhs.Value != "_" {
+				lf.scope.bind(tsg.Lhs.Value, coverBinding{kind: coverBindOther})
+			}
 			for _, st := range clause.Body {
 				lf.walkStmt(st)
 			}
+			lf.scope = switchScope
 		}
 	case *syntax.ConstSwitchStmt:
 		lf.walkSwitchTag(n.Targ)
 		if len(n.Cases) == 0 {
 			return
 		}
-		for _, clause := range n.Cases {
+		live := lf.liveConstSwitchCases(n)
+		saved := lf.scope
+		defer func() { lf.scope = saved }()
+		for _, clause := range live {
+			for _, el := range clause.Elems {
+				lf.walkTypeDefaults(el.Type)
+			}
 			colonAfter := lf.posOffset(clause.Colon) + 1
 			clauseEnd := colonAfter
 			if len(clause.Body) > 0 {
 				clauseEnd = lf.stmtEndOffset(clause.Body[len(clause.Body)-1])
 			}
 			lf.addCounters(colonAfter, colonAfter, clauseEnd, clause.Body, false)
+			lf.scope = newCoverScope(saved)
 			for _, st := range clause.Body {
 				lf.walkStmt(st)
 			}
@@ -464,7 +1029,10 @@ func (lf *coverWalker) walkStmt(s syntax.Stmt) {
 		if len(n.Body) == 0 {
 			return
 		}
+		saved := lf.scope
+		defer func() { lf.scope = saved }()
 		for _, clause := range n.Body {
+			lf.scope = newCoverScope(saved)
 			if clause.Comm != nil {
 				lf.walkStmt(clause.Comm)
 			}
@@ -497,6 +1065,9 @@ func (lf *coverWalker) walkSimpleOrRange(s syntax.SimpleStmt) {
 			lf.walkExpr(rc.Lhs)
 		}
 		lf.walkExpr(rc.X)
+		if rc.Def && rc.Lhs != nil {
+			lf.bindLhsNames(rc.Lhs)
+		}
 		return
 	}
 	lf.walkStmt(s)
@@ -516,14 +1087,28 @@ func (lf *coverWalker) walkExpr(e syntax.Expr) {
 	}
 	switch n := e.(type) {
 	case *syntax.FuncLit:
+		lf.walkTypeDefaults(n.Type)
+		saved := lf.scope
+		lf.scope = newCoverScope(saved)
+		lf.bindFuncTypeScope(n.Type)
 		lf.walkFuncLitOrBlockLambda(n.Pos(), n.Body)
+		lf.scope = saved
 	case *syntax.LambdaExpr:
+		saved := lf.scope
+		lf.scope = newCoverScope(saved)
+		for _, p := range n.Params {
+			if p != nil && p.Value != "_" {
+				lf.scope.bind(p.Value, coverBinding{kind: coverBindOther})
+			}
+		}
 		if body, ok := n.Body.(*syntax.BlockStmt); ok {
 			lf.walkFuncLitOrBlockLambda(n.Pos(), body)
 		} else if expr, ok := n.Body.(syntax.Expr); ok {
 			lf.walkExpr(expr)
 		}
+		lf.scope = saved
 	case *syntax.CompositeLit:
+		lf.walkTypeDefaults(n.Type)
 		for _, el := range n.ElemList {
 			lf.walkExpr(el)
 		}
@@ -546,6 +1131,7 @@ func (lf *coverWalker) walkExpr(e syntax.Expr) {
 		}
 	case *syntax.AssertExpr:
 		lf.walkExpr(n.X)
+		lf.walkTypeDefaults(n.Type)
 	case *syntax.Operation:
 		lf.walkExpr(n.X)
 		if n.Y != nil {
@@ -580,18 +1166,37 @@ func (lf *coverWalker) walkExpr(e syntax.Expr) {
 			lf.walkExpr(el)
 		}
 	case *syntax.SwitchExpr:
+		saved := lf.scope
+		lf.scope = newCoverScope(saved)
+		defer func() { lf.scope = saved }()
 		if n.Init != nil {
 			lf.walkStmt(n.Init)
 		}
 		if n.Tag != nil {
 			lf.walkSwitchTag(n.Tag)
 		}
+		switchScope := lf.scope
 		for _, arm := range n.Arms {
 			if arm.Cases != nil {
 				lf.walkExpr(arm.Cases)
 			}
+			lf.scope = newCoverScope(switchScope)
+			if tsg, ok := n.Tag.(*syntax.TypeSwitchGuard); ok && tsg.Lhs != nil && tsg.Lhs.Value != "_" {
+				lf.scope.bind(tsg.Lhs.Value, coverBinding{kind: coverBindOther})
+			}
 			lf.walkExpr(arm.Body)
+			lf.scope = switchScope
 		}
+	case *syntax.ArrayType:
+		if n.Len != nil {
+			lf.walkExpr(n.Len)
+		}
+		lf.walkTypeDefaults(n.Elem)
+	case *syntax.StructType, *syntax.SliceType, *syntax.DotsType, *syntax.MapType,
+		*syntax.ChanType, *syntax.FuncType, *syntax.InterfaceType, *syntax.OptionType,
+		*syntax.ConstType, *syntax.TupleType, *syntax.PropertyType, *syntax.AssertedStruct,
+		*syntax.FieldDefault:
+		lf.walkTypeDefaults(n)
 	}
 }
 
@@ -930,6 +1535,10 @@ func (lf *coverWalker) endsBasicBlock(s syntax.Stmt) bool {
 	if hasImmediateTryExpr(s) {
 		return true
 	}
+	switch s.(type) {
+	case *syntax.CallStmt, *syntax.ErrdeferStmt, *syntax.ScopeDeferStmt:
+		return false
+	}
 	found, _ := hasLogosBlockLiteral(s)
 	return found
 }
@@ -996,6 +1605,9 @@ func hasImmediateTryInDeferredCall(e syntax.Expr) bool {
 	call, ok := syntax.Unparen(e).(*syntax.CallExpr)
 	if !ok {
 		return false
+	}
+	if hasImmediateTryNode(call.Fun) {
+		return true
 	}
 	for _, arg := range call.ArgList {
 		if hasImmediateTryNode(arg) {
@@ -1298,30 +1910,265 @@ func coverGoLitEnd(seg []byte, off int) int {
 	return len(seg)
 }
 
-func coverConstBool(e syntax.Expr) (bool, bool) {
-	v, ok := coverConstValue(e)
-	if !ok || v.Kind() != constant.Bool {
+func (lf *coverWalker) constBool(e syntax.Expr) (bool, bool) {
+	v, ok := lf.constValueInScope(e, lf.scope, -1)
+	if !ok || v.val == nil || v.val.Kind() != constant.Bool {
 		return false, false
 	}
-	return constant.BoolVal(v), true
+	return constant.BoolVal(v.val), true
 }
 
-func coverConstValue(e syntax.Expr) (value constant.Value, ok bool) {
+func (lf *coverWalker) resolveConstBinding(b coverBinding) (coverConstVal, bool) {
+	if b.hasVal {
+		return b.val, true
+	}
+	spec := b.constSpec
+	if spec == nil {
+		return coverConstVal{}, false
+	}
+	if spec.done {
+		return spec.val, spec.ok
+	}
+	if lf.resolving[spec] {
+		return coverConstVal{}, false
+	}
+	if lf.resolving == nil {
+		lf.resolving = make(map[*coverConstSpec]bool)
+	}
+	lf.resolving[spec] = true
+	val, ok := lf.constValueInScope(spec.expr, spec.scope, spec.iota)
+	if ok && spec.typExpr != nil {
+		r := &coverTypeResolver{lf: lf}
+		declTyp, tok := r.resolve(spec.typExpr, spec.scope)
+		if !tok || declTyp == nil {
+			ok = false
+		} else {
+			val, ok = coerceConstToType(val, declTyp, false, lf.wordBytes())
+		}
+	}
+	delete(lf.resolving, spec)
+	spec.done = true
+	if ok {
+		spec.ok = true
+		spec.val = val
+	}
+	return spec.val, spec.ok
+}
+
+func isCoverNumericBasic(b string) bool {
+	switch b {
+	case "int", "int8", "int16", "int32", "int64",
+		"uint", "uint8", "uint16", "uint32", "uint64", "uintptr",
+		"float32", "float64", "complex64", "complex128":
+		return true
+	}
+	return false
+}
+
+func coerceConstToType(c coverConstVal, target *coverType, explicit bool, wordBytes int) (coverConstVal, bool) {
+	if c.val == nil || c.val.Kind() == constant.Unknown || target == nil {
+		return coverConstVal{}, false
+	}
+	u := target.underlying()
+	if u == nil || u.kind != coverTypeBasic {
+		return coverConstVal{}, false
+	}
+	if c.typ != nil {
+		if !explicit {
+			if eq, k := coverTypesIdentical(c.typ, target); !eq || !k {
+				return coverConstVal{}, false
+			}
+		} else {
+			cb := c.basic()
+			if cb == "" {
+				return coverConstVal{}, false
+			}
+			switch {
+			case cb == u.basic:
+			case isCoverNumericBasic(cb) && isCoverNumericBasic(u.basic):
+			default:
+				return coverConstVal{}, false
+			}
+		}
+	}
+	val := c.val
+	switch u.basic {
+	case "bool":
+		if val.Kind() != constant.Bool {
+			return coverConstVal{}, false
+		}
+		return coverConstVal{val: val, typ: target}, true
+	case "string":
+		if val.Kind() != constant.String {
+			return coverConstVal{}, false
+		}
+		return coverConstVal{val: val, typ: target}, true
+	case "int8", "int16", "int32", "int64", "int":
+		iv := constant.ToInt(val)
+		if iv.Kind() != constant.Int {
+			return coverConstVal{}, false
+		}
+		v, exact := constant.Int64Val(iv)
+		if !exact {
+			return coverConstVal{}, false
+		}
+		var minV, maxV int64
+		switch u.basic {
+		case "int8":
+			minV, maxV = -1<<7, 1<<7-1
+		case "int16":
+			minV, maxV = -1<<15, 1<<15-1
+		case "int32":
+			minV, maxV = math.MinInt32, math.MaxInt32
+		case "int":
+			if wordBytes == 8 {
+				minV, maxV = math.MinInt64, math.MaxInt64
+			} else {
+				minV, maxV = math.MinInt32, math.MaxInt32
+			}
+		case "int64":
+			minV, maxV = math.MinInt64, math.MaxInt64
+		}
+		if v < minV || v > maxV {
+			return coverConstVal{}, false
+		}
+		return coverConstVal{val: iv, typ: target}, true
+	case "uint8", "uint16", "uint32", "uint64", "uint", "uintptr":
+		iv := constant.ToInt(val)
+		if iv.Kind() != constant.Int {
+			return coverConstVal{}, false
+		}
+		v, exact := constant.Uint64Val(iv)
+		if !exact {
+			return coverConstVal{}, false
+		}
+		var maxV uint64
+		switch u.basic {
+		case "uint8":
+			maxV = 1<<8 - 1
+		case "uint16":
+			maxV = 1<<16 - 1
+		case "uint32":
+			maxV = math.MaxUint32
+		case "uint", "uintptr":
+			if wordBytes == 8 {
+				maxV = math.MaxUint64
+			} else {
+				maxV = math.MaxUint32
+			}
+		case "uint64":
+			maxV = math.MaxUint64
+		}
+		if v > maxV {
+			return coverConstVal{}, false
+		}
+		return coverConstVal{val: iv, typ: target}, true
+	case "float32":
+		fv := constant.ToFloat(val)
+		if fv.Kind() != constant.Float {
+			return coverConstVal{}, false
+		}
+		f32, _ := constant.Float32Val(fv)
+		f64 := float64(f32)
+		if math.IsInf(f64, 0) || math.IsNaN(f64) {
+			return coverConstVal{}, false
+		}
+		return coverConstVal{val: constant.MakeFloat64(f64), typ: target}, true
+	case "float64":
+		fv := constant.ToFloat(val)
+		if fv.Kind() != constant.Float {
+			return coverConstVal{}, false
+		}
+		f64, _ := constant.Float64Val(fv)
+		if math.IsInf(f64, 0) || math.IsNaN(f64) {
+			return coverConstVal{}, false
+		}
+		return coverConstVal{val: constant.MakeFloat64(f64), typ: target}, true
+	case "complex64", "complex128":
+		cv := constant.ToComplex(val)
+		if cv.Kind() != constant.Complex {
+			return coverConstVal{}, false
+		}
+		reVal := constant.Real(cv)
+		imVal := constant.Imag(cv)
+		var rf, imf float64
+		if u.basic == "complex64" {
+			r32, _ := constant.Float32Val(reVal)
+			i32, _ := constant.Float32Val(imVal)
+			rf, imf = float64(r32), float64(i32)
+		} else {
+			rf, _ = constant.Float64Val(reVal)
+			imf, _ = constant.Float64Val(imVal)
+		}
+		if math.IsInf(rf, 0) || math.IsNaN(rf) || math.IsInf(imf, 0) || math.IsNaN(imf) {
+			return coverConstVal{}, false
+		}
+		out := constant.BinaryOp(constant.MakeFloat64(rf), token.ADD, constant.MakeImag(constant.MakeFloat64(imf)))
+		return coverConstVal{val: out, typ: target}, true
+	}
+	return coverConstVal{}, false
+}
+
+func unifyConstOperands(x, y coverConstVal, wordBytes int) (ux, uy constant.Value, resTyp *coverType, ok bool) {
+	if x.typ != nil && y.typ != nil {
+		eq, k := coverTypesIdentical(x.typ, y.typ)
+		if !eq || !k {
+			return nil, nil, nil, false
+		}
+		return x.val, y.val, x.typ, true
+	}
+	if x.typ != nil {
+		cy, cok := coerceConstToType(y, x.typ, false, wordBytes)
+		if !cok {
+			return nil, nil, nil, false
+		}
+		return x.val, cy.val, x.typ, true
+	}
+	if y.typ != nil {
+		cx, cok := coerceConstToType(x, y.typ, false, wordBytes)
+		if !cok {
+			return nil, nil, nil, false
+		}
+		return cx.val, y.val, y.typ, true
+	}
+	return x.val, y.val, nil, true
+}
+
+func (lf *coverWalker) constValueInScope(e syntax.Expr, scope *coverScope, iotaVal int) (value coverConstVal, ok bool) {
 	defer func() {
 		if recover() != nil {
-			value = nil
+			value = coverConstVal{}
 			ok = false
 		}
 	}()
+	wb := lf.wordBytes()
 	switch n := e.(type) {
 	case *syntax.Name:
+		if scope != nil {
+			if b, found := scope.lookup(n.Value); found {
+				if b.kind == coverBindConst {
+					return lf.resolveConstBinding(b)
+				}
+				return coverConstVal{}, false
+			}
+		}
+		if lf.unresolvedUniverse(scope) {
+			return coverConstVal{}, false
+		}
 		switch n.Value {
 		case "true":
-			return constant.MakeBool(true), true
+			return coverConstVal{val: constant.MakeBool(true)}, true
 		case "false":
-			return constant.MakeBool(false), true
+			return coverConstVal{val: constant.MakeBool(false)}, true
+		case "iota":
+			if iotaVal >= 0 {
+				return coverConstVal{val: constant.MakeInt64(int64(iotaVal))}, true
+			}
 		}
 	case *syntax.BasicLit:
+		if n.Bad {
+			return coverConstVal{}, false
+		}
 		var kind token.Token
 		switch n.Kind {
 		case syntax.IntLit:
@@ -1335,62 +2182,167 @@ func coverConstValue(e syntax.Expr) (value constant.Value, ok bool) {
 		case syntax.StringLit:
 			kind = token.STRING
 		default:
-			return nil, false
+			return coverConstVal{}, false
 		}
-		value := constant.MakeFromLiteral(n.Value, kind, 0)
-		return value, value != nil
+		v := constant.MakeFromLiteral(n.Value, kind, 0)
+		if v == nil || v.Kind() == constant.Unknown {
+			return coverConstVal{}, false
+		}
+		return coverConstVal{val: v}, true
 	case *syntax.ParenExpr:
-		return coverConstValue(n.X)
+		return lf.constValueInScope(n.X, scope, iotaVal)
+	case *syntax.CallExpr:
+		if len(n.ArgList) == 1 && !n.HasDots {
+			r := &coverTypeResolver{lf: lf}
+			if targetTyp, tok := r.resolve(n.Fun, scope); tok && targetTyp != nil {
+				arg, aok := lf.constValueInScope(n.ArgList[0], scope, iotaVal)
+				if !aok {
+					return coverConstVal{}, false
+				}
+				return coerceConstToType(arg, targetTyp, true, wb)
+			}
+		}
 	case *syntax.Operation:
 		op, ok := coverConstToken(n.Op)
 		if !ok {
-			return nil, false
+			return coverConstVal{}, false
 		}
-		x, ok := coverConstValue(n.X)
-		if !ok {
-			return nil, false
+		x, ok := lf.constValueInScope(n.X, scope, iotaVal)
+		if !ok || x.val == nil {
+			return coverConstVal{}, false
 		}
 		if n.Y == nil {
-			value := constant.UnaryOp(op, x, 0)
-			return value, value != nil
+			var prec uint
+			switch n.Op {
+			case syntax.Xor:
+				if x.val.Kind() != constant.Int {
+					return coverConstVal{}, false
+				}
+				switch x.basic() {
+				case "", "int", "int8", "int16", "int32", "int64":
+					prec = 0
+				case "uint8":
+					prec = 8
+				case "uint16":
+					prec = 16
+				case "uint32":
+					prec = 32
+				case "uint64":
+					prec = 64
+				case "uint", "uintptr":
+					if wb == 0 {
+						return coverConstVal{}, false
+					}
+					prec = uint(wb * 8)
+				default:
+					return coverConstVal{}, false
+				}
+			case syntax.Not:
+				if x.val.Kind() != constant.Bool {
+					return coverConstVal{}, false
+				}
+			case syntax.Add, syntax.Sub:
+				switch x.val.Kind() {
+				case constant.Int, constant.Float, constant.Complex:
+				default:
+					return coverConstVal{}, false
+				}
+			default:
+				return coverConstVal{}, false
+			}
+			res := constant.UnaryOp(op, x.val, prec)
+			if res == nil || res.Kind() == constant.Unknown {
+				return coverConstVal{}, false
+			}
+			if x.typ != nil {
+				return coerceConstToType(coverConstVal{val: res}, x.typ, false, wb)
+			}
+			return coverConstVal{val: res}, true
 		}
 		if n.Op == syntax.AndAnd || n.Op == syntax.OrOr {
-			if x.Kind() != constant.Bool {
-				return nil, false
+			if x.val.Kind() != constant.Bool {
+				return coverConstVal{}, false
 			}
-			xbool := constant.BoolVal(x)
+			xbool := constant.BoolVal(x.val)
+			y, yok := lf.constValueInScope(n.Y, scope, iotaVal)
+			if yok && y.val != nil {
+				ux, uy, resTyp, uok := unifyConstOperands(x, y, wb)
+				if !uok || ux.Kind() != constant.Bool || uy.Kind() != constant.Bool {
+					return coverConstVal{}, false
+				}
+				var out bool
+				if n.Op == syntax.AndAnd {
+					out = constant.BoolVal(ux) && constant.BoolVal(uy)
+				} else {
+					out = constant.BoolVal(ux) || constant.BoolVal(uy)
+				}
+				return coverConstVal{val: constant.MakeBool(out), typ: resTyp}, true
+			}
 			if n.Op == syntax.AndAnd && !xbool {
-				return constant.MakeBool(false), true
+				return coverConstVal{val: constant.MakeBool(false), typ: x.typ}, true
 			}
 			if n.Op == syntax.OrOr && xbool {
-				return constant.MakeBool(true), true
+				return coverConstVal{val: constant.MakeBool(true), typ: x.typ}, true
 			}
+			return coverConstVal{}, false
 		}
-		y, ok := coverConstValue(n.Y)
+		y, ok := lf.constValueInScope(n.Y, scope, iotaVal)
+		if !ok || y.val == nil {
+			return coverConstVal{}, false
+		}
+		if n.Op == syntax.Shl || n.Op == syntax.Shr {
+			yv := constant.ToInt(y.val)
+			if yv.Kind() != constant.Int {
+				return coverConstVal{}, false
+			}
+			shift, sok := constant.Uint64Val(yv)
+			if !sok || shift > 512 || uint64(uint(shift)) != shift {
+				return coverConstVal{}, false
+			}
+			xv := constant.ToInt(x.val)
+			if xv.Kind() != constant.Int {
+				return coverConstVal{}, false
+			}
+			res := constant.Shift(xv, op, uint(shift))
+			if res == nil || res.Kind() == constant.Unknown {
+				return coverConstVal{}, false
+			}
+			if x.typ != nil {
+				return coerceConstToType(coverConstVal{val: res}, x.typ, false, wb)
+			}
+			return coverConstVal{val: res}, true
+		}
+		ux, uy, resTyp, ok := unifyConstOperands(x, y, wb)
 		if !ok {
-			return nil, false
+			return coverConstVal{}, false
 		}
 		switch n.Op {
 		case syntax.Eql, syntax.Neq, syntax.Lss, syntax.Leq, syntax.Gtr, syntax.Geq:
-			return constant.MakeBool(constant.Compare(x, op, y)), true
-		case syntax.Shl, syntax.Shr:
-			shift, ok := constant.Uint64Val(y)
-			if !ok || uint64(uint(shift)) != shift {
-				return nil, false
+			return coverConstVal{val: constant.MakeBool(constant.Compare(ux, op, uy))}, true
+		}
+		if (n.Op == syntax.Div || n.Op == syntax.Rem) && constant.Sign(uy) == 0 {
+			return coverConstVal{}, false
+		}
+		switch n.Op {
+		case syntax.Rem, syntax.Or, syntax.Xor, syntax.And, syntax.AndNot:
+			if ux.Kind() != constant.Int || uy.Kind() != constant.Int {
+				return coverConstVal{}, false
 			}
-			value := constant.Shift(x, op, uint(shift))
-			return value, value != nil && value.Kind() != constant.Unknown
+		case syntax.Div:
+			if ux.Kind() == constant.Int && uy.Kind() == constant.Int {
+				op = token.QUO_ASSIGN
+			}
 		}
-		if (n.Op == syntax.Div || n.Op == syntax.Rem) && constant.Sign(y) == 0 {
-			return nil, false
+		res := constant.BinaryOp(ux, op, uy)
+		if res == nil || res.Kind() == constant.Unknown {
+			return coverConstVal{}, false
 		}
-		if n.Op == syntax.Div && x.Kind() == constant.Int && y.Kind() == constant.Int {
-			op = token.QUO_ASSIGN
+		if resTyp != nil {
+			return coerceConstToType(coverConstVal{val: res}, resTyp, false, wb)
 		}
-		value := constant.BinaryOp(x, op, y)
-		return value, value != nil && value.Kind() != constant.Unknown
+		return coverConstVal{val: res}, true
 	}
-	return nil, false
+	return coverConstVal{}, false
 }
 
 func coverConstToken(op syntax.Operator) (token.Token, bool) {
@@ -1437,4 +2389,766 @@ func coverConstToken(op syntax.Operator) (token.Token, bool) {
 		return token.SHR, true
 	}
 	return token.ILLEGAL, false
+}
+
+type coverTypeKind uint8
+
+const (
+	coverTypeBasic coverTypeKind = iota
+	coverTypeNamed
+	coverTypePtr
+	coverTypeSlice
+	coverTypeArray
+	coverTypeMap
+	coverTypeChan
+	coverTypeFunc
+	coverTypeStruct
+	coverTypeEmptyIface
+	coverTypeUnionIface
+	coverTypeMethodIface
+	coverTypeComparable
+	coverTypeOption
+	coverTypeConst
+)
+
+type coverStructField struct {
+	name     string
+	typ      *coverType
+	tag      string
+	embedded bool
+}
+
+type coverUnionTerm struct {
+	typ   *coverType
+	tilde bool
+}
+
+type coverType struct {
+	kind     coverTypeKind
+	basic    string
+	decl     *syntax.TypeDecl
+	args     []*coverType
+	under    *coverType
+	elem     *coverType
+	key      *coverType
+	arrayLen int64
+	chanDir  syntax.ChanDir
+	params   []*coverType
+	results  []*coverType
+	variadic bool
+	fields   []coverStructField
+	terms    []coverUnionTerm
+	isError  bool
+}
+
+func (t *coverType) underlying() *coverType {
+	if t != nil && t.kind == coverTypeNamed {
+		return t.under
+	}
+	return t
+}
+
+func (t *coverType) isInterface() bool {
+	u := t.underlying()
+	if u == nil {
+		return false
+	}
+	switch u.kind {
+	case coverTypeEmptyIface, coverTypeUnionIface, coverTypeMethodIface, coverTypeComparable:
+		return true
+	}
+	return false
+}
+
+func (t *coverType) cannotHaveMethods() bool {
+	if t == nil {
+		return false
+	}
+	switch t.kind {
+	case coverTypeBasic, coverTypeSlice, coverTypeArray,
+		coverTypeMap, coverTypeChan, coverTypeFunc, coverTypeOption:
+		return true
+	case coverTypePtr:
+		return t.elem != nil && (t.elem.kind == coverTypePtr || t.elem.cannotHaveMethods())
+	case coverTypeStruct:
+		for _, f := range t.fields {
+			if f.embedded {
+				return false
+			}
+		}
+		return true
+	}
+	return false
+}
+
+func universeCoverType(name string) (*coverType, bool) {
+	switch name {
+	case "byte":
+		return &coverType{kind: coverTypeBasic, basic: "uint8"}, true
+	case "rune":
+		return &coverType{kind: coverTypeBasic, basic: "int32"}, true
+	case "bool", "int", "int8", "int16", "int32", "int64",
+		"uint", "uint8", "uint16", "uint32", "uint64", "uintptr",
+		"float32", "float64", "complex64", "complex128", "string":
+		return &coverType{kind: coverTypeBasic, basic: name}, true
+	case "any":
+		return &coverType{kind: coverTypeEmptyIface}, true
+	case "comparable":
+		return &coverType{kind: coverTypeComparable}, true
+	case "error":
+		return &coverType{kind: coverTypeMethodIface, isError: true}, true
+	}
+	return nil, false
+}
+
+type coverNamedEntry struct {
+	decl     *syntax.TypeDecl
+	args     []*coverType
+	instance *coverType
+	done     bool
+	valid    bool
+}
+
+type coverTypeResolver struct {
+	lf           *coverWalker
+	named        []coverNamedEntry
+	visitingDecl map[*syntax.TypeDecl]int
+	activeDecl   map[*syntax.TypeDecl]int
+}
+
+func (lf *coverWalker) liveConstSwitchCases(s *syntax.ConstSwitchStmt) []*syntax.ConstSwitchCase {
+	r := &coverTypeResolver{lf: lf}
+	tag, ok := r.resolve(s.Targ, lf.scope)
+	if !ok || tag == nil {
+		return s.Cases
+	}
+	keep := make([]bool, len(s.Cases))
+	matchedDefinite := false
+	for i, c := range s.Cases {
+		if c.Default {
+			continue
+		}
+		anyMatch := false
+		anyUnknown := false
+		for _, elem := range c.Elems {
+			match, known := r.elemMatches(tag, elem, lf.scope)
+			if !known {
+				anyUnknown = true
+				continue
+			}
+			if match {
+				anyMatch = true
+				break
+			}
+		}
+		if anyMatch {
+			keep[i] = true
+			matchedDefinite = true
+			break
+		}
+		if anyUnknown {
+			keep[i] = true
+		}
+	}
+	var live []*syntax.ConstSwitchCase
+	for i, c := range s.Cases {
+		if c.Default {
+			if !matchedDefinite {
+				live = append(live, c)
+			}
+			continue
+		}
+		if keep[i] {
+			live = append(live, c)
+		}
+	}
+	return live
+}
+
+func (r *coverTypeResolver) elemMatches(tag *coverType, elem syntax.ConstSwitchCaseElem, scope *coverScope) (match, known bool) {
+	typ, ok := r.resolve(elem.Type, scope)
+	if !ok || typ == nil {
+		return false, false
+	}
+	if elem.Tilde {
+		u := typ.underlying()
+		if u == nil {
+			return false, false
+		}
+		switch u.kind {
+		case coverTypeBasic, coverTypeSlice, coverTypeMap:
+			return coverTypesIdentical(tag.underlying(), u)
+		default:
+			return false, false
+		}
+	}
+	u := typ.underlying()
+	if u == nil {
+		return false, false
+	}
+	switch u.kind {
+	case coverTypeEmptyIface:
+		return true, true
+	case coverTypeUnionIface:
+		for _, term := range u.terms {
+			if !term.tilde && term.typ != nil && term.typ.underlying() != nil && term.typ.underlying().kind == coverTypeEmptyIface {
+				return true, true
+			}
+		}
+		if tag.isInterface() {
+			return false, false
+		}
+		anyUnknown := false
+		for _, term := range u.terms {
+			var eq, k bool
+			if term.tilde {
+				eq, k = coverTypesIdentical(tag.underlying(), term.typ.underlying())
+			} else {
+				eq, k = coverTypesIdentical(tag, term.typ)
+			}
+			if !k {
+				anyUnknown = true
+				continue
+			}
+			if eq {
+				return true, true
+			}
+		}
+		if anyUnknown {
+			return false, false
+		}
+		return false, true
+	case coverTypeMethodIface:
+		tagU := tag.underlying()
+		if tagU != nil && tagU.kind == coverTypeMethodIface && tagU.isError && u.isError {
+			return true, true
+		}
+		if tag.cannotHaveMethods() {
+			return false, true
+		}
+		return false, false
+	case coverTypeComparable:
+		if tag.kind == coverTypeComparable && typ.kind == coverTypeComparable {
+			return true, true
+		}
+		return false, false
+	default:
+		return coverTypesIdentical(typ, tag)
+	}
+}
+
+func (r *coverTypeResolver) resolve(e syntax.Expr, scope *coverScope) (*coverType, bool) {
+	if e == nil {
+		return nil, false
+	}
+	switch n := e.(type) {
+	case *syntax.ParenExpr:
+		return r.resolve(n.X, scope)
+	case *syntax.Name:
+		if scope != nil {
+			if b, found := scope.lookup(n.Value); found {
+				if b.kind != coverBindType || b.typ == nil || b.typ.param {
+					return nil, false
+				}
+				if b.typ.resolved != nil {
+					return b.typ.resolved, true
+				}
+				return r.resolveTypeDecl(b.typ, nil)
+			}
+		}
+		if r.lf != nil && r.lf.unresolvedUniverse(scope) {
+			return nil, false
+		}
+		return universeCoverType(n.Value)
+	case *syntax.IndexExpr:
+		id, ok := syntax.Unparen(n.X).(*syntax.Name)
+		if !ok || scope == nil {
+			return nil, false
+		}
+		b, found := scope.lookup(id.Value)
+		if !found || b.kind != coverBindType || b.typ == nil || b.typ.param || b.typ.resolved != nil {
+			return nil, false
+		}
+		rawArgs := coverUnpackListExpr(n.Index)
+		if len(rawArgs) == 0 {
+			return nil, false
+		}
+		args := make([]*coverType, len(rawArgs))
+		for i, raw := range rawArgs {
+			arg, ok := r.resolve(raw, scope)
+			if !ok {
+				return nil, false
+			}
+			args[i] = arg
+		}
+		return r.resolveTypeDecl(b.typ, args)
+	case *syntax.Operation:
+		if n.Op == syntax.Mul && n.Y == nil {
+			elem, ok := r.resolve(n.X, scope)
+			if !ok {
+				return nil, false
+			}
+			return &coverType{kind: coverTypePtr, elem: elem}, true
+		}
+		return nil, false
+	case *syntax.SliceType:
+		elem, ok := r.resolve(n.Elem, scope)
+		if !ok {
+			return nil, false
+		}
+		return &coverType{kind: coverTypeSlice, elem: elem}, true
+	case *syntax.ArrayType:
+		if n.Len == nil {
+			return nil, false
+		}
+		lv, ok := r.lf.constValueInScope(n.Len, scope, -1)
+		if !ok || lv.val == nil {
+			return nil, false
+		}
+		iv := constant.ToInt(lv.val)
+		if iv.Kind() != constant.Int {
+			return nil, false
+		}
+		nlen, ok := constant.Int64Val(iv)
+		if !ok || nlen < 0 {
+			return nil, false
+		}
+		elem, ok := r.resolve(n.Elem, scope)
+		if !ok {
+			return nil, false
+		}
+		return &coverType{kind: coverTypeArray, arrayLen: nlen, elem: elem}, true
+	case *syntax.MapType:
+		k, ok := r.resolve(n.Key, scope)
+		if !ok {
+			return nil, false
+		}
+		v, ok := r.resolve(n.Value, scope)
+		if !ok {
+			return nil, false
+		}
+		return &coverType{kind: coverTypeMap, key: k, elem: v}, true
+	case *syntax.ChanType:
+		elem, ok := r.resolve(n.Elem, scope)
+		if !ok {
+			return nil, false
+		}
+		return &coverType{kind: coverTypeChan, chanDir: n.Dir, elem: elem}, true
+	case *syntax.OptionType:
+		elem, ok := r.resolve(n.Elem, scope)
+		if !ok {
+			return nil, false
+		}
+		return &coverType{kind: coverTypeOption, elem: elem}, true
+	case *syntax.ConstType:
+		elem, ok := r.resolve(n.Elem, scope)
+		if !ok {
+			return nil, false
+		}
+		if elem.kind == coverTypeConst {
+			return elem, true
+		}
+		return &coverType{kind: coverTypeConst, elem: elem}, true
+	case *syntax.TupleType:
+		if len(n.Fields) < 2 {
+			return nil, false
+		}
+		fields := make([]coverStructField, len(n.Fields))
+		for i, f := range n.Fields {
+			ft, ok := r.resolve(f.Type, scope)
+			if !ok {
+				return nil, false
+			}
+			fname := "T_" + strconv.Itoa(i)
+			if f.Name != nil && f.Name.Value != "" {
+				fname = "T_" + f.Name.Value
+			}
+			fields[i] = coverStructField{name: fname, typ: ft}
+		}
+		return &coverType{kind: coverTypeStruct, fields: fields}, true
+	case *syntax.FuncType:
+		params := make([]*coverType, len(n.ParamList))
+		variadic := false
+		for i, p := range n.ParamList {
+			if dots, ok := p.Type.(*syntax.DotsType); ok {
+				if i != len(n.ParamList)-1 {
+					return nil, false
+				}
+				elem, ok := r.resolve(dots.Elem, scope)
+				if !ok {
+					return nil, false
+				}
+				params[i] = &coverType{kind: coverTypeSlice, elem: elem}
+				variadic = true
+				continue
+			}
+			pt, ok := r.resolve(p.Type, scope)
+			if !ok {
+				return nil, false
+			}
+			params[i] = pt
+		}
+		results := make([]*coverType, len(n.ResultList))
+		for i, res := range n.ResultList {
+			rt, ok := r.resolve(res.Type, scope)
+			if !ok {
+				return nil, false
+			}
+			results[i] = rt
+		}
+		return &coverType{kind: coverTypeFunc, params: params, results: results, variadic: variadic}, true
+	case *syntax.StructType:
+		fields := make([]coverStructField, len(n.FieldList))
+		for i, f := range n.FieldList {
+			ftExpr := f.Type
+			if fd, ok := ftExpr.(*syntax.FieldDefault); ok {
+				ftExpr = fd.Type
+			}
+			ft, ok := r.resolve(ftExpr, scope)
+			if !ok {
+				return nil, false
+			}
+			var fname string
+			embedded := false
+			if f.Name != nil {
+				fname = f.Name.Value
+			} else {
+				embedded = true
+				fname, ok = coverEmbeddedFieldName(ftExpr)
+				if !ok {
+					return nil, false
+				}
+			}
+			var tag string
+			if i < len(n.TagList) && n.TagList[i] != nil {
+				if n.TagList[i].Bad {
+					return nil, false
+				}
+				tv := constant.MakeFromLiteral(n.TagList[i].Value, token.STRING, 0)
+				if tv == nil || tv.Kind() != constant.String {
+					return nil, false
+				}
+				tag = constant.StringVal(tv)
+			}
+			fields[i] = coverStructField{name: fname, typ: ft, tag: tag, embedded: embedded}
+		}
+		return &coverType{kind: coverTypeStruct, fields: fields}, true
+	case *syntax.AssertedStruct:
+		return r.resolve(n.Struct, scope)
+	case *syntax.InterfaceType:
+		if len(n.MethodList) == 0 {
+			return &coverType{kind: coverTypeEmptyIface}, true
+		}
+		hasMethod := false
+		hasEmbed := false
+		for _, m := range n.MethodList {
+			if m.Name != nil {
+				hasMethod = true
+			} else {
+				hasEmbed = true
+			}
+		}
+		if hasMethod && !hasEmbed {
+			return &coverType{kind: coverTypeMethodIface}, true
+		}
+		if !hasMethod && len(n.MethodList) == 1 {
+			terms, ok := r.resolveUnionTerms(n.MethodList[0].Type, scope)
+			if !ok || len(terms) == 0 {
+				return nil, false
+			}
+			for _, term := range terms {
+				if !term.tilde && term.typ != nil && term.typ.underlying() != nil && term.typ.underlying().kind == coverTypeEmptyIface {
+					return &coverType{kind: coverTypeEmptyIface}, true
+				}
+			}
+			return &coverType{kind: coverTypeUnionIface, terms: terms}, true
+		}
+		return nil, false
+	}
+	return nil, false
+}
+
+func (r *coverTypeResolver) resolveUnionTerms(e syntax.Expr, scope *coverScope) ([]coverUnionTerm, bool) {
+	e = syntax.Unparen(e)
+	if op, ok := e.(*syntax.Operation); ok {
+		if op.Op == syntax.Or && op.Y != nil {
+			left, ok := r.resolveUnionTerms(op.X, scope)
+			if !ok {
+				return nil, false
+			}
+			right, ok := r.resolveUnionTerms(op.Y, scope)
+			if !ok {
+				return nil, false
+			}
+			return append(left, right...), true
+		}
+		if op.Op == syntax.Tilde && op.Y == nil {
+			t, ok := r.resolve(op.X, scope)
+			if !ok || t == nil {
+				return nil, false
+			}
+			switch t.kind {
+			case coverTypeNamed, coverTypeEmptyIface, coverTypeUnionIface, coverTypeMethodIface, coverTypeComparable:
+				return nil, false
+			}
+			return []coverUnionTerm{{typ: t, tilde: true}}, true
+		}
+	}
+	t, ok := r.resolve(e, scope)
+	if !ok || t == nil {
+		return nil, false
+	}
+	u := t.underlying()
+	if u == nil {
+		return nil, false
+	}
+	switch u.kind {
+	case coverTypeUnionIface:
+		return append([]coverUnionTerm(nil), u.terms...), true
+	case coverTypeMethodIface, coverTypeComparable:
+		return nil, false
+	}
+	return []coverUnionTerm{{typ: t, tilde: false}}, true
+}
+
+func (r *coverTypeResolver) resolveTypeDecl(tb *coverTypeBinding, args []*coverType) (*coverType, bool) {
+	if tb == nil || tb.param || tb.decl == nil {
+		return nil, false
+	}
+	decl := tb.decl
+	if len(args) != len(decl.TParamList) {
+		return nil, false
+	}
+	rhsScope := tb.scope
+	if len(decl.TParamList) > 0 {
+		rhsScope = newCoverScope(tb.scope)
+		for i, tp := range decl.TParamList {
+			if tp.Name != nil && tp.Name.Value != "_" {
+				rhsScope.bind(tp.Name.Value, coverBinding{
+					kind: coverBindType,
+					typ:  &coverTypeBinding{resolved: args[i]},
+				})
+			}
+		}
+	}
+	if decl.Alias {
+		if r.visitingDecl == nil {
+			r.visitingDecl = make(map[*syntax.TypeDecl]int)
+		}
+		if r.visitingDecl[decl] > 16 {
+			return nil, false
+		}
+		r.visitingDecl[decl]++
+		t, ok := r.resolve(decl.Type, rhsScope)
+		r.visitingDecl[decl]--
+		return t, ok
+	}
+	for i := range r.named {
+		entry := &r.named[i]
+		if entry.decl == decl {
+			eq, k := coverTypeSlicesIdentical(entry.args, args, nil)
+			if eq && k {
+				if entry.done && !entry.valid {
+					return nil, false
+				}
+				return entry.instance, true
+			}
+			if !entry.done && !k {
+				return nil, false
+			}
+		}
+	}
+	if r.activeDecl[decl] >= 8 {
+		return nil, false
+	}
+	if r.activeDecl == nil {
+		r.activeDecl = make(map[*syntax.TypeDecl]int)
+	}
+	r.activeDecl[decl]++
+	inst := &coverType{kind: coverTypeNamed, decl: decl, args: args}
+	idx := len(r.named)
+	r.named = append(r.named, coverNamedEntry{decl: decl, args: args, instance: inst})
+	under, ok := r.resolve(decl.Type, rhsScope)
+	r.activeDecl[decl]--
+	if !ok || under == nil || under == inst || under.underlying() == nil {
+		r.named[idx].done = true
+		r.named[idx].valid = false
+		return nil, false
+	}
+	inst.under = under.underlying()
+	r.named[idx].done = true
+	r.named[idx].valid = true
+	return inst, true
+}
+
+func coverEmbeddedFieldName(e syntax.Expr) (string, bool) {
+	for {
+		switch x := syntax.Unparen(e).(type) {
+		case *syntax.Operation:
+			if x.Op == syntax.Mul && x.Y == nil {
+				e = x.X
+				continue
+			}
+			return "", false
+		case *syntax.IndexExpr:
+			e = x.X
+		case *syntax.SelectorExpr:
+			if x.Sel != nil && x.Sel.Value != "" {
+				return x.Sel.Value, true
+			}
+			return "", false
+		case *syntax.Name:
+			if x.Value != "" {
+				return x.Value, true
+			}
+			return "", false
+		default:
+			return "", false
+		}
+	}
+}
+
+func coverIdenticalAnd(eq1, k1, eq2, k2 bool) (bool, bool) {
+	if (!eq1 && k1) || (!eq2 && k2) {
+		return false, true
+	}
+	if eq1 && k1 && eq2 && k2 {
+		return true, true
+	}
+	return false, false
+}
+
+func coverTypesIdentical(a, b *coverType) (equal, known bool) {
+	return coverTypesIdenticalSeen(a, b, nil)
+}
+
+func coverTypeSlicesIdentical(a, b []*coverType, seen map[[2]*coverType]bool) (equal, known bool) {
+	if len(a) != len(b) {
+		return false, true
+	}
+	allKnown := true
+	for i := range a {
+		eq, k := coverTypesIdenticalSeen(a[i], b[i], seen)
+		if !k {
+			allKnown = false
+			continue
+		}
+		if !eq {
+			return false, true
+		}
+	}
+	if !allKnown {
+		return false, false
+	}
+	return true, true
+}
+
+func coverTypesIdenticalSeen(a, b *coverType, seen map[[2]*coverType]bool) (equal, known bool) {
+	if a == nil || b == nil {
+		return false, false
+	}
+	if a == b {
+		return true, true
+	}
+	if a.kind != b.kind {
+		return false, true
+	}
+	pair := [2]*coverType{a, b}
+	if seen[pair] {
+		return true, true
+	}
+	mark := func() {
+		if seen == nil {
+			seen = make(map[[2]*coverType]bool)
+		}
+		seen[pair] = true
+	}
+	switch a.kind {
+	case coverTypeBasic:
+		return a.basic == b.basic, true
+	case coverTypeNamed:
+		if a.decl != b.decl {
+			return false, true
+		}
+		mark()
+		return coverTypeSlicesIdentical(a.args, b.args, seen)
+	case coverTypeEmptyIface:
+		return true, true
+	case coverTypeComparable:
+		return true, true
+	case coverTypeMethodIface:
+		if a.isError && b.isError {
+			return true, true
+		}
+		return false, false
+	case coverTypeUnionIface:
+		if len(a.terms) != len(b.terms) {
+			return false, false
+		}
+		mark()
+		for i := range a.terms {
+			if a.terms[i].tilde != b.terms[i].tilde {
+				return false, false
+			}
+			if eq, k := coverTypesIdenticalSeen(a.terms[i].typ, b.terms[i].typ, seen); !eq || !k {
+				return false, false
+			}
+		}
+		return true, true
+	case coverTypePtr, coverTypeSlice, coverTypeOption, coverTypeConst:
+		mark()
+		return coverTypesIdenticalSeen(a.elem, b.elem, seen)
+	case coverTypeArray:
+		if a.arrayLen != b.arrayLen {
+			return false, true
+		}
+		mark()
+		return coverTypesIdenticalSeen(a.elem, b.elem, seen)
+	case coverTypeMap:
+		mark()
+		eqK, kK := coverTypesIdenticalSeen(a.key, b.key, seen)
+		eqV, kV := coverTypesIdenticalSeen(a.elem, b.elem, seen)
+		return coverIdenticalAnd(eqK, kK, eqV, kV)
+	case coverTypeChan:
+		if a.chanDir != b.chanDir {
+			return false, true
+		}
+		mark()
+		return coverTypesIdenticalSeen(a.elem, b.elem, seen)
+	case coverTypeFunc:
+		if a.variadic != b.variadic {
+			return false, true
+		}
+		mark()
+		eqP, kP := coverTypeSlicesIdentical(a.params, b.params, seen)
+		eqR, kR := coverTypeSlicesIdentical(a.results, b.results, seen)
+		return coverIdenticalAnd(eqP, kP, eqR, kR)
+	case coverTypeStruct:
+		if len(a.fields) != len(b.fields) {
+			return false, true
+		}
+		for i := range a.fields {
+			af, bf := a.fields[i], b.fields[i]
+			if af.name != bf.name || af.embedded != bf.embedded || af.tag != bf.tag {
+				return false, true
+			}
+		}
+		mark()
+		allKnown := true
+		for i := range a.fields {
+			eq, k := coverTypesIdenticalSeen(a.fields[i].typ, b.fields[i].typ, seen)
+			if !k {
+				allKnown = false
+				continue
+			}
+			if !eq {
+				return false, true
+			}
+		}
+		if !allKnown {
+			return false, false
+		}
+		return true, true
+	}
+	return false, false
 }
