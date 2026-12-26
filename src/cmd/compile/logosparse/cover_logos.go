@@ -1535,10 +1535,6 @@ func (lf *coverWalker) endsBasicBlock(s syntax.Stmt) bool {
 	if hasImmediateTryExpr(s) {
 		return true
 	}
-	switch s.(type) {
-	case *syntax.CallStmt, *syntax.ErrdeferStmt, *syntax.ScopeDeferStmt:
-		return false
-	}
 	found, _ := hasLogosBlockLiteral(s)
 	return found
 }

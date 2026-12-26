@@ -416,14 +416,34 @@ func f(load func(string, int) (int, error), note func(string, int)) (int, error)
 func TestAnnotateCoverDeferredCalleeTrySplitsBlock(t *testing.T) {
 	src := `package p
 
-func f(load func(string, int) (int, error), note func()) (int, error) {
+func f(load func(string, int) (int, error), note func(), schedule func(func(int) (int, error)), scheduleBlock func(func(int))) (int, error) {
 	defer (switch n := load("s", 1)?; n { case 7 => note; default => note })()
 	println("after")
+	defer schedule(x => load("s", x)?)
+	println("together")
 	defer func() error {
 		_ = load("s", 2)?
 		return nil
 	}()
-	println("together")
+	println("after-defer-closure")
+	go func() {
+		println("go-body")
+	}()
+	println("after-go-closure")
+	errdefer func() {
+		println("errdefer-body")
+	}()
+	println("after-errdefer-closure")
+	{
+		scope defer func() {
+			println("scopedefer-body")
+		}()
+		println("after-scopedefer-closure")
+	}
+	defer scheduleBlock(x => {
+		println(x, "block-lambda-body")
+	})
+	println("after-block-lambda")
 	return 5, nil
 }
 `
@@ -437,13 +457,48 @@ func f(load func(string, int) (int, error), note func()) (int, error) {
 	if deferCallee == after {
 		t.Fatalf("immediately evaluated defer callee and following statement share coverage range %#v", ranges[deferCallee])
 	}
-	deferClosure := coverRangeAt(ranges, strings.Index(src, "defer func()"))
+	deferLambda := coverRangeAt(ranges, strings.Index(src, "defer schedule("))
 	together := coverRangeAt(ranges, strings.Index(src, `println("together")`))
-	if deferClosure < 0 || together < 0 {
-		t.Fatalf("missing deferred closure or following coverage range: %#v", ranges)
+	if deferLambda < 0 || together < 0 {
+		t.Fatalf("missing deferred expression-lambda or following coverage range: %#v", ranges)
 	}
-	if deferClosure != together {
-		t.Fatalf("deferred closure body propagation split enclosing block: %#v vs %#v", ranges[deferClosure], ranges[together])
+	if deferLambda != together {
+		t.Fatalf("deferred expression-lambda propagation unexpectedly split enclosing block: %#v vs %#v", ranges[deferLambda], ranges[together])
+	}
+	for _, tc := range []struct {
+		outerNeedle string
+		braceNeedle string
+		innerNeedle string
+		afterNeedle string
+	}{
+		{"defer func() error", "defer func() error {", `_ = load("s", 2)?`, `println("after-defer-closure")`},
+		{"go func()", "go func() {", `println("go-body")`, `println("after-go-closure")`},
+		{"errdefer func()", "errdefer func() {", `println("errdefer-body")`, `println("after-errdefer-closure")`},
+		{"scope defer func()", "scope defer func() {", `println("scopedefer-body")`, `println("after-scopedefer-closure")`},
+		{"defer scheduleBlock(", "defer scheduleBlock(x => {", `println(x, "block-lambda-body")`, `println("after-block-lambda")`},
+	} {
+		outerIdx := coverRangeAt(ranges, strings.Index(src, tc.outerNeedle))
+		afterIdx := coverRangeAt(ranges, strings.Index(src, tc.afterNeedle))
+		braceOff := strings.Index(src, tc.braceNeedle) + len(tc.braceNeedle) - 1
+		innerOff := strings.Index(src, tc.innerNeedle)
+		if outerIdx < 0 || afterIdx < 0 || braceOff < 0 || innerOff < 0 {
+			t.Fatalf("missing range or offset for %q: outer=%d after=%d brace=%d inner=%d ranges=%#v", tc.outerNeedle, outerIdx, afterIdx, braceOff, innerOff, ranges)
+		}
+		if ranges[outerIdx].end > braceOff+1 {
+			t.Fatalf("outer range %#v for %q extended past closure '{' at %d", ranges[outerIdx], tc.outerNeedle, braceOff)
+		}
+		if outerIdx == afterIdx {
+			t.Fatalf("outer range %#v for %q merged across block literal into %q", ranges[outerIdx], tc.outerNeedle, tc.afterNeedle)
+		}
+		containing := 0
+		for _, r := range ranges {
+			if r.start <= innerOff && innerOff < r.end {
+				containing++
+			}
+		}
+		if containing != 1 {
+			t.Fatalf("closure body %q covered by %d ranges, want 1 (non-overlapping): %#v", tc.innerNeedle, containing, ranges)
+		}
 	}
 }
 
