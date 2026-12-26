@@ -222,3 +222,36 @@ func TestWriterDictIsUsed(t *testing.T) {
 		t.Errorf("result too large (got %d, want <= %d bytes). Is the dictionary being used?", len(output), expectedMaxSize)
 	}
 }
+
+func TestWriterCloseTwice(t *testing.T) {
+	var buf bytes.Buffer
+	w := NewWriter(&buf)
+	for _, msg := range []string{"hello", "world"} {
+		buf.Reset()
+		w.Reset(&buf)
+		if _, err := w.Write([]byte(msg)); err != nil {
+			t.Fatalf("Write: %v", err)
+		}
+		if err := w.Close(); err != nil {
+			t.Fatalf("first Close: %v", err)
+		}
+		n := buf.Len()
+		if err := w.Close(); err != nil {
+			t.Errorf("second Close: %v", err)
+		}
+		if buf.Len() != n {
+			t.Errorf("second Close wrote %d bytes, want 0", buf.Len()-n)
+		}
+		r, err := NewReader(&buf)
+		if err != nil {
+			t.Fatalf("NewReader: %v", err)
+		}
+		got, err := io.ReadAll(r)
+		if err != nil {
+			t.Fatalf("ReadAll: %v", err)
+		}
+		if string(got) != msg {
+			t.Errorf("got %q, want %q", got, msg)
+		}
+	}
+}
