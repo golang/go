@@ -620,6 +620,39 @@ func TestGetMUIStringValue(t *testing.T) {
 	}
 }
 
+// Test that GetMUIStringValue does not look for DLLs in the current directory.
+// See go.dev/issue/75648.
+func TestGetMUIStringValueCurrentDirectory(t *testing.T) {
+	softwareK, err := registry.OpenKey(registry.CURRENT_USER, "Software", registry.QUERY_VALUE)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer softwareK.Close()
+
+	testKName := randKeyName("TestGetMUIStringValueCurrentDirectory_")
+	k, _, err := registry.CreateKey(softwareK, testKName, registry.QUERY_VALUE|registry.SET_VALUE)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer registry.DeleteKey(softwareK, testKName)
+	defer k.Close()
+
+	// Windows caches strings by DLL name, so use a name it has not seen.
+	dll := testKName + ".dll"
+	if err := k.SetStringValue("MUI", "@"+dll+",-1"); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(t.TempDir())
+	if err := os.WriteFile(dll, []byte("not a DLL"), 0o666); err != nil {
+		t.Fatal(err)
+	}
+
+	// If Windows finds the file, it fails with ERROR_BAD_EXE_FORMAT instead.
+	if got, err := k.GetMUIStringValue("MUI"); err != registry.ErrNotExist {
+		t.Errorf("GetMUIStringValue = %q, %v; want error %v", got, err, registry.ErrNotExist)
+	}
+}
+
 type DynamicTimezoneinformation struct {
 	Bias                        int32
 	StandardName                [32]uint16
