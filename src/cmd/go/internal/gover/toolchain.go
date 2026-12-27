@@ -22,10 +22,12 @@ import (
 //	FromToolchain("go1.2.3-bigcorp") == "1.2.3"
 //	FromToolchain("invalid") == ""
 func FromToolchain(name string) string {
-	if strings.ContainsAny(name, "\\/") {
+	if strings.ContainsAny(name, "\\/:") {
 		// The suffix must not include a path separator, since that would cause
 		// exec.LookPath to resolve it from a relative directory instead of from
-		// $PATH.
+		// $PATH. On Windows ":" introduces an NTFS alternate data stream, which
+		// LookPath also resolves relative to the current directory, so reject it
+		// too.
 		return ""
 	}
 

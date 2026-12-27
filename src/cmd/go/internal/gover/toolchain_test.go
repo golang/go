@@ -15,5 +15,6 @@ var fromToolchainTests = []testCase1[string, string]{
 	{"go1.2.3-bigcorp", "1.2.3"},
 	{"go1.2.3-bigcorp more text", "1.2.3"},
 	{"gccgo-go1.23rc4", ""},
+	{"go1.2.3-:alt", ""},
 	{"gccgo-go1.23rc4-bigdwarf", ""},
 }
