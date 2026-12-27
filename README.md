@@ -38,24 +38,24 @@ Contents: [Install](#install) | [Quick start](#quick-start) | [Features](#featur
 
 ### Prebuilt SDK
 
-Choose the LoGOs v0.1.0 archive for your operating system and processor. The SDK includes Go. Choose x86-64 (`amd64`) for Intel or AMD processors and ARM64 for Apple silicon or other 64-bit Arm processors.
+Choose the LoGOs v0.2.0 archive for your operating system and processor. The SDK includes Go. Choose x86-64 (`amd64`) for Intel or AMD processors and ARM64 for Apple silicon or other 64-bit Arm processors.
 
-- [Linux x86-64 (.tar.gz)](https://github.com/gosuda/LoGOs/releases/download/v0.1.0/logos-0.1.0-linux-amd64.tar.gz)
-- [Linux ARM64 (.tar.gz)](https://github.com/gosuda/LoGOs/releases/download/v0.1.0/logos-0.1.0-linux-arm64.tar.gz)
-- [macOS x86-64 (.tar.gz)](https://github.com/gosuda/LoGOs/releases/download/v0.1.0/logos-0.1.0-darwin-amd64.tar.gz)
-- [macOS ARM64 (.tar.gz)](https://github.com/gosuda/LoGOs/releases/download/v0.1.0/logos-0.1.0-darwin-arm64.tar.gz)
-- [Windows x86-64 (.zip)](https://github.com/gosuda/LoGOs/releases/download/v0.1.0/logos-0.1.0-windows-amd64.zip)
-- [Windows ARM64 (.zip)](https://github.com/gosuda/LoGOs/releases/download/v0.1.0/logos-0.1.0-windows-arm64.zip)
+- [Linux x86-64 (.tar.gz)](https://github.com/gosuda/LoGOs/releases/download/v0.2.0/logos-0.2.0-linux-amd64.tar.gz)
+- [Linux ARM64 (.tar.gz)](https://github.com/gosuda/LoGOs/releases/download/v0.2.0/logos-0.2.0-linux-arm64.tar.gz)
+- [macOS x86-64 (.tar.gz)](https://github.com/gosuda/LoGOs/releases/download/v0.2.0/logos-0.2.0-darwin-amd64.tar.gz)
+- [macOS ARM64 (.tar.gz)](https://github.com/gosuda/LoGOs/releases/download/v0.2.0/logos-0.2.0-darwin-arm64.tar.gz)
+- [Windows x86-64 (.zip)](https://github.com/gosuda/LoGOs/releases/download/v0.2.0/logos-0.2.0-windows-amd64.zip)
+- [Windows ARM64 (.zip)](https://github.com/gosuda/LoGOs/releases/download/v0.2.0/logos-0.2.0-windows-arm64.zip)
 
-Download [SHA256SUMS for v0.1.0](https://github.com/gosuda/LoGOs/releases/download/v0.1.0/SHA256SUMS) and check the archive before extracting it. If the checksum differs, stop and download both files again from the same release.
+Download [SHA256SUMS for v0.2.0](https://github.com/gosuda/LoGOs/releases/download/v0.2.0/SHA256SUMS) and check the archive before extracting it. If the checksum differs, stop and download both files again from the same release.
 
-For the [latest release](https://github.com/gosuda/LoGOs/releases/latest), choose a `logos-` archive, not **Source code**. The [v0.1.0 release notes](https://github.com/gosuda/LoGOs/releases/tag/v0.1.0) list Linux x86-64 as smoke-tested. The other builds were cross-compiled and inspected.
+For the [latest release](https://github.com/gosuda/LoGOs/releases/latest), choose a `logos-` archive, not **Source code**. The [v0.2.0 release notes](https://github.com/gosuda/LoGOs/releases/tag/v0.2.0) list Linux x86-64 as smoke-tested. The other builds were cross-compiled and inspected.
 
 **Linux x86-64:** open Bash in the folder with both downloads. The commands use `awk`, `sha256sum`, and `tar`. They install into a new directory and set `PATH` only for this shell.
 
 ```sh
-archive=logos-0.1.0-linux-amd64.tar.gz
-sdk="$HOME/sdk/LoGOs-0.1.0"
+archive=logos-0.2.0-linux-amd64.tar.gz
+sdk="$HOME/sdk/LoGOs-0.2.0"
 awk -v file="$archive" '$2 == file' SHA256SUMS | sha256sum -c - &&
   mkdir -p "$HOME/sdk" &&
   mkdir "$sdk" &&

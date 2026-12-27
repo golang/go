@@ -95,10 +95,12 @@
   {
    "id": "audit-cap-chains-lgo-dep-fold",
    "severity": "medium",
-   "status": "open",
+   "status": "fixed",
    "summary": "logos_cap_chains rl/b,c,d: capability audit finds nothing when a .lgo dep calls reflect.TypeOf(0) — the call is comptime-folded so no runtime reach exists; fixture cannot pass on any platform until the dep uses a non-constant sink call (e.g. reflect.TypeOf(param)).",
    "file": "src/cmd/go/testdata/script/logos_cap_chains.txt",
-   "platform": "all (observed darwin/arm64)"
+   "platform": "all (observed darwin/arm64)",
+   "fix": "Pre-fold capability sink recording preserves reflect.TypeOf reachability for comptime-folded .lgo dependencies; verified end-to-end across rl/a,b,c,d.",
+   "test": "go test -count=1 cmd/go -run '^TestScript$/^logos_cap_chains$'"
   },
   {
    "id": "L-WIN-1",
