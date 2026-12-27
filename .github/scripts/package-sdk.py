@@ -30,6 +30,7 @@ TARGETS = (
     "windows/amd64",
     "windows/arm64",
 )
+BINARY_VARIANTS = (("logos-go", "bin/logos"), ("logos-bootstrap", "bin/bootstrap/logos"))
 TOOLS = ("asm", "cgo", "compile", "cover", "fix", "link", "preprofile", "vet")
 HEADERS = ("asm_amd64.h", "asm_ppc64x.h", "asm_riscv64.h", "funcdata.h", "textflag.h")
 TOP_ALLOWED = {"LICENSE", "PATENTS", "README.md", "VERSION", "go.env", "api", "lib", "src"}
@@ -112,6 +113,12 @@ def archive_name_for(version: str, target: str) -> str:
     return f"logos-{version}-{os_name}-{arch}.{ext}"
 
 
+def binary_archive_name(variant: str, version: str, target: str) -> str:
+    os_name, arch = target.split("/")
+    ext = "zip" if os_name == "windows" else "tar.gz"
+    return f"{variant}-{version}-{os_name}-{arch}.{ext}"
+
+
 def sha256_file(path: Path) -> str:
     with path.open("rb") as f:
         return hashlib.file_digest(f, "sha256").hexdigest()
@@ -165,6 +172,49 @@ def bootstrap_ci() -> None:
     )
 
 
+def write_archive(archive: Path, members: dict[str, tuple[int, Path | bytes]]) -> None:
+    if archive.suffix == ".zip":
+        with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
+            for rel in sorted(members):
+                mode, obj = members[rel]
+                zi = zipfile.ZipInfo(f"logos/{rel}", date_time=(2026, 12, 27, 0, 0, 0))
+                zi.compress_type = zipfile.ZIP_DEFLATED
+                zi.external_attr = ((0o100000 | mode) & 0xFFFF) << 16
+                zf.writestr(zi, obj if isinstance(obj, bytes) else obj.read_bytes())
+    else:
+        gzip_cmd = "pigz" if shutil.which("pigz") else "gzip"
+        with archive.open("wb") as raw_out:
+            with subprocess.Popen([gzip_cmd, "-n", "-9"], stdin=subprocess.PIPE, stdout=raw_out) as gz:
+                assert gz.stdin is not None
+                with tarfile.open(mode="w|", fileobj=gz.stdin, format=tarfile.PAX_FORMAT) as tf:
+                    rti = tarfile.TarInfo("logos")
+                    rti.type = tarfile.DIRTYPE
+                    rti.mode = 0o755
+                    rti.uid = rti.gid = rti.mtime = 0
+                    tf.addfile(rti)
+                    for rel in sorted(members):
+                        mode, obj = members[rel]
+                        ti = tarfile.TarInfo(f"logos/{rel}")
+                        ti.mode = mode
+                        ti.uid = ti.gid = ti.mtime = 0
+                        if isinstance(obj, bytes):
+                            ti.size = len(obj)
+                            tf.addfile(ti, io.BytesIO(obj))
+                        else:
+                            ti.size = obj.stat().st_size
+                            with obj.open("rb") as f:
+                                tf.addfile(ti, f)
+                gz.stdin.close()
+                if gz.wait() != 0:
+                    raise SystemExit(f"{gzip_cmd} failed packing {archive.name}")
+
+
+def write_receipt(receipt: Path, archive: Path) -> None:
+    digest = sha256_file(archive)
+    receipt.write_text(f"{digest}  {archive.name}\n", encoding="ascii")
+    print(f"Built {archive.name} ({archive.stat().st_size} bytes) sha256={digest}", flush=True)
+
+
 def build_one(repo: Path, out_dir: Path, version: str, target: str) -> tuple[Path, Path]:
     if not VERSION_RE.match(version):
         raise SystemExit(f"invalid SDK version: {version!r}")
@@ -206,7 +256,6 @@ def build_one(repo: Path, out_dir: Path, version: str, target: str) -> tuple[Pat
 
     go_bin = repo / "bin/go"
     logos_bin = repo / "bin/logos"
-    gzip_cmd = "pigz" if shutil.which("pigz") else "gzip"
 
     created_gen = materialize_generated_sources(repo, gen)
     try:
@@ -272,47 +321,23 @@ def build_one(repo: Path, out_dir: Path, version: str, target: str) -> tuple[Pat
             for rel, bp in built.items():
                 members[rel] = (0o755, bp)
 
-            if windows:
-                with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
-                    for rel in sorted(members):
-                        mode, obj = members[rel]
-                        zi = zipfile.ZipInfo(f"logos/{rel}", date_time=(2026, 12, 27, 0, 0, 0))
-                        zi.compress_type = zipfile.ZIP_DEFLATED
-                        zi.external_attr = ((0o100000 | mode) & 0xFFFF) << 16
-                        zf.writestr(zi, obj if isinstance(obj, bytes) else obj.read_bytes())
-            else:
-                with archive.open("wb") as raw_out:
-                    with subprocess.Popen([gzip_cmd, "-n", "-9"], stdin=subprocess.PIPE, stdout=raw_out) as gz:
-                        assert gz.stdin is not None
-                        with tarfile.open(mode="w|", fileobj=gz.stdin, format=tarfile.PAX_FORMAT) as tf:
-                            rti = tarfile.TarInfo("logos")
-                            rti.type = tarfile.DIRTYPE
-                            rti.mode = 0o755
-                            rti.uid = rti.gid = rti.mtime = 0
-                            tf.addfile(rti)
-                            for rel in sorted(members):
-                                mode, obj = members[rel]
-                                ti = tarfile.TarInfo(f"logos/{rel}")
-                                ti.mode = mode
-                                ti.uid = ti.gid = ti.mtime = 0
-                                if isinstance(obj, bytes):
-                                    ti.size = len(obj)
-                                    tf.addfile(ti, io.BytesIO(obj))
-                                else:
-                                    ti.size = obj.stat().st_size
-                                    with obj.open("rb") as f:
-                                        tf.addfile(ti, f)
-                        gz.stdin.close()
-                        if gz.wait() != 0:
-                            raise SystemExit(f"{gzip_cmd} failed packing {archive.name}")
+            write_archive(archive, members)
+            for variant, rel in BINARY_VARIANTS:
+                binary_archive = out_dir / binary_archive_name(variant, version, target)
+                write_archive(
+                    binary_archive,
+                    {
+                        f"bin/logos{exe}": (0o755, built[f"{rel}{exe}"]),
+                        "LICENSE": (0o644, repo / "LICENSE"),
+                    },
+                )
+                write_receipt(out_dir / f"SHA256SUMS.{variant}.{os_name}-{arch}", binary_archive)
     finally:
         for created_path in created_gen:
             created_path.unlink(missing_ok=True)
 
-    digest = sha256_file(archive)
     receipt = out_dir / f"SHA256SUMS.{os_name}-{arch}"
-    receipt.write_text(f"{digest}  {archive.name}\n", encoding="ascii")
-    print(f"Built {archive.name} ({archive.stat().st_size} bytes) sha256={digest}", flush=True)
+    write_receipt(receipt, archive)
     return archive, receipt
 
 
@@ -562,18 +587,24 @@ def publish_release(
     sums_lines: list[str] = []
     assets_to_upload: list[tuple[Path, str, str]] = []
 
+    expected: list[tuple[str, str]] = []
     for target in TARGETS:
         os_name, arch = target.split("/")
-        fname = archive_name_for(version, target)
+        expected.append((archive_name_for(version, target), f"SHA256SUMS.{os_name}-{arch}"))
+        for variant, _ in BINARY_VARIANTS:
+            expected.append((binary_archive_name(variant, version, target), f"SHA256SUMS.{variant}.{os_name}-{arch}"))
+
+    for fname, receipt_name in expected:
         fpath = locate_in_dir(dist_dir, fname)
         if fpath is None:
-            raise SystemExit(f"missing required SDK archive {fname} under {dist_dir}")
+            raise SystemExit(f"missing required archive {fname} under {dist_dir}")
         actual = sha256_file(fpath)
-        receipt = locate_in_dir(dist_dir, f"SHA256SUMS.{os_name}-{arch}")
-        if receipt is not None:
-            expected_line = receipt.read_text(encoding="ascii").strip()
-            if expected_line != f"{actual}  {fname}":
-                raise SystemExit(f"digest mismatch for {fname}: {expected_line!r} != '{actual}  {fname}'")
+        receipt = locate_in_dir(dist_dir, receipt_name)
+        if receipt is None:
+            raise SystemExit(f"missing required receipt for {fname} under {dist_dir}")
+        expected_line = receipt.read_text(encoding="ascii").strip()
+        if expected_line != f"{actual}  {fname}":
+            raise SystemExit(f"digest mismatch for {fname}: {expected_line!r} != '{actual}  {fname}'")
         sums_lines.append(f"{actual}  {fname}")
         ctype = "application/zip" if fname.endswith(".zip") else "application/gzip"
         assets_to_upload.append((fpath, ctype, actual))
@@ -590,7 +621,9 @@ def publish_release(
         "Extract the full archive for your platform. Use bin/logos for the Go-built driver or "
         "bin/bootstrap/logos for the self-hosted driver built at -O=3. On Windows both end in .exe. "
         f"Keep the SDK together. Based on Go 1.27.5. {smoke_label} was smoke-tested; other targets were "
-        "cross-compiled and inspected. Verify downloads against SHA256SUMS."
+        "cross-compiled and inspected. These checks cover the full SDK archives only. Verify downloads against SHA256SUMS. "
+        "The `logos-<version>-*` archives are the full SDK. The logos-go-* (built by Go) and logos-bootstrap-* "
+        "(self-hosted, -O=3) archives hold only the logos binary and LICENSE; set GOROOT to the matching full SDK."
     )
 
     api_base = f"https://api.github.com/repos/{repo_slug}"
@@ -665,7 +698,7 @@ def publish_release(
         raise SystemExit(f"release asset mismatch: got {uploaded_names}, expected {expected_names}")
 
     if draft_only:
-        print(f"Draft release {tag} ready with all 7 assets: {verified.get('html_url')}", flush=True)
+        print(f"Draft release {tag} ready with all {len(assets_to_upload)} assets: {verified.get('html_url')}", flush=True)
         return
 
     verify_existing_tag_target(api_base, tag, target_sha, token)

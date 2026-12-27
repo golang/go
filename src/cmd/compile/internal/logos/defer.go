@@ -997,7 +997,7 @@ func (fc *funcLower) lowerOptionalCleanup(call *syntax.CallExpr, w optDeferGoWor
 		}
 	}
 	errStmt, conditional := stmt.(*syntax.ErrdeferStmt)
-	if cs, ok := stmt.(*syntax.CallStmt); ok && w.isTry && !conditional && slot == "" && !d.promoted && !d.generic && len(receives) <= 1 {
+	if cs, ok := stmt.(*syntax.CallStmt); ok && w.isTry && !conditional && slot == "" && !d.promoted && (!d.generic || base.LogosEject != "") && len(receives) <= 1 {
 		fl.needRT = true
 		var receive *groupHoist
 		if len(receives) == 1 {

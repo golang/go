@@ -24,8 +24,8 @@ const (
 )
 
 const (
-	SiteTry         = "try"
-	SiteConstFor    = "const_for"
+	SiteTry          = "try"
+	SiteConstFor     = "const_for"
 	SiteConstSwitch  = "const_switch"
 	SiteInterp       = "interp"
 	SiteErrdefer     = "errdefer"

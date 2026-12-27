@@ -9,7 +9,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 
@@ -67,7 +66,7 @@ for f do
     esac
 done
 `)
-	stock := filepath.Join(runtime.GOROOT(), "bin", "gofmt"+cfg.ToolExeSuffix())
+	stock := filepath.Join(cfg.GOROOT, "bin", "gofmt"+cfg.ToolExeSuffix())
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)

@@ -21,7 +21,6 @@ import (
 )
 
 var flagLogosCap = flag.String("logos.cap", "", "read logos capabilities policy from `file` (logos builds only)")
-var flagLogosJSON = flag.Bool("logos.json", false, "emit logos capability diagnostics as JSON lines")
 var flagLogosTestPackage = flag.String("logos.test-package", "", "attribute a synthetic external test package to its origin")
 
 type CapabilityKind uint8
@@ -738,25 +737,6 @@ func (a *logosCapAuditor) emit(word, ruleID, dep, sink string, chain []loader.Sy
 		return
 	}
 	fmt.Fprintln(os.Stderr, report)
-}
-
-func logosDiagnosticJSON(severity, ruleID, file string, line int, message, note string) (string, error) {
-	// Match cmd/go's capabilities.FormatJSON. Linker frames have no column or byte range.
-	record, err := json.Marshal(map[string]any{
-		"schema_version": "1.0",
-		"severity":       severity,
-		"rule_id":        ruleID,
-		"file":           file,
-		"span": map[string]int{
-			"start_line": line, "start_col": 0, "end_line": line, "end_col": 0,
-			"byte_offset": 0, "byte_len": 0,
-		},
-		"message":            message,
-		"note":               note,
-		"provenance":         map[string]any{"origin_expr": "", "origin_line": 0, "inferred_type": ""},
-		"autofix_candidates": []any{},
-	})
-	return string(record), err
 }
 
 func (a *logosCapAuditor) role(s loader.Sym) capRole {

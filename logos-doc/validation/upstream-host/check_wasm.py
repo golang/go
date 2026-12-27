@@ -20,7 +20,7 @@ from typing import NoReturn, cast
 DIRECTORY = "logos-doc/validation/upstream-host"
 WRAPPER = ".github/scripts/logos-test-env.sh"
 PACKAGE = "cmd/compile/internal/logos"
-MANIFEST_SHA256 = "9d6314cef3d9f2156c8ebd1dc0b413afd0405b01517c0b8a13a04773ffe545ea"
+MANIFEST_SHA256 = "cc7c5f4c24936f25b6615d022df0536d97c84af0efed41c0a20b7cc2bdc84624"
 NAMES = frozenset(
     (
         "TestWasmProgramRunsUnderNode",

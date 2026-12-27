@@ -157,7 +157,7 @@ func TestBareCRGoChangeForwardsFullText(t *testing.T) {
 	}
 	lfOffset := func(data []byte, pos Position) int {
 		off := 0
-		for line := 0; line < pos.Line; line++ {
+		for range pos.Line {
 			i := bytes.IndexByte(data[off:], '\n')
 			if i < 0 {
 				return len(data)

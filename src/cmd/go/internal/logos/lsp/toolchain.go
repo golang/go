@@ -403,13 +403,13 @@ func dirHasModuleContext(dir string) bool {
 	for {
 		if _, err := os.Stat(filepath.Join(abs, "go.mod")); err == nil {
 			return true
-		} else if err != nil && !os.IsNotExist(err) {
+		} else if !os.IsNotExist(err) {
 			return true
 		}
 		if searchWork {
 			if _, err := os.Stat(filepath.Join(abs, "go.work")); err == nil {
 				return true
-			} else if err != nil && !os.IsNotExist(err) {
+			} else if !os.IsNotExist(err) {
 				return true
 			}
 		}
@@ -456,12 +456,12 @@ func workspaceOnlyContext(dir string) bool {
 	for {
 		if _, err := os.Stat(filepath.Join(abs, "go.mod")); err == nil {
 			return false
-		} else if err != nil && !os.IsNotExist(err) {
+		} else if !os.IsNotExist(err) {
 			return false
 		}
 		if _, err := os.Stat(filepath.Join(abs, "go.work")); err == nil {
 			return true
-		} else if err != nil && !os.IsNotExist(err) {
+		} else if !os.IsNotExist(err) {
 			return false
 		}
 		parent := filepath.Dir(abs)

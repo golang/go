@@ -67,7 +67,7 @@ from collections import Counter
 from pathlib import Path
 from typing import NoReturn, cast
 
-FROZEN_SHA256 = "9b3cd3a0cba62e94715d0763fa8c04082c1d888f606471951f956069502aba27"
+FROZEN_SHA256 = "145b32a924e5f9369b160dfc93b1609def2766e991fcbef66ac1407811e5ee1a"
 SCRIPT = "TestScript/logos_cap_inline_context"
 EXPECTED = Counter({"TestScript": 1, SCRIPT: 1})
 
@@ -244,7 +244,7 @@ if __name__ == "__main__":
 PY
 }
 
-check verify > "$evidence/verification.log" 2>&1
+check verify 2>&1 | tee "$evidence/verification.log"
 [[ $(uname -s) == Linux && $(uname -m) == x86_64 ]]
 git diff --exit-code HEAD -- src > "$evidence/source.diff.txt"
 git rev-parse HEAD HEAD:src > "$evidence/source-before.txt"
@@ -262,6 +262,7 @@ build_status=0
 timeout --kill-after=30s 10m "$repo/bin/go" build -p=1 -overlay="$evidence/old-link-overlay.json" -o "$work/old-link" cmd/link \
   > "$evidence/old-link-build.stdout.log" 2> "$evidence/old-link-build.stderr.log" || build_status=$?
 printf '%s\n' "$build_status" > "$evidence/old-link-build.status.txt"
+if [[ $build_status != 0 ]]; then cat "$evidence/old-link-build.stdout.log" "$evidence/old-link-build.stderr.log" >&2; fi
 [[ $build_status == 0 && -x "$work/old-link" ]]
 sha256sum "$work/old-link" > "$evidence/old-link.sha256"
 if cmp -s -- "$link" "$work/old-link"; then
@@ -283,15 +284,15 @@ printf '%s\n' "$negative_status" > "$evidence/negative.status.txt"
 restore_link
 sha256sum "$repo/bin/go" "$repo/bin/logos" "$repo/pkg/tool/linux_amd64/compile" "$link" > "$evidence/tools-restored.sha256"
 cmp -- "$evidence/tools-before.sha256" "$evidence/tools-restored.sha256"
-check negative > "$evidence/negative-validation.log" 2>&1
+check negative 2>&1 | tee "$evidence/negative-validation.log"
 
 phase=candidate
 candidate_status=0
 timeout --kill-after=30s 25m "$repo/bin/go" test -v -json -count=1 -race -parallel=1 -timeout=20m cmd/go \
   -run '^TestScript$/^logos_cap_inline_context$' > "$evidence/candidate.json" 2> "$evidence/candidate.stderr.log" || candidate_status=$?
 printf '%s\n' "$candidate_status" > "$evidence/candidate.status.txt"
-check candidate > "$evidence/candidate-validation.log" 2>&1
-check verify-after > "$evidence/verification-after.log" 2>&1
+check candidate 2>&1 | tee "$evidence/candidate-validation.log"
+check verify-after 2>&1 | tee "$evidence/verification-after.log"
 git diff --exit-code HEAD -- src > "$evidence/source-after.diff.txt"
 git rev-parse HEAD HEAD:src > "$evidence/source-after.txt"
 cmp -- "$evidence/source-before.txt" "$evidence/source-after.txt"

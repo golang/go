@@ -7,6 +7,14 @@ env GOPROXY=off
 env GOTOOLCHAIN=local
 env CGO_ENABLED=1
 env GOEXPERIMENT=logosfastcgo
+# Prime the pprof tool cache: cmd/pprof is not in the dist tool set, so
+# `go tool pprof` builds it on demand. `go tool pprof -help` builds and
+# caches the exact `go tool pprof` executable under this script's
+# GOEXPERIMENT/GOCACHE env through the same build-and-run path, then
+# pprof prints usage and exits, leaving the test's real
+# `go tool pprof -top` inside its 180s deadline to measure pprof
+# execution, not a cold compile.
+go tool pprof -help
 go test -v -count=1 -run '^(TestFastcallBlockingParity|TestFastcallSigprofSurvives|TestFastcallProfileAttribution|TestFastcallNoCallbackViolation|TestFastcallPinStackUnderCollection)$' cmd/cgo/internal/testlogos
 stdout '--- PASS: TestFastcallBlockingParity'
 stdout '--- PASS: TestFastcallSigprofSurvives'

@@ -435,13 +435,13 @@ func TestRebaseAbsoluteReplaceTargets(t *testing.T) {
 	}
 	f := parseGoModFile(filepath.Join(mainDir, "go.mod"))
 	rebaseLocalReplaces(f, mainDir, outDir, nil)
-	if got := replacePath(f, "example.com/testonly"); got != "./testonly" {
+	if got := replacePath(f); got != "./testonly" {
 		t.Errorf("main replace = %q, want %q", got, "./testonly")
 	}
 	g := parseGoModFile(filepath.Join(depDir, "go.mod"))
 	plan := &ejectPlan{main: &ejectModule{dir: mainDir}}
 	rebaseDepReplacesOnMain(g, map[string]string{}, plan, depDir, outDir)
-	got := replacePath(g, "example.com/testonly")
+	got := replacePath(g)
 	if got == "" {
 		t.Fatal("dep replace dropped")
 	}
@@ -482,7 +482,7 @@ func TestLocalReplaceThroughLinkedRoot(t *testing.T) {
 		}
 		f := parseGoModFile(filepath.Join(tc.mod, "go.mod"))
 		rebaseLocalReplaces(f, tc.mod, outDir, nil)
-		if got := replacePath(f, "example.com/testonly"); got != "./testonly" {
+		if got := replacePath(f); got != "./testonly" {
 			t.Errorf("%s: replace = %q, want %q", tc.name, got, "./testonly")
 		}
 	}
@@ -530,9 +530,9 @@ func TestCopyPackageLinkFilesExclusions(t *testing.T) {
 	}
 }
 
-func replacePath(f *modfile.File, old string) string {
+func replacePath(f *modfile.File) string {
 	for _, r := range f.Replace {
-		if r.Old.Path == old {
+		if r.Old.Path == "example.com/testonly" {
 			return r.New.Path
 		}
 	}
@@ -596,7 +596,7 @@ func TestRebaseLinkedReplaceWithoutCopiedManifest(t *testing.T) {
 	}
 	f := parseGoModFile(filepath.Join(realDir, "go.mod"))
 	rebaseLocalReplaces(f, realDir, outDir, nil)
-	if got := replacePath(f, "example.com/testonly"); got != absTarget {
+	if got := replacePath(f); got != absTarget {
 		t.Errorf("replace = %q, want original usable target %q", got, absTarget)
 	}
 }

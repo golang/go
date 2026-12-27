@@ -112,7 +112,7 @@ jobs:
   scripts:
     needs: [route, build]
     if: needs.route.outputs.regression == 'true'
-    runs-on: depot-ubuntu-24.04-8
+    runs-on: depot-ubuntu-24.04-16
     timeout-minutes: 180
     steps:
       - uses: "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1" # v7.0.1
@@ -135,7 +135,7 @@ jobs:
   regression:
     needs: [route, build]
     if: needs.route.outputs.regression == 'true'
-    runs-on: depot-ubuntu-24.04-8
+    runs-on: depot-ubuntu-24.04-16
     timeout-minutes: 180
     steps:
       - uses: "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1" # v7.0.1
@@ -360,7 +360,7 @@ jobs:
   cgofull:
     needs: [route, build, cgo]
     if: github.event_name == 'push' && needs.route.outputs.cgo == 'true'
-    runs-on: depot-ubuntu-24.04-4
+    runs-on: depot-ubuntu-24.04-16
     timeout-minutes: 180
     strategy:
       fail-fast: false

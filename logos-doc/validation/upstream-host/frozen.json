@@ -10,7 +10,7 @@
     },
     {
       "path": "lib/wasm/wasm_exec.js",
-      "sha256": "0c949f4996f9a89698e4b5c586de32249c3b69b7baadb64d220073cc04acba14"
+      "sha256": "bb5f492b9d43c7d0c729eb7581f7731cf6f1ed9757a9572e7e75748260cfdb53"
     },
     {
       "path": "lib/wasm/wasm_exec_node.js",
@@ -22,7 +22,7 @@
     },
     {
       "path": "src/cmd/go/script_test.go",
-      "sha256": "4798f38c62c2b2f56e30cda90d7f0c6f833ff595119bf303670b2809ff16a74a"
+      "sha256": "c93ebb875254ba7ccfd071e55d35c258d7becc4776702c3bc01977a33bd54895"
     },
     {
       "path": "src/run.bash",

@@ -4,15 +4,22 @@ env GOTOOLCHAIN=local
 # A source asset sharing its path with a compiler edit-map sidecar must
 # survive eject. The sidecar write must not clobber it, so eject stops
 # with a collision error naming the path instead of silently embedding
-# map JSON under the asset's name.
+# map JSON under the asset's name. Eject assembles output in a private
+# staged tree and publishes only on success, so a failed eject leaves
+# the source asset intact and the pre-existing empty destination
+# untouched with nothing published.
 
 cd m
 logos run .
 stdout '^ASSET: do not clobber'
 logos build ./...
+mkdir out
 ! logos eject -o out
 stderr 'collides with a source file'
-grep '^ASSET: do not clobber' out/main.go.edits
+grep '^ASSET: do not clobber' main.go.edits
+exists out
+! exists out/main.go.edits
+! exists out/main.go
 
 -- m/go.mod --
 module example.com/editmapcollision

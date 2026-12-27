@@ -277,38 +277,35 @@ func (s *store) dropUnitLocked(dir string) {
 }
 
 // reviveVirtualLocked touches the unit for a Logos document whose
-// virtual path matches virt, reporting whether such a document exists.
+// virtual path matches virt.
 // If no open document matches, it falls back to dirtying the dir of
 // virt, so a never-opened disk sibling lowered by an existing unit is
 // restored on the next request without creating a unit for an
 // unobserved outside package. Caller must hold s.mu.
-func (s *store) reviveVirtualLocked(virt string) bool {
+func (s *store) reviveVirtualLocked(virt string) {
 	for path := range s.docs {
 		if isLogosPath(path) && virtualPath(path) == virt {
 			s.touchLocked(path)
-			return true
+			return
 		}
 	}
 	for path := range s.oversized {
 		if isLogosPath(path) && virtualPath(path) == virt {
 			s.touchLocked(path)
-			return true
+			return
 		}
 	}
 	if s.dirtyDirLocked(filepath.Dir(virt)) {
-		return true
+		return
 	}
-	matched := false
 	for _, u := range s.units {
 		if u.retry || u.unresolved || hasUnresolvedImportDiag(u.diags) {
 			u.dirty = true
 			u.gen++
 			u.hints, u.hintsOK = nil, false
 			u.diags, u.diagVersions = nil, nil
-			matched = true
 		}
 	}
-	return matched
 }
 
 func hasUnresolvedImportDiag(diags []Diagnostic) bool {

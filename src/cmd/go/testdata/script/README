@@ -431,6 +431,8 @@ The available conditions are:
 	os.Geteuid() == 0
 [short]
 	testing.Short()
+[swig]
+	a 'swig' executable supports Go and is version 3.0.6 or later
 [symlink]
 	testenv.HasSymlink()
 [trimpath]

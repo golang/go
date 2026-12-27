@@ -16,7 +16,7 @@ logos build -o $WORK/vp.a ./g/vp
 logos build -o $WORK/n.a ./l/n
 cd ..
 go tool pack p $WORK/m.a __.LOGOS
-stdout '^fn Good\.Sum Readonly,ParamMutated=0$'
+stdout '^fn Good\.Sum ReceiverPreserved,ReceiverFieldWrite,ReceiverWriteFields=,Readonly,ParamMutated=0$'
 go tool pack p $WORK/vp.a __.LOGOS
 stdout '^fn .*Grab AssertTP=0,AssertRTP=0$'
 stdout '^fn Box\.Eat ParamMutated=0$'

@@ -4,7 +4,7 @@ env GOTOOLCHAIN=local
 cd w
 logos build -o $WORK/lib.a ./lib
 go tool pack p $WORK/lib.a __.LOGOS
-stdout '^fn \(\*Reader\)\.Name Readonly,ParamMutated=0$'
+stdout '^fn \(\*Reader\)\.Name ReceiverPreserved,ReceiverFieldWrite,ReceiverWriteFields=,Readonly,ParamMutated=0$'
 ! stdout '^fn \(\*Mutator\)\.Name Readonly'
 
 logos build -o $WORK/good.a ./good

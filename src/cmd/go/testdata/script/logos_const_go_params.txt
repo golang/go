@@ -10,7 +10,7 @@ cp stdout $WORK/dep.facts
 grep '^fn Read ParamMutated=0$' $WORK/dep.facts
 grep '^fn Write ParamMutated=1$' $WORK/dep.facts
 grep '^fn \(\*Counter\)\.Add ReceiverMutated,ParamMutated=0$' $WORK/dep.facts
-grep '^fn \(\*Counter\)\.Stash ReceiverMutated,ParamMutated=1$' $WORK/dep.facts
+grep '^fn \(\*Counter\)\.Stash ReceiverMutated,ReceiverFieldWrite,ReceiverWriteFields=1,ParamMutated=1$' $WORK/dep.facts
 grep '^fn Counter\.Total ParamMutated=0$' $WORK/dep.facts
 ! grep '^fn Counter\.Total ReceiverMutated' $WORK/dep.facts
 grep '^fn Leak ParamMutated=1$' $WORK/dep.facts

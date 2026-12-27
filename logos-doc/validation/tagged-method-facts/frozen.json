@@ -8,7 +8,7 @@
   "files": [
     {
       "path": "src/cmd/compile/internal/logos/facts/methodobject_tagged_test.go",
-      "sha256": "09bcc42e0d8414e68bad014f3c599c8578d492108cbe02852254c5d3af4628d5"
+      "sha256": "c6724dd19eaae09deedb29fc3f70094782f6dfe6735e4810f150bec5d380bd87"
     },
     {
       "path": "src/cmd/compile/internal/logos/optfacts_method_tagged_test.go",
@@ -51,7 +51,7 @@
       "path": "logos-doc/validation/tagged-method-facts/old-facts.go.txt",
       "original_path": "src/cmd/compile/internal/logos/facts/facts.go",
       "git_blob": null,
-      "sha256": "37c213a8e6231bced5917970764567a90460632d7b8b9edff85ab1a2c8f77f92",
+      "sha256": "f1e85d71a3bd9ffdf75de5eda170304183b77e017181401fab3106dd75d07a9d",
       "negative_test": "TestTaggedMethodCodecGrammar/Box@simd128.Read",
       "expected_failure": "ValidObject = false, want true"
     },

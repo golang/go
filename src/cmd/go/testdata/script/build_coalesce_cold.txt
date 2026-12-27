@@ -499,6 +499,8 @@ func excluded(driver string) {
 	})
 	if _, err := exec.LookPath("gcc"); err == nil {
 		run([]string{"CGO_ENABLED=1"}, func(g *group) *job {
+			g.start("runtime/cgo").finish("")
+			g.start("syscall").finish("")
 			return g.start("./cgopkg")
 		})
 	}

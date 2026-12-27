@@ -123,6 +123,7 @@ try {
     report("assessment", row);
     saveJSON(join(directory, "rows.json"), output);
   }
+  const blockedReference = output.some((row) => row.role === "reference" && row.status === "measurement-blocked");
   const status = verdict(output);
   const summary = { status, blockedReference, rows: output,
     promotion: "not established: this workflow does not manufacture or prove a same-contract floor" };

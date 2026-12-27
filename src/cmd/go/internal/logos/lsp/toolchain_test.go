@@ -580,7 +580,7 @@ func TestSameDirWindowsVolumeCase(t *testing.T) {
 	if sameDir(`C:\Work\app`, `c:\work\app`) {
 		t.Errorf("sameDir(C:\\Work\\app, c:\\work\\app) = true, want false: only the volume name is case-insensitive")
 	}
-	if sameDir(`C:\work\app`, `C:\work\other`) {
-		t.Errorf("sameDir(C:\\work\\app, C:\\work\\other) = true, want false")
+	if sameDir(`C:\work\app`, `C:\work\elsewhere`) {
+		t.Errorf("sameDir(C:\\work\\app, C:\\work\\elsewhere) = true, want false")
 	}
 }

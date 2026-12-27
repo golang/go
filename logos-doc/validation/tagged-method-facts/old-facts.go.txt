@@ -46,20 +46,25 @@ type ReadonlyFact struct {
 }
 
 type FnFact struct {
-	Object          string
-	AlwaysNilError  bool
-	ReceiverMutated bool
-	Readonly        bool
-	AssertTP        string
-	AssertRTP       string
-	HasAssert       bool
-	ParamMutated    string
-	MayYield        bool
-	HasMayYield     bool
+	Object                   string
+	AlwaysNilError           bool
+	ReceiverMutated          bool
+	ReceiverPreserved        bool   // method is verified not to mutate or replace externally visible input state
+	ReceiverFieldWrite       bool   // method writes only receiver field storage with effect-free expressions
+	ReceiverWriteFields      string // semicolon-separated receiver field paths written by the method
+	ReceiverWriteFieldsKnown bool   // ReceiverWriteFields is a proven complete set, not unknown
+	Readonly                 bool
+	FieldAccessor            bool
+	AssertTP                 string
+	AssertRTP                string
+	HasAssert                bool
+	ParamMutated             string
+	MayYield                 bool
+	HasMayYield              bool
 }
 
 func (fn FnFact) MayYieldOnly() bool {
-	return fn.HasMayYield && !fn.ReceiverMutated && !fn.Readonly && fn.ParamMutated == ""
+	return fn.HasMayYield && !fn.ReceiverMutated && !fn.ReceiverPreserved && !fn.ReceiverFieldWrite && !fn.Readonly && !fn.FieldAccessor && fn.ParamMutated == ""
 }
 
 type PropFact struct {
@@ -113,6 +118,7 @@ type Facts struct {
 	Defaults          []DefaultFact
 	Locks             []LockFact
 	AllocFrees        []AllocFreeFact
+	StableViews       []string
 	JsonMetas         []JsonMetaFact
 	JsonKeys          []JsonKeyFact
 	UnionMembers      []UnionMemberFact
@@ -128,7 +134,7 @@ func (f *Facts) empty() bool {
 	return len(f.Opts) == 0 && len(f.Consts) == 0 && len(f.Fns) == 0 &&
 		len(f.Readonlys) == 0 && len(f.Props) == 0 && len(f.Conforms) == 0 &&
 		len(f.ConstFuncs) == 0 && len(f.Defaults) == 0 &&
-		len(f.Locks) == 0 && len(f.AllocFrees) == 0 && len(f.JsonMetas) == 0 &&
+		len(f.Locks) == 0 && len(f.AllocFrees) == 0 && len(f.StableViews) == 0 && len(f.JsonMetas) == 0 &&
 		len(f.JsonKeys) == 0 && len(f.UnionMembers) == 0 && len(f.BareUnions) == 0 && len(f.DualUse) == 0 &&
 		!f.CheckedUnionTypes && !f.CtMethodTable && len(f.ConstMaps) == 0 && len(f.ConstComps) == 0 && len(f.Deriveds) == 0 && !f.GoPackage
 }
@@ -275,6 +281,11 @@ func Encode(fp goobj.FingerprintType, f *Facts) []byte {
 				recs = append(recs, factRecord{line: "allocfree " + a.Object})
 			}
 		}
+		for _, v := range f.StableViews {
+			if isIdent(v) {
+				recs = append(recs, factRecord{line: "stableview " + v})
+			}
+		}
 		for _, u := range f.BareUnions {
 			if isIdent(u) {
 				recs = append(recs, factRecord{line: "unionbare " + u})
@@ -326,8 +337,20 @@ func (fn FnFact) flags() string {
 	if fn.ReceiverMutated {
 		add("ReceiverMutated")
 	}
+	if fn.ReceiverPreserved {
+		add("ReceiverPreserved")
+	}
+	if fn.ReceiverFieldWrite {
+		add("ReceiverFieldWrite")
+		if fn.ReceiverWriteFieldsKnown {
+			add("ReceiverWriteFields=" + fn.ReceiverWriteFields)
+		}
+	}
 	if fn.Readonly {
 		add("Readonly")
+	}
+	if fn.FieldAccessor {
+		add("FieldAccessor")
 	}
 	if fn.HasAssert && fn.AssertTP != "" && fn.AssertRTP != "" {
 		add("AssertTP=" + normHex(fn.AssertTP))
@@ -352,8 +375,14 @@ func (fn *FnFact) parseFlag(flag string) error {
 		fn.AlwaysNilError = true
 	case "ReceiverMutated":
 		fn.ReceiverMutated = true
+	case "ReceiverPreserved":
+		fn.ReceiverPreserved = true
+	case "ReceiverFieldWrite":
+		fn.ReceiverFieldWrite = true
 	case "Readonly":
 		fn.Readonly = true
+	case "FieldAccessor":
+		fn.FieldAccessor = true
 	default:
 		if rest, ok := strings.CutPrefix(flag, "ParamMutated="); ok {
 			if !isHexMask(rest) {
@@ -378,6 +407,14 @@ func (fn *FnFact) parseFlag(flag string) error {
 			fn.HasAssert = true
 			return nil
 		}
+		if rest, ok := strings.CutPrefix(flag, "ReceiverWriteFields="); ok {
+			if !validReceiverWriteFields(rest) {
+				return fmt.Errorf("bad ReceiverWriteFields flag %q (want semicolon-separated decimal field paths)", flag)
+			}
+			fn.ReceiverWriteFields = rest
+			fn.ReceiverWriteFieldsKnown = true
+			return nil
+		}
 		if rest, ok := strings.CutPrefix(flag, "MayYield="); ok {
 			if rest != "0" && rest != "1" {
 				return fmt.Errorf("bad MayYield flag %q (want 0 or 1)", flag)
@@ -389,6 +426,23 @@ func (fn *FnFact) parseFlag(flag string) error {
 		return fmt.Errorf("unknown fn flag %q", flag)
 	}
 	return nil
+}
+
+func validReceiverWriteFields(s string) bool {
+	if s == "" {
+		return true
+	}
+	for _, path := range strings.Split(s, ";") {
+		if path == "" {
+			return false
+		}
+		for _, part := range strings.Split(path, ".") {
+			if part == "" || strings.Trim(part, "0123456789") != "" {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 func HighestAssertBit(s string) (int, bool) {
@@ -672,6 +726,17 @@ func Decode(data []byte) (*Facts, error) {
 				return nil, err
 			}
 			f.AllocFrees = append(f.AllocFrees, AllocFreeFact{Object: fields[1]})
+		case strings.HasPrefix(line, "stableview "):
+			if len(fields) != 2 {
+				return nil, fmt.Errorf(`logos facts line %d: bad stableview record %q (want "stableview <object>")`, ln, line)
+			}
+			if !isIdent(fields[1]) {
+				return nil, fmt.Errorf("logos facts line %d: bad stableview object %q", ln, fields[1])
+			}
+			if err := d.dup(ln, "stableview", fields[1], fields[1]); err != nil {
+				return nil, err
+			}
+			f.StableViews = append(f.StableViews, fields[1])
 		case strings.HasPrefix(line, "ct-methods "):
 			if line != "ct-methods 1" {
 				return nil, fmt.Errorf("logos facts line %d: unsupported comptime method table %q", ln, line)

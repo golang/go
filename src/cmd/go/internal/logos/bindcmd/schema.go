@@ -451,7 +451,7 @@ func (s *nativeSchema) refreshCollectionKeys() {
 		all[bt] = true
 		active[bt] = true
 	}
-	for pass := 0; pass < len(all)+1; pass++ {
+	for range len(all) + 1 {
 		changed := false
 		for bt := range all {
 			key, ok := resolvedCollectionKey(bt)

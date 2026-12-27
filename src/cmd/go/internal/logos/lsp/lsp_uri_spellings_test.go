@@ -955,7 +955,7 @@ func TestProxyUntrackedOutsideGoSiblingNotShadowed(t *testing.T) {
 	userGoURI := pathURI(siblingGoPath)
 	const userGo = "package a\n\nfunc UserSibling() int { return 42 }\n"
 
-	inspectSibling := func() (userOpens, siblingOpens, siblingChanges, virtOpens, virtChanges int, lastOpenText, lastVirtText string) {
+	inspectSibling := func() (userOpens, siblingOpens, siblingChanges, virtOpens, virtChanges int, lastVirtText string) {
 		for _, m := range f.received() {
 			if m.Method != "textDocument/didOpen" && m.Method != "textDocument/didChange" {
 				continue
@@ -985,7 +985,6 @@ func TestProxyUntrackedOutsideGoSiblingNotShadowed(t *testing.T) {
 			}
 			if m.Method == "textDocument/didOpen" {
 				siblingOpens++
-				lastOpenText = params.TextDocument.Text
 				if params.TextDocument.Text == userGo {
 					userOpens++
 				}
@@ -993,7 +992,7 @@ func TestProxyUntrackedOutsideGoSiblingNotShadowed(t *testing.T) {
 				siblingChanges++
 			}
 		}
-		return userOpens, siblingOpens, siblingChanges, virtOpens, virtChanges, lastOpenText, lastVirtText
+		return userOpens, siblingOpens, siblingChanges, virtOpens, virtChanges, lastVirtText
 	}
 
 	// Open the user's unsaved Go sibling first, then the Logos document
@@ -1008,7 +1007,7 @@ func TestProxyUntrackedOutsideGoSiblingNotShadowed(t *testing.T) {
 	f.client.call("textDocument/hover", positionParams(lgoURI, operand))
 	f.sync()
 
-	userOpens, siblingOpens, siblingChanges, virtOpens, virtChanges, _, lastVirtText := inspectSibling()
+	userOpens, siblingOpens, siblingChanges, virtOpens, virtChanges, lastVirtText := inspectSibling()
 	if siblingOpens != 1 || userOpens != 1 {
 		t.Fatalf("gopls received %d opens (%d with the user text) at %q, want exactly one user open", siblingOpens, userOpens, userGoURI)
 	}
@@ -1026,7 +1025,7 @@ func TestProxyUntrackedOutsideGoSiblingNotShadowed(t *testing.T) {
 	f.client.call("textDocument/hover", positionParams(lgoURI, operand))
 	f.sync()
 
-	userOpens, siblingOpens, siblingChanges, virtOpens, virtChanges, _, lastVirtText = inspectSibling()
+	userOpens, siblingOpens, siblingChanges, virtOpens, virtChanges, lastVirtText = inspectSibling()
 	if userOpens != 1 {
 		t.Errorf("gopls received %d opens with the user Go text, want 1", userOpens)
 	}
@@ -1095,7 +1094,7 @@ func ReadB(path string) (string, error) {
 		},
 	})
 
-	inspectB := func() (userOpens, opens, changes, virtOpens, virtChanges int, lastOpen, lastVirt string) {
+	inspectB := func() (userOpens, opens, changes, virtOpens, virtChanges int, lastVirt string) {
 		for _, m := range f.received() {
 			if m.Method != "textDocument/didOpen" && m.Method != "textDocument/didChange" {
 				continue
@@ -1125,7 +1124,6 @@ func ReadB(path string) (string, error) {
 			}
 			if m.Method == "textDocument/didOpen" {
 				opens++
-				lastOpen = params.TextDocument.Text
 				if params.TextDocument.Text == userGo {
 					userOpens++
 				}
@@ -1133,7 +1131,7 @@ func ReadB(path string) (string, error) {
 				changes++
 			}
 		}
-		return userOpens, opens, changes, virtOpens, virtChanges, lastOpen, lastVirt
+		return userOpens, opens, changes, virtOpens, virtChanges, lastVirt
 	}
 
 	f.client.notify("textDocument/didOpen", didOpenParams{TextDocument: textDocumentItem{
@@ -1146,7 +1144,7 @@ func ReadB(path string) (string, error) {
 	f.client.call("textDocument/hover", positionParams(aURI, operand))
 	f.sync()
 
-	userOpens, opens, changes, virtOpens, virtChanges, _, lastVirt := inspectB()
+	userOpens, opens, changes, virtOpens, virtChanges, lastVirt := inspectB()
 	if opens != 1 || userOpens != 1 {
 		t.Fatalf("while b.go was reserved gopls received %d opens (%d with the user text) at %q, want exactly one user open", opens, userOpens, bGoURI)
 	}
@@ -1164,7 +1162,7 @@ func ReadB(path string) (string, error) {
 	f.client.call("textDocument/hover", positionParams(aURI, operand))
 	f.sync()
 
-	userOpens, opens, changes, virtOpens, virtChanges, _, lastVirt = inspectB()
+	userOpens, opens, changes, virtOpens, virtChanges, lastVirt = inspectB()
 	if opens != 1 || userOpens != 1 {
 		t.Fatalf("gopls received %d opens (%d with the user text) at %q, want only the user open ever at %q", opens, userOpens, bGoURI, bGoURI)
 	}

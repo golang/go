@@ -31,9 +31,9 @@
       "sha256": "d3caa59d0c968e937924e68faa957ee21d946dbe14dca5da515584339c924c40"
     },
     {
-      "bytes": 18105,
+      "bytes": 18108,
       "path": "src/cmd/go/testdata/script/logos_cap_chains.txt",
-      "sha256": "4c955e8ade8ad62a856dad0b5cd4206aa6dc27ff6c9e3ca185a249c113c603bf"
+      "sha256": "dc21fb60765846104784b2a9d6bd514b9fb8934bfcdb801c9039c5c72890eed3"
     },
     {
       "bytes": 2830,

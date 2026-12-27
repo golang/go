@@ -803,7 +803,7 @@ func Events() iter.Seq2[Outcome, error] {
 		}
 	}
 	if got := strings.Count(sw, "if raw.first == 0 {\n                    var _payload = Array(raw.dropFirst())"); got != 2 {
-		t.Errorf("Swift cancelled streams decode and wipe discarded successful replies in %d iterators, want 2", got)
+		t.Errorf("Swift canceled streams decode and wipe discarded successful replies in %d iterators, want 2", got)
 	}
 	if strings.Contains(sw, "Array(raw.dropFirst())") && strings.Contains(sw, "_decode(Array(raw.dropFirst()))") {
 		t.Errorf("Swift stream runtime passes un-wiped Array(raw.dropFirst()) directly to _decode:\n%s", sw)

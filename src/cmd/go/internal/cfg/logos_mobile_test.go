@@ -125,6 +125,9 @@ func TestMobilePackagesLoad(t *testing.T) {
 	t.Setenv("GOOS", runtime.GOOS)
 	t.Setenv("GOARCH", runtime.GOARCH)
 	t.Setenv("GOPACKAGESDRIVER", "off")
+	if _, err := os.Stat(GOMODCACHE); os.IsNotExist(err) {
+		t.Setenv("GOMODCACHE", filepath.Join(dir, "modcache"))
+	}
 	cmd := testenv.Command(t, goTool, "build", "-mod=readonly", "-o", filepath.Join(dir, "probe"+ExeSuffix), ".")
 	cmd.Dir = dir
 	if out, err := cmd.CombinedOutput(); err != nil {

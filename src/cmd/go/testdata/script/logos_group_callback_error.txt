@@ -58,43 +58,46 @@ import (
 
 var later = errors.New("later failure")
 
-type Probe struct {
+type Checker struct {
 	want              error
-	started, advanced chan struct{}
-	cancelled         bool
-	Values            []int
+	started, advanced, cancelled chan struct{}
 }
 
-func (p *Probe) Check(ctx context.Context, x int) (int, error) {
-	if p.started != nil {
+type Probe struct {
+	Checker
+	Values []int
+}
+
+func (c Checker) Check(ctx context.Context, x int) (int, error) {
+	if c.started != nil {
 		// With two slots, item 3 can release the sibling only if the
 		// failure was swallowed. Neither outcome requires a timer.
 		switch x {
 		case 1:
-			close(p.started)
+			close(c.started)
 			select {
 			case <-ctx.Done():
-				p.cancelled = true
+				close(c.cancelled)
 				return 0, ctx.Err()
-			case <-p.advanced:
+			case <-c.advanced:
 			}
 		case 2:
-			<-p.started
+			<-c.started
 		case 3:
-			close(p.advanced)
+			close(c.advanced)
 		}
 	}
 	switch x {
 	case 2:
-		return 0, p.want
+		return 0, c.want
 	case 4:
 		return 0, later
 	}
 	return x, nil
 }
 
-func (p *Probe) Filter(ctx context.Context, x int) (bool, error) {
-	v, err := p.Check(ctx, x)
+func (c Checker) Filter(ctx context.Context, x int) (bool, error) {
+	v, err := c.Check(ctx, x)
 	return v > 0, err
 }
 
@@ -140,18 +143,26 @@ func Run(marker error, chain func(context.Context, *Probe, string, string) error
 	for _, want := range []error{marker, wrapped} {
 		for _, mode := range []string{"plain", "ordered", "unordered"} {
 			for _, op := range []string{"map", "filter"} {
-				p := &Probe{want: want}
+				p := &Probe{Checker: Checker{want: want}}
 				if mode == "unordered" {
-					p.started, p.advanced = make(chan struct{}), make(chan struct{})
+					p.started, p.advanced, p.cancelled = make(chan struct{}), make(chan struct{}), make(chan struct{})
 				}
 				err := chain(context.Background(), p, mode, op)
-				fmt.Println(mode, op, p.Values, err == want && (mode != "unordered" || p.cancelled))
+				cancelled := false
+				if mode == "unordered" {
+					select {
+					case <-p.cancelled:
+						cancelled = true
+					default:
+					}
+				}
+				fmt.Println(mode, op, p.Values, err == want && (mode != "unordered" || cancelled))
 			}
 		}
 	}
 	for _, want := range []error{marker, wrapped, nil} {
 		for _, op := range []string{"map", "filter"} {
-			p := &Probe{want: want}
+			p := &Probe{Checker: Checker{want: want}}
 			err := chain(context.Background(), p, "channel", op)
 			fmt.Println("channel", op, p.Values, err == want)
 		}

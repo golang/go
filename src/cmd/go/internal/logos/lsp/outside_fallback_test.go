@@ -96,13 +96,16 @@ func TestTempRootLogosFile(t *testing.T) {
 	}
 	path := f.Name()
 	if _, err := f.WriteString(aLgo); err != nil {
-		f.Close()
-		t.Fatal(err)
+		t.Fatalf("%v (close: %v)", err, f.Close())
 	}
 	if err := f.Close(); err != nil {
 		t.Fatal(err)
 	}
-	defer os.Remove(path)
+	defer func() {
+		if err := os.Remove(path); err != nil {
+			t.Error(err)
+		}
+	}()
 
 	low, err := tc.Lower(t.Context(), dir, map[string][]byte{path: []byte(aLgo)})
 	if err != nil {

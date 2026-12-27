@@ -31,9 +31,9 @@ settings, and with stock Go 1.27.5 as an output oracle. Instrumenting a parent
 test does not prove that its subprocesses are instrumented; these commands
 instrument the fixture itself.
 
-The full job runs every dist group with ./run.bash --no-rebuild -k. It explicitly
-uses the command's default short mode (GO_TEST_SHORT=1), two Go workers,
--p=2, and GO_TEST_TIMEOUT_SCALE=6. Its compact environment avoids overflowing
+The full job runs every dist group with ./run.bash --no-rebuild -k. It uses the
+runner's available CPUs, the default short mode (GO_TEST_SHORT=1), and
+GO_TEST_TIMEOUT_SCALE=6. Its compact environment avoids overflowing
 the WebAssembly argument/environment buffer seen with the inherited CI
 environment. There are no test-name exclusions or ignored failures.
 This is the full default-short dist suite, not the separate goparity release

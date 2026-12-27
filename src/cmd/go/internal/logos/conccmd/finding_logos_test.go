@@ -68,8 +68,16 @@ func (tc pipeCase) start(t *testing.T, writer string, messages []string) (*os.Fi
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { r.Close() })
-	defer w.Close()
+	t.Cleanup(func() {
+		if err := r.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	defer func() {
+		if err := w.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
 	var writers []*exec.Cmd
 	for _, message := range messages {
 		request, err := json.Marshal(struct {
