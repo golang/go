@@ -21,6 +21,7 @@ import (
 	"net/http/internal/ascii"
 	"net/textproto"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -613,6 +614,18 @@ func (p *ReverseProxy) ServeHTTP(rw http.ResponseWriter, req *http.Request) {
 			return nil
 		},
 	}
+	if len(req.Trailer) > 0 && len(outreq.Trailer) > 0 && outreq.Body != nil {
+		// req.Clone copies req.Trailer before the request body has been read,
+		// when it only contains the announced names with nil values. The
+		// server fills in the values on req.Trailer as the body reaches EOF;
+		// copy them into outreq.Trailer once reading finishes, without
+		// overwriting values explicitly set by Rewrite or Director.
+		outreq.Body = &trailerCopyBody{
+			ReadCloser: outreq.Body,
+			src:        req.Trailer,
+			dst:        outreq.Trailer,
+		}
+	}
 	outreq = outreq.WithContext(httptrace.WithClientTrace(outreq.Context(), trace))
 
 	res, err := transport.RoundTrip(outreq)
@@ -1029,3 +1042,24 @@ func ishex(c byte) bool {
 
 //go:linknamestd requestQueryLimits net/http.requestQueryLimits
 func requestQueryLimits(req *http.Request) url.QueryLimits
+
+// trailerCopyBody copies trailer values populated on src by the HTTP server
+// into dst when the body reaches EOF.
+type trailerCopyBody struct {
+	io.ReadCloser
+	src, dst http.Header
+}
+
+func (b *trailerCopyBody) Read(p []byte) (int, error) {
+	n, err := b.ReadCloser.Read(p)
+	if err == io.EOF {
+		for k, vv := range b.dst {
+			if len(vv) == 0 {
+				if src := b.src[textproto.CanonicalMIMEHeaderKey(k)]; len(src) > 0 {
+					b.dst[k] = slices.Clone(src)
+				}
+			}
+		}
+	}
+	return n, err
+}
