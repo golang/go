@@ -87,6 +87,13 @@ func (t *Template) checkCanParse() error {
 	}
 	t.nameSpace.mu.Lock()
 	defer t.nameSpace.mu.Unlock()
+	return t.checkCanParseLocked()
+}
+
+// checkCanParseLocked is the implementation of checkCanParse, without the lock.
+// A caller that goes on to change the templates must hold the lock until it is
+// done, so that they cannot be escaped in between.
+func (t *Template) checkCanParseLocked() error {
 	if t.nameSpace.escaped {
 		return fmt.Errorf("html/template: cannot Parse after Execute")
 	}
@@ -185,7 +192,9 @@ func (t *Template) DefinedTemplates() string {
 // This allows using Parse to add new named template definitions without
 // overwriting the main template body.
 func (t *Template) Parse(text string) (*Template, error) {
-	if err := t.checkCanParse(); err != nil {
+	t.nameSpace.mu.Lock()
+	defer t.nameSpace.mu.Unlock()
+	if err := t.checkCanParseLocked(); err != nil {
 		return nil, err
 	}
 
@@ -197,8 +206,6 @@ func (t *Template) Parse(text string) (*Template, error) {
 	// In general, all the named templates might have changed underfoot.
 	// Regardless, some new ones may have been defined.
 	// The template.Template set has been updated; update ours.
-	t.nameSpace.mu.Lock()
-	defer t.nameSpace.mu.Unlock()
 	for _, v := range ret.Templates() {
 		name := v.Name()
 		tmpl := t.set[name]
@@ -216,12 +223,12 @@ func (t *Template) Parse(text string) (*Template, error) {
 //
 // It returns an error if t or any associated template has already been executed.
 func (t *Template) AddParseTree(name string, tree *parse.Tree) (*Template, error) {
-	if err := t.checkCanParse(); err != nil {
+	t.nameSpace.mu.Lock()
+	defer t.nameSpace.mu.Unlock()
+	if err := t.checkCanParseLocked(); err != nil {
 		return nil, err
 	}
 
-	t.nameSpace.mu.Lock()
-	defer t.nameSpace.mu.Unlock()
 	text, err := t.text.AddParseTree(name, tree)
 	if err != nil {
 		return nil, err
