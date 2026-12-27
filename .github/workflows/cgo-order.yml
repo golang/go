@@ -1,0 +1,50 @@
+name: cgo order diagnostic
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/cgo-order.yml"
+      - "misc/cgo/retained.mjs"
+      - "misc/cgo/order-diagnostic.mjs"
+      - "misc/cgo/order-diagnostic.test.mjs"
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: cgo-order-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  order-diagnostic:
+    if: >-
+      github.repository == 'gosuda/LoGOs' &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: depot-ubuntu-24.04-4
+    timeout-minutes: 10
+    steps:
+      - uses: "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1" # v7.0.1
+        with:
+          ref: "${{ github.event.pull_request.head.sha }}"
+          persist-credentials: false
+      - name: Download retained campaign archive
+        env:
+          GH_TOKEN: "${{ github.token }}"
+        run: |
+          gh api --hostname github.com "repos/gosuda/LoGOs/actions/artifacts/18002155770/zip" > "$RUNNER_TEMP/cgo-order.zip"
+      - name: Run cgo order diagnostic
+        env:
+          DIAGNOSTIC_HEAD: "${{ github.event.pull_request.head.sha }}"
+        run: |
+          cpu=$(awk '/^Cpus_allowed_list:/ {split($2, ids, /[,-]/); print ids[1]; exit}' /proc/self/status)
+          test -n "$cpu"
+          taskset -c "$cpu" node misc/cgo/order-diagnostic.mjs "$RUNNER_TEMP/cgo-order.zip" "$RUNNER_TEMP/cgo-order"
+      - name: Retain cgo order evidence
+        if: always()
+        uses: "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9" # v7.0.2
+        with:
+          name: "cgo-order-${{ github.run_id }}-${{ github.run_attempt }}"
+          path: "${{ runner.temp }}/cgo-order"
+          retention-days: 30
+          if-no-files-found: error

@@ -178,6 +178,36 @@ of freedom, conservatively capped at 30. Otherwise the result is
 `inconclusive-difference-within-noise`. This is a matched reference
 measurement, not the separate hyperfine promotion gate.
 
+## Unscored cgo order diagnostic
+
+The [retained campaign](https://github.com/gosuda/LoGOs/actions/runs/52169509514/job/161331374163)
+rejected Nocallback, LateContract and SpanLookup. Its candidate and
+integration binaries have identical bytes. The diagnostic compares their
+timings by position in the run order. It does not retry or rescore the gate.
+
+On same-repository PRs that change the diagnostic, `cgo-order.yml` downloads
+artifact `18002155770`. The loader checks the ZIP digest before extraction.
+Keep the original ZIP for local use after the GitHub artifact expires.
+Missing or changed inputs stop the run. There is no rebuild.
+
+For each rejected row, Depot runs three warmup blocks and 12 measured
+blocks at the original iteration count. Each block runs the baseline,
+candidate and integration once, in sequence. Every six measured blocks
+cover all six orders. Pinning to one logical CPU does not reserve its core.
+
+`inputs.json` records the work, hashes, schedule and CPU placement.
+`runs.jsonl` retains each invocation. `summary.json` reports medians by
+phase and position without the warmups.
+
+To check the three binaries on Linux amd64 without measuring a campaign,
+set `RUNNER_TEMP` to a private directory outside the checkout. Use a new
+output directory. Smoke mode runs 1,000 calls per phase and row.
+
+    gh api repos/gosuda/LoGOs/actions/artifacts/18002155770/zip > "$RUNNER_TEMP/cgo-order.zip"
+    cpu=$(awk '/^Cpus_allowed_list:/ {split($2, ids, /[,-]/); print ids[1]; exit}' /proc/self/status)
+    taskset -c "$cpu" node misc/cgo/order-diagnostic.mjs --smoke \
+      "$RUNNER_TEMP/cgo-order.zip" "$RUNNER_TEMP/cgo-order-smoke"
+
 ## Reproduction
 
 After building the fork, set HOME, PATH, RUNNER_TEMP, and UPROOT1274 to the stock
