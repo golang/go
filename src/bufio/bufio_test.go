@@ -1379,6 +1379,79 @@ func TestReaderClearError(t *testing.T) {
 	}
 }
 
+// dataAndErrorReader returns one byte together with err on every Read.
+type dataAndErrorReader struct{ err error }
+
+func (r dataAndErrorReader) Read(p []byte) (int, error) {
+	p[0] = 'x'
+	return 1, r.err
+}
+
+// A read error returned with data must not be replaced by the io.EOF that
+// the source returns on the next read (golang.org/issue/83610).
+func TestReaderPendingErrorNotReplacedByEOF(t *testing.T) {
+	errBoom := errors.New("boom")
+	// io.LimitReader returns io.EOF on the read after the one that failed.
+	newReader := func() *Reader {
+		return NewReader(io.LimitReader(dataAndErrorReader{errBoom}, 1))
+	}
+
+	t.Run("Discard", func(t *testing.T) {
+		if n, err := newReader().Discard(2); n != 1 || err != errBoom {
+			t.Errorf("Discard(2) = %d, %v; want 1, boom", n, err)
+		}
+	})
+	t.Run("Discard after ReadByte", func(t *testing.T) {
+		r := newReader()
+		if _, err := r.ReadByte(); err != nil {
+			t.Fatalf("ReadByte = %v; want nil", err)
+		}
+		if n, err := r.Discard(1); n != 0 || err != errBoom {
+			t.Errorf("Discard(1) = %d, %v; want 0, boom", n, err)
+		}
+	})
+	t.Run("WriteTo", func(t *testing.T) {
+		var buf strings.Builder
+		if n, err := newReader().WriteTo(&buf); n != 1 || err != errBoom || buf.String() != "x" {
+			t.Errorf("WriteTo = %d, %v, %q; want 1, boom, \"x\"", n, err, buf.String())
+		}
+	})
+	t.Run("WriteTo after ReadByte", func(t *testing.T) {
+		r := newReader()
+		if _, err := r.ReadByte(); err != nil {
+			t.Fatalf("ReadByte = %v; want nil", err)
+		}
+		var buf strings.Builder
+		if n, err := r.WriteTo(&buf); n != 0 || err != errBoom || buf.Len() != 0 {
+			t.Errorf("WriteTo = %d, %v, %q; want 0, boom, \"\"", n, err, buf.String())
+		}
+	})
+	t.Run("WriteTo to ReaderFrom after ReadByte", func(t *testing.T) {
+		r := newReader()
+		if _, err := r.ReadByte(); err != nil {
+			t.Fatalf("ReadByte = %v; want nil", err)
+		}
+		var buf bytes.Buffer
+		if n, err := r.WriteTo(&buf); n != 0 || err != errBoom {
+			t.Errorf("WriteTo = %d, %v; want 0, boom", n, err)
+		}
+	})
+}
+
+// io.EOF after the last data is not an error for Discard or WriteTo.
+func TestReaderEOFNotReportedAsError(t *testing.T) {
+	newReader := func() *Reader {
+		return NewReader(io.LimitReader(strings.NewReader("xy"), 1))
+	}
+	if n, err := newReader().Discard(1); n != 1 || err != nil {
+		t.Errorf("Discard(1) = %d, %v; want 1, nil", n, err)
+	}
+	var buf strings.Builder
+	if n, err := newReader().WriteTo(&buf); n != 1 || err != nil || buf.String() != "x" {
+		t.Errorf("WriteTo = %d, %v, %q; want 1, nil, \"x\"", n, err, buf.String())
+	}
+}
+
 // Test for golang.org/issue/5947
 func TestWriterReadFromWhileFull(t *testing.T) {
 	buf := new(bytes.Buffer)
