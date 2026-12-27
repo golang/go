@@ -336,11 +336,7 @@ func mpreinit(mp *m) {
 // Called to initialize a new m (including the bootstrap m).
 // Called on the new thread, cannot allocate memory.
 func minit() {
-	// iOS does not support alternate signal stack.
-	// The signal handler handles it directly.
-	if !(GOOS == "ios" && GOARCH == "arm64") {
-		minitSignalStack()
-	}
+	minitSignalStack()
 	minitSignalMask()
 	getg().m.procid = uint64(pthread_self())
 }
@@ -349,11 +345,7 @@ func minit() {
 //
 //go:nosplit
 func unminit() {
-	// iOS does not support alternate signal stack.
-	// See minit.
-	if !(GOOS == "ios" && GOARCH == "arm64") {
-		unminitSignals()
-	}
+	unminitSignals()
 	getg().m.procid = 0
 }
 

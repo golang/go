@@ -8,9 +8,6 @@ TEXT ·asyncPreempt(SB),NOSPLIT|NOFRAME,$0-0
 	SUB $240, RSP
 	MOVD R29, -8(RSP)
 	SUB $8, RSP, R29
-	#ifdef GOOS_ios
-	MOVD R30, (RSP)
-	#endif
 	// Save GPs
 	STP (R0, R1), 8(RSP)
 	STP (R2, R3), 24(RSP)
