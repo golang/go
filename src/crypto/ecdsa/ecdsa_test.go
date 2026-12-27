@@ -834,6 +834,18 @@ func testInvalidPublicKeys(t *testing.T, curve elliptic.Curve) {
 		if _, err := k.Bytes(); err == nil {
 			t.Errorf("PublicKey.Bytes accepted infinity")
 		}
+		hash := []byte("testing testing testing testing")
+		valid, err := GenerateKey(curve, rand.Reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sig, err := SignASN1(rand.Reader, valid, hash)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if VerifyASN1(k, hash, sig) {
+			t.Errorf("VerifyASN1 accepted infinity")
+		}
 
 		b := []byte{0}
 		if _, err := ParseUncompressedPublicKey(curve, b); err == nil {
@@ -847,9 +859,20 @@ func testInvalidPublicKeys(t *testing.T, curve elliptic.Curve) {
 	})
 	t.Run("NotOnCurve", func(t *testing.T) {
 		k, _ := GenerateKey(curve, rand.Reader)
+		hash := []byte("testing testing testing testing")
+		sig, err := SignASN1(rand.Reader, k, hash)
+		if err != nil {
+			t.Fatal(err)
+		}
 		k.X = k.X.Add(k.X, big.NewInt(1))
 		if _, err := k.Bytes(); err == nil {
 			t.Errorf("PublicKey.Bytes accepted not on curve")
+		}
+		if _, err := SignASN1(rand.Reader, k, hash); err == nil {
+			t.Errorf("SignASN1 accepted not on curve")
+		}
+		if VerifyASN1(&k.PublicKey, hash, sig) {
+			t.Errorf("VerifyASN1 accepted not on curve")
 		}
 
 		b := make([]byte, 1+2*(curve.Params().BitSize+7)/8)
@@ -874,10 +897,19 @@ func TestInvalidPrivateKeys(t *testing.T) {
 }
 
 func testInvalidPrivateKeys(t *testing.T, curve elliptic.Curve) {
+	hash := []byte("testing testing testing testing")
 	t.Run("Zero", func(t *testing.T) {
 		k := &PrivateKey{PublicKey{curve, big.NewInt(0), big.NewInt(0)}, big.NewInt(0)}
 		if _, err := k.Bytes(); err == nil {
 			t.Errorf("PrivateKey.Bytes accepted zero key")
+		}
+		valid, err := GenerateKey(curve, rand.Reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		valid.D = new(big.Int)
+		if _, err := SignASN1(rand.Reader, valid, hash); err == nil {
+			t.Errorf("SignASN1 accepted zero key")
 		}
 
 		b := make([]byte, (curve.Params().BitSize+7)/8)
@@ -897,6 +929,19 @@ func testInvalidPrivateKeys(t *testing.T, curve elliptic.Curve) {
 		k.D.FillBytes(b)
 		if _, err := ParseRawPrivateKey(curve, b); err == nil {
 			t.Errorf("ParseRawPrivateKey accepted overflow key")
+		}
+		if _, err := SignASN1(rand.Reader, k, hash); err == nil {
+			t.Errorf("SignASN1 accepted overflow key")
+		}
+	})
+	t.Run("Negative", func(t *testing.T) {
+		k, err := GenerateKey(curve, rand.Reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		k.D = big.NewInt(-1)
+		if _, err := SignASN1(rand.Reader, k, hash); err == nil {
+			t.Errorf("SignASN1 accepted negative key")
 		}
 	})
 }
