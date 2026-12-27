@@ -789,7 +789,7 @@ func shapesBuildWith(t *testing.T, args []string, env []string) string {
 	t.Setenv("GOEXPERIMENT", "logosfastcgo")
 	dir := filepath.Join("testdata", "shapes")
 	bin := filepath.Join(t.TempDir(), "shapes.exe")
-	full := append([]string{"build"}, args...)
+	full := append([]string{"build", "-p=4"}, args...)
 	full = append(full, "-o", bin, ".")
 	out, err := shapesRunCmd(t, dir, env, goBin(t), full...)
 	if err != nil {

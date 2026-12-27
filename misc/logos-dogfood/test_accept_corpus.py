@@ -410,9 +410,7 @@ class EffectiveTargetTests(TestCase):
                     env.update(GOOS="js" if arch == "wasm" else "linux", GOARCH=arch)
                     env[key] = level
                     if arch == "wasm" and entry["stage"] in ("logos", "logos-lint"):
-                        entry["effective_goexperiment"] = (
-                            "logosarena,preemptibleloops"
-                        )
+                        entry["effective_goexperiment"] = "logosarena,preemptibleloops"
                 self.assertIs(accept(report, cases, self.root)["accepted"], True)
                 candidate = obj(
                     obj(cell(report, "decorder", "go")["run"])["environment"]

@@ -5,7 +5,7 @@
 # expand variables the runner leaves empty.
 set -eo pipefail
 . .github/scripts/env.sh
-sha256sum --check logos-doc/validation/compiler-stability/frozen-tests-v3.sha256
+sha256sum --check logos-doc/validation/compiler-stability/frozen-tests-v4.sha256
 cd src
 unformatted=$(gofmt -l cmd/compile/internal/inline/interleaved cmd/compile/internal/logos cmd/go/internal/logos/eject)
 printf '%s\n' "$unformatted"; test -z "$unformatted"

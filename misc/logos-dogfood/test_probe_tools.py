@@ -140,7 +140,7 @@ def fixture(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Fixture:
         jobs=2,
         timeout=600,
     )
-    target = {
+    target: dict[str, object] = {
         "GOOS": "linux",
         "GOARCH": "amd64",
         "GOAMD64": "v1",
@@ -179,7 +179,12 @@ def fixture(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Fixture:
     for stage in ("oracle", "go", "logos"):
         stage_binary = {"oracle": oracle, "go": go, "logos": binary}[stage]
         stage_env = environment(
-            case, stage_binary, options.module_cache, options.cache_root / stage, 2, target
+            case,
+            stage_binary,
+            options.module_cache,
+            options.cache_root / stage,
+            2,
+            target,
         )
         invocation = result(
             (str(stage_binary), "build", "./..."),

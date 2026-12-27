@@ -9,7 +9,7 @@ node --input-type=module -e 'import { snapshot } from "./misc/cgo/common.mjs"; s
 cd src
 env -i \
   HOME="$HOME" PATH="$PATH" TMPDIR="$RUNNER_TEMP" LANG=C.UTF-8 TZ=UTC \
-  GOROOT="$GITHUB_WORKSPACE" GOENV=off GOTOOLCHAIN=local \
+  GOROOT="$GITHUB_WORKSPACE" GOENV=off GOTOOLCHAIN=local LOGOSCACHEBUDGET=off \
   CGO_ENABLED=1 CC=gcc CXX=g++ GCCGO="$GCCGO" \
   GO_TEST_TIMEOUT_SCALE=6 GO_TEST_SHORT=1 \
   GOEXPERIMENT="$CGO_EXPERIMENT" \

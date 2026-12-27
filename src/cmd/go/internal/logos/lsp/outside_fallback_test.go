@@ -86,26 +86,19 @@ func TestTempRootLogosFile(t *testing.T) {
 	_, tc := realWorkspace(t)
 	t.Setenv("GO111MODULE", "on")
 	t.Setenv("GOWORK", "off")
+	tmp := t.TempDir()
+	t.Setenv("TMPDIR", tmp)
+	t.Setenv("TMP", tmp)
+	t.Setenv("TEMP", tmp)
 	dir := os.TempDir()
 	if resolved, err := filepath.EvalSymlinks(dir); err == nil {
 		dir = resolved
 	}
-	f, err := os.CreateTemp(dir, "logoslsp-temp-root-*.lgo")
-	if err != nil {
-		t.Fatal(err)
+	path := filepath.Join(dir, "logoslsp-temp-root.lgo")
+	writeFallbackFile(t, path, aLgo)
+	if !atTempRoot(dir) {
+		t.Fatalf("%s is not the system temp root %s", dir, os.TempDir())
 	}
-	path := f.Name()
-	if _, err := f.WriteString(aLgo); err != nil {
-		t.Fatalf("%v (close: %v)", err, f.Close())
-	}
-	if err := f.Close(); err != nil {
-		t.Fatal(err)
-	}
-	defer func() {
-		if err := os.Remove(path); err != nil {
-			t.Error(err)
-		}
-	}()
 
 	low, err := tc.Lower(t.Context(), dir, map[string][]byte{path: []byte(aLgo)})
 	if err != nil {

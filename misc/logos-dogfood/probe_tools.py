@@ -268,7 +268,9 @@ def baseline_oracle_target(path: Path) -> dict[str, object]:
             raise ValueError("incomplete oracle target")
         return target
     except (IndexError, StopIteration, KeyError, TypeError, OSError) as exc:
-        raise ValueError(f"baseline oracle target is missing or invalid: {exc}") from exc
+        raise ValueError(
+            f"baseline oracle target is missing or invalid: {exc}"
+        ) from exc
 
 
 def capture(options: Options) -> int:

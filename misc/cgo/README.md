@@ -35,7 +35,9 @@ The full job runs every dist group with ./run.bash --no-rebuild -k. It uses the
 runner's available CPUs, the default short mode (GO_TEST_SHORT=1), and
 GO_TEST_TIMEOUT_SCALE=6. Its compact environment avoids overflowing
 the WebAssembly argument/environment buffer seen with the inherited CI
-environment. There are no test-name exclusions or ignored failures.
+environment. It sets `LOGOSCACHEBUDGET=off` to avoid serial scans of the
+shared disposable build cache. Cache budgeting is tested separately by the
+non-short script job. There are no test-name exclusions or ignored failures.
 This is the full default-short dist suite, not the separate goparity release
 tier or a non-short release run.
 
