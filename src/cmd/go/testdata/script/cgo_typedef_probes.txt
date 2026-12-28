@@ -1,0 +1,32 @@
+[!cgo] skip
+
+# The first probe already names token_t. Rediscovering it in DWARF
+# must not trigger a second round of C compiler invocations. Count
+# DWARF probes because older GCC can retry the kind probe without
+# the diagnostic color flag.
+go tool cgo -debug-gcc direct.go
+stderr -count=1 '^#line 1 "cgo-dwarf-inference"'
+grep '^type _Ctype_token_t ' _obj/_cgo_gotypes.go
+
+# The underlying typedef is absent from the Go source. We still need
+# to resolve it when the C compiler reports it in the debug info.
+go tool cgo -debug-gcc nested.go
+stderr '__typeof__\(inner_t\)'
+grep '^type _Ctype_inner_t ' _obj/_cgo_gotypes.go
+grep '^type _Ctype_outer_t ' _obj/_cgo_gotypes.go
+
+-- direct.go --
+package p
+
+// typedef int token_t;
+import "C"
+
+var x C.token_t
+-- nested.go --
+package p
+
+// typedef int inner_t;
+// typedef inner_t outer_t;
+import "C"
+
+var y C.outer_t

@@ -195,11 +195,22 @@ func (f *File) loadDebug(p *Package) {
 	}
 
 	ft := fileTypedefs{typedefs: make(map[string]bool)}
-	numTypedefs := -1
-	for len(ft.typedefs) > numTypedefs {
-		numTypedefs = len(ft.typedefs)
-		// Also ask about any typedefs we've seen so far.
-		for _, info := range ft.typedefList {
+	for {
+		needType := p.guessKinds(f)
+		if len(needType) == 0 {
+			return
+		}
+		first := len(ft.typedefList)
+		f.debugs = append(f.debugs, p.loadDWARF(f, &ft, needType))
+		if *godefs {
+			// Keep typedefs instead of resolving them to their base types.
+			return
+		}
+
+		// DWARF can report typedefs already named in the Go source.
+		// Probe again only if the set of names to ask about grows.
+		before := len(f.Name)
+		for _, info := range ft.typedefList[first:] {
 			if f.Name[info.typedef] != nil {
 				continue
 			}
@@ -210,16 +221,8 @@ func (f *File) loadDebug(p *Package) {
 			f.Name[info.typedef] = n
 			f.NamePos[n] = info.pos
 		}
-		needType := p.guessKinds(f)
-		if len(needType) > 0 {
-			f.debugs = append(f.debugs, p.loadDWARF(f, &ft, needType))
-		}
-
-		// In godefs mode we're OK with the typedefs, which
-		// will presumably also be defined in the file, we
-		// don't want to resolve them to their base types.
-		if *godefs {
-			break
+		if len(f.Name) == before {
+			return
 		}
 	}
 }
