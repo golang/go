@@ -37,15 +37,9 @@ type PkgDecoder struct {
 	// The last 8 bytes of elemData are the package fingerprint.
 	elemData string
 
-	// elemEnds stores the byte-offset end positions of element
-	// bitstreams within elemData.
-	//
-	// For example, element I's bitstream data starts at elemEnds[I-1]
-	// (or 0, if I==0) and ends at elemEnds[I].
-	//
-	// Note: elemEnds is indexed by absolute indices, not
-	// section-relative indices.
-	elemEnds []uint32
+	// elemEnds holds the original little-endian uint32 end offsets
+	// into elemData, in absolute element order.
+	elemEnds string
 
 	// elemEndsEnds stores the index-offset end positions of relocation
 	// sections within elemEnds.
@@ -73,37 +67,34 @@ func NewPkgDecoder(pkgPath, input string) PkgDecoder {
 		pkgPath: pkgPath,
 	}
 
-	// TODO(mdempsky): Implement direct indexing of input string to
-	// avoid copying the position information.
-
-	r := strings.NewReader(input)
-
-	var ver uint32
-	assert(binary.Read(r, binary.LittleEndian, &ver) == nil)
-	pr.version = Version(ver)
+	readUint32 := func() uint32 {
+		assert(len(input) >= 4)
+		x := binary.LittleEndian.Uint32([]byte(input[:4]))
+		input = input[4:]
+		return x
+	}
+	pr.version = Version(readUint32())
 
 	if pr.version >= numVersions {
 		panic(fmt.Errorf("cannot decode %q, export data version %d is greater than maximum supported version %d", pkgPath, pr.version, numVersions-1))
 	}
 
 	if pr.version.Has(Flags) {
-		var flags uint32
-		assert(binary.Read(r, binary.LittleEndian, &flags) == nil)
-		pr.sync = flags&flagSyncMarkers != 0
+		pr.sync = readUint32()&flagSyncMarkers != 0
 	}
 
-	assert(binary.Read(r, binary.LittleEndian, pr.elemEndsEnds[:]) == nil)
+	for i := range pr.elemEndsEnds {
+		pr.elemEndsEnds[i] = readUint32()
+	}
 
-	pr.elemEnds = make([]uint32, pr.elemEndsEnds[len(pr.elemEndsEnds)-1])
-	assert(binary.Read(r, binary.LittleEndian, pr.elemEnds[:]) == nil)
-
-	pos, err := r.Seek(0, io.SeekCurrent)
-	assert(err == nil)
-
-	pr.elemData = input[pos:]
-
+	// Keep offsets in the input so unused elements cost no decoding work.
+	// Check the byte count in uint64 so it cannot wrap on 32-bit hosts.
 	const fingerprintSize = 8
-	assert(len(pr.elemData)-fingerprintSize == int(pr.elemEnds[len(pr.elemEnds)-1]))
+	tableSize := uint64(pr.elemEndsEnds[numRelocs-1]) * 4
+	assert(tableSize > 0 && tableSize+fingerprintSize <= uint64(len(input)))
+	pr.elemEnds, pr.elemData = input[:tableSize], input[tableSize:]
+	_, end := pr.elemBounds(pr.TotalElems() - 1)
+	assert(uint64(len(pr.elemData)-fingerprintSize) == uint64(end))
 
 	return pr
 }
@@ -119,7 +110,17 @@ func (pr *PkgDecoder) NumElems(k SectionKind) int {
 
 // TotalElems returns the total number of elements across all sections.
 func (pr *PkgDecoder) TotalElems() int {
-	return len(pr.elemEnds)
+	return len(pr.elemEnds) / 4
+}
+
+// elemBounds reads adjacent offsets together. The first start is implicit.
+func (pr *PkgDecoder) elemBounds(i int) (start, end uint32) {
+	if i == 0 {
+		return 0, binary.LittleEndian.Uint32([]byte(pr.elemEnds[:4]))
+	}
+	off := int64(i) * 4
+	pair := binary.LittleEndian.Uint64([]byte(pr.elemEnds[off-4 : off+4]))
+	return uint32(pair), uint32(pair >> 32)
 }
 
 // Fingerprint returns the package fingerprint.
@@ -145,14 +146,7 @@ func (pr *PkgDecoder) AbsIdx(k SectionKind, idx RelElemIdx) int {
 // DataIdx returns the raw element bitstream for the given (section,
 // index) pair.
 func (pr *PkgDecoder) DataIdx(k SectionKind, idx RelElemIdx) string {
-	absIdx := pr.AbsIdx(k, idx)
-
-	var start uint32
-	if absIdx > 0 {
-		start = pr.elemEnds[absIdx-1]
-	}
-	end := pr.elemEnds[absIdx]
-
+	start, end := pr.elemBounds(pr.AbsIdx(k, idx))
 	return pr.elemData[start:end]
 }
 
