@@ -1704,6 +1704,50 @@ func TestDisableInsecurePathCheck(t *testing.T) {
 	}
 }
 
+func TestInvalidPAXRecordValue(t *testing.T) {
+	tests := []struct {
+		key     string
+		wantErr error
+	}{
+		{paxUid, ErrHeader},
+		{paxGid, ErrHeader},
+		{paxMtime, ErrHeader},
+		{paxSize, ErrHeader},
+		{"comment", nil},
+	}
+	for _, typeflag := range []byte{TypeXHeader, TypeXGlobalHeader} {
+		for _, tt := range tests {
+			t.Run(fmt.Sprintf("%c/%s", typeflag, tt.key), func(t *testing.T) {
+				rec, err := formatPAXRecord(tt.key, "bad")
+				if err != nil {
+					t.Fatal(err)
+				}
+				var buf bytes.Buffer
+				tw := NewWriter(&buf)
+				if err := tw.writeRawFile("pax", rec, typeflag, FormatPAX); err != nil {
+					t.Fatal(err)
+				}
+				if typeflag == TypeXHeader {
+					if err := tw.WriteHeader(&Header{Name: "file"}); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if err := tw.Close(); err != nil {
+					t.Fatal(err)
+				}
+
+				hdr, err := NewReader(&buf).Next()
+				if err != tt.wantErr {
+					t.Fatalf("Next() error = %v, want %v", err, tt.wantErr)
+				}
+				if err == nil && hdr.PAXRecords[tt.key] != "bad" {
+					t.Errorf("PAXRecords[%q] = %q, want %q", tt.key, hdr.PAXRecords[tt.key], "bad")
+				}
+			})
+		}
+	}
+}
+
 func TestMergePAXIntegerOverflow(t *testing.T) {
 	vectors := []struct {
 		paxHdrs map[string]string
