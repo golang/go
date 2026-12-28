@@ -798,6 +798,9 @@ func TestWriteTimeRFC3339(t *testing.T) {
 		time.Date(2000, 1, 2, 3, 4, 5, 0, time.UTC),
 		time.Date(2000, 1, 2, 3, 4, 5, 400, time.Local),
 		time.Date(2000, 11, 12, 3, 4, 500, 5e7, time.UTC),
+		time.Date(10000, 1, 2, 3, 4, 5, 123456789, time.UTC),
+		time.Date(-1, 1, 2, 3, 4, 5, 123456789, time.UTC),
+		time.Date(12345, 1, 2, 3, 4, 5, 999999999, time.FixedZone("", 3600)),
 	} {
 		got := string(appendRFC3339Millis(nil, tm))
 		want := tm.Format(rfc3339Millis)
