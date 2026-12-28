@@ -109,44 +109,7 @@ func cse(f *Func) {
 	// partition above and keep their unique negative class for the whole pass,
 	// so a memory argument is never the argument that moved.
 
-	// keyOf writes v's argument classes into buf. Commutative operands are put
-	// in class order first so that the two orders produce one key. The second
-	// argument of OpLocalAddr is left out, matching the equivalence the split
-	// below has always used.
-	keyOf := func(buf []ID, v *Value) []ID {
-		if opcodeTable[v.Op].commutative {
-			if valueEqClass[v.Args[0].ID] > valueEqClass[v.Args[1].ID] {
-				v.Args[0], v.Args[1] = v.Args[1], v.Args[0]
-			}
-		}
-		buf = buf[:0]
-		_, idxMem, _, _ := isMemUser(v)
-		for k, a := range v.Args {
-			if v.Op == OpLocalAddr && k == 1 {
-				continue
-			}
-			if k == idxMem {
-				id, _ := getEffectiveMemoryArg(memTable, v)
-				buf = append(buf, valueEqClass[id])
-				continue
-			}
-			buf = append(buf, valueEqClass[a.ID])
-		}
-		return buf
-	}
-	cmpKeys := func(x, y []ID) int {
-		for i := range x {
-			if x[i] != y[i] {
-				if x[i] < y[i] {
-					return -1
-				}
-				return +1
-			}
-		}
-		return 0
-	}
-
-	if nextPart, nextPNum, ok := logosRefineSmallCSE(partition, valueEqClass, pNum, keyOf, cmpKeys); ok {
+	if nextPart, nextPNum, ok := logosRefineSmallCSE(partition, valueEqClass, memTable, pNum); ok {
 		partition, pNum = nextPart, nextPNum
 	} else {
 		// users gives, for each value, the values that take it as an argument.
@@ -170,6 +133,43 @@ func cse(f *Func) {
 				classIdx[v.ID] = int32(i)
 				posInClass[v.ID] = int32(j)
 			}
+		}
+
+		// keyOf writes v's argument classes into buf. Commutative operands are put
+		// in class order first so that the two orders produce one key. The second
+		// argument of OpLocalAddr is left out, matching the equivalence the split
+		// below has always used.
+		keyOf := func(buf []ID, v *Value) []ID {
+			if opcodeTable[v.Op].commutative {
+				if valueEqClass[v.Args[0].ID] > valueEqClass[v.Args[1].ID] {
+					v.Args[0], v.Args[1] = v.Args[1], v.Args[0]
+				}
+			}
+			buf = buf[:0]
+			_, idxMem, _, _ := isMemUser(v)
+			for k, a := range v.Args {
+				if v.Op == OpLocalAddr && k == 1 {
+					continue
+				}
+				if k == idxMem {
+					id, _ := getEffectiveMemoryArg(memTable, v)
+					buf = append(buf, valueEqClass[id])
+					continue
+				}
+				buf = append(buf, valueEqClass[a.ID])
+			}
+			return buf
+		}
+		cmpKeys := func(x, y []ID) int {
+			for i := range x {
+				if x[i] != y[i] {
+					if x[i] < y[i] {
+						return -1
+					}
+					return +1
+				}
+			}
+			return 0
 		}
 
 		// pending holds the values to look at in the next round, and queued marks

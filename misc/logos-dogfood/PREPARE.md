@@ -5,8 +5,8 @@ It reads the same manifest and imports the runner's source verification and
 process-recording functions. The runner, source pins, policy files, diagnostic
 assertions, and acceptance rules remain unchanged.
 
-The default manifest contains 28 cases backed by 26 source trees: nine Git
-checkouts, 15 versioned modules, and two local fixtures. Variants share an input
+The default manifest contains 28 cases backed by 26 source trees: eight Git
+checkouts, 16 versioned modules, and two local fixtures. Variants share an input
 only when their module, origin, revision, version, and checksum agree.
 
 ## Run

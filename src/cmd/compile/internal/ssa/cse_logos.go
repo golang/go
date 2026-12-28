@@ -21,15 +21,53 @@ func logosCSEEmptyPartition(f *Func, partition []eqclass) bool {
 	return true
 }
 
+type logosCSEKeyer struct {
+	valueEqClass []ID
+	memTable     []int32
+}
+
+func (kr logosCSEKeyer) keyOf(buf []ID, v *Value) []ID {
+	if opcodeTable[v.Op].commutative {
+		if kr.valueEqClass[v.Args[0].ID] > kr.valueEqClass[v.Args[1].ID] {
+			v.Args[0], v.Args[1] = v.Args[1], v.Args[0]
+		}
+	}
+	buf = buf[:0]
+	_, idxMem, _, _ := isMemUser(v)
+	for k, a := range v.Args {
+		if v.Op == OpLocalAddr && k == 1 {
+			continue
+		}
+		if k == idxMem {
+			id, _ := getEffectiveMemoryArg(kr.memTable, v)
+			buf = append(buf, kr.valueEqClass[id])
+			continue
+		}
+		buf = append(buf, kr.valueEqClass[a.ID])
+	}
+	return buf
+}
+
+func logosCSECmpKeys(x, y []ID) int {
+	for i := range x {
+		if x[i] != y[i] {
+			if x[i] < y[i] {
+				return -1
+			}
+			return +1
+		}
+	}
+	return 0
+}
+
 // logosRefineSmallCSE refines small candidate equivalence sets directly in
 // place with stack-allocated scratch buffers, avoiding reverse-use graph and
 // worklist setup overhead on small functions.
 func logosRefineSmallCSE(
 	partition []eqclass,
 	valueEqClass []ID,
+	memTable []int32,
 	pNum ID,
-	keyOf func([]ID, *Value) []ID,
-	cmpKeys func([]ID, []ID) int,
 ) ([]eqclass, ID, bool) {
 	partVals := 0
 	maxClass := 0
@@ -43,6 +81,7 @@ func logosRefineSmallCSE(
 		return nil, pNum, false
 	}
 
+	kr := logosCSEKeyer{valueEqClass: valueEqClass, memTable: memTable}
 	var keyABuf, keyBBuf [8]ID
 	var runsBuf [32]int
 	keyA, keyB := keyABuf[:0], keyBBuf[:0]
@@ -55,19 +94,21 @@ func logosRefineSmallCSE(
 			if len(e) < 2 {
 				continue
 			}
+			var sortABuf, sortBBuf [8]ID
+			sortKeyA, sortKeyB := sortABuf[:0], sortBBuf[:0]
 			slices.SortFunc(e, func(v, w *Value) int {
-				keyA = keyOf(keyA, v)
-				keyB = keyOf(keyB, w)
-				return cmpKeys(keyA, keyB)
+				sortKeyA = kr.keyOf(sortKeyA, v)
+				sortKeyB = kr.keyOf(sortKeyB, w)
+				return logosCSECmpKeys(sortKeyA, sortKeyB)
 			})
 			runs = runs[:0]
 			runs = append(runs, 0)
-			keyA = keyOf(keyA, e[0])
+			keyA = kr.keyOf(keyA, e[0])
 			for j := 1; j < len(e); j++ {
-				keyB = keyOf(keyB, e[j])
-				if cmpKeys(keyA, keyB) != 0 {
+				keyB = kr.keyOf(keyB, e[j])
+				if logosCSECmpKeys(keyA, keyB) != 0 {
 					runs = append(runs, j)
-					keyA = append(keyA[:0], keyB...)
+					keyA, keyB = keyB, keyA
 				}
 			}
 			if len(runs) == 1 {

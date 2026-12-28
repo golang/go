@@ -7,6 +7,7 @@ import json
 import sys
 from dataclasses import replace
 from pathlib import Path
+from typing import cast
 
 import pytest
 from hypothesis import given
@@ -23,7 +24,16 @@ from prepare import (
     relative_path,
     source_groups,
 )
-from run import Case, Run, Source, all_files, file_hash, tree_hash
+from run import (
+    Case,
+    Run,
+    Source,
+    all_files,
+    decode,
+    file_hash,
+    tree_hash,
+    verify_policy,
+)
 
 
 def case(root: Path) -> Case:
@@ -289,3 +299,48 @@ def test_invoke_retry_recovers_after_transient_failure(tmp_path: Path) -> None:
     assert len(commands) == 2
     assert commands[0]["returncode"] == 7
     assert commands[1]["returncode"] == 0
+
+
+def _manifest_cases(path: Path) -> tuple[Case, ...]:
+    raw = decode(path.read_text(encoding="utf-8"))
+    assert isinstance(raw, list)
+    return tuple(Case.parse(item) for item in cast(list[object], raw))
+
+
+def test_checked_in_manifests_match_prepare_counts_and_proxy_codeberg() -> None:
+    dogfood_dir = Path(__file__).resolve().parent
+    manifests = (
+        "corpus.json",
+        "corpus-ci.json",
+        "corpus-permissions.json",
+        "corpus-link-permissions.json",
+        "corpus-runtime.json",
+    )
+    default_cases = _manifest_cases(dogfood_dir / "corpus.json")
+    ci_cases = _manifest_cases(dogfood_dir / "corpus-ci.json")
+    assert len(default_cases) == 28
+    assert len(ci_cases) == 28
+    default_groups = source_groups(default_cases)
+    ci_groups = source_groups(ci_cases)
+    assert len(default_groups) == 26
+    assert [(c.source_kind, c.source, c.sum) for c, _ in ci_groups] == [
+        (c.source_kind, c.source, c.sum) for c, _ in default_groups
+    ]
+    counts = {"git": 0, "module": 0, "local": 0}
+    for representative, _ in default_groups:
+        counts[representative.source_kind] += 1
+    assert counts == {"git": 8, "module": 16, "local": 2}
+    prepare_doc = (dogfood_dir / "PREPARE.md").read_text(encoding="utf-8")
+    assert (
+        "28 cases backed by 26 source trees: eight Git\n"
+        "checkouts, 16 versioned modules, and two local fixtures."
+    ) in prepare_doc
+
+    for name in manifests:
+        for entry in _manifest_cases(dogfood_dir / name):
+            verify_policy(entry, dogfood_dir)
+            if "codeberg.org" in entry.upstream or "codeberg.org" in entry.module:
+                assert entry.source_kind == "module"
+                Pin.parse(entry.module, entry.version)
+                assert len(entry.revision) == 40
+                assert entry.sum.startswith("h1:")
