@@ -23,6 +23,9 @@ runtime metadata without retaining runtime `reflect` descriptors or linking
 | `comptime.Comparable[T]()` | untyped `bool` | Mirrors `reflect.TypeFor[T]().Comparable()` across basic, pointer, channel, interface, array, struct, option, and tuple types. |
 | `comptime.NumField[T]()` | untyped `int` | Mirrors `reflect.TypeFor[T]().NumField()` on struct (and tuple) underlying types; rejects non-struct concrete types with `[comptime::not_struct]`. |
 
+**Option type arguments (`T?`)**:
+- Every `comptime` generic call and type form (`TypeName`, `TypeString`, `PkgPath`, `Comparable`, `NumField`, `SizeOf`, `AlignOf`, `HasPointers`, `HasUnexported`, `Len`, `Elem`, `IsStruct`, `IsArray`, `IsInterface`, `IsPointer`, `IsSlice`, `IsMap`, `TypeOf`, and `Fields`) resolves postfix LoGOs option syntax (`T?`) via `syntax.LogosTypeArguments` before unpacking type arguments.
+
 **Positions and `logos eject` lowering**:
 - Concrete type arguments evaluate eagerly in any expression or `const`
   initializer and lower directly to Go constant literals during `logos eject`.

@@ -85,6 +85,7 @@ func (check *Checker) logosComptimeElemType(e *syntax.IndexExpr) (Type, bool) {
 		check.error(syntax.StartPos(e), InvalidPkgUse, "[comptime::runtime_use] comptime.Elem is compile-time only")
 		return Typ[Invalid], true
 	}
+	syntax.LogosTypeArguments(e)
 	targs := syntax.UnpackListExpr(e.Index)
 	if len(targs) != 1 {
 		check.errorf(e.Index, WrongTypeArgCount, "comptime.Elem takes exactly one type argument, have %d", len(targs))

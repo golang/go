@@ -26,6 +26,9 @@ func (check *Checker) logosLayoutCall(x *operand, call *syntax.CallExpr, fname s
 	if !ok || len(call.ArgList) != 0 {
 		return false
 	}
+	if check.conf.Logos {
+		syntax.LogosTypeArguments(idx)
+	}
 	targs := syntax.UnpackListExpr(idx.Index)
 	if len(targs) != 1 {
 		return false

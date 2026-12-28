@@ -95,6 +95,9 @@ func (check *Checker) logosTypeKind(x *operand, call *syntax.CallExpr, name stri
 	if !ok || len(call.ArgList) != 0 {
 		return false
 	}
+	if check.conf.Logos {
+		syntax.LogosTypeArguments(idx)
+	}
 	targs := syntax.UnpackListExpr(idx.Index)
 	if len(targs) != 1 {
 		return false
@@ -183,6 +186,9 @@ func (check *Checker) logosTypeOfCall(x *operand, call *syntax.CallExpr) bool {
 	idx, ok := call.Fun.(*syntax.IndexExpr)
 	if !ok || len(call.ArgList) != 0 {
 		return false
+	}
+	if check.conf.Logos {
+		syntax.LogosTypeArguments(idx)
 	}
 	targs := syntax.UnpackListExpr(idx.Index)
 	if len(targs) != 1 {

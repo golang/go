@@ -1,0 +1,65 @@
+// run
+
+package main
+
+import "comptime"
+
+type pair struct {
+	A int
+	b int
+}
+
+func probe[T any]() int {
+	type E = comptime.Elem[[3](int64?)]
+	var x E = 9
+	n := comptime.SizeOf[int64?]() + comptime.AlignOf[int64?]() + comptime.Len[[3](int64?)]() + int(x ?? 0)
+	if comptime.HasPointers[int64?]() {
+		panic("int64? should have no pointers")
+	}
+	if !comptime.HasPointers[*int64?]() {
+		panic("*int64? should have pointers")
+	}
+	if !comptime.HasUnexported[pair?]() {
+		panic("pair? should report unexported fields")
+	}
+	const if comptime.IsStruct[pair?]() {
+		panic("wrapped pair? should not satisfy IsStruct")
+	}
+	const if comptime.IsInterface[error?]() {
+		panic("wrapped error? should not satisfy IsInterface")
+	}
+	const if comptime.IsPointer[*int64?]() {
+		panic("(*int64)? option should not satisfy IsPointer")
+	}
+	const if !comptime.IsPointer[*(int64?)]() {
+		panic("*(int64?) pointer should satisfy IsPointer")
+	}
+	const if !comptime.IsSlice[[](int64?)]() {
+		panic("[](int64?) should satisfy IsSlice")
+	}
+	const if !comptime.IsMap[map[string](int64?)]() {
+		panic("map[string](int64?) should satisfy IsMap")
+	}
+	const if comptime.IsArray[[2]int64?]() {
+		panic("([2]int64)? option should not satisfy IsArray")
+	}
+	const if !comptime.IsArray[[2](int64?)]() {
+		panic("[2](int64?) should satisfy IsArray")
+	}
+	const if comptime.TypeOf[int64?]() == comptime.TypeOf[T]() {
+		n += 100
+	}
+	return n
+}
+
+func main() {
+	gotOpt := probe[int64?]()
+	// SizeOf[int64?]=16 + AlignOf[int64?]=8 + Len=3 + 9 + 100 = 136
+	if gotOpt != 136 {
+		panic(gotOpt)
+	}
+	gotPlain := probe[int64]()
+	if gotPlain != 36 {
+		panic(gotPlain)
+	}
+}

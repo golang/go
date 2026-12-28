@@ -285,6 +285,9 @@ func (check *Checker) logosConstForRange(s *syntax.ConstForStmt, info *LogosCons
 	if !ok {
 		return bad(s.Range.Pos(), "const for range must be comptime.Fields[T]()")
 	}
+	if check.conf.Logos {
+		syntax.LogosTypeArguments(idx)
+	}
 	targs := syntax.UnpackListExpr(idx.Index)
 	if len(targs) != 1 {
 		return bad(s.Range.Pos(), "const for range must be comptime.Fields[T]()")
