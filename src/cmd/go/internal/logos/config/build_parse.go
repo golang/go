@@ -14,6 +14,13 @@ func (p *parser) parseBoolValue(key string, valStart int) error {
 		return p.errorf(start, "want boolean for key %q", key)
 	}
 	v := tok == "true"
-	p.file.Build.Arena = &v
+	switch key {
+	case "arena":
+		p.file.Build.Arena = &v
+	case "preemptible_loops":
+		p.file.Build.PreemptibleLoops = &v
+	case "wasm_loader":
+		p.file.Build.WasmLoader = &v
+	}
 	return nil
 }

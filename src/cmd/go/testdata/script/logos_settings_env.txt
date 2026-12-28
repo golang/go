@@ -58,6 +58,15 @@ env GOEXPERIMENT=nopreemptibleloops
 logos env GOEXPERIMENT
 stdout '^nopreemptibleloops,logosarena$'
 env GOEXPERIMENT=
+logos -C ../wasmoptout env GOEXPERIMENT
+stdout '^logosarena$'
+cd ../wasmoptout
+logos env GOEXPERIMENT
+stdout '^logosarena$'
+env GOEXPERIMENT=preemptibleloops
+logos env GOEXPERIMENT
+stdout '^preemptibleloops,logosarena$'
+env GOEXPERIMENT=
 env GOOS=
 env GOARCH=
 cd ..
@@ -178,6 +187,22 @@ package main
 import "fmt"
 
 func main() { fmt.Println("wasm") }
+
+-- wasmoptout/go.mod --
+module example.com/wasmoptout
+
+go 1.27
+
+-- wasmoptout/logos.toml --
+[build]
+preemptible_loops = false
+
+-- wasmoptout/main.lgo --
+package main
+
+import "fmt"
+
+func main() { fmt.Println("wasmoptout") }
 
 -- opt/go.mod --
 module example.com/optenv

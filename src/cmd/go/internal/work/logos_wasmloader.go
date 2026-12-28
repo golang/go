@@ -15,7 +15,8 @@ import (
 )
 
 func addWasmLoaderFlag(fs *flag.FlagSet) {
-	fs.BoolVar(&settings.CommandLine.WasmLoader, "wasm-loader", true, "")
+	settings.CommandLine.WasmLoader = true
+	fs.Var(settings.WasmLoaderFlag(&settings.CommandLine), "wasm-loader", "")
 }
 
 // writeWasmLoader writes the host loader beside the .wasm output of the

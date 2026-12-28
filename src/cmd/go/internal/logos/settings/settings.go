@@ -27,19 +27,20 @@ type Env struct {
 
 // Flags is every input of Load that is not a logos.toml.
 type Flags struct {
-	Logos        bool
-	Env          Env
-	Roots        []string
-	Opt          string
-	OptSet       bool
-	Pedantic     bool
-	PedanticSet  bool
-	JSON         bool
-	WasmLoader   bool
-	WasmFeatures string
-	LintCmd      bool
-	RaceRuntime  bool
-	GOROOTSrc    string
+	Logos         bool
+	Env           Env
+	Roots         []string
+	Opt           string
+	OptSet        bool
+	Pedantic      bool
+	PedanticSet   bool
+	JSON          bool
+	WasmLoader    bool
+	WasmLoaderSet bool
+	WasmFeatures  string
+	LintCmd       bool
+	RaceRuntime   bool
+	GOROOTSrc     string
 }
 
 // CommandLine is the storage the flag-registration hook lines bind to.
@@ -68,6 +69,7 @@ type Settings struct {
 	Experiment                string
 	Pedantic                  config.PedanticMode
 	JSON, WasmLoader, LintCmd bool
+	PreemptibleLoops          *bool
 	WasmFeatures              string
 }
 
@@ -126,6 +128,10 @@ func Load(modRoot string, flags Flags) (*Settings, error) {
 		return s, err
 	}
 	s.Module = m
+	if !flags.WasmLoaderSet && f.Build.WasmLoader != nil {
+		s.WasmLoader = *f.Build.WasmLoader
+	}
+	s.PreemptibleLoops = f.Build.PreemptibleLoops
 	s.GOAMD64, s.GOARM64 = archLevels(f, flags.Env)
 	roots := flags.Roots
 	if len(roots) == 0 && modRoot != "" {
@@ -234,6 +240,27 @@ func PedanticFlag(f *Flags) flag.Value {
 // the flag is parsed.
 func WasmFeaturesFlag(f *Flags) flag.Value {
 	return wasmFeaturesFlag{f}
+}
+
+// WasmLoaderFlag returns the --wasm-loader flag value storing into f while
+// recording explicit presence so it overrides logos.toml wasm_loader.
+func WasmLoaderFlag(f *Flags) flag.Value {
+	return wasmLoaderFlag{f}
+}
+
+type wasmLoaderFlag struct{ f *Flags }
+
+func (w wasmLoaderFlag) IsBoolFlag() bool { return true }
+
+func (w wasmLoaderFlag) String() string { return strconv.FormatBool(w.f.WasmLoader) }
+
+func (w wasmLoaderFlag) Set(s string) error {
+	v, err := strconv.ParseBool(s)
+	if err != nil {
+		return err
+	}
+	w.f.WasmLoader, w.f.WasmLoaderSet = v, true
+	return nil
 }
 
 var wasmFeatureNames = []string{"stack-switching"}

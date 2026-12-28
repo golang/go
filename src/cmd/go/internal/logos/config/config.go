@@ -61,6 +61,12 @@ type Build struct {
 	// Arena enables the arena experiment (GOEXPERIMENT=logosarena)
 	// for the build. Nil means the default, which is true.
 	Arena *bool
+	// PreemptibleLoops controls the default GOARCH=wasm preemptibleloops
+	// experiment when GOEXPERIMENT does not mention it. Nil means true.
+	PreemptibleLoops *bool
+	// WasmLoader controls default emission of <out>.loader.mjs on wasm builds
+	// when --wasm-loader is not explicitly passed. Nil means true.
+	WasmLoader *bool
 }
 
 // Capabilities holds the [capabilities] table (M12): severity keys, each one
@@ -150,6 +156,20 @@ func (f *File) Format() []byte {
 			b.WriteString("arena = true\n")
 		} else {
 			b.WriteString("arena = false\n")
+		}
+	}
+	if f.Build.PreemptibleLoops != nil {
+		if *f.Build.PreemptibleLoops {
+			b.WriteString("preemptible_loops = true\n")
+		} else {
+			b.WriteString("preemptible_loops = false\n")
+		}
+	}
+	if f.Build.WasmLoader != nil {
+		if *f.Build.WasmLoader {
+			b.WriteString("wasm_loader = true\n")
+		} else {
+			b.WriteString("wasm_loader = false\n")
 		}
 	}
 	writeCapabilities(&b, f.Capabilities)

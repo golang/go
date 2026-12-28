@@ -30,15 +30,18 @@ func withArenaState(t *testing.T, logos bool, userExperiment string) {
 	t.Helper()
 	oldLogos, oldRaw, oldInit := Logos, RawGOEXPERIMENT, logosInitGOEXPERIMENT
 	oldChanged := CGOChanged
+	oldPreempt := logosPreemptibleLoops
 	oldTags := slices.Clone(BuildContext.ToolTags)
 	t.Setenv("GOEXPERIMENT", userExperiment)
 	t.Cleanup(func() {
 		Logos, RawGOEXPERIMENT, logosInitGOEXPERIMENT = oldLogos, oldRaw, oldInit
 		CGOChanged = oldChanged
+		logosPreemptibleLoops = oldPreempt
 		BuildContext.ToolTags = oldTags
 		recomputeExperiment()
 	})
 	Logos = logos
+	logosPreemptibleLoops = nil
 	RawGOEXPERIMENT = userExperiment
 	logosInitGOEXPERIMENT = userExperiment
 	recomputeExperiment()
@@ -133,18 +136,56 @@ func TestApplyLogosEnvWasmDefault(t *testing.T) {
 	}
 }
 
+func TestApplyLogosEnvWasmPreemptibleOptOut(t *testing.T) {
+	withArenaState(t, true, "")
+	oldGoarch := Goarch
+	Goarch = "wasm"
+	t.Cleanup(func() { Goarch = oldGoarch; recomputeExperiment() })
+	recomputeExperiment()
+
+	// First enable via default (as main.invoke MkEnv in a default module does),
+	// then re-apply with PreemptibleLoops=false without calling settings.SetCurrent
+	// (as `logos env GOEXPERIMENT` or `logos -C sub env GOEXPERIMENT` does).
+	ApplyLogosEnv(&settings.Settings{Logos: true, Experiment: "logosarena"})
+	if !Experiment.PreemptibleLoops {
+		t.Fatal("precondition: wasm default did not enable preemptibleloops")
+	}
+	off := false
+	ApplyLogosEnv(&settings.Settings{Logos: true, Experiment: "logosarena", PreemptibleLoops: &off})
+	if Experiment.PreemptibleLoops || RawGOEXPERIMENT != "logosarena" || preemptibleTagCount() != 0 {
+		t.Fatalf("after preemptible_loops=false apply: PreemptibleLoops=%v Raw=%q tags=%d, want off",
+			Experiment.PreemptibleLoops, RawGOEXPERIMENT, preemptibleTagCount())
+	}
+	if got := os.Getenv("GOEXPERIMENT"); got != "logosarena" {
+		t.Fatalf("process GOEXPERIMENT = %q, want logosarena", got)
+	}
+
+	// Explicit user GOEXPERIMENT=preemptibleloops overrides preemptible_loops=false.
+	withArenaState(t, true, "preemptibleloops")
+	Goarch = "wasm"
+	recomputeExperiment()
+	ApplyLogosEnv(&settings.Settings{Logos: true, Experiment: "preemptibleloops,logosarena", PreemptibleLoops: &off})
+	if !Experiment.PreemptibleLoops || RawGOEXPERIMENT != "preemptibleloops,logosarena" {
+		t.Fatalf("explicit user override: PreemptibleLoops=%v Raw=%q, want preemptibleloops,logosarena",
+			Experiment.PreemptibleLoops, RawGOEXPERIMENT)
+	}
+}
+
 func withPreemptibleState(t *testing.T, logos bool, goarch, userExperiment string) {
 	t.Helper()
 	oldLogos, oldRaw, oldInit, oldGoarch := Logos, RawGOEXPERIMENT, logosInitGOEXPERIMENT, Goarch
+	oldPreempt := logosPreemptibleLoops
 	oldTags := slices.Clone(BuildContext.ToolTags)
 	oldEnv := os.Getenv("GOEXPERIMENT")
 	t.Cleanup(func() {
 		Logos, RawGOEXPERIMENT, logosInitGOEXPERIMENT, Goarch = oldLogos, oldRaw, oldInit, oldGoarch
+		logosPreemptibleLoops = oldPreempt
 		BuildContext.ToolTags = oldTags
 		os.Setenv("GOEXPERIMENT", oldEnv)
 		recomputeExperiment()
 	})
 	Logos = logos
+	logosPreemptibleLoops = nil
 	Goarch = goarch
 	RawGOEXPERIMENT = userExperiment
 	logosInitGOEXPERIMENT = userExperiment

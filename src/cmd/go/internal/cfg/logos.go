@@ -172,7 +172,7 @@ var logosZigTargets = map[string]string{
 	"linux/sparc64":   "sparc64-linux-musl",
 	"netbsd/386":      "x86-netbsd",
 	"netbsd/amd64":    "x86_64-netbsd",
-	"netbsd/arm":      "arm-netbsd",
+	"netbsd/arm":     "arm-netbsd",
 	"netbsd/arm64":    "aarch64-netbsd",
 	"openbsd/386":     "x86-openbsd",
 	"openbsd/amd64":   "x86_64-openbsd",
@@ -206,6 +206,7 @@ func ApplyLogosEnv(s *settings.Settings) {
 		BuildContext.CgoEnabled = s.Cgo.Enabled
 	}
 	CGOChanged = s.Cgo.Changed
+	logosPreemptibleLoops = s.PreemptibleLoops
 	logosApplyRawExperiment(s.Experiment)
 	RefreshLogosPreemptible()
 }

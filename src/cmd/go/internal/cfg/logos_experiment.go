@@ -36,11 +36,13 @@ func logosApplyRawExperiment(raw string) {
 	}
 }
 
+var logosPreemptibleLoops *bool
+
 func RefreshLogosPreemptible() {
 	if ExperimentErr != nil {
 		return
 	}
-	if raw, ok := settings.PreemptibleDefault(RawGOEXPERIMENT, logosInitGOEXPERIMENT, Experiment.PreemptibleLoops, Logos, Goarch); ok {
+	if raw, ok := settings.PreemptibleDefaultWith(RawGOEXPERIMENT, logosInitGOEXPERIMENT, Experiment.PreemptibleLoops, Logos, Goarch, logosPreemptibleLoops); ok {
 		logosApplyRawExperiment(raw)
 	}
 }
