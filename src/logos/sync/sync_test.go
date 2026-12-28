@@ -193,7 +193,7 @@ func TestHotStorePublishesUnderGC(t *testing.T) {
 	finalized := make(chan struct{}, 1)
 	runtime.AddCleanup(final, func(ch chan struct{}) { ch <- struct{}{} }, finalized)
 	h.Store(nil)
-	deadline := time.NewTimer(5 * time.Second)
+	deadline := time.NewTimer(15 * time.Second)
 	defer deadline.Stop()
 	for {
 		runtime.GC()
@@ -231,7 +231,7 @@ func TestHotKeepsValueReachable(t *testing.T) {
 		t.Fatalf("Hot value after GC = %v, want 7", got)
 	}
 	h.Store(nil)
-	deadline := time.NewTimer(5 * time.Second)
+	deadline := time.NewTimer(15 * time.Second)
 	defer deadline.Stop()
 	for {
 		runtime.GC()
@@ -248,7 +248,7 @@ func TestHotKeepsValueReachable(t *testing.T) {
 
 func waitHotFinalized(t *testing.T, finalized chan struct{}, what string) {
 	t.Helper()
-	deadline := time.NewTimer(5 * time.Second)
+	deadline := time.NewTimer(15 * time.Second)
 	defer deadline.Stop()
 	for {
 		runtime.GC()

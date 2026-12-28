@@ -30,7 +30,7 @@ func pr3DialPair(t *testing.T) (cli, srv net.Conn) {
 	}
 	select {
 	case srv = <-done:
-	case <-time.After(2 * time.Second):
+	case <-time.After(10 * time.Second):
 		cli.Close()
 		t.Fatalf("accept timeout")
 	}

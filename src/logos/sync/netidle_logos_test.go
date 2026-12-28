@@ -7,6 +7,7 @@
 package sync_test
 
 import (
+	"internal/race"
 	"net"
 	"runtime"
 	"runtime/debug"
@@ -26,10 +27,13 @@ const (
 // TestLogosIdleConnectionsHeapGrowth pins SPEC Sec 17 #21: the build uses
 // standard netpoll with no per-connection pinned buffer, so ten thousand
 // idle loopback TCP connections grow the heap by less than 1 KB each.
-// It skips under -short and when the file limit cannot cover both ends.
+// It skips under -short, under -race, and when the file limit cannot cover both ends.
 func TestLogosIdleConnectionsHeapGrowth(t *testing.T) {
 	if testing.Short() {
 		t.Skip("needs 10000 idle loopback TCP connections; run without -short")
+	}
+	if race.Enabled {
+		t.Skip("skipping heap growth bound under -race; race instrumentation adds per-connection overhead")
 	}
 	defer debug.SetGCPercent(debug.SetGCPercent(-1))
 	ensureIdleConnFileLimit(t)

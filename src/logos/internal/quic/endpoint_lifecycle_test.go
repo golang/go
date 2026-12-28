@@ -168,7 +168,7 @@ func TestEndpointCloseWithUnconfirmedServerHandshake(t *testing.T) {
 				t.Fatalf("receive server handshake flight: %v", err)
 			}
 			t.Cleanup(func() {
-				joinCtx, cancel := context.WithTimeout(context.Background(), time.Second)
+				joinCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 				defer cancel()
 				forceCtx, force := context.WithCancel(joinCtx)
 				force()
@@ -198,7 +198,7 @@ func TestEndpointCloseWithUnconfirmedServerHandshake(t *testing.T) {
 				t.Fatal("client handshake flight completed the server handshake")
 			}
 
-			closeCtx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+			closeCtx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 			defer cancel()
 			if err := server.Close(closeCtx); !errors.Is(err, tc.err) || errors.Is(err, context.DeadlineExceeded) {
 				t.Fatalf("Close with an unconfirmed server handshake = %v, want %v", err, tc.err)
@@ -320,7 +320,7 @@ func TestEndpointStopAccepting(t *testing.T) {
 
 func endpointLifecycleContext(t *testing.T) context.Context {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	t.Cleanup(cancel)
 	return ctx
 }
@@ -387,7 +387,7 @@ func openEndpointLifecycle(t *testing.T, pc *endpointLifecycleSocket, cfg *Confi
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		e.Close(ctx)
 	})

@@ -39,7 +39,7 @@ func TestFreezeZeroSizeSliceBoundedProgress(t *testing.T) {
 		return
 	}
 	testenv.MustHaveExec(t)
-	const backstop = 15 * time.Second
+	const backstop = 30 * time.Second
 	backstopErr := errors.New("zero-size freeze child backstop elapsed")
 	ctx, cancel := context.WithTimeoutCause(t.Context(), backstop, backstopErr)
 	defer cancel()

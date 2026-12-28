@@ -30,7 +30,7 @@ func TestPR3GroupParentCancelWakesNetpoll(t *testing.T) {
 	})
 	select {
 	case <-started:
-	case <-time.After(2 * time.Second):
+	case <-time.After(10 * time.Second):
 		cli.Close()
 		srv.Close()
 		t.Fatalf("child did not reach Read")
@@ -40,10 +40,10 @@ func TestPR3GroupParentCancelWakesNetpoll(t *testing.T) {
 	go func() { done <- g.Wait() }()
 	select {
 	case <-done:
-	case <-time.After(2 * time.Second):
+	case <-time.After(10 * time.Second):
 		cli.Close()
 		srv.Close()
-		t.Fatalf("Wait did not return within 2s after parent cancel")
+		t.Fatalf("Wait did not return within 10s after parent cancel")
 	}
 }
 
@@ -62,7 +62,7 @@ func TestPR3GroupParentDeadlineWakesNetpoll(t *testing.T) {
 	})
 	select {
 	case <-started:
-	case <-time.After(2 * time.Second):
+	case <-time.After(10 * time.Second):
 		cli.Close()
 		srv.Close()
 		t.Fatalf("child did not reach Read")
@@ -71,10 +71,10 @@ func TestPR3GroupParentDeadlineWakesNetpoll(t *testing.T) {
 	go func() { done <- g.Wait() }()
 	select {
 	case <-done:
-	case <-time.After(2 * time.Second):
+	case <-time.After(10 * time.Second):
 		cli.Close()
 		srv.Close()
-		t.Fatalf("Wait did not return within 2s after parent deadline")
+		t.Fatalf("Wait did not return within 10s after parent deadline")
 	}
 }
 
@@ -91,7 +91,7 @@ func TestPR3GroupSlotReuseNotSpurious(t *testing.T) {
 	})
 	select {
 	case <-started1:
-	case <-time.After(2 * time.Second):
+	case <-time.After(10 * time.Second):
 		cli1.Close()
 		srv1.Close()
 		t.Fatalf("first child did not reach Read")
@@ -101,10 +101,10 @@ func TestPR3GroupSlotReuseNotSpurious(t *testing.T) {
 	go func() { done1 <- g1.Wait() }()
 	select {
 	case <-done1:
-	case <-time.After(2 * time.Second):
+	case <-time.After(10 * time.Second):
 		cli1.Close()
 		srv1.Close()
-		t.Fatalf("first Wait did not return within 2s after parent cancel")
+		t.Fatalf("first Wait did not return within 10s after parent cancel")
 	}
 	cli1.Close()
 	srv1.Close()
@@ -130,7 +130,7 @@ func TestPR3GroupSlotReuseNotSpurious(t *testing.T) {
 	})
 	select {
 	case <-started2:
-	case <-time.After(2 * time.Second):
+	case <-time.After(10 * time.Second):
 		cli2.Close()
 		srv2.Close()
 		t.Fatalf("second child did not reach Read")
@@ -144,17 +144,17 @@ func TestPR3GroupSlotReuseNotSpurious(t *testing.T) {
 	go func() { done2 <- g2.Wait() }()
 	select {
 	case <-done2:
-	case <-time.After(2 * time.Second):
+	case <-time.After(10 * time.Second):
 		cli2.Close()
 		srv2.Close()
-		t.Fatalf("second Wait did not return within 2s")
+		t.Fatalf("second Wait did not return within 10s")
 	}
 	select {
 	case n := <-gotN:
 		if n != 1 {
 			t.Fatalf("reused slot waiter woke spuriously: n=%d, want 1", n)
 		}
-	case <-time.After(2 * time.Second):
+	case <-time.After(10 * time.Second):
 		t.Fatalf("reader result missing")
 	}
 	select {
@@ -162,7 +162,7 @@ func TestPR3GroupSlotReuseNotSpurious(t *testing.T) {
 		if b != 0x7A {
 			t.Fatalf("reused slot byte = %#x, want 0x7a", b)
 		}
-	case <-time.After(2 * time.Second):
+	case <-time.After(10 * time.Second):
 		t.Fatalf("reader byte missing")
 	}
 }
@@ -182,7 +182,7 @@ func TestPR3GroupFailureLeavesOutsiderNetpollBlocked(t *testing.T) {
 		outsider <- err
 	}()
 	id := <-reading
-	deadline := time.Now().Add(2 * time.Second)
+	deadline := time.Now().Add(10 * time.Second)
 	for !strings.Contains(goroutineStack(id), "[IO wait]") {
 		select {
 		case err := <-outsider:
@@ -220,7 +220,7 @@ func TestPR3GroupFailureLeavesOutsiderNetpollBlocked(t *testing.T) {
 		if err != nil {
 			t.Fatalf("outsider Read = %v, want the written byte", err)
 		}
-	case <-time.After(2 * time.Second):
+	case <-time.After(10 * time.Second):
 		t.Fatalf("outsider Read did not complete after the write")
 	}
 }

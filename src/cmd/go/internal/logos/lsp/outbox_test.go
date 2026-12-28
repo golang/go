@@ -130,6 +130,7 @@ type gatedWriter struct {
 	mu      sync.Mutex
 	written int
 	gate    chan struct{}
+	wrote   chan struct{}
 	quit    chan struct{}
 	total   int
 	all     chan struct{}
@@ -145,10 +146,23 @@ func (g *gatedWriter) Write(b []byte) (int, error) {
 	g.written++
 	n := g.written
 	g.mu.Unlock()
+	select {
+	case g.wrote <- struct{}{}:
+	default:
+	}
 	if n == g.total {
 		close(g.all)
 	}
 	return len(b), nil
+}
+
+func (g *gatedWriter) awaitWrite(t *testing.T) {
+	t.Helper()
+	select {
+	case <-g.wrote:
+	case <-time.After(waitLimit):
+		t.Fatal("gated write did not complete")
+	}
 }
 
 func (g *gatedWriter) count() int {
@@ -159,7 +173,13 @@ func (g *gatedWriter) count() int {
 
 func TestSlowPeerBurstRestartsStallTimer(t *testing.T) {
 	total := 4 * outboxCap
-	g := &gatedWriter{gate: make(chan struct{}, 1), quit: make(chan struct{}), total: total, all: make(chan struct{})}
+	g := &gatedWriter{
+		gate:  make(chan struct{}, 1),
+		wrote: make(chan struct{}, 1),
+		quit:  make(chan struct{}),
+		total: total,
+		all:   make(chan struct{}),
+	}
 	p := newProxy(g, Options{Stderr: new(syncBuffer)})
 	t.Cleanup(func() {
 		close(g.quit)
@@ -174,13 +194,18 @@ func TestSlowPeerBurstRestartsStallTimer(t *testing.T) {
 		}
 	}()
 	g.gate <- struct{}{}
-	for range 3 {
+	g.awaitWrite(t)
+	// Six quarter-stall intervals span 1.5x outboxStall overall so an
+	// initial stall timer would expire, while synchronizing on each
+	// delivered frame leaves 0.75x outboxStall of scheduling headroom per step.
+	for range 6 {
 		select {
-		case <-time.After(outboxStall / 2):
+		case <-time.After(outboxStall / 4):
 		case <-done:
 			t.Fatal("send finished while the writer was gated")
 		}
 		g.gate <- struct{}{}
+		g.awaitWrite(t)
 		if err := p.sendError(); err != nil {
 			t.Fatalf("stall timer did not restart on delivered frames: %v", err)
 		}

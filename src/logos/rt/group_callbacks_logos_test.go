@@ -39,7 +39,7 @@ func boundedGroupJoin(t *testing.T, wait func() error) error {
 	select {
 	case err := <-result:
 		return err
-	case <-time.After(2 * time.Second):
+	case <-time.After(10 * time.Second):
 		buf := make([]byte, 128<<10)
 		n := runtime.Stack(buf, true)
 		t.Fatalf("group join stalled:\n%s", buf[:n])

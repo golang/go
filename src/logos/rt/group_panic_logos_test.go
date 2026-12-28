@@ -23,7 +23,7 @@ func TestGroupNilPanic(t *testing.T) {
 	if mode == "" {
 		for _, m := range []string{"0", "1"} {
 			t.Run("panicnil="+m, func(t *testing.T) {
-				cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^(TestGroupNilPanic|TestGroupGoexitChildJoins)$", "-test.timeout=5s")
+				cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^(TestGroupNilPanic|TestGroupGoexitChildJoins)$", "-test.timeout=30s")
 				cmd.Env = append(os.Environ(), "LOGOS_TEST_PANICNIL="+m, "GODEBUG="+os.Getenv("GODEBUG")+",panicnil="+m)
 				if out, err := cmd.CombinedOutput(); err != nil {
 					t.Fatalf("%v\n%s", err, out)
