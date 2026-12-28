@@ -6,6 +6,7 @@ package pkgbits
 
 import (
 	"encoding/binary"
+	"fmt"
 	"internal/testenv"
 	"strings"
 	"testing"
@@ -23,6 +24,9 @@ func TestDecoderOffsets(t *testing.T) {
 			t.Fatalf("version %d: incorrect fingerprint, element count or sync flag", v)
 		}
 		for k, elems := range pw.elems {
+			if got := pr.NumElems(SectionKind(k)); got != len(elems) {
+				t.Errorf("version %d, section %d: got %d elements, want %d", v, k, got, len(elems))
+			}
 			for i, want := range elems {
 				if got := pr.DataIdx(SectionKind(k), RelElemIdx(i)); got != want {
 					t.Errorf("version %d, section %d, element %d: got %q, want %q", v, k, i, got, want)
@@ -61,15 +65,40 @@ func TestDecoderRejectsInvalidTable(t *testing.T) {
 			NewPkgDecoder("p", bad)
 		})
 	}
-	pr := NewPkgDecoder("p", input)
-	t.Run("negative section index", func(t *testing.T) {
-		defer func() {
-			if recover() == nil {
-				t.Fatal("accepted negative relative element index")
-			}
-		}()
-		pr.AbsIdx(SectionMeta, -1)
-	})
+}
+
+func TestAbsIdxBounds(t *testing.T) {
+	pw := NewPkgEncoder(V5, -1)
+	pw.StringIdx("x")
+	pw.elems[SectionMeta] = []string{"a", "b"}
+	var data strings.Builder
+	pw.DumpTo(&data)
+	pr := NewPkgDecoder("p", data.String())
+	for i := range 2 {
+		if got := pr.AbsIdx(SectionMeta, RelElemIdx(i)); got != i+1 {
+			t.Errorf("AbsIdx(SectionMeta, %d) = %d, want %d", i, got, i+1)
+		}
+	}
+	// The diagnostic lists cumulative counts in their on-disk order.
+	var ends [numRelocs]uint32
+	var total uint32
+	for k, elems := range pw.elems {
+		total += uint32(len(elems))
+		ends[k] = total
+	}
+	// Adding the section start to MaxInt32 would wrap on a 32-bit host.
+	for _, idx := range []RelElemIdx{-1, 2, 1<<31 - 1} {
+		t.Run(fmt.Sprint(idx), func(t *testing.T) {
+			defer func() {
+				want := fmt.Sprintf("%v:%v is out of bounds; %v", SectionMeta, idx, ends)
+				got, ok := recover().(error)
+				if !ok || got.Error() != want {
+					t.Errorf("panic = %v, want %q", got, want)
+				}
+			}()
+			pr.AbsIdx(SectionMeta, idx)
+		})
+	}
 }
 
 func TestNewPkgDecoderAllocs(t *testing.T) {

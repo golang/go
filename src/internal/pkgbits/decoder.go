@@ -41,12 +41,9 @@ type PkgDecoder struct {
 	// into elemData, in absolute element order.
 	elemEnds string
 
-	// elemEndsEnds stores the index-offset end positions of relocation
-	// sections within elemEnds.
-	//
-	// For example, section K's end positions start at elemEndsEnds[K-1]
-	// (or 0, if K==0) and end at elemEndsEnds[K].
-	elemEndsEnds [numRelocs]uint32
+	// Section k occupies [sections[k], sections[k+1]) in absolute
+	// element order. The first zero is implicit in the input.
+	sections [numRelocs + 1]uint32
 
 	scratchRelocEnt []RefTableEntry
 }
@@ -83,18 +80,15 @@ func NewPkgDecoder(pkgPath, input string) PkgDecoder {
 		pr.sync = readUint32()&flagSyncMarkers != 0
 	}
 
-	var prev uint32
-	for i := range pr.elemEndsEnds {
-		end := readUint32()
-		assert(end >= prev)
-		pr.elemEndsEnds[i] = end
-		prev = end
+	for i := range numRelocs {
+		pr.sections[i+1] = readUint32()
+		assert(pr.sections[i] <= pr.sections[i+1])
 	}
 
 	// Keep offsets in the input so unused elements cost no decoding work.
 	// Check the byte count in uint64 so it cannot wrap on 32-bit hosts.
 	const fingerprintSize = 8
-	tableSize := uint64(pr.elemEndsEnds[numRelocs-1]) * 4
+	tableSize := uint64(pr.sections[numRelocs]) * 4
 	assert(tableSize > 0 && tableSize+fingerprintSize <= uint64(len(input)))
 	pr.elemEnds, pr.elemData = input[:tableSize], input[tableSize:]
 	_, end := pr.elemBounds(pr.TotalElems() - 1)
@@ -105,11 +99,7 @@ func NewPkgDecoder(pkgPath, input string) PkgDecoder {
 
 // NumElems returns the number of elements in section k.
 func (pr *PkgDecoder) NumElems(k SectionKind) int {
-	count := int(pr.elemEndsEnds[k])
-	if k > 0 {
-		count -= int(pr.elemEndsEnds[k-1])
-	}
-	return count
+	return int(pr.sections[k+1] - pr.sections[k])
 }
 
 // TotalElems returns the total number of elements across all sections.
@@ -137,17 +127,23 @@ func (pr *PkgDecoder) Fingerprint() [8]byte {
 // AbsIdx returns the absolute index for the given (section, index)
 // pair.
 func (pr *PkgDecoder) AbsIdx(k SectionKind, idx RelElemIdx) int {
-	if idx < 0 {
-		panicf("%v:%v is out of bounds; %v", k, idx, pr.elemEndsEnds)
+	// Check before adding the section start, which can overflow int on
+	// 32-bit hosts. The unsigned comparison also rejects negative indices.
+	if uint(idx) >= uint(pr.NumElems(k)) {
+		panic(indexError{k, idx, pr.sections})
 	}
-	absIdx := int(idx)
-	if k > 0 {
-		absIdx += int(pr.elemEndsEnds[k-1])
-	}
-	if absIdx >= int(pr.elemEndsEnds[k]) {
-		panicf("%v:%v is out of bounds; %v", k, idx, pr.elemEndsEnds)
-	}
-	return absIdx
+	return int(pr.sections[k]) + int(idx)
+}
+
+// Keep diagnostic formatting out of the inlined lookup.
+type indexError struct {
+	section  SectionKind
+	index    RelElemIdx
+	sections [numRelocs + 1]uint32
+}
+
+func (e indexError) Error() string {
+	return fmt.Sprintf("%v:%v is out of bounds; %v", e.section, e.index, e.sections[1:])
 }
 
 // DataIdx returns the raw element bitstream for the given (section,
