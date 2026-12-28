@@ -8,6 +8,8 @@ import (
 	"container/list"
 	"encoding/binary"
 	"math"
+	"os"
+	"path/filepath"
 	"testing"
 )
 
@@ -156,10 +158,23 @@ func TestAdmissionTraceRealReserve(t *testing.T) {
 			if got != tt.want {
 				t.Errorf("replay with real reserve = %+v, want %+v", got, tt.want)
 			}
-			b := c.budget.Load()
-			b.mu.Lock()
-			committed := b.committedTracked
-			b.mu.Unlock()
+			// The replay writes no archives. All retained bytes must be
+			// represented by committed markers, with no pending writers.
+			entries, err := os.ReadDir(filepath.Join(dir, optionalPendingDirName))
+			if err != nil && !os.IsNotExist(err) {
+				t.Fatal(err)
+			}
+			var committed int64
+			for _, e := range entries {
+				m, _, err := parseOptionalMarkerName(e.Name())
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !m.committed || m.kind != optionalCopyArchive {
+					t.Fatalf("unexpected reservation after replay: %s", e.Name())
+				}
+				committed += m.payload + m.index
+			}
 			wantCommitted := got.retained + (got.retained/traceOutputBytes)*int64(entrySize)
 			if committed != wantCommitted {
 				t.Errorf("budget committed = %d, want %d (retained %d plus one entrySize per admitted key)", committed, wantCommitted, got.retained)

@@ -243,6 +243,63 @@ func TestReserveOptionalExecutableSharesTotal(t *testing.T) {
 	mustRejectWrite(t, c, wKey, 951)
 }
 
+func TestOptionalScanAtAdmission(t *testing.T) {
+	const limit = 4096
+	dir := t.TempDir()
+	c, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	scans := 0
+	measure := measuredUniqueFiles(dir)
+	if !c.configureOptionalBudgetTrial(limit, 8, func(visit func(string, int64)) error {
+		scans++
+		return measure(visit)
+	}) {
+		t.Fatal("could not configure budget")
+	}
+	if _, _, err := c.PutOptional(admissionKey(1), noVerifyReadSeeker{bytes.NewReader([]byte("archive"))}); err != nil {
+		t.Fatal(err)
+	}
+	if scans != 1 {
+		t.Errorf("scans after successful write = %d, want 1", scans)
+	}
+
+	// Another writer consumes the remaining budget between admissions.
+	if _, _, err := c.Put(admissionKey(2), bytes.NewReader(make([]byte, limit))); err != nil {
+		t.Fatal(err)
+	}
+	mustRejectWrite(t, c, admissionKey(3), 1)
+	if scans != 2 {
+		t.Errorf("scans after next admission = %d, want 2", scans)
+	}
+}
+
+func BenchmarkOptionalArchiveAdmission(b *testing.B) {
+	c, err := Open(b.TempDir())
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer c.Close()
+	if !c.configureOptionalBudgetTrial(1<<20, 8, nil) {
+		b.Fatal("could not configure budget")
+	}
+	// Keep the shard population constant and force a fresh index charge.
+	key := admissionKey(1)
+	index := c.fileName(key, "a")
+	data := noVerifyReadSeeker{bytes.NewReader([]byte("archive"))}
+	b.ReportAllocs()
+	for b.Loop() {
+		if _, _, err := c.PutOptional(key, data); err != nil {
+			b.Fatal(err)
+		}
+		if err := os.Remove(index); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
 func TestPutOptionalBudgetAcrossHandles(t *testing.T) {
 	dir := t.TempDir()
 	const limit = int64(600 << 10)
@@ -910,7 +967,7 @@ func TestOptionalAllocatedFootprintUsesBlocks(t *testing.T) {
 	if measured.estimated {
 		t.Skip("filesystem does not report allocated blocks")
 	}
-	_, allocated, _, _, _, err := c.budget.Load().usageLocked(ActionID{}, unknownOutputTag)
+	_, _, allocated, _, _, _, err := c.budget.Load().usageLocked(ActionID{}, unknownOutputTag)
 	if err != nil {
 		t.Fatal(err)
 	}

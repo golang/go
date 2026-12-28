@@ -48,18 +48,17 @@ const (
 type optionalMeasure func(visit func(path string, size int64)) error
 
 type optionalBudget struct {
-	mu               sync.Mutex
-	dir              string
-	lock             *lockedfile.Mutex
-	outputLocks      [optionalOutputLockStripes]lockedfile.Mutex
-	limit            int64
-	execLimit        int64
-	measure          optionalMeasure
-	pending          int
-	committedTracked int64
-	seen             map[ActionID]struct{}
-	ring             []ActionID
-	ringHead         int
+	mu          sync.Mutex
+	dir         string
+	lock        *lockedfile.Mutex
+	outputLocks [optionalOutputLockStripes]lockedfile.Mutex
+	limit       int64
+	execLimit   int64
+	measure     optionalMeasure
+	pending     int
+	seen        map[ActionID]struct{}
+	ring        []ActionID
+	ringHead    int
 }
 
 var (
@@ -410,12 +409,7 @@ func readOptionalMarker(dir string, e fs.DirEntry) (m optionalMarker, live bool,
 	return m, true, nil
 }
 
-func (b *optionalBudget) usageLocked(key ActionID, tag string) (used, allocated, same, present int64, sighted bool, err error) {
-	used, _, allocated, same, present, sighted, err = b.usageWithExecLocked(key, tag)
-	return used, allocated, same, present, sighted, err
-}
-
-func (b *optionalBudget) usageWithExecLocked(key ActionID, tag string) (used, execUsed, allocated, same, present int64, sighted bool, err error) {
+func (b *optionalBudget) usageLocked(key ActionID, tag string) (used, execUsed, allocated, same, present int64, sighted bool, err error) {
 	dir := filepath.Join(b.dir, optionalPendingDirName)
 	entries, err := os.ReadDir(dir)
 	if err != nil && !os.IsNotExist(err) {
@@ -481,12 +475,10 @@ func (b *optionalBudget) usageWithExecLocked(key ActionID, tag string) (used, ex
 	if err != nil {
 		return 0, 0, 0, 0, 0, false, err
 	}
-	b.committedTracked = used
 	for o, c := range owners {
 		have := stored[o.tag]
 		committed := satAddInt64(max(0, c.committedPayload-have), c.committedIndex)
 		pending := satAddInt64(max(0, c.pendingPayload-have), c.pendingIndex)
-		b.committedTracked = satAddInt64(b.committedTracked, committed)
 		charge := max(pending, committed)
 		used = satAddInt64(used, charge)
 		if c.executable {
@@ -543,7 +535,7 @@ func (c *DiskCache) admitOptional(b *optionalBudget, m optionalMarker, trustedFi
 		return optionalReservation{}, false
 	}
 	defer unlock()
-	used, execUsed, allocated, same, present, sighted, err := b.usageWithExecLocked(m.key, m.tag)
+	used, execUsed, allocated, same, present, sighted, err := b.usageLocked(m.key, m.tag)
 	if err != nil {
 		return optionalReservation{}, false
 	}
@@ -619,30 +611,24 @@ func (c *DiskCache) settleOptional(b *optionalBudget, r optionalReservation, com
 		os.Remove(r.path)
 		return
 	}
-	if err := c.recordOptionalCommitLocked(b, r, actual); err != nil {
-		return
-	}
-	if _, _, _, _, _, err := b.usageLocked(r.marker.key, r.marker.tag); err != nil {
-		b.committedTracked = -1
-	}
-}
-
-func (c *DiskCache) recordOptionalCommitLocked(b *optionalBudget, r optionalReservation, actual int64) error {
+	// The next admission measures the files and outstanding charges under
+	// the same lock. A failed marker update leaves the reservation in place.
 	if r.marker.kind == optionalCopyExecutable {
 		b.removeSightingsLocked(r.marker.key)
 	}
-	_, err := os.Stat(c.fileName(r.marker.key, "a"))
+	_, err = os.Stat(c.fileName(r.marker.key, "a"))
 	if err == nil {
-		return os.Remove(r.path)
+		os.Remove(r.path)
+		return
 	}
 	if !os.IsNotExist(err) {
-		return err
+		return
 	}
 	m := r.marker
 	if m.payload > 0 {
 		m.payload = min(max(m.payload, actual), math.MaxInt64-m.index)
 	}
-	return os.Rename(r.path, filepath.Join(b.dir, optionalPendingDirName, m.name(optionalCommittedToken)))
+	os.Rename(r.path, filepath.Join(b.dir, optionalPendingDirName, m.name(optionalCommittedToken)))
 }
 
 func (c *DiskCache) reserveOptionalWrite(key ActionID, size int64) (func(bool, int64), bool) {
