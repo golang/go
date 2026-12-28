@@ -85,3 +85,62 @@ from which to recover bytes.
 motivates measuring large outputs. [Gregoriadis et al.](https://arxiv.org/abs/2610.13704)
 explain why the actual chunk sizes matter. The pilot uses a simple Gear
 model with its own parameters.
+
+## Measure Linux file allocation
+
+Use the optional test below to compare independent whole files with a
+layout that stores each unique chunk in its own file. Supply immutable
+copies only. The test creates temporary files under `TMPDIR`. Put that
+directory on the filesystem under test and leave room for the baseline
+and both layouts. The test deletes its temporary trees on completion.
+
+```sh
+: "${work:?set work to the snapshot directory}"
+d=logos-doc/measurements/cache-chunks
+mkdir -p "$work/tmp"
+go test -c -o "$work/blocks" "$d/main.go" "$d/main_test.go" "$d/layout_linux_test.go"
+TMPDIR="$work/tmp" "$work/blocks" -test.v -test.run '^TestSnapshotBlocks$' -- "$work"/before/*.a
+TMPDIR="$work/tmp" "$work/blocks" -test.v -test.run '^TestSnapshotBlocks$' -- "$work"/before/*.a "$work"/after/*.a
+```
+
+Without paths, the test uses a small file, a large file with repeated
+chunks and a duplicate input. It checks the logical estimate and reads
+each eligible output back through its manifest to verify the file digest.
+
+Each output row reports bytes. `logical` uses the existing estimate.
+The other columns sum `st_blocks * 512` after a file sync.
+
+- `whole` counts one complete file per distinct output.
+- `loose` counts unique chunk files and one manifest per eligible output.
+  Small files stay whole.
+- `retained` adds a complete copy of each eligible output to `loose`.
+  This models clients that still require every original path.
+
+### Linux pilot
+
+Go 1.27.3 linux/amd64, 4 KiB filesystem blocks. The inputs were the
+compiler, linker and cache package test binary from three independent
+before/after experiments against [dfce8d6fa3](https://github.com/gosuda/LoGOs/commit/dfce8d6fa31328a4c3d2fe53bce5b382269c0d6e).
+The overlays were [small CSE](https://github.com/gosuda/LoGOs/pull/898),
+[external driver probes](https://github.com/gosuda/LoGOs/pull/892) and
+[admission accounting](https://github.com/gosuda/LoGOs/pull/897).
+The cache test binary included the same regression tests on both sides.
+These are selected binaries, not a sample of a user's live cache.
+
+| Files | Whole | Fixed loose | Gear loose | Gear retained |
+| --- | ---: | ---: | ---: | ---: |
+| Three baseline binaries | 55,099,392 | 55,386,112 | 56,385,536 | 111,484,928 |
+| Three pairs | 110,223,360 | 109,985,792 | 103,190,528 | 213,413,888 |
+
+With one version, Gear used 2.33% more allocated space than whole files.
+With both versions, it saved 6.38% if no original was retained. Its
+logical estimate for the six files was 100,815,711 bytes. Keeping all
+originals used 93.62% more space than the whole-file baseline. Measure
+actual retention before adopting this layout.
+
+These totals exclude directory blocks, external indexes, filesystem
+metadata outside the files and restore latency. Shared extents can also
+make allocated blocks differ from physical device usage. For comparison,
+[EngFlow's LLVM study](https://blog.engflow.com/2026/07/15/reduce-llvm-build-artifact-storage-costs-by-50-with-content-defined-chunking/)
+measured remote storage growth. [LLVM's on-disk CAS](https://llvm.org/doxygen/OnDiskGraphDB_8cpp_source.html)
+can pool smaller records. Neither layout is simulated here.
