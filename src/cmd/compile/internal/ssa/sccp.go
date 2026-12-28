@@ -484,11 +484,7 @@ func (t *worklist) visitValue(val *Value) {
 			// here we take a shortcut by reusing generic rules to fold constants
 			t.latticeCells[val] = computeLattice(t.f, val, lt1.val, lt2.val)
 		} else {
-			if lt1.tag == bottom || lt2.tag == bottom {
-				t.latticeCells[val] = lattice{bottom, nil}
-			} else {
-				t.latticeCells[val] = lattice{top, nil}
-			}
+			t.latticeCells[val] = t.logosSCCPBinaryFallback(val, lt1, lt2)
 		}
 	default:
 		t.latticeCells[val] = t.logosSCCPLattice(val)

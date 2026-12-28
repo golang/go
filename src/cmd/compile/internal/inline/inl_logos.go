@@ -51,3 +51,41 @@ func logosConservativeCallCost(calleeCost, extraCost int32) int32 {
 	}
 	return calleeCost
 }
+
+func logosBigFunctionNodes(fn *ir.Func, def int) int {
+	if base.Flag.CompilingRuntime {
+		return def
+	}
+	if fn != nil && (fn.Pragma&ir.Nosplit != 0 || logosRecursiveMarks[fn]) {
+		return def
+	}
+	if base.Debug.LogosOpt > 0 {
+		return 10000
+	}
+	if base.Debug.LogosO2 > 0 {
+		return 6500
+	}
+	return def
+}
+
+func logosBigCallerMaxCost(caller, callee *ir.Func, def int32) int32 {
+	if base.Flag.CompilingRuntime {
+		return def
+	}
+	if caller != nil && (caller.Pragma&ir.Nosplit != 0 || logosRecursiveMarks[caller]) {
+		return def
+	}
+	if callee != nil && (callee.Pragma&ir.Nosplit != 0 || logosRecursiveMarks[callee]) {
+		return def
+	}
+	var capCost int32
+	switch {
+	case base.Debug.LogosOpt > 0:
+		capCost = 80
+	case base.Debug.LogosO2 > 0:
+		capCost = 40
+	default:
+		return def
+	}
+	return min(capCost, logosBudgetFor(callee, int32(inlineMaxBudget)))
+}

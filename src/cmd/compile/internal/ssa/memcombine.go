@@ -30,12 +30,14 @@ func memcombineLoads(f *Func) {
 	// Find "OR trees" to start with.
 	mark := f.newSparseSet(f.NumValues())
 	defer f.retSparseSet(mark)
+	queued := f.newSparseSet(f.NumValues())
+	defer f.retSparseSet(queued)
 	var order []*Value
 
-	// Mark all values that are the argument of an OR.
+	// Mark all values that are the argument of a load-combining operator.
 	for _, b := range f.Blocks {
 		for _, v := range b.Values {
-			if v.Op == OpOr16 || v.Op == OpOr32 || v.Op == OpOr64 {
+			if logosMemcombineLoadWidth(v.Op) != 0 {
 				mark.add(v.Args[0].ID)
 				mark.add(v.Args[1].ID)
 			}
@@ -44,38 +46,35 @@ func memcombineLoads(f *Func) {
 	for _, b := range f.Blocks {
 		order = order[:0]
 		for _, v := range b.Values {
-			if v.Op != OpOr16 && v.Op != OpOr32 && v.Op != OpOr64 {
+			if logosMemcombineLoadWidth(v.Op) == 0 {
 				continue
 			}
-			if mark.contains(v.ID) {
-				// marked - means it is not the root of an OR tree
+			if mark.contains(v.ID) || queued.contains(v.ID) {
+				// marked - means it is not the root of a combining tree
 				continue
 			}
-			// Add the OR tree rooted at v to the order.
+			// Add the combining tree rooted at v to the order.
 			// We use BFS here, but any walk that puts roots before leaves would work.
 			i := len(order)
+			queued.add(v.ID)
 			order = append(order, v)
 			for ; i < len(order); i++ {
 				x := order[i]
 				for j := 0; j < 2; j++ {
 					a := x.Args[j]
-					if a.Op == OpOr16 || a.Op == OpOr32 || a.Op == OpOr64 {
+					if logosMemcombineLoadWidth(a.Op) != 0 && !queued.contains(a.ID) {
+						queued.add(a.ID)
 						order = append(order, a)
 					}
 				}
 			}
 		}
 		for _, v := range order {
-			max := f.Config.RegSize
-			switch v.Op {
-			case OpOr64:
-			case OpOr32:
-				max = 4
-			case OpOr16:
-				max = 2
-			default:
+			w := logosMemcombineLoadWidth(v.Op)
+			if w == 0 {
 				continue
 			}
+			max := min(f.Config.RegSize, w)
 			for n := max; n > 1; n /= 2 {
 				if combineLoads(v, n) {
 					break
@@ -128,20 +127,12 @@ func splitPtr(ptr *Value) (BaseAddress, int64) {
 }
 
 func combineLoads(root *Value, n int64) bool {
-	orOp := root.Op
-	var shiftOp Op
-	switch orOp {
-	case OpOr64:
-		shiftOp = OpLsh64x64
-	case OpOr32:
-		shiftOp = OpLsh32x64
-	case OpOr16:
-		shiftOp = OpLsh16x64
-	default:
+	width := logosMemcombineLoadWidth(root.Op)
+	if width == 0 {
 		return false
 	}
 
-	// Find n values that are ORed together with the above op.
+	// Find n values that are combined together at the same byte width.
 	a := make([]*Value, 0, 8)
 	a = append(a, root)
 	for i := 0; i < len(a) && int64(len(a)) < n; i++ {
@@ -150,7 +141,7 @@ func combineLoads(root *Value, n int64) bool {
 			// Something in this subtree is used somewhere else.
 			return false
 		}
-		if v.Op == orOp {
+		if logosMemcombineLoadWidth(v.Op) == width {
 			a[i] = v.Args[0]
 			a = append(a, v.Args[1])
 			i--
@@ -163,13 +154,13 @@ func combineLoads(root *Value, n int64) bool {
 	// Check that the first entry to see what ops we're looking for.
 	// All the entries should be of the form shift(extend(load)), maybe with no shift.
 	v := a[0]
-	if v.Op == shiftOp {
+	if _, isShift := logosMemcombineLsh(v, width); isShift {
 		v = v.Args[0]
 	}
 	var extOp Op
-	if orOp == OpOr64 && (v.Op == OpZeroExt8to64 || v.Op == OpZeroExt16to64 || v.Op == OpZeroExt32to64) ||
-		orOp == OpOr32 && (v.Op == OpZeroExt8to32 || v.Op == OpZeroExt16to32) ||
-		orOp == OpOr16 && v.Op == OpZeroExt8to16 {
+	if width == 8 && (v.Op == OpZeroExt8to64 || v.Op == OpZeroExt16to64 || v.Op == OpZeroExt32to64) ||
+		width == 4 && (v.Op == OpZeroExt8to32 || v.Op == OpZeroExt16to32) ||
+		width == 2 && v.Op == OpZeroExt8to16 {
 		extOp = v.Op
 		v = v.Args[0]
 	} else {
@@ -202,15 +193,18 @@ func combineLoads(root *Value, n int64) bool {
 			return false
 		}
 		shift := int64(0)
-		if v.Op == shiftOp {
-			if v.Args[1].Op != OpConst64 {
+		if sh, isShift := logosMemcombineLsh(v, width); isShift {
+			if sh < 0 {
 				return false
 			}
-			shift = v.Args[1].AuxInt
+			shift = sh
 			v = v.Args[0]
 			if v.Uses != 1 {
 				return false
 			}
+		}
+		if logosO2Enabled() && (shift < 0 || shift+size*8 > width*8) {
+			return false
 		}
 		if v.Op != extOp {
 			return false
@@ -404,16 +398,12 @@ func combineStores(root *Value) {
 			return nil
 		}
 		var x2 *Value
-		switch x.Op {
-		case OpRsh64Ux64, OpRsh32Ux64, OpRsh16Ux64:
+		if logosMemcombineIsRshU(x) {
 			x2 = x.Args[0]
-		default:
 		}
 		var y2 *Value
-		switch y.Op {
-		case OpRsh64Ux64, OpRsh32Ux64, OpRsh16Ux64:
+		if logosMemcombineIsRshU(y) {
 			y2 = y.Args[0]
-		default:
 		}
 		if y2 == x {
 			// a shift of x and x itself.
@@ -440,13 +430,10 @@ func combineStores(root *Value) {
 		if val == base {
 			return true
 		}
-		switch val.Op {
-		case OpRsh64Ux64, OpRsh32Ux64, OpRsh16Ux64:
-			val = val.Args[0]
-		default:
+		if !logosMemcombineIsRshU(val) {
 			return false
 		}
-		return val == base
+		return val.Args[0] == base
 	}
 	shift := func(v, base *Value) int64 {
 		val := v.Args[1]
@@ -459,16 +446,10 @@ func combineStores(root *Value) {
 		if val == base {
 			return 0
 		}
-		switch val.Op {
-		case OpRsh64Ux64, OpRsh32Ux64, OpRsh16Ux64:
-			val = val.Args[1]
-		default:
+		if !logosMemcombineIsRshU(val) {
 			return -1
 		}
-		if val.Op != OpConst64 {
-			return -1
-		}
-		return val.AuxInt
+		return logosMemcombineRshConst(val)
 	}
 
 	// Gather n stores to look at. Check easy conditions we require.

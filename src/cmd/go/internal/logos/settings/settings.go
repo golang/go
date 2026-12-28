@@ -384,7 +384,7 @@ func resolveReflectOpt(roots []string, optLevel string) bool {
 var optLevelFlags = map[string][]string{
 	"0": {"-N", "-l", "-d=variablemakethreshold=32,variablemakeundern=1"},
 	"1": nil,
-	"2": {"-d=inlbudget=120,variablemakethreshold=256"},
+	"2": {"-d=inlbudget=120,variablemakethreshold=256,logoso2=1"},
 	"3": {"-d=inlbudget=400,inlrecursivebudget=80,variablemakethreshold=4096,logosopt=1"},
 	"s": {"-d=inlbudget=15"},
 }

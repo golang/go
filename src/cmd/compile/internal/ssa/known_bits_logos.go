@@ -4,20 +4,38 @@
 
 package ssa
 
-import "cmd/compile/internal/base"
-
-func (kb *knownBitsState) simplifyLogos(f *Func, blocks []*Block) {
-	if base.Debug.LogosOpt <= 0 {
-		return
-	}
-	kb.simplifyDemandedBitsLogos(f, blocks)
-	simplifyLoadForwardingLogos(f, blocks)
-}
+import "math/bits"
 
 // foldLogos extends the existing bit analysis without changing its lattice or
 // cycle handling. fold normalizes the returned facts to the result width.
 func (kb *knownBitsState) foldLogos(v *Value) (value, known int64) {
-	if base.Debug.LogosOpt <= 0 {
+	if !logosO2Enabled() {
+		return 0, 0
+	}
+	switch v.Op {
+	case OpCondSelect:
+		if !v.Type.IsInteger() && !v.Type.IsBoolean() {
+			return 0, 0
+		}
+		c, ck := kb.fold(v.Args[2])
+		if ck&1 != 0 {
+			if c&1 != 0 {
+				return kb.fold(v.Args[0])
+			}
+			return kb.fold(v.Args[1])
+		}
+		x, xk := kb.fold(v.Args[0])
+		y, yk := kb.fold(v.Args[1])
+		k := xk & yk &^ (x ^ y)
+		return x & k, k
+	case OpLess8, OpLess16, OpLess32, OpLess64,
+		OpLess8U, OpLess16U, OpLess32U, OpLess64U,
+		OpLeq8, OpLeq16, OpLeq32, OpLeq64,
+		OpLeq8U, OpLeq16U, OpLeq32U, OpLeq64U:
+		return kb.foldLogosComparison(v)
+	}
+
+	if !logosO3Enabled() {
 		return 0, 0
 	}
 	switch v.Op {
@@ -39,6 +57,8 @@ func (kb *knownBitsState) foldLogos(v *Value) (value, known int64) {
 	case OpNeg8, OpNeg16, OpNeg32, OpNeg64:
 		x, xk := kb.fold(v.Args[0])
 		return logosKnownBitsAdd(0, -1, ^x&xk, xk, 1)
+	case OpMul8, OpMul16, OpMul32, OpMul64:
+		return kb.foldLogosMul(v)
 	case OpRotateLeft8, OpRotateLeft16, OpRotateLeft32, OpRotateLeft64:
 		x, xk := kb.fold(v.Args[0])
 		if xk == 0 {
@@ -75,11 +95,197 @@ func (kb *knownBitsState) foldLogos(v *Value) (value, known int64) {
 	}
 }
 
+func (kb *knownBitsState) foldLogosComparison(v *Value) (value, known int64) {
+	var width uint
+	var signed, orEqual bool
+	switch v.Op {
+	case OpLess8:
+		width, signed = 8, true
+	case OpLess16:
+		width, signed = 16, true
+	case OpLess32:
+		width, signed = 32, true
+	case OpLess64:
+		width, signed = 64, true
+	case OpLeq8:
+		width, signed, orEqual = 8, true, true
+	case OpLeq16:
+		width, signed, orEqual = 16, true, true
+	case OpLeq32:
+		width, signed, orEqual = 32, true, true
+	case OpLeq64:
+		width, signed, orEqual = 64, true, true
+	case OpLess8U:
+		width = 8
+	case OpLess16U:
+		width = 16
+	case OpLess32U:
+		width = 32
+	case OpLess64U:
+		width = 64
+	case OpLeq8U:
+		width, orEqual = 8, true
+	case OpLeq16U:
+		width, orEqual = 16, true
+	case OpLeq32U:
+		width, orEqual = 32, true
+	case OpLeq64U:
+		width, orEqual = 64, true
+	default:
+		return 0, 0
+	}
+
+	x, xk := kb.fold(v.Args[0])
+	y, yk := kb.fold(v.Args[1])
+	mask := ^uint64(0) >> (64 - width)
+	xu, xku := uint64(x)&mask, uint64(xk)&mask
+	yu, yku := uint64(y)&mask, uint64(yk)&mask
+	if signed {
+		// Flipping the sign bit maps signed order onto unsigned order while
+		// leaving each bit's known/unknown status independent.
+		signBit := uint64(1) << (width - 1)
+		xu ^= signBit & xku
+		yu ^= signBit & yku
+	}
+	xMin, xMax := xu, xu|(^xku&mask)
+	yMin, yMax := yu, yu|(^yku&mask)
+	if orEqual {
+		if xMax <= yMin {
+			return 1, -1
+		}
+		if xMin > yMax {
+			return 0, -1
+		}
+	} else {
+		if xMax < yMin {
+			return 1, -1
+		}
+		if xMin >= yMax {
+			return 0, -1
+		}
+	}
+	return 0, -1 << 1
+}
+
+func (kb *knownBitsState) foldLogosMul(v *Value) (value, known int64) {
+	width := uint(v.Type.Size() * 8)
+	if width == 0 || width > 64 {
+		return 0, 0
+	}
+	mask := ^uint64(0) >> (64 - width)
+	x, xk := kb.fold(v.Args[0])
+	y, yk := kb.fold(v.Args[1])
+	xu, xku := uint64(x)&mask, uint64(xk)&mask
+	yu, yku := uint64(y)&mask, uint64(yk)&mask
+	xMax := xu | (^xku & mask)
+	yMax := yu | (^yku & mask)
+	if xMax == 0 || yMax == 0 {
+		return 0, -1
+	}
+
+	// Trailing bits proven 0: at least tzX + tzY low bits are 0.
+	tzX := uint(bits.TrailingZeros64(xMax))
+	tzY := uint(bits.TrailingZeros64(yMax))
+	tz := tzX + tzY
+	var valU, knownU uint64
+	if tz >= width {
+		return 0, -1
+	}
+	if tz > 0 {
+		knownU |= (uint64(1) << tz) - 1
+	}
+	// If bit tzX of x is known 1 and bit tzY of y is known 1, then
+	// x = 2^tzX * odd_x and y = 2^tzY * odd_y, so bit tz of x*y is 1.
+	if (xu>>tzX)&1 == 1 && (yu>>tzY)&1 == 1 {
+		bit := uint64(1) << tz
+		valU |= bit
+		knownU |= bit
+	}
+	// Upper bits are provably 0 only when the maximum unsigned product cannot
+	// wrap modulo 2^width.
+	hi, lo := bits.Mul64(xMax, yMax)
+	if hi == 0 && lo <= mask {
+		highZeros := mask &^ ((uint64(1) << uint(bits.Len64(lo))) - 1)
+		knownU |= highZeros
+	}
+	return int64(valU), int64(knownU)
+}
+
+// simplifyLogos runs demanded-bit simplification, intra-block load forwarding,
+// and redundant mask-projection elimination. Because simplifyDemandedBitsLogos
+// can alter undemanded bits of intermediate values (invalidating cached facts
+// on their transitive users) and simplifyLoadForwardingLogos can allocate new
+// zero constants past the initial f.NumValues(), mask projection runs on a
+// fresh knownBitsState sized to the post-rewrite function.
+func (kb *knownBitsState) simplifyLogos(f *Func, blocks []*Block) {
+	if !logosO2Enabled() {
+		return
+	}
+	kb.simplifyDemandedBitsLogos(f, blocks)
+	simplifyLoadForwardingLogos(f, blocks)
+
+	postKB := &knownBitsState{
+		entries:         f.Cache.allocKnownBitsEntriesSlice(f.NumValues()),
+		seenValues:      f.Cache.allocBitset(f.NumValues()),
+		reachableBlocks: kb.reachableBlocks,
+	}
+	defer f.Cache.freeKnownBitsEntriesSlice(postKB.entries)
+	defer f.Cache.freeBitset(postKB.seenValues)
+	clear(postKB.entries)
+	clear(postKB.seenValues)
+
+	for _, b := range blocks {
+		for _, v := range b.Values {
+			postKB.rewriteLogosMaskProjection(v)
+		}
+	}
+}
+
+// rewriteLogosMaskProjection replaces x & y (or x | y) with a copy of one
+// operand when full-width known bits prove the operation changes no bit.
+func (kb *knownBitsState) rewriteLogosMaskProjection(v *Value) {
+	if v.Uses == 0 || !v.Type.IsInteger() {
+		return
+	}
+	width := uint(v.Type.Size() * 8)
+	if width == 0 || width > 64 {
+		return
+	}
+	mask := ^uint64(0) >> (64 - width)
+
+	switch v.Op {
+	case OpAnd8, OpAnd16, OpAnd32, OpAnd64:
+		x, xk := kb.fold(v.Args[0])
+		y, yk := kb.fold(v.Args[1])
+		xZero := uint64(^x&xk) & mask
+		yZero := uint64(^y&yk) & mask
+		xOne := uint64(x&xk) & mask
+		yOne := uint64(y&yk) & mask
+		if (xZero | yOne) == mask {
+			v.copyOf(v.Args[0])
+		} else if (yZero | xOne) == mask {
+			v.copyOf(v.Args[1])
+		}
+	case OpOr8, OpOr16, OpOr32, OpOr64:
+		x, xk := kb.fold(v.Args[0])
+		y, yk := kb.fold(v.Args[1])
+		xOne := uint64(x&xk) & mask
+		yOne := uint64(y&yk) & mask
+		xZero := uint64(^x&xk) & mask
+		yZero := uint64(^y&yk) & mask
+		if (xOne | yZero) == mask {
+			v.copyOf(v.Args[0])
+		} else if (yOne | xZero) == mask {
+			v.copyOf(v.Args[1])
+		}
+	}
+}
+
 // rewriteLogosRotateProjection removes a rotate followed by a logical right
 // shift by the same literal count k. For 0 <= k < width, the pair equals
 // x & (widthMask >> k), so it equals x when x's top k bits are known zero.
 func (kb *knownBitsState) rewriteLogosRotateProjection(v *Value) {
-	if base.Debug.LogosOpt <= 0 {
+	if !logosO3Enabled() {
 		return
 	}
 	var width uint

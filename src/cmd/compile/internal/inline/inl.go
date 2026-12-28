@@ -865,7 +865,7 @@ opSwitch:
 //
 // Note: The criteria for "big" is heuristic and subject to change.
 func IsBigFunc(fn *ir.Func) bool {
-	budget := inlineBigFunctionNodes
+	budget := logosBigFunctionNodes(fn, inlineBigFunctionNodes)
 	return ir.Any(fn, func(n ir.Node) bool {
 		// See logic in hairyVisitor.doNode, explaining unified IR's
 		// handling of "a, b = f()" assignments.
@@ -1015,7 +1015,7 @@ func inlineCostOK(n *ir.CallExpr, caller, callee *ir.Func, bigCaller, closureCal
 	if bigCaller {
 		// We use this to restrict inlining into very big functions.
 		// See issue 26546 and 17566.
-		maxCost = inlineBigFunctionMaxCost
+		maxCost = logosBigCallerMaxCost(caller, callee, inlineBigFunctionMaxCost)
 	}
 
 	simdMaxCost := simdCreditMultiplier(callee) * maxCost
