@@ -501,6 +501,7 @@ func TestToolchainChildKeepsGoOrigin(t *testing.T) {
 	t.Setenv("GOENV", "off")
 	t.Setenv("GOPATH", "")
 	t.Setenv("GOTOOLCHAIN", "local")
+	t.Setenv("GO_TELEMETRY_CHILD", "2")
 	stdout, _, err := newToolchain(testenv.GoToolPath(t)).run(t.Context(), t.TempDir(), "env", "GOPATH")
 	if err != nil {
 		t.Fatal(err)
