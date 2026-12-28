@@ -95,7 +95,7 @@ func (s *state) logosArenaFrameExit() {
 }
 
 func logosArenaLoopEligible() bool {
-	return buildcfg.Experiment.LogosArena && Arch.LinkArch.Family == sys.AMD64
+	return buildcfg.Experiment.LogosArena && (Arch.LinkArch.Family == sys.AMD64 || Arch.LinkArch.Family == sys.ARM64)
 }
 
 func (s *state) logosArenaLoopSave(loop ir.Node) {

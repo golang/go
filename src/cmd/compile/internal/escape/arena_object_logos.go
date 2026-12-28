@@ -13,6 +13,15 @@ import (
 
 var logosArenaObjects = make(map[ir.Node]*ir.Func)
 
+func logosArenaArchSupported() bool {
+	switch base.Ctxt.Arch.Name {
+	case "amd64", "arm64":
+		return true
+	default:
+		return false
+	}
+}
+
 func logosArenaObjectType(n ir.Node) *types.Type {
 	if n == nil || n.Type() == nil {
 		return nil
@@ -31,7 +40,7 @@ func logosArenaObjectType(n ir.Node) *types.Type {
 
 func logosArenaObjectCandidate(n ir.Node, fn *ir.Func) bool {
 	t := logosArenaObjectType(n)
-	if t == nil || !LogosArenaPlaceable(fn) || base.Ctxt.Arch.Name != "amd64" || t.Size() <= 0 || t.Size() > LogosArenaMaxBytes || t.Alignment() > 8 {
+	if t == nil || !LogosArenaPlaceable(fn) || !logosArenaArchSupported() || t.Size() <= 0 || t.Size() > LogosArenaMaxBytes || t.Alignment() > 8 {
 		return false
 	}
 	return n.Op() == ir.OCONVIFACE || HeapAllocReason(n) == "too large for stack"

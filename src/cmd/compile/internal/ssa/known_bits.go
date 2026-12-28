@@ -213,6 +213,7 @@ func knownBits(f *Func) {
 			v.copyOf(c)
 		}
 	}
+	kb.simplifyLogos(f, blocks)
 }
 
 type knownBitsState struct {

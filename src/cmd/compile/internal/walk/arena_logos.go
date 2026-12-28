@@ -17,6 +17,19 @@ import (
 
 var logosArenaRetTok = make(map[*ir.Func]*ir.Name)
 
+func logosArenaWalkArchSupported() bool {
+	switch base.Ctxt.Arch.Name {
+	case "amd64", "arm64":
+		return true
+	default:
+		return false
+	}
+}
+
+func logosArenaInlineBumpSupported(totalSize int64) bool {
+	return base.Ctxt.Arch.Name == "amd64" && totalSize <= ssagen.LogosArenaBumpMaxBytes && !base.Flag.Race
+}
+
 func installLogosArenaFrame(fn *ir.Func) {
 	if !escape.LogosArenaPlaceable(fn) {
 		return
@@ -75,7 +88,7 @@ func walkLogosArenaMake(n *ir.MakeExpr, init *ir.Nodes) ir.Node {
 	if !buildcfg.Experiment.LogosArena {
 		return nil
 	}
-	if base.Ctxt.Arch.Name != "amd64" {
+	if !logosArenaWalkArchSupported() {
 		return nil
 	}
 	if ir.CurFunc == nil {
@@ -132,7 +145,7 @@ func walkLogosArenaRetMake(n *ir.MakeExpr, init *ir.Nodes) ir.Node {
 	} else if isConst {
 		rndSize := (total + 7) &^ 7
 		var ptrTemp *ir.Name
-		if total <= ssagen.LogosArenaBumpMaxBytes && !base.Flag.Race {
+		if logosArenaInlineBumpSupported(total) {
 			fn := typecheck.LookupRuntime("logosArenaBump")
 			callBump := mkcall1(fn, types.Types[types.TUNSAFEPTR], &trueBody, ir.NewInt(base.Pos, rndSize))
 			ptrTemp = typecheck.TempAt(base.Pos, ir.CurFunc, types.Types[types.TUNSAFEPTR])
@@ -197,7 +210,7 @@ func walkLogosArenaConstMake(n *ir.MakeExpr, init *ir.Nodes, totalSize int64) ir
 	rndSize := (totalSize + 7) &^ 7
 
 	var ptrTemp *ir.Name
-	if totalSize <= ssagen.LogosArenaBumpMaxBytes && !base.Flag.Race {
+	if logosArenaInlineBumpSupported(totalSize) {
 		fn := typecheck.LookupRuntime("logosArenaBump")
 		callBump := mkcall1(fn, types.Types[types.TUNSAFEPTR], init, ir.NewInt(base.Pos, rndSize))
 		ptrTemp = typecheck.TempAt(base.Pos, ir.CurFunc, types.Types[types.TUNSAFEPTR])

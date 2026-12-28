@@ -6,6 +6,14 @@ package ssa
 
 import "cmd/compile/internal/base"
 
+func (kb *knownBitsState) simplifyLogos(f *Func, blocks []*Block) {
+	if base.Debug.LogosOpt <= 0 {
+		return
+	}
+	kb.simplifyDemandedBitsLogos(f, blocks)
+	simplifyLoadForwardingLogos(f, blocks)
+}
+
 // foldLogos extends the existing bit analysis without changing its lattice or
 // cycle handling. fold normalizes the returned facts to the result width.
 func (kb *knownBitsState) foldLogos(v *Value) (value, known int64) {
