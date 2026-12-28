@@ -229,3 +229,24 @@ quotes, substitutions, and other shell metacharacters in paths or arguments do
 not become shell code. The boundary test exercises those values and fails if
 shell execution is enabled. Hyperfine receives individually quoted benchmark
 arguments for its own command parser.
+
+## Isolate warm cgo relinks on Linux
+
+Put the toolchain under test first on PATH. Run this diagnostic from the
+repository root with a native GCC driver. Set `-cc` to one executable to
+use a different driver. Multi-word compiler prefixes are out of scope.
+
+    go run misc/cgo/relink/main.go -n 12 > relink.csv
+
+The runner builds the fixture and dependencies once in a private cache,
+then invokes cmd/link directly on the same archives. Each executable must
+print 42. A warmup round is discarded. Six measured rounds cover every
+ordering of internal, external and traced external linking.
+
+Compare the two uninstrumented modes for wall time. Only the traced
+mode records compiler invocations. It identifies flag probes by
+`trivial.c` and the final link by `go.o`. Other commands have their
+own count and time. The driver subtotals exclude wrapper startup and
+can overlap. They cannot be subtracted from an uninstrumented time.
+This diagnostic has no pass threshold and does not measure Go-to-C
+call latency, source compilation or binding generation.
