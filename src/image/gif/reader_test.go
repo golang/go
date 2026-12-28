@@ -186,6 +186,34 @@ func TestTransparentIndex(t *testing.T) {
 	}
 }
 
+func TestGraphicControlScope(t *testing.T) {
+	b := &bytes.Buffer{}
+	b.WriteString(headerStr)
+	b.WriteString(paletteStr)
+	for i := 0; i < 3; i++ {
+		if i == 0 {
+			b.WriteString("\x21\xf9\x04\x08\x07\x00\x00\x00")
+		}
+		b.WriteString("\x2c\x00\x00\x00\x00\x02\x00\x01\x00\x00\x02")
+		enc := lzwEncode([]byte{0x00, 0x00})
+		b.WriteByte(byte(len(enc)))
+		b.Write(enc)
+		b.WriteByte(0x00)
+	}
+	b.WriteString(trailerStr)
+
+	g, err := DecodeAll(b)
+	if err != nil {
+		t.Fatalf("DecodeAll: %v", err)
+	}
+	if want := []int{7, 0, 0}; !reflect.DeepEqual(g.Delay, want) {
+		t.Errorf("Delay: got %v, want %v", g.Delay, want)
+	}
+	if want := []byte{DisposalBackground, 0, 0}; !reflect.DeepEqual(g.Disposal, want) {
+		t.Errorf("Disposal: got %v, want %v", g.Disposal, want)
+	}
+}
+
 // testGIF is a simple GIF that we can modify to test different scenarios.
 var testGIF = []byte{
 	'G', 'I', 'F', '8', '9', 'a',
