@@ -299,35 +299,26 @@ func optionalOwnerGone(token string) bool {
 }
 
 func (b *optionalBudget) walkLocked(visit func(path string, size int64)) error {
-	return b.walkUsageLocked(func(path string, logical, _ int64) {
+	return b.walkUsageLocked(nil, func(path, _ string, logical, _ int64) {
 		visit(path, logical)
 	})
 }
 
-func (b *optionalBudget) walkUsageLocked(visit func(path string, logical, allocated int64)) error {
-	return b.walkUsageRefreshLocked(nil, visit)
-}
-
-func (b *optionalBudget) walkUsageRefreshLocked(forceRefresh *[256]bool, visit func(path string, logical, allocated int64)) error {
+// entry identifies the cache record. For executables, path names a file
+// inside that record and its base name is chosen by the caller.
+func (b *optionalBudget) walkUsageLocked(forceRefresh *[256]bool, visit func(path, entry string, logical, allocated int64)) error {
 	if b.measure != nil {
 		return b.measure(func(path string, size int64) {
-			visit(path, size, size)
+			entry := path
+			if isOptionalExecutableOutputPath(path) {
+				entry = filepath.Dir(path)
+			}
+			visit(path, entry, size, size)
 		})
 	}
 	return b.listManagedCachedLocked(forceRefresh, func(f managedFile) {
-		visit(f.path, f.size.logical, f.size.allocated)
+		visit(f.path, f.entry, f.size.logical, f.size.allocated)
 	})
-}
-
-func optionalOutputFileTag(path string) (string, bool) {
-	name := filepath.Base(path)
-	if len(name) != hexSize+len(optionalOutputFileSuffix) || !strings.HasSuffix(name, optionalOutputFileSuffix) {
-		name = filepath.Base(filepath.Dir(path))
-		if len(name) != hexSize+len(optionalOutputFileSuffix) || !strings.HasSuffix(name, optionalOutputFileSuffix) {
-			return "", false
-		}
-	}
-	return name[:hexSize], true
 }
 
 type optionalMarker struct {
@@ -367,8 +358,16 @@ func parseOptionalCharge(s string) (int64, error) {
 }
 
 func parseOptionalMarkerName(name string) (m optionalMarker, token string, err error) {
-	parts := strings.SplitN(name, "-", 6)
-	if len(parts) != 6 || len(parts[0]) != hexSize || !lowerHex(parts[0]) {
+	var parts [5]string
+	token = name
+	for i := range parts {
+		var ok bool
+		parts[i], token, ok = strings.Cut(token, "-")
+		if !ok {
+			return m, "", fmt.Errorf("invalid optional reservation %q", name)
+		}
+	}
+	if len(parts[0]) != hexSize || !lowerHex(parts[0]) {
 		return m, "", fmt.Errorf("invalid optional reservation %q", name)
 	}
 	if parts[1] != unknownOutputTag && (len(parts[1]) != hexSize || !lowerHex(parts[1])) {
@@ -392,7 +391,6 @@ func parseOptionalMarkerName(name string) (m optionalMarker, token string, err e
 	if (m.payload == 0 && m.index == 0) || m.payload > math.MaxInt64-m.index {
 		return m, "", fmt.Errorf("invalid optional reservation %q", name)
 	}
-	token = parts[5]
 	if token == "" {
 		return m, "", fmt.Errorf("invalid optional reservation %q", name)
 	}
@@ -433,7 +431,16 @@ func (b *optionalBudget) usageLocked(key ActionID, tag string) (used, execUsed, 
 		committedPayload, committedIndex int64
 		executable                       bool
 	}
-	owners := make(map[owner]charges, len(entries))
+	// Committed sightings own no bytes. Use the suffix only for sizing.
+	// The parser below still validates and accounts for every marker.
+	hint := len(entries)
+	sightingSuffix := "-" + strconv.Itoa(int(optionalCopySighting)) + "-" + optionalCommittedToken
+	for _, e := range entries {
+		if strings.HasSuffix(e.Name(), sightingSuffix) {
+			hint--
+		}
+	}
+	owners := make(map[owner]charges, hint)
 	stored := make(map[string]int64)
 	if tag != unknownOutputTag {
 		stored[tag] = 0
@@ -479,13 +486,18 @@ func (b *optionalBudget) usageLocked(key ActionID, tag string) (used, execUsed, 
 			forceRefresh[idx] = true
 		}
 	}
-	err = b.walkUsageRefreshLocked(&forceRefresh, func(path string, logical, blocks int64) {
+	err = b.walkUsageLocked(&forceRefresh, func(path, entry string, logical, blocks int64) {
 		used = satAddInt64(used, logical)
-		if isOptionalExecutableOutputPath(path) {
+		if path != entry {
 			execUsed = satAddInt64(execUsed, logical)
 		}
 		allocated = satAddInt64(allocated, blocks)
-		if t, ok := optionalOutputFileTag(path); ok {
+		if len(stored) == 0 || !strings.HasSuffix(entry, optionalOutputFileSuffix) {
+			return
+		}
+		name := filepath.Base(entry)
+		if len(name) == hexSize+len(optionalOutputFileSuffix) {
+			t := name[:hexSize]
 			if _, tracked := stored[t]; tracked {
 				stored[t] = logical
 			}
