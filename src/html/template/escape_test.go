@@ -168,6 +168,26 @@ func TestEscape(t *testing.T) {
 			`<a href='  #ZgotmplZ'>`,
 		},
 		{
+			"dangerousURLStart3",
+			`<a href='&#1;{{"javascript:alert(%22pwned%22)"}}'>`,
+			`<a href='&#1;#ZgotmplZ'>`,
+		},
+		{
+			"dangerousURLStart4",
+			`<a href=' &#x0b;&#x1f; {{"javascript:alert(%22pwned%22)"}}'>`,
+			`<a href=' &#x0b;&#x1f; #ZgotmplZ'>`,
+		},
+		{
+			"dangerousURLStart5",
+			"<a href='\x01{{\"javascript:alert(%22pwned%22)\"}}'>",
+			"<a href='\x01#ZgotmplZ'>",
+		},
+		{
+			"safeURLAfterControl",
+			`<a href='&#1;http://{{"javascript:80"}}/foo'>`,
+			`<a href='&#1;http://javascript:80/foo'>`,
+		},
+		{
 			"nonHierURL",
 			`<a href={{"mailto:Muhammed \"The Greatest\" Ali <m.ali@example.com>"}}>`,
 			`<a href=mailto:Muhammed%20%22The%20Greatest%22%20Ali%20%3cm.ali@example.com%3e>`,

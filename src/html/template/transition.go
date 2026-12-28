@@ -268,13 +268,19 @@ func tAttr(c context, s []byte) (context, int) {
 	return c, len(s)
 }
 
+// c0ControlOrSpace holds the C0 control or space characters, U+0000 to U+0020:
+// https://infra.spec.whatwg.org/#c0-control-or-space
+const c0ControlOrSpace = "\x00\x01\x02\x03\x04\x05\x06\x07\x08\t\n\v\f\r\x0e\x0f" +
+	"\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f "
+
 // tURL is the context transition function for the URL state.
 func tURL(c context, s []byte) (context, int) {
 	if bytes.ContainsAny(s, "#?") {
 		c.urlPart = urlPartQueryOrFrag
-	} else if len(s) != eatWhiteSpace(s, 0) && c.urlPart == urlPartNone {
-		// HTML5 uses "Valid URL potentially surrounded by spaces" for
-		// attrs: https://www.w3.org/TR/html5/index.html#attributes-1
+	} else if c.urlPart == urlPartNone && len(bytes.TrimLeft(s, c0ControlOrSpace)) != 0 {
+		// Browsers remove leading C0 controls and spaces from a URL, so
+		// text consisting only of these does not start the URL yet:
+		// https://url.spec.whatwg.org/#concept-basic-url-parser
 		c.urlPart = urlPartPreQuery
 	}
 	return c, len(s)
