@@ -453,6 +453,12 @@ func (c *Certificate) isValid(certType int, currentChain []*Certificate, opts *V
 		return UnhandledCriticalExtension{}
 	}
 
+	// RFC 5280, Section 4.2.1.10: the name constraints extension is only
+	// permitted in CA certificates.
+	if (!c.BasicConstraintsValid || !c.IsCA) && c.hasNameConstraints() {
+		return errors.New("x509: name constraints extension is not permitted in a non-CA certificate")
+	}
+
 	if len(currentChain) > 0 {
 		child := currentChain[len(currentChain)-1]
 		if !bytes.Equal(child.RawIssuer, c.RawSubject) {

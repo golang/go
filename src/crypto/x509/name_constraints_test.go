@@ -2667,3 +2667,82 @@ func TestBadNamesInConstraints(t *testing.T) {
 		}
 	}
 }
+
+// RFC 5280, Section 4.2.1.10 permits the name constraints extension only in
+// CA certificates. Verify should reject a non-CA certificate that contains it.
+func TestVerifyNonCANameConstraints(t *testing.T) {
+	caKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	leafKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	caTemplate := &Certificate{
+		SerialNumber:          big.NewInt(1),
+		Subject:               pkix.Name{CommonName: "Test CA"},
+		NotBefore:             time.Unix(1000, 0),
+		NotAfter:              time.Unix(2000, 0),
+		KeyUsage:              KeyUsageCertSign,
+		BasicConstraintsValid: true,
+		IsCA:                  true,
+	}
+	caDER, err := CreateCertificate(rand.Reader, caTemplate, caTemplate, &caKey.PublicKey, caKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ca, err := ParseCertificate(caDER)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// NameConstraints ::= SEQUENCE { permittedSubtrees [0] GeneralSubtrees }
+	// with a single dNSName GeneralSubtree for "example.com".
+	nameConstraintsDER := []byte{
+		0x30, 0x11, // SEQUENCE
+		0xa0, 0x0f, // [0] permittedSubtrees
+		0x30, 0x0d, // SEQUENCE (GeneralSubtree)
+		0x82, 0x0b, // [2] dNSName
+		'e', 'x', 'a', 'm', 'p', 'l', 'e', '.', 'c', 'o', 'm',
+	}
+	nameConstraints := pkix.Extension{
+		Id:       []int{2, 5, 29, 30},
+		Critical: true,
+		Value:    nameConstraintsDER,
+	}
+	leafTemplate := &Certificate{
+		SerialNumber:          big.NewInt(2),
+		Subject:               pkix.Name{CommonName: "leaf.example.com"},
+		DNSNames:              []string{"leaf.example.com"},
+		NotBefore:             time.Unix(1000, 0),
+		NotAfter:              time.Unix(2000, 0),
+		KeyUsage:              KeyUsageDigitalSignature,
+		BasicConstraintsValid: true,
+		IsCA:                  false,
+		ExtraExtensions:       []pkix.Extension{nameConstraints},
+	}
+	leafDER, err := CreateCertificate(rand.Reader, leafTemplate, ca, &leafKey.PublicKey, caKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	leaf, err := ParseCertificate(leafDER)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	roots := NewCertPool()
+	roots.AddCert(ca)
+	_, err = leaf.Verify(VerifyOptions{
+		Roots:       roots,
+		DNSName:     "leaf.example.com",
+		CurrentTime: time.Unix(1500, 0),
+	})
+	if err == nil {
+		t.Fatal("expected error verifying non-CA certificate with name constraints")
+	}
+	if !strings.Contains(err.Error(), "name constraints") {
+		t.Errorf("unexpected error: %v", err)
+	}
+}
