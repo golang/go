@@ -1022,6 +1022,9 @@ const (
 // findfunctab generates a lookup table to quickly find the containing
 // function for a pc. See src/runtime/symtab.go:findfunc for details.
 func (ctxt *Link) findfunctab(state *pclntab, container loader.Bitmap) {
+	if ctxt.wasmFindFuncTab(state) {
+		return
+	}
 	ldr := ctxt.loader
 
 	// find min and max address

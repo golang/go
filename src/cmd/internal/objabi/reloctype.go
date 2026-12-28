@@ -438,6 +438,9 @@ const (
 	R_DWTXTADDR_U3
 	R_DWTXTADDR_U4
 
+	// R_WASMADDR32 resolves to a validated 32-bit non-text linear memory address on Wasm.
+	R_WASMADDR32
+
 	// R_WEAK marks the relocation as a weak reference.
 	// A weak relocation does not make the symbol it refers to reachable,
 	// and is only honored by the linker if the symbol is in some other way

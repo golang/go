@@ -140,6 +140,7 @@ func asmb(ctxt *ld.Link, ldr *loader.Loader) {
 		data := ld.DatblkBytes(ctxt, int64(sect.Vaddr), int64(sect.Length))
 		dataSects[i] = wasmDataSect{sect, data}
 	}
+	packWasmDataSects(ctxt, ldr) // loGos hook: lossless 64KiB block DEFLATE packing.
 }
 
 // asmb writes the final WebAssembly module binary.
@@ -183,61 +184,8 @@ func asmb2(ctxt *ld.Link, ldr *loader.Loader) {
 		}
 	}
 
-	// collect functions with WebAssembly body
-	var buildid []byte
-	fns := make([]*wasmFunc, len(ctxt.Textp))
-	for i, fn := range ctxt.Textp {
-		wfn := new(bytes.Buffer)
-		if ldr.SymName(fn) == "go:buildid" {
-			writeUleb128(wfn, 0) // number of sets of locals
-			writeI32Const(wfn, 0)
-			wfn.WriteByte(0x0b) // end
-			buildid = ldr.Data(fn)
-		} else {
-			// Relocations have variable length, handle them here.
-			relocs := ldr.Relocs(fn)
-			P := ldr.Data(fn)
-			off := int32(0)
-			for ri := 0; ri < relocs.Count(); ri++ {
-				r := relocs.At(ri)
-				if r.Siz() == 0 {
-					continue // skip marker relocations
-				}
-				wfn.Write(P[off:r.Off()])
-				off = r.Off()
-				rs := r.Sym()
-				switch r.Type() {
-				case objabi.R_ADDR:
-					writeSleb128(wfn, ldr.SymValue(rs)+r.Add())
-				case objabi.R_CALL:
-					writeSleb128(wfn, int64(len(hostImports))+ldr.SymValue(rs)>>16-funcValueOffset)
-				case objabi.R_WASMIMPORT:
-					writeSleb128(wfn, hostImportMap[rs])
-				default:
-					ldr.Errorf(fn, "bad reloc type %d (%s)", r.Type(), sym.RelocName(ctxt.Arch, r.Type()))
-					continue
-				}
-			}
-			wfn.Write(P[off:])
-		}
-
-		typ := uint32(0)
-		if sig, ok := wasmFuncTypes[ldr.SymName(fn)]; ok {
-			typ = lookupType(sig, &types)
-		}
-		if s := ldr.WasmTypeSym(fn); s != 0 {
-			var o obj.WasmFuncType
-			o.Read(ldr.Data(s))
-			t := &wasmFuncType{
-				Params:  fieldsToTypes(o.Params),
-				Results: fieldsToTypes(o.Results),
-			}
-			typ = lookupType(t, &types)
-		}
-
-		name := nameRegexp.ReplaceAllString(ldr.SymName(fn), "_")
-		fns[i] = &wasmFunc{Name: name, Type: typ, Code: wfn.Bytes()}
-	}
+	// collect functions with WebAssembly body, outline call thunks, and run ICF
+	fns, elemFuncIdx, buildid := buildAndOptimizeWasmFuncs(ctxt, ldr, &types, hostImports, hostImportMap)
 
 	ctxt.Out.Write([]byte{0x00, 0x61, 0x73, 0x6d}) // magic
 	ctxt.Out.Write([]byte{0x01, 0x00, 0x00, 0x00}) // version
@@ -250,12 +198,12 @@ func asmb2(ctxt *ld.Link, ldr *loader.Loader) {
 	writeTypeSec(ctxt, types)
 	writeImportSec(ctxt, hostImports)
 	writeFunctionSec(ctxt, fns)
-	writeTableSec(ctxt, fns)
+	writeTableSec(ctxt, len(elemFuncIdx))
 	writeMemorySec(ctxt, ldr)
 	logosWriteTagSec(ctxt) // loGos hook: stack switching.
 	writeGlobalSec(ctxt)
-	writeExportSec(ctxt, ldr, len(hostImports))
-	writeElementSec(ctxt, uint64(len(hostImports)), uint64(len(fns)))
+	writeExportSec(ctxt, ldr, elemFuncIdx)
+	writeElementSec(ctxt, elemFuncIdx)
 	writeCodeSec(ctxt, fns)
 	writeDataSec(ctxt)
 	writeProducerSec(ctxt)
@@ -357,10 +305,10 @@ func writeFunctionSec(ctxt *ld.Link, fns []*wasmFunc) {
 // writeTableSec writes the section that declares tables. Currently there is only a single table
 // that is used by the CallIndirect operation to dynamically call any function.
 // The contents of the table get initialized by the "element" section.
-func writeTableSec(ctxt *ld.Link, fns []*wasmFunc) {
+func writeTableSec(ctxt *ld.Link, numTableFns int) {
 	sizeOffset := writeSecHeader(ctxt, sectionTable)
 
-	numElements := uint64(funcValueOffset + len(fns))
+	numElements := uint64(funcValueOffset + numTableFns)
 	writeUleb128(ctxt.Out, 1+logosContTables()) // number of tables, loGos hook: stack switching.
 	ctxt.Out.WriteByte(0x70)                    // type: anyfunc
 	ctxt.Out.WriteByte(0x00)                    // no max
@@ -422,7 +370,7 @@ func writeGlobalSec(ctxt *ld.Link) {
 // writeExportSec writes the section that declares exports.
 // Exports can be accessed by the WebAssembly host, usually JavaScript.
 // The wasm_export_* functions and the linear memory get exported.
-func writeExportSec(ctxt *ld.Link, ldr *loader.Loader, lenHostImports int) {
+func writeExportSec(ctxt *ld.Link, ldr *loader.Loader, elemFuncIdx []uint32) {
 	sizeOffset := writeSecHeader(ctxt, sectionExport)
 
 	switch buildcfg.GOOS {
@@ -441,12 +389,12 @@ func writeExportSec(ctxt *ld.Link, ldr *loader.Loader, lenHostImports int) {
 		if s == 0 {
 			ld.Errorf("export symbol %s not defined", entry)
 		}
-		idx := uint32(lenHostImports) + uint32(ldr.SymValue(s)>>16) - funcValueOffset
+		idx := elemFuncIdx[uint32(ldr.SymValue(s)>>16)-funcValueOffset]
 		writeName(ctxt.Out, entryExpName)   // the wasi entrypoint
 		ctxt.Out.WriteByte(0x00)            // func export
 		writeUleb128(ctxt.Out, uint64(idx)) // funcidx
 		for _, s := range ldr.WasmExports {
-			idx := uint32(lenHostImports) + uint32(ldr.SymValue(s)>>16) - funcValueOffset
+			idx := elemFuncIdx[uint32(ldr.SymValue(s)>>16)-funcValueOffset]
 			writeName(ctxt.Out, ldr.SymName(s))
 			ctxt.Out.WriteByte(0x00)            // func export
 			writeUleb128(ctxt.Out, uint64(idx)) // funcidx
@@ -461,13 +409,13 @@ func writeExportSec(ctxt *ld.Link, ldr *loader.Loader, lenHostImports int) {
 			if s == 0 {
 				ld.Errorf("export symbol %s not defined", "wasm_export_"+name)
 			}
-			idx := uint32(lenHostImports) + uint32(ldr.SymValue(s)>>16) - funcValueOffset
+			idx := elemFuncIdx[uint32(ldr.SymValue(s)>>16)-funcValueOffset]
 			writeName(ctxt.Out, name)           // inst.exports.run/resume/getsp in wasm_exec.js
 			ctxt.Out.WriteByte(0x00)            // func export
 			writeUleb128(ctxt.Out, uint64(idx)) // funcidx
 		}
 		for _, s := range ldr.WasmExports {
-			idx := uint32(lenHostImports) + uint32(ldr.SymValue(s)>>16) - funcValueOffset
+			idx := elemFuncIdx[uint32(ldr.SymValue(s)>>16)-funcValueOffset]
 			writeName(ctxt.Out, ldr.SymName(s))
 			ctxt.Out.WriteByte(0x00)            // func export
 			writeUleb128(ctxt.Out, uint64(idx)) // funcidx
@@ -485,7 +433,7 @@ func writeExportSec(ctxt *ld.Link, ldr *loader.Loader, lenHostImports int) {
 // writeElementSec writes the section that initializes the tables declared by the "table" section.
 // The table for CallIndirect gets initialized in a very simple way so that each table index (PC_F value)
 // maps linearly to the function index (numImports + PC_F).
-func writeElementSec(ctxt *ld.Link, numImports, numFns uint64) {
+func writeElementSec(ctxt *ld.Link, elemFuncIdx []uint32) {
 	sizeOffset := writeSecHeader(ctxt, sectionElement)
 
 	writeUleb128(ctxt.Out, 1) // number of element segments
@@ -494,9 +442,9 @@ func writeElementSec(ctxt *ld.Link, numImports, numFns uint64) {
 	writeI32Const(ctxt.Out, funcValueOffset)
 	ctxt.Out.WriteByte(0x0b) // end
 
-	writeUleb128(ctxt.Out, numFns) // number of entries
-	for i := uint64(0); i < numFns; i++ {
-		writeUleb128(ctxt.Out, numImports+i)
+	writeUleb128(ctxt.Out, uint64(len(elemFuncIdx))) // number of entries
+	for _, idx := range elemFuncIdx {
+		writeUleb128(ctxt.Out, uint64(idx))
 	}
 
 	writeSecSize(ctxt, sizeOffset)
@@ -528,7 +476,7 @@ func writeDataSec(ctxt *ld.Link) {
 	// Omit blocks of zeroes and instead emit data segments with offsets skipping the zeroes.
 	// This reduces the size of the WebAssembly binary. We use 8 bytes as an estimate for the
 	// overhead of adding a new segment (same as wasm-opt's memory-packing optimization uses).
-	const segmentOverhead = 8
+	const segmentOverhead = 10
 
 	// Generate at most this many segments. A higher number of segments gets rejected by some WebAssembly runtimes.
 	const maxNumSegments = 100000

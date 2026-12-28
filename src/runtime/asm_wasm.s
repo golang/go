@@ -14,6 +14,7 @@ TEXT runtime·rt0_go(SB), NOSPLIT|NOFRAME|TOPFRAME, $0
 	MOVD $runtime·m0(SB), runtime·g0+g_m(SB)
 	// set g to g0
 	MOVD $runtime·g0(SB), g
+	CALLNORESUME runtime·wasmUnpackData(SB)
 	CALLNORESUME runtime·check(SB)
 #ifdef GOOS_js
 	CALLNORESUME runtime·args(SB)

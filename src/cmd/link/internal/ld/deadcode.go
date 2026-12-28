@@ -34,6 +34,8 @@ type deadcodePass struct {
 	pkginits      []loader.Sym
 	mapinitnoop   loader.Sym
 	traceOff      *traceOffPlan
+	arenaOff      *traceOffPlan
+	profOff       *traceOffPlan
 }
 
 func (d *deadcodePass) init() {
@@ -260,7 +262,7 @@ func (d *deadcodePass) flood() {
 				continue
 			}
 			rs := r.Sym()
-			if d.traceOff != nil && t.IsDirectCall() && d.traceOff.stubs[rs] != 0 {
+			if t.IsDirectCall() && d.isDeferredWasmHook(rs) {
 				continue
 			}
 			if isgotype && usedInIface && d.ldr.IsGoType(rs) && !d.ldr.AttrUsedInIface(rs) {
@@ -449,6 +451,7 @@ func deadcode(ctxt *Link) {
 	d := deadcodePass{ctxt: ctxt, ldr: ldr}
 	d.init()
 	d.deferTraceHooks()
+	d.deferWasmSubsystems()
 	d.flood()
 
 	if ctxt.DynlinkingGo() {
@@ -472,8 +475,11 @@ func deadcode(ctxt *Link) {
 		}
 		d.markableMethods = rem
 
-		if d.wq.empty() && d.traceOff != nil {
-			d.resolveTraceHooks()
+		if d.wq.empty() && (d.traceOff != nil || d.arenaOff != nil || d.profOff != nil) {
+			if d.traceOff != nil {
+				d.resolveTraceHooks()
+			}
+			d.resolveWasmSubsystems()
 		}
 
 		if d.wq.empty() {

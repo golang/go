@@ -933,9 +933,12 @@ func findfunc(pc uintptr) funcInfo {
 
 	x := uintptr(pcOff) + datap.text - datap.minpc // TODO: are datap.text and datap.minpc always equal?
 	if GOARCH == "wasm" {
-		// On Wasm, pcOff is the function index, whereas
-		// the "PC" is function index << 16 + block index.
-		x = uintptr(pcOff)<<16 + datap.text - datap.minpc
+		idx, ok := wasmFindFuncIdx(datap, pcOff)
+		if !ok {
+			return funcInfo{}
+		}
+		funcoff := datap.ftab[idx].funcoff
+		return funcInfo{(*_func)(unsafe.Pointer(&datap.pclntable[funcoff])), datap}
 	}
 	b := x / abi.FuncTabBucketSize
 	i := x % abi.FuncTabBucketSize / (abi.FuncTabBucketSize / nsub)

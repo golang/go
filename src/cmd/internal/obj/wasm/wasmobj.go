@@ -232,6 +232,8 @@ func preprocess(ctxt *obj.Link, s *obj.LSym, newprog obj.ProgAlloc) {
 	}
 	ss := newStackSwitch(ctxt, s) // loGos hook: stack switching.
 
+	pruneDeadResumePoints(ctxt, s) // loGos hook: prune unreferenced fallthrough resume points.
+
 	// If the framesize is 0, then imply nosplit because it's a specially
 	// generated function.
 	needMoreStack := framesize > 0 && !s.Func().Text.From.Sym.NoSplit() && !markLeafNoSplit(ctxt, s)
@@ -533,17 +535,14 @@ func preprocess(ctxt *obj.Link, s *obj.LSym, newprog obj.ProgAlloc) {
 			ret := *p
 			p.As = obj.ANOP
 
-			if framesize > 0 {
-				// SP += framesize
-				p = appendp(p, AGet, regAddr(REG_SP))
-				p = appendp(p, AI32Const, constAddr(framesize))
-				p = appendp(p, AI32Add)
-				p = appendp(p, ASet, regAddr(REG_SP))
-				// TODO(neelance): This should theoretically set Spadj, but it only works without.
-				// p.Spadj = int32(-framesize)
-			}
-
 			if ret.To.Type == obj.TYPE_MEM {
+				if framesize > 0 {
+					// SP += framesize
+					p = appendp(p, AGet, regAddr(REG_SP))
+					p = appendp(p, AI32Const, constAddr(framesize))
+					p = appendp(p, AI32Add)
+					p = appendp(p, ASet, regAddr(REG_SP))
+				}
 				// Set PC_B parameter to function entry.
 				p = appendp(p, AI32Const, constAddr(0))
 
@@ -553,9 +552,9 @@ func preprocess(ctxt *obj.Link, s *obj.LSym, newprog obj.ProgAlloc) {
 				break
 			}
 
-			// SP += 8
+			// SP += framesize + 8 (loGos hook: merged frame & return-PC pop)
 			p = appendp(p, AGet, regAddr(REG_SP))
-			p = appendp(p, AI32Const, constAddr(8))
+			p = appendp(p, AI32Const, constAddr(framesize+8))
 			p = appendp(p, AI32Add)
 			p = appendp(p, ASet, regAddr(REG_SP))
 
@@ -599,6 +598,10 @@ func preprocess(ctxt *obj.Link, s *obj.LSym, newprog obj.ProgAlloc) {
 				case obj.NAME_EXTERN:
 					p = appendp(p, AI64Const, get.From)
 				case obj.NAME_AUTO, obj.NAME_PARAM:
+					if p2, ok := fuseAddr32Get(p, get, appendp); ok { // loGos hook: 32-bit SP addr fusion.
+						p = p2
+						break
+					}
 					p = appendp(p, AGet, regAddr(get.From.Reg))
 					if get.From.Reg == REG_SP {
 						p = appendp(p, AI64ExtendI32U)
@@ -1150,9 +1153,11 @@ func assemble(ctxt *obj.Link, s *obj.LSym, newprog obj.ProgAlloc) {
 			break
 		}
 
-		// Normal calling convention: PC_B as WebAssembly parameter. First local variable is local SP cache.
+		peepholeProgs(s) // loGos hook: cancel extend/wrap pairs before assembly.
+
+		// Normal calling convention: PC_B as WebAssembly parameter.
 		regVars[REG_PC_B-MINREG] = &regVar{false, 0}
-		hasLocalSP = true
+		hasLocalSP = needsLocalSP(s) // loGos hook: omit local SP cache when unprofitable.
 
 		var regUsed [MAXREG - MINREG]bool
 		for p := s.Func().Text; p != nil; p = p.Link {
@@ -1164,7 +1169,10 @@ func assemble(ctxt *obj.Link, s *obj.LSym, newprog obj.ProgAlloc) {
 			}
 		}
 
-		regs := []int16{REG_SP}
+		var regs []int16
+		if hasLocalSP {
+			regs = append(regs, REG_SP)
+		}
 		for reg := int16(REG_R0); reg <= REG_MYSP; reg++ { // loGos hook: REG_MYSP.
 			if regUsed[reg-MINREG] {
 				regs = append(regs, reg)
@@ -1234,16 +1242,16 @@ func assemble(ctxt *obj.Link, s *obj.LSym, newprog obj.ProgAlloc) {
 			if v == nil {
 				panic("bad Set: invalid register")
 			}
-			if reg == REG_SP && hasLocalSP {
+			if reg == REG_SP && hasLocalSP && !isDeadLocalSPBeforeReturn(p) { // loGos hook: skip dead local.tee before return.
 				writeOpcode(w, ALocalTee)
 				writeUleb128(w, 1) // local SP
 			}
 			if v.global {
 				writeOpcode(w, AGlobalSet)
 			} else {
-				if p.Link.As == AGet && p.Link.From.Reg == reg {
+				if nxt := nextRealProg(p.Link); nxt != nil && nxt.As == AGet && nxt.From.Type == obj.TYPE_REG && nxt.From.Reg == reg { // loGos hook: tee across meta/nops.
 					writeOpcode(w, ALocalTee)
-					p = p.Link
+					p = nxt
 				} else {
 					writeOpcode(w, ALocalSet)
 				}
@@ -1272,7 +1280,7 @@ func assemble(ctxt *obj.Link, s *obj.LSym, newprog obj.ProgAlloc) {
 			writeOpcode(w, AUnreachable)
 			continue
 
-		case obj.ANOP, obj.ATEXT, obj.AFUNCDATA, obj.APCDATA:
+		case obj.ANOP, ANop, obj.ATEXT, obj.AFUNCDATA, obj.APCDATA: // loGos hook: omit dead 0x01 nop bytes.
 			// ignore
 			continue
 
@@ -1367,8 +1375,12 @@ func assemble(ctxt *obj.Link, s *obj.LSym, newprog obj.ProgAlloc) {
 
 		case AI32Const, AI64Const:
 			if p.From.Name == obj.NAME_EXTERN {
+				rtyp := objabi.R_ADDR
+				if p.As == AI32Const && p.Mark&WasmAddr32 != 0 { // loGos hook: validated 32-bit data reloc.
+					rtyp = objabi.R_WASMADDR32
+				}
 				s.AddRel(ctxt, obj.Reloc{
-					Type: objabi.R_ADDR,
+					Type: rtyp,
 					Off:  int32(w.Len()),
 					Siz:  1, // actually variable sized
 					Sym:  p.From.Sym,

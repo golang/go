@@ -10,6 +10,7 @@ import (
 
 	"cmd/internal/goobj"
 	"cmd/link/internal/loader"
+	"cmd/link/internal/sym"
 )
 
 func logosCloneBaseName(name string) string {
@@ -53,4 +54,21 @@ func logosDisplayName(ldr *loader.Loader, s loader.Sym) string {
 		return logosCloneBaseName(name)
 	}
 	return name
+}
+
+// wasmFindFuncTab emits a 4-byte placeholder runtime.findfunctab on Wasm,
+// because runtime.findfunc indexes datap.ftab directly via pcOff.
+func (ctxt *Link) wasmFindFuncTab(state *pclntab) bool {
+	if !ctxt.IsWasm() {
+		return false
+	}
+	ldr := ctxt.loader
+	state.findfunctab = ctxt.createGeneratorSymbol("runtime.findfunctab", 0, sym.SPCLNTAB, 4, func(_ *Link, s loader.Sym) {
+		t := ldr.MakeSymbolUpdater(s)
+		t.SetUint32(ctxt.Arch, 0, 0)
+	})
+	ldr.SetSymAlign(state.findfunctab, 4)
+	ldr.SetAttrReachable(state.findfunctab, true)
+	ldr.SetAttrLocal(state.findfunctab, true)
+	return true
 }
