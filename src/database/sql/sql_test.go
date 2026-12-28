@@ -4788,6 +4788,24 @@ func testNamedValueChecker(t *testing.T) {
 	}
 }
 
+func TestNamedValueCheckerRemoveNamedArg(t *testing.T) {
+	synctest.Test(t, testNamedValueCheckerRemoveNamedArg)
+}
+func testNamedValueCheckerRemoveNamedArg(t *testing.T) {
+	args := []any{Named("a", doNotInclude{}), 2, Named("b", 3)}
+	got, err := driverArgsConnLocked(&nvcConn{}, nil, args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []driver.NamedValue{
+		{Ordinal: 1, Value: int64(2)},
+		{Name: "b", Ordinal: 2, Value: int64(3)},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("got %#v, want %#v", got, want)
+	}
+}
+
 func TestNamedValueCheckerSkip(t *testing.T) {
 	synctest.Test(t, testNamedValueCheckerSkip)
 }

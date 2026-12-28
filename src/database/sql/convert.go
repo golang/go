@@ -146,6 +146,7 @@ func driverArgsConnLocked(ci driver.Conn, ds *driverStmt, args []any) ([]driver.
 	var n int
 	for _, arg := range args {
 		nv := &nvargs[n]
+		nv.Name = ""
 		if np, ok := arg.(NamedArg); ok {
 			if err = validateNamedValueName(np.Name); err != nil {
 				return nil, err
