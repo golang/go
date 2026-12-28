@@ -272,6 +272,29 @@ func TestRoundTripCrumbledCookiesInResponse(t *testing.T) {
 	})
 }
 
+func TestRoundTripManyCookiesInResponse(t *testing.T) {
+	// Joining the cookie field lines must not take time
+	// quadratic in the number of lines.
+	synctest.Test(t, func(t *testing.T) {
+		tc := newTestClientConn(t)
+		tc.greet()
+
+		req, _ := http.NewRequest("GET", "https://example.tld/", nil)
+		rt := tc.roundTrip(req)
+		st := tc.wantStream(streamTypeRequest)
+		st.wantHeaders(nil)
+		cookies := slices.Repeat([]string{"a"}, 200000)
+		st.writeHeaders(http.Header{
+			":status": []string{"200"},
+			"cookie":  cookies,
+		})
+		rt.wantStatus(200)
+		if got, want := rt.response().Header["Cookie"], strings.Join(cookies, "; "); len(got) != 1 || got[0] != want {
+			t.Errorf("got %d Cookie values, want 1 with all cookies joined", len(got))
+		}
+	})
+}
+
 func TestRoundTripRequestBodySent(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		tc := newTestClientConn(t)
