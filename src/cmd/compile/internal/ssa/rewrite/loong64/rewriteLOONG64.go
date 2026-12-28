@@ -6989,35 +6989,16 @@ func rewriteValue_OpLOONG64SGTconst(v *ssa.Value) bool {
 func rewriteValue_OpLOONG64SLL(v *ssa.Value) bool {
 	v_1 := v.Args[1]
 	v_0 := v.Args[0]
-	// match: (SLL _ (MOVVconst [c]))
-	// cond: uint64(c)>=32
-	// result: (MOVVconst [0])
-	for {
-		if v_1.Op != ssaop.OpLOONG64MOVVconst {
-			break
-		}
-		c := ssa.AuxIntToInt64(v_1.AuxInt)
-		if !(uint64(c) >= 32) {
-			break
-		}
-		v.Reset(ssaop.OpLOONG64MOVVconst)
-		v.AuxInt = ssa.Int64ToAuxInt(0)
-		return true
-	}
 	// match: (SLL x (MOVVconst [c]))
-	// cond: uint64(c) >=0 && uint64(c) <=31
-	// result: (SLLconst x [c])
+	// result: (SLLconst x [c&31])
 	for {
 		x := v_0
 		if v_1.Op != ssaop.OpLOONG64MOVVconst {
 			break
 		}
 		c := ssa.AuxIntToInt64(v_1.AuxInt)
-		if !(uint64(c) >= 0 && uint64(c) <= 31) {
-			break
-		}
 		v.Reset(ssaop.OpLOONG64SLLconst)
-		v.AuxInt = ssa.Int64ToAuxInt(c)
+		v.AuxInt = ssa.Int64ToAuxInt(c & 31)
 		v.AddArg(x)
 		return true
 	}
@@ -7038,23 +7019,8 @@ func rewriteValue_OpLOONG64SLL(v *ssa.Value) bool {
 func rewriteValue_OpLOONG64SLLV(v *ssa.Value) bool {
 	v_1 := v.Args[1]
 	v_0 := v.Args[0]
-	// match: (SLLV _ (MOVVconst [c]))
-	// cond: uint64(c)>=64
-	// result: (MOVVconst [0])
-	for {
-		if v_1.Op != ssaop.OpLOONG64MOVVconst {
-			break
-		}
-		c := ssa.AuxIntToInt64(v_1.AuxInt)
-		if !(uint64(c) >= 64) {
-			break
-		}
-		v.Reset(ssaop.OpLOONG64MOVVconst)
-		v.AuxInt = ssa.Int64ToAuxInt(0)
-		return true
-	}
 	// match: (SLLV x (MOVVconst [c]))
-	// result: (SLLVconst x [c])
+	// result: (SLLVconst x [c&63])
 	for {
 		x := v_0
 		if v_1.Op != ssaop.OpLOONG64MOVVconst {
@@ -7062,7 +7028,7 @@ func rewriteValue_OpLOONG64SLLV(v *ssa.Value) bool {
 		}
 		c := ssa.AuxIntToInt64(v_1.AuxInt)
 		v.Reset(ssaop.OpLOONG64SLLVconst)
-		v.AuxInt = ssa.Int64ToAuxInt(c)
+		v.AuxInt = ssa.Int64ToAuxInt(c & 63)
 		v.AddArg(x)
 		return true
 	}
@@ -7170,36 +7136,15 @@ func rewriteValue_OpLOONG64SRA(v *ssa.Value) bool {
 	v_1 := v.Args[1]
 	v_0 := v.Args[0]
 	// match: (SRA x (MOVVconst [c]))
-	// cond: uint64(c)>=32
-	// result: (SRAconst x [31])
+	// result: (SRAconst x [c&31])
 	for {
 		x := v_0
 		if v_1.Op != ssaop.OpLOONG64MOVVconst {
 			break
 		}
 		c := ssa.AuxIntToInt64(v_1.AuxInt)
-		if !(uint64(c) >= 32) {
-			break
-		}
 		v.Reset(ssaop.OpLOONG64SRAconst)
-		v.AuxInt = ssa.Int64ToAuxInt(31)
-		v.AddArg(x)
-		return true
-	}
-	// match: (SRA x (MOVVconst [c]))
-	// cond: uint64(c) >=0 && uint64(c) <=31
-	// result: (SRAconst x [c])
-	for {
-		x := v_0
-		if v_1.Op != ssaop.OpLOONG64MOVVconst {
-			break
-		}
-		c := ssa.AuxIntToInt64(v_1.AuxInt)
-		if !(uint64(c) >= 0 && uint64(c) <= 31) {
-			break
-		}
-		v.Reset(ssaop.OpLOONG64SRAconst)
-		v.AuxInt = ssa.Int64ToAuxInt(c)
+		v.AuxInt = ssa.Int64ToAuxInt(c & 31)
 		v.AddArg(x)
 		return true
 	}
@@ -7221,24 +7166,7 @@ func rewriteValue_OpLOONG64SRAV(v *ssa.Value) bool {
 	v_1 := v.Args[1]
 	v_0 := v.Args[0]
 	// match: (SRAV x (MOVVconst [c]))
-	// cond: uint64(c)>=64
-	// result: (SRAVconst x [63])
-	for {
-		x := v_0
-		if v_1.Op != ssaop.OpLOONG64MOVVconst {
-			break
-		}
-		c := ssa.AuxIntToInt64(v_1.AuxInt)
-		if !(uint64(c) >= 64) {
-			break
-		}
-		v.Reset(ssaop.OpLOONG64SRAVconst)
-		v.AuxInt = ssa.Int64ToAuxInt(63)
-		v.AddArg(x)
-		return true
-	}
-	// match: (SRAV x (MOVVconst [c]))
-	// result: (SRAVconst x [c])
+	// result: (SRAVconst x [c&63])
 	for {
 		x := v_0
 		if v_1.Op != ssaop.OpLOONG64MOVVconst {
@@ -7246,7 +7174,7 @@ func rewriteValue_OpLOONG64SRAV(v *ssa.Value) bool {
 		}
 		c := ssa.AuxIntToInt64(v_1.AuxInt)
 		v.Reset(ssaop.OpLOONG64SRAVconst)
-		v.AuxInt = ssa.Int64ToAuxInt(c)
+		v.AuxInt = ssa.Int64ToAuxInt(c & 63)
 		v.AddArg(x)
 		return true
 	}
@@ -7359,35 +7287,16 @@ func rewriteValue_OpLOONG64SRAVconst(v *ssa.Value) bool {
 func rewriteValue_OpLOONG64SRL(v *ssa.Value) bool {
 	v_1 := v.Args[1]
 	v_0 := v.Args[0]
-	// match: (SRL _ (MOVVconst [c]))
-	// cond: uint64(c)>=32
-	// result: (MOVVconst [0])
-	for {
-		if v_1.Op != ssaop.OpLOONG64MOVVconst {
-			break
-		}
-		c := ssa.AuxIntToInt64(v_1.AuxInt)
-		if !(uint64(c) >= 32) {
-			break
-		}
-		v.Reset(ssaop.OpLOONG64MOVVconst)
-		v.AuxInt = ssa.Int64ToAuxInt(0)
-		return true
-	}
 	// match: (SRL x (MOVVconst [c]))
-	// cond: uint64(c) >=0 && uint64(c) <=31
-	// result: (SRLconst x [c])
+	// result: (SRLconst x [c&31])
 	for {
 		x := v_0
 		if v_1.Op != ssaop.OpLOONG64MOVVconst {
 			break
 		}
 		c := ssa.AuxIntToInt64(v_1.AuxInt)
-		if !(uint64(c) >= 0 && uint64(c) <= 31) {
-			break
-		}
 		v.Reset(ssaop.OpLOONG64SRLconst)
-		v.AuxInt = ssa.Int64ToAuxInt(c)
+		v.AuxInt = ssa.Int64ToAuxInt(c & 31)
 		v.AddArg(x)
 		return true
 	}
@@ -7408,23 +7317,8 @@ func rewriteValue_OpLOONG64SRL(v *ssa.Value) bool {
 func rewriteValue_OpLOONG64SRLV(v *ssa.Value) bool {
 	v_1 := v.Args[1]
 	v_0 := v.Args[0]
-	// match: (SRLV _ (MOVVconst [c]))
-	// cond: uint64(c)>=64
-	// result: (MOVVconst [0])
-	for {
-		if v_1.Op != ssaop.OpLOONG64MOVVconst {
-			break
-		}
-		c := ssa.AuxIntToInt64(v_1.AuxInt)
-		if !(uint64(c) >= 64) {
-			break
-		}
-		v.Reset(ssaop.OpLOONG64MOVVconst)
-		v.AuxInt = ssa.Int64ToAuxInt(0)
-		return true
-	}
 	// match: (SRLV x (MOVVconst [c]))
-	// result: (SRLVconst x [c])
+	// result: (SRLVconst x [c&63])
 	for {
 		x := v_0
 		if v_1.Op != ssaop.OpLOONG64MOVVconst {
@@ -7432,7 +7326,7 @@ func rewriteValue_OpLOONG64SRLV(v *ssa.Value) bool {
 		}
 		c := ssa.AuxIntToInt64(v_1.AuxInt)
 		v.Reset(ssaop.OpLOONG64SRLVconst)
-		v.AuxInt = ssa.Int64ToAuxInt(c)
+		v.AuxInt = ssa.Int64ToAuxInt(c & 63)
 		v.AddArg(x)
 		return true
 	}

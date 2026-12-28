@@ -137,6 +137,71 @@ func sar64Unbounded(x int64) int64 { s := "@A"; return x >> uint64(s[0]) }
 //go:noinline
 func sar64UnboundedLarge(x int64) int64 { s := "@A"; return x >> (uint64(s[0]) << 32) }
 
+// 32-bit width variants: loong64 has dedicated mod-32 shift
+// instructions (SLL/SRL/SRA) in addition to the mod-64 ones
+// (SLLV/SRLV/SRAV). Their constant-count folding must mask
+// modulo 32 rather than clamp at >=32.
+
+//go:noinline
+func shl32x8Zero(x uint32) uint32 {
+	s := "\x00\x01\x20"
+	y := uint8(uint64(s[0]) | uint64(s[1])<<8)
+	if y < 32 {
+		return x << y
+	}
+	return 999
+}
+
+//go:noinline
+func shl32x8One(x uint32) uint32 {
+	s := "\x00\x01\x20"
+	y := uint8(uint64(s[1]) | uint64(s[1])<<8)
+	if y < 32 {
+		return x << y
+	}
+	return 999
+}
+
+//go:noinline
+func shr32x8Zero(x uint32) uint32 {
+	s := "\x00\x01\x20"
+	y := uint8(uint64(s[0]) | uint64(s[1])<<8)
+	if y < 32 {
+		return x >> y
+	}
+	return 999
+}
+
+//go:noinline
+func shr32x8One(x uint32) uint32 {
+	s := "\x00\x01\x20"
+	y := uint8(uint64(s[1]) | uint64(s[1])<<8)
+	if y < 32 {
+		return x >> y
+	}
+	return 999
+}
+
+//go:noinline
+func sar32x8Zero(x int32) int32 {
+	s := "\x00\x01\x20"
+	y := uint8(uint64(s[0]) | uint64(s[1])<<8)
+	if y < 32 {
+		return x >> y
+	}
+	return 999
+}
+
+//go:noinline
+func sar32x8One(x int32) int32 {
+	s := "\x00\x01\x20"
+	y := uint8(uint64(s[1]) | uint64(s[1])<<8)
+	if y < 32 {
+		return x >> y
+	}
+	return 999
+}
+
 var failed bool
 
 func check[T comparable](name string, got, want T) {
@@ -163,6 +228,13 @@ func main() {
 	check("shr64Unbounded", shr64Unbounded(6), 0)
 	check("sar64Unbounded", sar64Unbounded(-4), -1)
 	check("sar64UnboundedLarge", sar64UnboundedLarge(-4), -1)
+
+	check("shl32x8Zero", shl32x8Zero(3), 3)
+	check("shl32x8One", shl32x8One(3), 6)
+	check("shr32x8Zero", shr32x8Zero(6), 6)
+	check("shr32x8One", shr32x8One(6), 3)
+	check("sar32x8Zero", sar32x8Zero(-4), -4)
+	check("sar32x8One", sar32x8One(-4), -2)
 
 	if failed {
 		os.Exit(1)
