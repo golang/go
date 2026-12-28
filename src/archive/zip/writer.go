@@ -17,8 +17,9 @@ import (
 )
 
 var (
-	errLongName  = errors.New("zip: FileHeader.Name too long")
-	errLongExtra = errors.New("zip: FileHeader.Extra too long")
+	errLongName    = errors.New("zip: FileHeader.Name too long")
+	errLongExtra   = errors.New("zip: FileHeader.Extra too long")
+	errLongComment = errors.New("zip: FileHeader.Comment too long")
 )
 
 // Writer implements a zip file writer.
@@ -395,10 +396,10 @@ func (w *Writer) CreateHeader(fh *FileHeader) (io.Writer, error) {
 		fw.header = h
 		ow = fw
 	}
-	w.dir = append(w.dir, h)
 	if err := writeHeader(w.cw, h); err != nil {
 		return nil, err
 	}
+	w.dir = append(w.dir, h)
 	// If we're creating a directory, fw is nil.
 	w.last = fw
 	return ow, nil
@@ -411,6 +412,9 @@ func writeHeader(w io.Writer, h *header) error {
 	}
 	if len(h.Extra) > maxUint16 {
 		return errLongExtra
+	}
+	if len(h.Comment) > maxUint16 {
+		return errLongComment
 	}
 
 	// The correct behavior of a streaming writer, implemented by Info-ZIP 3.0,
@@ -511,10 +515,10 @@ func (w *Writer) CreateRaw(fh *FileHeader) (io.Writer, error) {
 		offset:     uint64(w.cw.count),
 		raw:        true,
 	}
-	w.dir = append(w.dir, h)
 	if err := writeHeader(w.cw, h); err != nil {
 		return nil, err
 	}
+	w.dir = append(w.dir, h)
 
 	if strings.HasSuffix(fh.Name, "/") {
 		w.last = nil

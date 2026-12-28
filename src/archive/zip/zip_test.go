@@ -755,6 +755,63 @@ func TestHeaderTooLongErr(t *testing.T) {
 	}
 }
 
+func TestHeaderTooLongNotRecorded(t *testing.T) {
+	tests := []struct {
+		name   string
+		create func(w *Writer, h *FileHeader) error
+	}{
+		{"CreateHeader", func(w *Writer, h *FileHeader) error {
+			_, err := w.CreateHeader(h)
+			return err
+		}},
+		{"CreateRaw", func(w *Writer, h *FileHeader) error {
+			_, err := w.CreateRaw(h)
+			return err
+		}},
+	}
+	headers := []struct {
+		name    string
+		h       FileHeader
+		wanterr error
+	}{
+		{"name", FileHeader{Name: strings.Repeat("x", 1<<16)}, errLongName},
+		{"extra", FileHeader{Name: "long_extra", Extra: make([]byte, 1<<16)}, errLongExtra},
+		{"comment", FileHeader{Name: "long_comment", Comment: strings.Repeat("x", 1<<16)}, errLongComment},
+	}
+	for _, tt := range tests {
+		for _, hh := range headers {
+			t.Run(tt.name+"/"+hh.name, func(t *testing.T) {
+				buf := new(bytes.Buffer)
+				w := NewWriter(buf)
+				if _, err := w.Create("good"); err != nil {
+					t.Fatal(err)
+				}
+				h := hh.h
+				if err := tt.create(w, &h); err != hh.wanterr {
+					t.Fatalf("error=%v, want %v", err, hh.wanterr)
+				}
+				if _, err := w.Create("also_good"); err != nil {
+					t.Fatal(err)
+				}
+				if err := w.Close(); err != nil {
+					t.Fatal(err)
+				}
+				r, err := NewReader(bytes.NewReader(buf.Bytes()), int64(buf.Len()))
+				if err != nil {
+					t.Fatal(err)
+				}
+				var got []string
+				for _, f := range r.File {
+					got = append(got, f.Name)
+				}
+				if want := []string{"good", "also_good"}; !slices.Equal(got, want) {
+					t.Errorf("entries = %q, want %q", got, want)
+				}
+			})
+		}
+	}
+}
+
 func TestHeaderIgnoredSize(t *testing.T) {
 	h := FileHeader{
 		Name:   "foo.txt",
