@@ -38,4 +38,5 @@ var registry = []Rule{
 	regionEscape,
 	unsafeOutsideUnsafeFile,
 	printfFormat,
+	staticReflect,
 }

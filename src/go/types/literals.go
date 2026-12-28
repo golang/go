@@ -347,6 +347,10 @@ func (check *Checker) compositeLit(x *operand, e *ast.CompositeLit, hint Type) {
 // the literal length if known (length >= 0). It returns the length of the
 // literal (maximum index value + 1).
 func (check *Checker) indexedElts(elts []ast.Expr, typ Type, length int64) int64 {
+	return check.indexedEltsGo(elts, typ, length)
+}
+
+func (check *Checker) indexedEltsGo(elts []ast.Expr, typ Type, length int64) int64 {
 	visited := make(map[int64]bool, len(elts))
 	var index, max int64
 	for _, e := range elts {

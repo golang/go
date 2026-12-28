@@ -68,10 +68,18 @@ func logosComptimePackage() *Package {
 		addGeneric("IsArray", "T", NewTuple(), NewTuple(NewVar(nopos, pkg, "", Typ[Bool])))
 		addGeneric("Len", "T", NewTuple(), NewTuple(NewVar(nopos, pkg, "", Typ[Int])))
 		addGeneric("IsInterface", "T", NewTuple(), NewTuple(NewVar(nopos, pkg, "", Typ[Bool])))
+		addGeneric("IsPointer", "T", NewTuple(), NewTuple(NewVar(nopos, pkg, "", Typ[Bool])))
+		addGeneric("IsSlice", "T", NewTuple(), NewTuple(NewVar(nopos, pkg, "", Typ[Bool])))
+		addGeneric("IsMap", "T", NewTuple(), NewTuple(NewVar(nopos, pkg, "", Typ[Bool])))
 		addGeneric("SizeOf", "T", NewTuple(), NewTuple(NewVar(nopos, pkg, "", Typ[Int])))
 		addGeneric("AlignOf", "T", NewTuple(), NewTuple(NewVar(nopos, pkg, "", Typ[Int])))
 		addGeneric("HasPointers", "T", NewTuple(), NewTuple(NewVar(nopos, pkg, "", Typ[Bool])))
 		addGeneric("HasUnexported", "T", NewTuple(), NewTuple(NewVar(nopos, pkg, "", Typ[Bool])))
+		addGeneric("TypeName", "T", NewTuple(), NewTuple(NewVar(nopos, pkg, "", Typ[String])))
+		addGeneric("TypeString", "T", NewTuple(), NewTuple(NewVar(nopos, pkg, "", Typ[String])))
+		addGeneric("PkgPath", "T", NewTuple(), NewTuple(NewVar(nopos, pkg, "", Typ[String])))
+		addGeneric("Comparable", "T", NewTuple(), NewTuple(NewVar(nopos, pkg, "", Typ[Bool])))
+		addGeneric("NumField", "T", NewTuple(), NewTuple(NewVar(nopos, pkg, "", Typ[Int])))
 		addGeneric("TypeOf", "X", NewTuple(), NewTuple(NewVar(nopos, pkg, "", typeNamed)))
 		pkg.Scope().Insert(NewFunc(nopos, pkg, "Error", NewSignatureType(
 			nil, nil, nil,
@@ -88,7 +96,13 @@ func logosComptimePackage() *Package {
 }
 
 func logosComptimeEnsure(imp *Package) {
-	for _, name := range []string{"StructTag", "Type", "Field", "Fields", "Elem", "IsStruct", "IsArray", "IsInterface", "Len", "SizeOf", "AlignOf", "HasPointers", "HasUnexported", "TypeOf", "Error"} {
+	for _, name := range []string{
+		"StructTag", "Type", "Field", "Fields", "Elem",
+		"IsStruct", "IsArray", "IsInterface", "IsPointer", "IsSlice", "IsMap",
+		"Len", "SizeOf", "AlignOf", "HasPointers", "HasUnexported",
+		"TypeName", "TypeString", "PkgPath", "Comparable", "NumField",
+		"TypeOf", "Error",
+	} {
 		if imp.Scope().Lookup(name) == nil {
 			full := logosComptimePackage()
 			if obj := full.Scope().Lookup(name); obj != nil {

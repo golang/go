@@ -1,0 +1,203 @@
+# End-to-end verification of automatic reflection optimization ([build] reflect_opt),
+# comptime metadata intrinsics (concrete, generic functions/methods, const if,
+# const for, logos eject), logos lint perf::static_reflect autofixes, and
+# logos next reflect-comptime migration.
+env GOPROXY=off
+env GOTOOLCHAIN=local
+
+# 1. Virtual package comptime metadata across concrete, comptime generic,
+#    const if, const for, and logos eject
+cd ctmod
+logos build -o $WORK/ct.exe .
+exec $WORK/ct.exe
+stdout 'User main\.User main sub\.SubUser example\.com/ctmod/sub true 2 ptr=true slice=true map=true gen=User:main\.User:2 box=SubUser fields=int,string concreteGen=int f64=2 shadow=true'
+
+logos eject -o $WORK/ejected
+go build -C $WORK/ejected -o $WORK/ct_ejected.exe .
+exec $WORK/ct_ejected.exe
+stdout 'User main\.User main sub\.SubUser example\.com/ctmod/sub true 2 ptr=true slice=true map=true gen=User:main\.User:2 box=SubUser fields=int,string concreteGen=int f64=2 shadow=true'
+cd ..
+
+# 2. logos lint perf::static_reflect JSON autofix + [build] reflect_opt configuration
+cd lintmod
+logos lint --json-diagnostics .
+stderr '"rule_id":"perf::static_reflect"'
+stderr '"replacement":"comptime.TypeName\[Item\]\(\)"'
+stderr '"replacement":"int\(comptime.NumField\[Item\]\(\)\)"'
+
+logos build -o $WORK/lint_o2.exe .
+exec $WORK/lint_o2.exe
+stdout 'Item 2'
+
+cp logos_optin_o1.toml logos.toml
+logos build -O=1 -o $WORK/lint_o1.exe .
+exec $WORK/lint_o1.exe
+stdout 'Item 2'
+
+cp logos_optout.toml logos.toml
+logos build -o $WORK/lint_off.exe .
+exec $WORK/lint_off.exe
+stdout 'Item 2'
+cd ..
+
+# 3. logos next reflect-comptime source migration (.go -> .lgo)
+cd nextmod
+logos next --fix
+stderr 'logos next: patch for 1 files with 4 rewrites; 0 scan tasks'
+stdout '\+\t"comptime"'
+stdout '-\t"reflect"'
+stdout '\+\t\tcomptime\.TypeName\[Record\]\(\),'
+stdout '\+\t\tcomptime\.Comparable\[Record\]\(\),'
+stdout '\+\t\tint\(comptime\.NumField\[Record\]\(\)\),'
+cd ..
+
+-- ctmod/go.mod --
+module example.com/ctmod
+
+go 1.27
+-- ctmod/sub/sub.lgo --
+package sub
+
+type SubUser struct {
+	Code int
+}
+-- ctmod/main.lgo --
+package main
+
+import (
+	"comptime"
+	"example.com/ctmod/sub"
+	"fmt"
+	"strings"
+)
+
+type User struct {
+	ID   int
+	Name string
+}
+
+type Box[T any] struct{}
+
+func (Box[T]) ElemName() string {
+	return comptime.TypeName[T]()
+}
+
+func describe[T any]() string {
+	return fmt.Sprintf("%s:%s:%d", comptime.TypeName[T](), comptime.TypeString[T](), comptime.NumField[T]())
+}
+
+func countAsFloat[T any]() float64 {
+	return comptime.NumField[T]()
+}
+
+func shadowedComparable[T any]() bool {
+	res := false
+	const for f := range comptime.Fields[T]() {
+		const if f.Name == "Name" {
+			true := false
+			res = comptime.Comparable[f.Type]() || true
+		}
+	}
+	return res
+}
+
+func ConcreteInGeneric[T any]() string {
+	return comptime.TypeName[int]()
+}
+
+func fieldTypeNames[T any]() string {
+	var out []string
+	const for f := range comptime.Fields[T]() {
+		out = append(out, comptime.TypeName[f.Type]())
+	}
+	return strings.Join(out, ",")
+}
+
+func kindFlags() (bool, bool, bool) {
+	var p, s, m bool
+	const if comptime.IsPointer[*User]() {
+		p = true
+	}
+	const if comptime.IsSlice[[]User]() {
+		s = true
+	}
+	const if comptime.IsMap[map[string]User]() {
+		m = true
+	}
+	return p, s, m
+}
+
+func main() {
+	p, s, m := kindFlags()
+	var b Box[sub.SubUser]
+	fmt.Printf("%s %s %s %s %s %v %d ptr=%v slice=%v map=%v gen=%s box=%s fields=%s concreteGen=%s f64=%.0f shadow=%v\n",
+		comptime.TypeName[User](),
+		comptime.TypeString[User](),
+		comptime.PkgPath[User](),
+		comptime.TypeString[sub.SubUser](),
+		comptime.PkgPath[sub.SubUser](),
+		comptime.Comparable[User](),
+		comptime.NumField[User](),
+		p, s, m,
+		describe[User](),
+		b.ElemName(),
+		fieldTypeNames[User](),
+		ConcreteInGeneric[string](),
+		countAsFloat[User](),
+		shadowedComparable[User](),
+	)
+}
+-- lintmod/go.mod --
+module example.com/lintmod
+
+go 1.27
+-- lintmod/logos_optin_o1.toml --
+[build]
+reflect_opt = true
+-- lintmod/logos_optout.toml --
+[build]
+reflect_opt = false
+-- lintmod/main.lgo --
+package main
+
+import (
+	"fmt"
+	"reflect"
+)
+
+type Item struct {
+	ID  int
+	Tag string
+}
+
+// main prints static reflect metadata for Item.
+func main() {
+	fmt.Println(reflect.TypeFor[Item]().Name(), reflect.TypeFor[Item]().NumField())
+}
+-- nextmod/go.mod --
+module example.com/nextmod
+
+go 1.27
+-- nextmod/meta.go --
+// Package main exercises logos next reflect-comptime migration.
+package main
+
+import (
+	"fmt"
+	"reflect"
+)
+
+// Record holds two comparable fields.
+type Record struct {
+	Key int
+	Val string
+}
+
+// main prints Record metadata.
+func main() {
+	fmt.Println(
+		reflect.TypeFor[Record]().Name(),
+		reflect.TypeFor[Record]().Comparable(),
+		reflect.TypeFor[Record]().NumField(),
+	)
+}

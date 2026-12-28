@@ -21,6 +21,8 @@ func (p *parser) parseBoolValue(key string, valStart int) error {
 		p.file.Build.PreemptibleLoops = &v
 	case "wasm_loader":
 		p.file.Build.WasmLoader = &v
+	case "reflect_opt":
+		p.file.Build.ReflectOpt = &v
 	}
 	return nil
 }

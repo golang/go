@@ -31,6 +31,7 @@ import (
 	"cmd/compile/internal/staticinit"
 	"cmd/compile/internal/typecheck"
 	"cmd/compile/internal/types"
+	"cmd/compile/internal/walk"
 	"cmd/internal/dwarf"
 	"cmd/internal/obj"
 	"cmd/internal/objabi"
@@ -264,6 +265,8 @@ func Main(archInit func(*ssagen.ArchInfo)) {
 
 	// Apply bloop markings.
 	bloop.Walk(typecheck.Target)
+
+	walk.LogosOptimizeReflectPackage(typecheck.Target)
 
 	// Interleaved devirtualization and inlining.
 	base.Timer.Start("fe", "devirtualize-and-inline")

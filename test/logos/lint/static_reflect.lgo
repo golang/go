@@ -1,0 +1,21 @@
+// errorcheck -0
+
+package p
+
+import "reflect"
+
+type Packet struct {
+	ID   int
+	Name string
+}
+
+func nextKey() int { return 1 }
+
+func packetMeta(p Packet, dyn any) (string, string, int, string, string, string) {
+	return reflect.TypeFor[Packet]().Name(), // ERROR "\[perf::static_reflect\]"
+		reflect.TypeFor[Packet]().String(), // ERROR "\[perf::static_reflect\]"
+		reflect.TypeOf(p).NumField(), // ERROR "\[perf::static_reflect\]"
+		reflect.TypeOf(dyn).Name(),
+		reflect.TypeOf(map[int]int{nextKey(): 0}).Name(),
+		reflect.TypeOf(map[any]int{dyn: 1}).Name()
+}

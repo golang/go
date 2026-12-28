@@ -17,20 +17,44 @@ const (
 	logosDebugKeySep      = ","
 )
 
+var logosReflectOptGc bool
+
 func logosForcedGcflags(p *load.Package) []string {
-	if !logosStandardProvenance(p) {
-		return forcedGcflags
+	if logosStandardProvenance(p) {
+		out := make([]string, 0, len(forcedGcflags))
+		for _, f := range forcedGcflags {
+			out = append(out, logosDropVariableMake(f))
+		}
+		return out
 	}
-	out := make([]string, 0, len(forcedGcflags))
-	for _, f := range forcedGcflags {
-		out = append(out, logosDropVariableMake(f))
+	if logosReflectOptGc && logosFirstPartyReflectPkg(p) {
+		out := make([]string, len(forcedGcflags)+1)
+		copy(out, forcedGcflags)
+		out[len(forcedGcflags)] = logosReflectOptGcflag
+		return out
 	}
-	return out
+	return forcedGcflags
+}
+
+func logosFirstPartyReflectPkg(p *load.Package) bool {
+	if p == nil || logosStandardProvenance(p) {
+		return false
+	}
+	if p.Internal.CmdlineFiles || p.Module == nil {
+		return true
+	}
+	return p.Module.Main
 }
 
 func logosStandardProvenance(p *load.Package) bool {
+	if p == nil {
+		return false
+	}
 	if p.Standard {
 		return true
+	}
+	if p.Module != nil && p.Module.Path != "std" && p.Module.Path != "cmd" {
+		return false
 	}
 	return p.ForTest != "" && search.IsStandardImportPath(p.ForTest)
 }

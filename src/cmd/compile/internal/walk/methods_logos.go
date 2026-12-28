@@ -344,6 +344,9 @@ func classifyCallReceiver(expr ir.Node, at ir.Node, depth int) recvClass {
 		if fn, ok := callee.(*ir.Name); ok && fn.Class == ir.PFUNC {
 			switch types.ReflectSymName(fn.Sym()) {
 			case "Value.Method":
+				if logosFixedIndexedMethodLookup(e) {
+					return recvLookup
+				}
 				return recvUntraceable
 			case "Value.MethodByName":
 				if fixedMethodLookup(e) {
@@ -361,8 +364,13 @@ func classifyCallReceiver(expr ir.Node, at ir.Node, depth int) recvClass {
 		}
 		return recvUntraceable
 	case *ir.SelectorExpr:
-		if m, ok := e.X.(*ir.Name); ok && e.Op() == ir.ODOT && e.Sel.Name == "Func" {
-			if _, ok := staticMethodName(m); ok {
+		if e.Op() == ir.ODOT && e.Sel.Name == "Func" {
+			if m, ok := e.X.(*ir.Name); ok {
+				if _, ok := staticMethodName(m); ok {
+					return recvLookup
+				}
+			}
+			if logosDirectTypeIndexedMethodLookup(e.X, at) {
 				return recvLookup
 			}
 		}

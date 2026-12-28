@@ -30,16 +30,22 @@ type deadcodePass struct {
 	reflectSeen        bool               // whether we have seen a reflect method call
 	dynlink            bool
 
-	methodsigstmp []methodsig // scratch buffer for decoding method signatures
-	pkginits      []loader.Sym
-	mapinitnoop   loader.Sym
-	traceOff      *traceOffPlan
-	arenaOff      *traceOffPlan
-	profOff       *traceOffPlan
+	methodsigstmp        []methodsig // scratch buffer for decoding method signatures
+	pkginits             []loader.Sym
+	mapinitnoop          loader.Sym
+	traceOff             *traceOffPlan
+	arenaOff             *traceOffPlan
+	profOff              *traceOffPlan
+	logosReflectOpt      bool
+	reflectAnySeen       bool
+	reflectMethodSigSeen bool
+	pendingMethodSigs    []logosPendingTypeEdge
+	pendingChildIface    []logosPendingTypeEdge
 }
 
 func (d *deadcodePass) init() {
 	d.ldr.InitReachable()
+	d.logosInitReflectOpt()
 	d.ifaceMethod = make(map[methodsig]bool)
 	d.genericIfaceMethod = make(map[string]bool)
 	if buildcfg.Experiment.FieldTrack {
@@ -144,6 +150,7 @@ func (d *deadcodePass) flood() {
 		// Methods may be called via reflection. Give up on static analysis,
 		// and mark all exported methods of all reachable types as reachable.
 		d.reflectSeen = d.reflectSeen || d.ldr.IsReflectMethod(symIdx)
+		d.logosObserveSym(symIdx)
 
 		isgotype := d.ldr.IsGoType(symIdx)
 		relocs := d.ldr.Relocs(symIdx)
@@ -195,14 +202,7 @@ func (d *deadcodePass) flood() {
 					// reflect.Type.Method(i).Type.In(j). We need to traverse
 					// its child types with UsedInIface set. (See also the
 					// comment below.)
-					rs := r.Sym()
-					if !d.ldr.AttrUsedInIface(rs) {
-						d.ldr.SetAttrUsedInIface(rs, true)
-						if d.ldr.AttrReachable(rs) {
-							d.ldr.SetAttrReachable(rs, false)
-							d.mark(rs, symIdx)
-						}
-					}
+					d.logosNoteMethodSig(symIdx, r.Sym())
 				}
 				i += 2
 				continue
@@ -265,7 +265,7 @@ func (d *deadcodePass) flood() {
 			if t.IsDirectCall() && d.isDeferredWasmHook(rs) {
 				continue
 			}
-			if isgotype && usedInIface && d.ldr.IsGoType(rs) && !d.ldr.AttrUsedInIface(rs) {
+			if isgotype && usedInIface && d.ldr.IsGoType(rs) && !d.ldr.AttrUsedInIface(rs) && d.logosShouldMarkChildIface(symIdx, rs) {
 				// If a type is converted to an interface, it is possible to obtain an
 				// interface with a "child" type of it using reflection (e.g. obtain an
 				// interface of T from []chan T). We need to traverse its "child" types
@@ -400,7 +400,14 @@ func (d *deadcodePass) dumpDepAddFlags(name string, symIdx loader.Sym) string {
 
 func (d *deadcodePass) markMethod(m methodref) {
 	relocs := d.ldr.Relocs(m.src)
-	d.mark(relocs.At(m.r).Sym(), m.src)
+	mtyp := relocs.At(m.r).Sym()
+	if d.reflectMethodSigSeen && !d.ldr.AttrUsedInIface(mtyp) {
+		d.ldr.SetAttrUsedInIface(mtyp, true)
+		if d.ldr.AttrReachable(mtyp) {
+			d.ldr.SetAttrReachable(mtyp, false)
+		}
+	}
+	d.mark(mtyp, m.src)
 	d.mark(relocs.At(m.r+1).Sym(), m.src)
 	d.mark(relocs.At(m.r+2).Sym(), m.src)
 }
@@ -458,6 +465,10 @@ func deadcode(ctxt *Link) {
 		// Exported methods may satisfy interfaces we don't know
 		// about yet when dynamically linking.
 		d.reflectSeen = true
+	}
+	if d.reflectSeen {
+		d.logosEnableChildIface()
+		d.logosEnableMethodSigs()
 	}
 
 	for {

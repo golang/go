@@ -36,6 +36,7 @@ type DebugFlags struct {
 	InlRecursiveBudget    int    `help:"max inline cost inside recursive call-graph cycles at -O tiers (0 keeps the tier budget)" concurrent:"ok"`
 	LogosLoopStride       int    `help:"wasm loop reschedule interval (0 keeps per-backedge checks)" concurrent:"ok"`
 	LogosOpt              int    `help:"enable bounded scalar constant analysis (set by -O=3)" concurrent:"ok"`
+	LogosReflectOpt       int    `help:"enable transparent reflect folding and binary-size narrowing (>0 enables, <=0 disables)" concurrent:"ok"`
 	LogosConstmapSeeds    int    `help:"cap const map seed trials (0 keeps the 1000000 budget)" concurrent:"ok"`
 	DumpPtrs              int    `help:"show Node pointers values in dump output"`
 	DwarfInl              int    `help:"print information about DWARF inlined function creation"`

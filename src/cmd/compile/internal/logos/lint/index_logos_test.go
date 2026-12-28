@@ -166,6 +166,7 @@ func TestPackageIndexLeafAndNilFallback(t *testing.T) {
 	for _, ruleID := range []string{
 		"portability::atomic_plain_int64",
 		"perf::time_after_in_loop",
+		"perf::static_reflect",
 		"pedantic::unsafe_outside_unsafe_file",
 		"correctness::arena_pointer_escape",
 		"correctness::linkname_mismatch",

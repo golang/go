@@ -2454,11 +2454,12 @@ func (state *dodataState) dodataSect(ctxt *Link, symn sym.SymKind, syms []loader
 		// Pre-compute per-symbol sort keys into sl so the comparison
 		// function does only field reads instead of map lookups and
 		// loader dispatches on every call.
+		keepTypelinks := logosKeepTypelinks(ctxt)
 		for k := range sl {
 			s := sl[k].sym
 			sl[k].isItab = ldr.IsItab(s)
 			if !sl[k].isItab {
-				sl[k].isTypelink = ldr.IsTypelink(s)
+				sl[k].isTypelink = keepTypelinks && ldr.IsTypelink(s)
 				if sl[k].isTypelink {
 					sl[k].typeStr = decodetypeStr(ldr, ctxt.Arch, s)
 				}

@@ -215,6 +215,7 @@ type Checker struct {
 	logosCtAssertions   logosCtAssertionChecks
 	logosCtLocalDefs    map[*syntax.Name]*TypeName
 	logosTypeOfFact     map[syntax.Expr]Type     // logos comptime instantiation: concrete types of comptime.TypeOf calls.
+	logosUnknownCache   map[Type]bool            // logos comptime instantiation: completed unknown-type query results.
 	methods             map[*TypeName][]*Func    // maps package scope type names to associated non-blank (non-interface) methods
 	untyped             map[syntax.Expr]exprInfo // map of expressions without final type
 	delayed             []action                 // stack of delayed action segments; segments are processed in FIFO order
@@ -308,6 +309,10 @@ func NewChecker(conf *Config, pkg *Package, info *Info) *Checker {
 	// make sure we have an info struct
 	if info == nil {
 		info = new(Info)
+		if conf.Logos {
+			info.Uses = make(map[*syntax.Name]Object)
+			info.Instances = make(map[*syntax.Name]Instance)
+		}
 	}
 
 	// Note: clients may call NewChecker with the Unsafe package, which is

@@ -13,6 +13,7 @@ import (
 )
 
 func (fl *fileLower) lowerViewAs() {
+	fl.lowerComptimeMeta()
 	var sels []*syntax.SelectorExpr
 	syntax.Inspect(fl.file, func(n syntax.Node) bool {
 		sel, ok := n.(*syntax.SelectorExpr)

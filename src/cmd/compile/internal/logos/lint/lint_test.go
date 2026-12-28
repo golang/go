@@ -56,6 +56,7 @@ var lgoRules = []string{
 	"portability::alias_extension",
 	"pedantic::exhaustive_union_switch",
 	"slop::printf_format",
+	"perf::static_reflect",
 }
 
 // TestRuleScopes asserts that the rules with Go set are exactly the

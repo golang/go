@@ -1182,7 +1182,11 @@ func usemethod(n *ir.CallExpr) {
 		base.FatalfAt(dot.Pos(), "usemethod: unexpected dot.Op() %s", dot.Op())
 	}
 
-	if name, ok := staticMethodName(targetName); ok {
+	name, ok := staticMethodName(targetName)
+	if !ok && methodName == "Method" {
+		name, ok = logosIndexedMethodName(n)
+	}
+	if ok {
 		switch name {
 		case "Methods", "Method", "MethodByName":
 			if !(dot.Op() == ir.OMETHEXPR && isReflectType(dot.X.Type(), "Value") && unrelatedMethodsLookup(n, name)) {

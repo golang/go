@@ -594,7 +594,9 @@ func (check *Checker) comparison(x, y *operand, op syntax.Operator, switchCase b
 
 	// comparison is ok
 	if x.mode() == constant_ && y.mode() == constant_ {
-		x.val = constant.MakeBool(constant.Compare(x.val, op2tok[op], y.val))
+		if !check.logosMergeUnknownCompare(x, y) {
+			x.val = constant.MakeBool(constant.Compare(x.val, op2tok[op], y.val))
+		}
 		// The operands are never materialized; no need to update
 		// their types.
 	} else {
@@ -870,14 +872,14 @@ func (check *Checker) binary(x *operand, e syntax.Expr, lhs, rhs syntax.Expr, op
 
 	if op == syntax.Div || op == syntax.Rem {
 		// check for zero divisor
-		if (x.mode() == constant_ || allInteger(x.typ())) && y.mode() == constant_ && constant.Sign(y.val) == 0 {
+		if (x.mode() == constant_ || allInteger(x.typ())) && y.mode() == constant_ && !check.logosUnknownConst(y.val) && constant.Sign(y.val) == 0 {
 			check.error(&y, DivByZero, invalidOp+"division by zero")
 			x.invalidate()
 			return
 		}
 
 		// check for divisor underflow in complex division (see go.dev/issue/20227)
-		if x.mode() == constant_ && y.mode() == constant_ && isComplex(x.typ()) {
+		if x.mode() == constant_ && y.mode() == constant_ && !check.logosUnknownConst(y.val) && isComplex(x.typ()) {
 			re, im := constant.Real(y.val), constant.Imag(y.val)
 			re2, im2 := constant.BinaryOp(re, token.MUL, re), constant.BinaryOp(im, token.MUL, im)
 			if constant.Sign(re2) == 0 && constant.Sign(im2) == 0 {

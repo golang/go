@@ -134,7 +134,7 @@ var filemap = map[string]action{
 		renameIdents(f, "syntax->ast")
 	},
 	"chan.go":         nil,
-	"const.go":        fixTokenPos,
+	"const.go":        func(f *ast.File) { stripLogosHooks(f); fixTokenPos(f) },
 	"context.go":      nil,
 	"context_test.go": nil,
 	"conversions.go":  stripLogosHooks,
@@ -1038,6 +1038,8 @@ var logosDecls = map[string]bool{
 	"ifaceWord":                   true,
 	"logosMarkIndexVar":           true,
 	"logosConstForAssign":         true,
+	"logosComptimeArrays":         true,
+	"logosIndexedElts":            true,
 }
 var logosFields = map[string]map[string]bool{
 	"Func":       {"logosReadonly": true, "LogosFieldAccessor": true, "LogosReceiverPreserved": true, "LogosReceiverFieldWrite": true, "logosAssert": true},

@@ -14,6 +14,11 @@ import (
 	"cmd/go/internal/logos/settings"
 )
 
+const (
+	logosReflectOptGcflag = "-d=logosreflectopt=1"
+	logosReflectOptLdflag = "-logos.reflectopt"
+)
+
 func logosAddOptFlag(cmd *base.Command) {
 	cmd.Flag.Var(optFlag{&settings.CommandLine}, "O", "")
 	logosAddExplainFlag(cmd)
@@ -41,6 +46,10 @@ func logosApplyOpt() {
 		base.Fatalf("%v", logosSettingsErr)
 	}
 	forcedGcflags = append(forcedGcflags, s.Gcflags...)
+	logosReflectOptGc = s.ReflectOpt
+	if s.ReflectOpt {
+		forcedLdflags = append(forcedLdflags, logosReflectOptLdflag)
+	}
 	logosApplyLoopStride()
 	variant := os.Getenv("LOGOSEJECT_IN_VARIANT") != ""
 	if !variant {

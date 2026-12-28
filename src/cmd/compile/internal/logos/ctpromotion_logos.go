@@ -106,7 +106,9 @@ func (s *ctReceiverSurvey) inspect(info *types2.Info, root syntax.Node) {
 			switch cfComptimeCall(n, info) {
 			case "TypeOf", "Fields":
 				return false
-			case "IsStruct", "IsArray", "IsInterface", "Len", "SizeOf", "AlignOf", "HasPointers", "HasUnexported":
+			case "IsStruct", "IsArray", "IsInterface", "IsPointer", "IsSlice", "IsMap",
+				"Len", "SizeOf", "AlignOf", "HasPointers", "HasUnexported",
+				"TypeName", "TypeString", "PkgPath", "Comparable", "NumField":
 				_, folded := typeConst(info, n)
 				return !folded
 			}

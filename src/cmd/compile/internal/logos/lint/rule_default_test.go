@@ -71,6 +71,7 @@ var specSeverity = map[string]Severity{
 	"perf::arena_fallback":                     Warn,
 	"perf::large_backing_array_pin":            Warn,
 	"perf::time_after_in_loop":                 Warn,
+	"perf::static_reflect":                     Warn,
 	"suspicious::unapplied_struct_default":     Warn,
 	"suspicious::side_effect_before_sort":      Warn,
 	"pedantic::unsafe_outside_unsafe_file":     Allow,

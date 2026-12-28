@@ -1029,7 +1029,9 @@ func (r *ctReducer) reduceExpr(e syntax.Expr, f *ctFrame) syntax.Expr {
 					r.invalid(e, "[comptime::error_not_constant] comptime.Error needs a constant message")
 				}
 			}
-		case "IsStruct", "IsArray", "IsInterface", "Len", "SizeOf", "AlignOf", "HasPointers", "HasUnexported":
+		case "IsStruct", "IsArray", "IsInterface", "IsPointer", "IsSlice", "IsMap",
+			"Len", "SizeOf", "AlignOf", "HasPointers", "HasUnexported",
+			"TypeName", "TypeString", "PkgPath", "Comparable", "NumField":
 			if tv := f.info.Types[e]; tv.Value != nil {
 				return r.constant(e.Pos(), tv.Value)
 			}
@@ -1105,17 +1107,8 @@ func (f *ctFrame) caseType(c *syntax.ConstSwitchCase, elem int) types2.Type {
 	return nil
 }
 func (r *ctReducer) constant(pos syntax.Pos, v constant.Value) syntax.Expr {
-	switch v.Kind() {
-	case constant.Int:
-		return litOf(pos, v.ExactString(), syntax.IntLit)
-	case constant.String:
-		return litOf(pos, strconv.Quote(constant.StringVal(v)), syntax.StringLit)
-	case constant.Bool:
-		return r.fl.ctBuiltin(pos, strconv.FormatBool(constant.BoolVal(v)))
-	default:
-		base.Fatalf("logos: unexpected comptime constant %v at %s", v, pos)
-		return nil
-	}
+	out, _ := r.fl.cfConstExprAndSpelling(pos, v)
+	return out
 }
 
 type ctPreparedUnit struct {

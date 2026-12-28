@@ -117,6 +117,7 @@ func (s *nextScan) scanFile(f *syntax.File, data []byte, name string) NextFileRe
 		s.closures(fn, ctx)
 	}
 	s.sprintfFile(f)
+	s.reflectFile(f)
 	rep.RenameIssue = s.checkRename(f)
 	rep.Edits = s.edits
 	rep.Tasks = s.tasks

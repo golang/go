@@ -66,6 +66,7 @@ type Settings struct {
 	GOAMD64, GOARM64          string
 	Cgo                       Cgo
 	Arena                     bool
+	ReflectOpt                bool
 	Experiment                string
 	Pedantic                  config.PedanticMode
 	JSON, WasmLoader, LintCmd bool
@@ -139,6 +140,7 @@ func Load(modRoot string, flags Flags) (*Settings, error) {
 	}
 	s.Cgo = cgoDecision(roots, flags.GOROOTSrc, flags.Env.CGO_ENABLED, flags.RaceRuntime)
 	s.Arena = anyRootArena(roots)
+	s.ReflectOpt = resolveReflectOpt(roots, s.OptLevel)
 	if s.Arena {
 		s.Experiment = WithArena(flags.Env.GOEXPERIMENT)
 	} else {
@@ -347,6 +349,31 @@ func anyRootArena(roots []string) bool {
 		}
 	}
 	return false
+}
+
+// resolveReflectOpt resolves automatic reflection size/comptime optimization
+// for logos builds: any main-module root setting reflect_opt = false opts out;
+// an explicit reflect_opt = true enables it at every non-O0 tier; otherwise
+// it activates automatically at O2, O3, and Os.
+func resolveReflectOpt(roots []string, optLevel string) bool {
+	if optLevel == "0" {
+		return false
+	}
+	explicitTrue := false
+	for _, root := range roots {
+		m := ModuleAt(root)
+		if m.Err != nil || m.File == nil || m.File.Build.ReflectOpt == nil {
+			continue
+		}
+		if !*m.File.Build.ReflectOpt {
+			return false
+		}
+		explicitTrue = true
+	}
+	if explicitTrue {
+		return true
+	}
+	return optLevel == "2" || optLevel == "3" || optLevel == "s"
 }
 
 var optLevelFlags = map[string][]string{

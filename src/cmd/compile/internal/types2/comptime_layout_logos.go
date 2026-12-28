@@ -74,10 +74,7 @@ func (check *Checker) logosComptimePosition() bool {
 }
 
 func logosLayoutPlaceholder(fname string) constant.Value {
-	if fname == "HasPointers" || fname == "HasUnexported" {
-		return constant.MakeBool(false)
-	}
-	return constant.MakeInt64(1)
+	return constant.MakeUnknown()
 }
 
 func (check *Checker) logosLayoutFolded(targ Type, fname string) constant.Value {

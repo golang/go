@@ -327,7 +327,7 @@ func (check *Checker) typInternal(e0 syntax.Expr, def *TypeName) (T Type) {
 			typ.len = -1
 		}
 		typ.elem = check.varType(e.Elem)
-		if typ.len >= 0 {
+		if typ.len >= 0 || typ.len == logosPendingArrayLen {
 			return typ
 		}
 		// report error if we encountered [...]
@@ -536,6 +536,10 @@ func (check *Checker) arrayLength(e syntax.Expr) int64 {
 			check.errorf(&x, InvalidArrayLen, "array length %s must be constant", &x)
 		}
 		return -1
+	}
+
+	if n, ok := check.logosUnknownArrayLen(&x); ok {
+		return n
 	}
 
 	if isUntyped(x.typ()) || isInteger(x.typ()) {

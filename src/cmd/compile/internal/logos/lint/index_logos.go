@@ -162,6 +162,8 @@ func (idx *packageIndex) mayMatch(ruleID string) bool {
 		return idx.hasDirectImport(atomicPath)
 	case "perf::time_after_in_loop":
 		return idx.hasImportInGraph("time")
+	case "perf::static_reflect":
+		return idx.hasDirectImport("reflect")
 	case "pedantic::unsafe_outside_unsafe_file":
 		return idx.hasSyntaxImport("unsafe")
 	case "correctness::arena_pointer_escape":

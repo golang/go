@@ -309,7 +309,9 @@ func (check *Checker) convertUntyped(x *operand, target Type) {
 	}
 	if val != nil {
 		x.val = val
-		check.updateExprVal(x.expr, val)
+		if !check.logosKeepComptimeIntVal(x.expr, val) {
+			check.updateExprVal(x.expr, val)
+		}
 	}
 	if newType != x.typ() {
 		x.typ_ = newType

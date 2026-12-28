@@ -417,7 +417,7 @@ func (s *scanState) readSidecar(sidecar, moddir string) {
 		}
 		candidates = dedupEdits(candidates)
 		for _, e := range candidates {
-			if (e.Rule == "sprintf-interp" || e.Rule == "map-index-zero") && w.votes[e] == w.reports {
+			if (e.Rule == "sprintf-interp" || e.Rule == "map-index-zero" || e.Rule == "reflect-comptime") && w.votes[e] == w.reports {
 				w.edits = append(w.edits, e)
 				continue
 			}

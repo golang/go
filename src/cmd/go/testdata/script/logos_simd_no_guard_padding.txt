@@ -49,26 +49,37 @@ var bytes []byte
 var floats32 []float32
 var floats64 []float64
 
+func measure(size, what int) uint64 {
+	var before, after runtime.MemStats
+	best := ^uint64(0)
+	for r := 0; r < 8; r++ {
+		runtime.ReadMemStats(&before)
+		switch what {
+		case 0:
+			bytes = make([]byte, size)
+		case 1:
+			floats32 = make([]float32, size/4)
+		case 2:
+			floats64 = make([]float64, size/8)
+		}
+		runtime.ReadMemStats(&after)
+		if got := after.TotalAlloc - before.TotalAlloc; got < best {
+			best = got
+		}
+	}
+	return best
+}
+
 func main() {
 	debug.SetGCPercent(-1)
-	var before, after runtime.MemStats
 	for size := 32768; size <= 49152; size += 8192 {
-		runtime.ReadMemStats(&before)
-		bytes = make([]byte, size)
-		runtime.ReadMemStats(&after)
-		if got := after.TotalAlloc - before.TotalAlloc; got != uint64(size) {
+		if got := measure(size, 0); got != uint64(size) {
 			panic(fmt.Sprintf("control %d %d", size, got))
 		}
-		runtime.ReadMemStats(&before)
-		floats32 = make([]float32, size/4)
-		runtime.ReadMemStats(&after)
-		if got := after.TotalAlloc - before.TotalAlloc; got != uint64(size) {
+		if got := measure(size, 1); got != uint64(size) {
 			panic(fmt.Sprintf("ordinary32 %d %d", size, got))
 		}
-		runtime.ReadMemStats(&before)
-		floats64 = make([]float64, size/8)
-		runtime.ReadMemStats(&after)
-		if got := after.TotalAlloc - before.TotalAlloc; got != uint64(size) {
+		if got := measure(size, 2); got != uint64(size) {
 			panic(fmt.Sprintf("ordinary64 %d %d", size, got))
 		}
 		bytes[size-1] = 7

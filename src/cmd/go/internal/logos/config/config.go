@@ -45,8 +45,8 @@ type Project struct {
 }
 
 // Build holds the [build] table: the cgo policy and its allowlist, the
-// optimization level, the CPU target, the arena experiment, and the
-// collector mode.
+// optimization level, the CPU target, the arena experiment, wasm build
+// controls, and automatic reflection size/comptime optimization.
 type Build struct {
 	// Cgo is one of "forbid", "restricted", or "allow". It defaults to "forbid".
 	Cgo string
@@ -67,6 +67,10 @@ type Build struct {
 	// WasmLoader controls default emission of <out>.loader.mjs on wasm builds
 	// when --wasm-loader is not explicitly passed. Nil means true.
 	WasmLoader *bool
+	// ReflectOpt enables compile-time static reflection folding and linker
+	// reflection metadata pruning under logos builds. Nil means the default,
+	// which is enabled at O2, O3, and Os.
+	ReflectOpt *bool
 }
 
 // Capabilities holds the [capabilities] table (M12): severity keys, each one
@@ -170,6 +174,13 @@ func (f *File) Format() []byte {
 			b.WriteString("wasm_loader = true\n")
 		} else {
 			b.WriteString("wasm_loader = false\n")
+		}
+	}
+	if f.Build.ReflectOpt != nil {
+		if *f.Build.ReflectOpt {
+			b.WriteString("reflect_opt = true\n")
+		} else {
+			b.WriteString("reflect_opt = false\n")
 		}
 	}
 	writeCapabilities(&b, f.Capabilities)

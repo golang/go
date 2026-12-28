@@ -426,6 +426,11 @@ func (check *Checker) singleIndex(e *syntax.IndexExpr) syntax.Expr {
 // If the result typ is != Typ[Invalid], index is valid and typ is its (possibly named) integer type.
 // If the result val >= 0, index is valid and val is its constant int value.
 func (check *Checker) index(index syntax.Expr, max int64) (typ Type, val int64) {
+	typ, val, _ = check.indexPending(index, max)
+	return
+}
+
+func (check *Checker) indexPending(index syntax.Expr, max int64) (typ Type, val int64, pending bool) {
 	typ = Typ[Invalid]
 	val = -1
 
@@ -436,11 +441,11 @@ func (check *Checker) index(index syntax.Expr, max int64) (typ Type, val int64) 
 	}
 
 	if x.mode() != constant_ {
-		return x.typ(), -1
+		return x.typ(), -1, false
 	}
 
 	if x.val.Kind() == constant.Unknown {
-		return
+		return x.typ(), -1, true
 	}
 
 	v, ok := constant.Int64Val(x.val)
@@ -451,7 +456,7 @@ func (check *Checker) index(index syntax.Expr, max int64) (typ Type, val int64) 
 	}
 
 	// 0 <= v [ && v < max ]
-	return x.typ(), v
+	return x.typ(), v, false
 }
 
 // isValidIndex checks whether operand x satisfies the criteria for integer

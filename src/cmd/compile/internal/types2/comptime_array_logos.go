@@ -17,6 +17,12 @@ import (
 // through the const-view and read-only-descendant wrappers that
 // comptime.IsStruct sees through.
 
+// logosPendingArrayLen marks an array type whose length expression evaluated
+// to a dependent constant.Unknown during comptime generic declaration
+// checking, deferring concrete length and index bounds checks until
+// specialization while remaining distinct from an invalid/open -1 length.
+const logosPendingArrayLen = -2
+
 // logosComptimeArray returns the array type that comptime.IsArray,
 // comptime.Len and comptime.Elem see in t, or nil when t is not an
 // array under those wrappers.
@@ -111,7 +117,11 @@ func (check *Checker) logosLenCall(x *operand, targExpr syntax.Expr, targ Type) 
 	}
 	x.mode_ = constant_
 	x.typ_ = Typ[UntypedInt]
-	x.val = constant.MakeInt64(a.Len())
+	if a.Len() == logosPendingArrayLen {
+		x.val = constant.MakeUnknown()
+	} else {
+		x.val = constant.MakeInt64(a.Len())
+	}
 	return true
 }
 
@@ -195,7 +205,7 @@ func logosStoresPending(t Type, seen []*Named) bool {
 		rhs := u.unpack().rhs()
 		return rhs != nil && logosStoresPending(rhs, append(seen, u))
 	case *Array:
-		return logosStoresPending(u.elem, seen)
+		return u.len == logosPendingArrayLen || logosStoresPending(u.elem, seen)
 	case *Struct:
 		for _, f := range u.fields {
 			if logosStoresPending(f.typ, seen) {
