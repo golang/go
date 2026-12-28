@@ -120,7 +120,11 @@ func tTag(c context, s []byte) (context, int) {
 
 	attrName := strings.ToLower(string(s[i:j]))
 	if c.element == elementScript && attrName == "type" {
-		attr = attrScriptType
+		// Only the first type attribute determines the script content type;
+		// duplicate attributes are ignored per the HTML5 specification.
+		if !c.scriptTypeSeen {
+			attr = attrScriptType
+		}
 	} else if c.element == elementMeta && attrName == "content" {
 		attr = attrMetaContent
 	} else {
@@ -141,7 +145,12 @@ func tTag(c context, s []byte) (context, int) {
 	} else {
 		state = stateAfterName
 	}
-	return context{state: state, element: c.element, attr: attr}, j
+	return context{
+		state:          state,
+		element:        c.element,
+		attr:           attr,
+		scriptTypeSeen: c.scriptTypeSeen || attr == attrScriptType,
+	}, j
 }
 
 // tAttrName is the context transition function for stateAttrName.

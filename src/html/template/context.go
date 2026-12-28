@@ -29,8 +29,12 @@ type context struct {
 	jsBraceDepth []int
 	attr         attr
 	element      element
-	n            parse.Node // for range break/continue
-	err          *Error
+	// scriptTypeSeen records whether a type attribute has already been seen
+	// in the current <script> start tag. Per HTML5, duplicate attributes are
+	// ignored, so only the first type attribute determines the script content.
+	scriptTypeSeen bool
+	n              parse.Node // for range break/continue
+	err            *Error
 }
 
 func (c context) String() string {
@@ -50,6 +54,7 @@ func (c context) eq(d context) bool {
 		slices.Equal(c.jsBraceDepth, d.jsBraceDepth) &&
 		c.attr == d.attr &&
 		c.element == d.element &&
+		c.scriptTypeSeen == d.scriptTypeSeen &&
 		c.err == d.err
 }
 
