@@ -76,6 +76,7 @@ func TestLogosRefineSmallCSEWideKeysReuseSortBuffers(t *testing.T) {
 		b.AddEdgeTo(join)
 	}
 	arg := entry.NewValue0I(src.NoXPos, OpConst64, typ, 10)
+	other := entry.NewValue0I(src.NoXPos, OpConst64, typ, 20)
 	args := make([]*Value, len(join.Preds))
 	for i := range args {
 		args[i] = arg
@@ -89,7 +90,8 @@ func TestLogosRefineSmallCSEWideKeysReuseSortBuffers(t *testing.T) {
 	valueEqClass := make([]ID, f.NumValues())
 	classBuf := make([]*Value, len(phis))
 	partBuf := make([]eqclass, 1, 2)
-	allocs := testing.AllocsPerRun(20, func() {
+	wantClasses := 1
+	refine := func() {
 		for i := range valueEqClass {
 			valueEqClass[i] = -ID(i)
 		}
@@ -100,12 +102,27 @@ func TestLogosRefineSmallCSEWideKeysReuseSortBuffers(t *testing.T) {
 		part := partBuf[:1]
 		part[0] = classBuf
 		refined, _, ok := logosRefineSmallCSE(part, valueEqClass, nil, 2)
-		if !ok || len(refined) != 1 || len(refined[0]) != len(phis) {
-			t.Fatal("expected equivalent wide phis to stay in one class")
+		if !ok || len(refined) != wantClasses {
+			t.Fatalf("refined %d classes, want %d", len(refined), wantClasses)
 		}
-	})
-	if allocs > 4 {
-		t.Fatalf("logosRefineSmallCSE allocated %.2f times per run for 32 ten-arg values; want at most 4", allocs)
+		for _, e := range refined {
+			if len(e) != len(phis)/wantClasses {
+				t.Fatalf("got class of size %d, want %d", len(e), len(phis)/wantClasses)
+			}
+		}
+	}
+	if allocs := testing.AllocsPerRun(20, refine); allocs > 2 {
+		t.Fatalf("ordered wide keys allocated %.2f times, want at most 2", allocs)
+	}
+
+	// Force an inversion beyond the stack buffer. The sort and the second
+	// scan must reuse both grown keys.
+	for i := 1; i < len(phis); i += 2 {
+		phis[i].SetArg(len(args)-1, other)
+	}
+	wantClasses = 2
+	if allocs := testing.AllocsPerRun(20, refine); allocs > 2 {
+		t.Fatalf("unordered wide keys allocated %.2f times, want at most 2", allocs)
 	}
 }
 
@@ -169,5 +186,43 @@ func TestLogosRefineSmallCSEThresholdsAndWidePhi(t *testing.T) {
 	}
 	if _, _, overVals := logosRefineSmallCSE([]eqclass{vals[:32], vals[:32], vals[:1]}, eq, nil, 2); overVals {
 		t.Fatal("accepted total values larger than logosCSESmallMaxVals")
+	}
+}
+
+// The last boundary needs a slot of its own when every member splits off.
+func TestLogosRefineSmallCSEAllSingletons(t *testing.T) {
+	c := testConfig(t)
+	typ := c.config.Types.Int64
+	f := c.Fun("entry", Bloc("entry",
+		Valu("mem", OpInitMem, types.TypeMem, 0, nil),
+		Exit("mem"))).f
+	var values [logosCSESmallMaxClass]*Value
+	for i := range values {
+		arg := f.Entry.NewValue0I(src.NoXPos, OpConst64, typ, int64(i))
+		values[i] = f.Entry.NewValue1(src.NoXPos, OpNeg64, typ, arg)
+	}
+	CheckFunc(f)
+
+	classes := make([]ID, f.NumValues())
+	var e [len(values)]*Value
+	allocs := testing.AllocsPerRun(100, func() {
+		for _, v := range values {
+			classes[v.Args[0].ID] = -v.Args[0].ID
+			classes[v.ID] = 1
+		}
+		// Reverse class numbers force the sort before all values split.
+		e = values
+		part, next, ok := logosRefineSmallCSE([]eqclass{e[:]}, classes, nil, 2)
+		if !ok || next != 2 || len(part) != 1 || part[0] != nil {
+			t.Fatal("expected one dissolved class and no new classes")
+		}
+	})
+	for _, v := range values {
+		if classes[v.ID] != -v.ID {
+			t.Fatalf("value %v has class %d, want %d", v, classes[v.ID], -v.ID)
+		}
+	}
+	if allocs != 0 {
+		t.Fatalf("refining a maximal class of distinct values allocated %.2f times, want 0", allocs)
 	}
 }

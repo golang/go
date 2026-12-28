@@ -310,9 +310,29 @@ func logosRefineSmallCSE(
 
 	kr := logosCSEKeyer{valueEqClass: valueEqClass, memTable: memTable}
 	var keyABuf, keyBBuf [8]ID
-	var runsBuf [32]int
+	// A fully split class needs one start per value and a final end.
+	var runsBuf [logosCSESmallMaxClass + 1]int
 	keyA, keyB := keyABuf[:0], keyBBuf[:0]
 	runs := runsBuf[:0]
+
+	// Class members often stay in key order as refinement proceeds. Build
+	// the runs while checking that order, and sort only on an inversion.
+	orderedRuns := func(e eqclass) bool {
+		runs = append(runs[:0], 0)
+		keyA = kr.keyOf(keyA, e[0])
+		for j := 1; j < len(e); j++ {
+			keyB = kr.keyOf(keyB, e[j])
+			c := logosCSECmpKeys(keyA, keyB)
+			if c > 0 {
+				return false
+			}
+			if c < 0 {
+				runs = append(runs, j)
+				keyA, keyB = keyB, keyA
+			}
+		}
+		return true
+	}
 
 	for {
 		changed := false
@@ -321,21 +341,14 @@ func logosRefineSmallCSE(
 			if len(e) < 2 {
 				continue
 			}
-			var sortABuf, sortBBuf [8]ID
-			sortKeyA, sortKeyB := sortABuf[:0], sortBBuf[:0]
-			slices.SortFunc(e, func(v, w *Value) int {
-				sortKeyA = kr.keyOf(sortKeyA, v)
-				sortKeyB = kr.keyOf(sortKeyB, w)
-				return logosCSECmpKeys(sortKeyA, sortKeyB)
-			})
-			runs = runs[:0]
-			runs = append(runs, 0)
-			keyA = kr.keyOf(keyA, e[0])
-			for j := 1; j < len(e); j++ {
-				keyB = kr.keyOf(keyB, e[j])
-				if logosCSECmpKeys(keyA, keyB) != 0 {
-					runs = append(runs, j)
-					keyA, keyB = keyB, keyA
+			if !orderedRuns(e) {
+				slices.SortFunc(e, func(v, w *Value) int {
+					keyA = kr.keyOf(keyA, v)
+					keyB = kr.keyOf(keyB, w)
+					return logosCSECmpKeys(keyA, keyB)
+				})
+				if !orderedRuns(e) {
+					panic("CSE keys changed during sort")
 				}
 			}
 			if len(runs) == 1 {
