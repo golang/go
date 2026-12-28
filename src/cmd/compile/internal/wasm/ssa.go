@@ -186,7 +186,7 @@ func ssaMarkMoves(s *ssagen.State, b *ssa.Block) {
 
 func ssaGenBlockStart(s *ssagen.State, b *ssa.Block) {
 	if ws := b.Func.WasmStructure; ws != nil && b == b.Func.Blocks[0] && len(ws.Prologue) > 0 {
-		genStructured(s, b, ws.Prologue)
+		genStructured(s, b, ws, ws.Prologue)
 		// The prologue does not advance the PC, and it hides the first
 		// body instruction from genssa's inlined-entry check (issue 58300).
 		// Advance the PC with a NOP at the function's own position so PC 0
@@ -233,6 +233,13 @@ func ssaGenBlock(s *ssagen.State, b, next *ssa.Block) {
 			s.Br(obj.AJMP, b.Succs[0].Block())
 			s.Prog(wasm.AEnd)
 			s.Br(obj.AJMP, b.Succs[1].Block())
+		}
+
+	case block.BlockJumpTable:
+		// The assembler turns these into a single BrTable instruction.
+		getValue32(s, b.Controls[0])
+		for _, e := range b.Succs {
+			s.Br(wasm.ABrTable, e.Block())
 		}
 
 	case block.BlockRet:

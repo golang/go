@@ -56,7 +56,8 @@ func structureWasm(f *ssa.Func) (*ssa.WasmStructure, []*ssa.Block) {
 	for _, b := range f.Blocks {
 		switch b.Kind {
 		case block.BlockPlain, block.BlockIf, block.BlockDefer,
-			block.BlockRet, block.BlockRetJmp, block.BlockExit:
+			block.BlockRet, block.BlockRetJmp, block.BlockExit,
+			block.BlockJumpTable:
 		default:
 			return nil, nil
 		}
@@ -199,7 +200,8 @@ type wasmStructurer struct {
 
 	// out is the translation: instructions, and markers where blocks'
 	// values go.
-	out []wasmItem
+	out    []wasmItem
+	tables [][]uint64 // label-index tables for WasmBrTable instructions
 }
 
 type wasmItem struct {
@@ -209,21 +211,27 @@ type wasmItem struct {
 
 // doTree emits the code of the subtree of the dominator tree rooted at x.
 func (s *wasmStructurer) doTree(x *ssa.Block) {
-	var merges []*ssa.Block
-	for _, c := range s.children[x.ID] {
-		if s.merge[c.ID] {
-			merges = append(merges, c)
+	var blocks []*ssa.Block
+	if x.Kind == block.BlockJumpTable {
+		// Wrap every dominator-tree child of x in a Wasm block so br_table
+		// can branch directly to both merge children and single-predecessor arms.
+		blocks = s.children[x.ID]
+	} else {
+		for _, c := range s.children[x.ID] {
+			if s.merge[c.ID] {
+				blocks = append(blocks, c)
+			}
 		}
 	}
 	if s.header[x.ID] {
 		s.emit(ssa.WasmInsn{Op: ssa.WasmLoop})
 		s.push(x)
-		s.nodeWithin(x, merges)
+		s.nodeWithin(x, blocks)
 		s.pop()
 		s.emit(ssa.WasmInsn{Op: ssa.WasmEnd})
 		return
 	}
-	s.nodeWithin(x, merges)
+	s.nodeWithin(x, blocks)
 }
 
 // nodeWithin emits the code of x and its children in the dominator tree,
@@ -252,6 +260,14 @@ func (s *wasmStructurer) nodeWithin(x *ssa.Block, ys []*ssa.Block) {
 	case block.BlockDefer:
 		// Succs[0] is the normal path; Succs[1] is never taken.
 		s.doIf(x, x.Succs[1].Block(), x.Succs[0].Block(), true)
+	case block.BlockJumpTable:
+		targets := make([]uint64, len(x.Succs))
+		for i, e := range x.Succs {
+			targets[i] = uint64(s.index(e.Block()))
+		}
+		idx := int32(len(s.tables))
+		s.tables = append(s.tables, targets)
+		s.emit(ssa.WasmInsn{Op: ssa.WasmBrTable, Depth: idx})
 	}
 	// BlockRet, BlockRetJmp, and BlockExit leave the function.
 }
@@ -408,7 +424,10 @@ func (s *wasmStructurer) dropFallthroughBrs(f *ssa.Func) {
 // split returns the translation as a WasmStructure and the order of the
 // blocks.
 func (s *wasmStructurer) split(f *ssa.Func) (*ssa.WasmStructure, []*ssa.Block) {
-	ws := &ssa.WasmStructure{After: make([][]ssa.WasmInsn, f.NumBlocks())}
+	ws := &ssa.WasmStructure{
+		After:  make([][]ssa.WasmInsn, f.NumBlocks()),
+		Tables: s.tables,
+	}
 	order := make([]*ssa.Block, 0, len(f.Blocks))
 	cur := &ws.Prologue
 	for _, it := range s.out {
