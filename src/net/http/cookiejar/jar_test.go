@@ -133,6 +133,8 @@ var canonicalHostTests = map[string]string{
 	"192.168.0.5:8080":        "192.168.0.5",
 	"2001:4860:0:2001::68":    "2001:4860:0:2001::68",
 	"[2001:4860:0:::68]:8080": "2001:4860:0:::68",
+	"[::1]":                   "::1",
+	"[::1]:80":                "::1",
 	"www.bücher.de":           "www.xn--bcher-kva.de",
 	"www.example.com.":        "www.example.com",
 	// TODO: Fix canonicalHost so that all of the following malformed
@@ -511,6 +513,29 @@ var basicsTests = [...]jarTest{
 			{"https://[::1]:8910", "A=a"},
 			{"https://[::1]:8910/", "A=a"},
 			{"https://[::1]:8910/some/path", "A=a"},
+		},
+	},
+	{
+		"Secure cookies are sent for localhost (ipv6 without port)",
+		"http://[::1]/",
+		[]string{"A=a; secure"},
+		"A=a",
+		[]query{
+			{"http://[::1]", "A=a"},
+			{"http://[::1]:8910/", "A=a"},
+			{"https://[::1]/", "A=a"},
+			{"https://[::1]:8910/", "A=a"},
+		},
+	},
+	{
+		"IPv6 host cookies are shared across ports",
+		"http://[2001:db8::1]:8910/",
+		[]string{"A=a"},
+		"A=a",
+		[]query{
+			{"http://[2001:db8::1]/", "A=a"},
+			{"http://[2001:db8::1]:8910/", "A=a"},
+			{"http://[2001:db8::1]:80/", "A=a"},
 		},
 	},
 	{
