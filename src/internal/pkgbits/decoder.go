@@ -83,8 +83,12 @@ func NewPkgDecoder(pkgPath, input string) PkgDecoder {
 		pr.sync = readUint32()&flagSyncMarkers != 0
 	}
 
+	var prev uint32
 	for i := range pr.elemEndsEnds {
-		pr.elemEndsEnds[i] = readUint32()
+		end := readUint32()
+		assert(end >= prev)
+		pr.elemEndsEnds[i] = end
+		prev = end
 	}
 
 	// Keep offsets in the input so unused elements cost no decoding work.
@@ -133,6 +137,9 @@ func (pr *PkgDecoder) Fingerprint() [8]byte {
 // AbsIdx returns the absolute index for the given (section, index)
 // pair.
 func (pr *PkgDecoder) AbsIdx(k SectionKind, idx RelElemIdx) int {
+	if idx < 0 {
+		panicf("%v:%v is out of bounds; %v", k, idx, pr.elemEndsEnds)
+	}
 	absIdx := int(idx)
 	if k > 0 {
 		absIdx += int(pr.elemEndsEnds[k-1])

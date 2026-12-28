@@ -42,11 +42,15 @@ func TestDecoderRejectsInvalidTable(t *testing.T) {
 	const header = 4 * (2 + numRelocs)
 	oversized := []byte(input)
 	binary.LittleEndian.PutUint32(oversized[header-4:], 1<<12)
+	nonMonotonic := []byte(input)
+	binary.LittleEndian.PutUint32(nonMonotonic[8:], 2)
+	binary.LittleEndian.PutUint32(nonMonotonic[12:], 1)
 	for name, bad := range map[string]string{
-		"short header":    input[:header-1],
-		"short table":     input[:header+3],
-		"missing byte":    input[:len(input)-1],
-		"oversized count": string(oversized),
+		"short header":         input[:header-1],
+		"short table":          input[:header+3],
+		"missing byte":         input[:len(input)-1],
+		"oversized count":      string(oversized),
+		"non-monotonic counts": string(nonMonotonic),
 	} {
 		t.Run(name, func(t *testing.T) {
 			defer func() {
@@ -57,6 +61,15 @@ func TestDecoderRejectsInvalidTable(t *testing.T) {
 			NewPkgDecoder("p", bad)
 		})
 	}
+	pr := NewPkgDecoder("p", input)
+	t.Run("negative section index", func(t *testing.T) {
+		defer func() {
+			if recover() == nil {
+				t.Fatal("accepted negative relative element index")
+			}
+		}()
+		pr.AbsIdx(SectionMeta, -1)
+	})
 }
 
 func TestNewPkgDecoderAllocs(t *testing.T) {

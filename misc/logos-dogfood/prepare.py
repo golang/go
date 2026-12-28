@@ -11,6 +11,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import cast
@@ -234,12 +235,33 @@ class Preparation:
             )
         return result
 
+    def invoke_retry(
+        self,
+        argv: tuple[str, ...],
+        cwd: Path,
+        label: str,
+        attempts: int = 3,
+        backoff: float = 1.0,
+    ) -> Run:
+        if attempts < 1:
+            raise ValueError("attempts must be positive")
+        for attempt in range(1, attempts + 1):
+            attempt_label = label if attempt == 1 else f"{label}-retry-{attempt}"
+            try:
+                return self.invoke(argv, cwd, attempt_label)
+            except PreparationError:
+                if attempt == attempts:
+                    raise
+                if backoff > 0:
+                    time.sleep(backoff * (2 ** (attempt - 1)))
+        raise AssertionError("unreachable")
+
     def download(
         self, pins: tuple[Pin, ...], label: str
     ) -> tuple[dict[str, object], ...]:
         if not pins:
             return ()
-        result = self.invoke(
+        result = self.invoke_retry(
             (str(self.go), "mod", "download", "-json", *(pin.query for pin in pins)),
             self.out / "download-context",
             label,
@@ -262,7 +284,7 @@ class Preparation:
             self.out,
             f"{case.id}/git-origin",
         )
-        self.invoke(
+        self.invoke_retry(
             (*prefix, "fetch", "--no-tags", "--depth=1", "origin", case.revision),
             self.out,
             f"{case.id}/git-fetch",

@@ -264,3 +264,28 @@ def test_graph_loading_preserves_original_and_copied_source(
         assert (output / "work" / "fixture").is_dir()
     assert len(commands) == 1
     assert tree_hash(original, all_files(original)) == source.digest
+
+
+def test_invoke_retry_recovers_after_transient_failure(tmp_path: Path) -> None:
+    commands: list[dict[str, object]] = []
+    report: dict[str, object] = {"complete": False, "commands": commands}
+    prep = Preparation(Path(sys.executable), tmp_path, {}, 10, report, commands)
+    marker = tmp_path / "attempt_once"
+    script = (
+        "import pathlib, sys; "
+        f"p = pathlib.Path({str(marker)!r}); "
+        "ok = p.exists(); p.write_text('1'); "
+        "print('ready' if ok else 'transient'); "
+        "sys.exit(0 if ok else 7)"
+    )
+    run = prep.invoke_retry(
+        (sys.executable, "-c", script),
+        tmp_path,
+        "fetch",
+        attempts=2,
+        backoff=0,
+    )
+    assert run.returncode == 0
+    assert len(commands) == 2
+    assert commands[0]["returncode"] == 7
+    assert commands[1]["returncode"] == 0
