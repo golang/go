@@ -11,6 +11,7 @@ import (
 	"debug/elf"
 	"encoding/binary"
 	"fmt"
+	"internal/saferio"
 	"io"
 )
 
@@ -165,10 +166,10 @@ func (f *elfFile) symbolData(start, end string) []byte {
 		return nil
 	}
 	size := eaddr - addr
-	data := make([]byte, size)
 	for _, prog := range f.elf.Progs {
 		if prog.Vaddr <= addr && addr+size-1 <= prog.Vaddr+prog.Filesz-1 {
-			if _, err := prog.ReadAt(data, int64(addr-prog.Vaddr)); err != nil {
+			data, err := saferio.ReadDataAt(prog, size, int64(addr-prog.Vaddr))
+			if err != nil {
 				return nil
 			}
 			return data
