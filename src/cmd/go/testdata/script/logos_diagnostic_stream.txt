@@ -118,6 +118,11 @@ cp stderr stream
 exec $WORK/decode$GOEXE warn slop::discarded_error lint.go
 
 logos build -o $WORK/client$GOEXE ./client
+stderr -count=1 '\[capabilities::unauthorized_exec\]'
+stderr -count=1 'unauthorized_exec.*reaches ''os\.StartProcess'''
+stderr -count=1 '''example\.com/provider/spawn'' also reaches 2 additional unauthorized_exec sink\(s\); pass -ldflags=-logos\.cap-verbose for all chains'
+! stderr '"schema_version"'
+logos build -ldflags=-logos.cap-verbose -o $WORK/client$GOEXE ./client
 stderr -count=3 '\[capabilities::unauthorized_exec\]'
 stderr -count=1 'unauthorized_exec.*reaches ''os\.StartProcess'''
 stderr -count=1 'unauthorized_exec.*reaches ''os\.startProcess'''
@@ -132,6 +137,11 @@ logos build --json-diagnostics -o $WORK/client$GOEXE ./client
 cp stderr stream
 exec $WORK/decode$GOEXE warn capabilities::unauthorized_exec example.com/provider/spawn os.StartProcess os.startProcess syscall.StartProcess
 logos build -o $WORK/client$GOEXE ./client
+stderr -count=1 '\[capabilities::unauthorized_exec\]'
+stderr -count=1 'unauthorized_exec.*reaches ''os\.StartProcess'''
+stderr -count=1 '''example\.com/provider/spawn'' also reaches 2 additional unauthorized_exec sink\(s\); pass -ldflags=-logos\.cap-verbose for all chains'
+! stderr '"schema_version"'
+logos build -ldflags=-logos.cap-verbose -o $WORK/client$GOEXE ./client
 stderr -count=3 '\[capabilities::unauthorized_exec\]'
 stderr -count=1 'unauthorized_exec.*reaches ''os\.StartProcess'''
 stderr -count=1 'unauthorized_exec.*reaches ''os\.startProcess'''

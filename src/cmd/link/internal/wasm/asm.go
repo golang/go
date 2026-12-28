@@ -476,7 +476,7 @@ func writeDataSec(ctxt *ld.Link) {
 	// Omit blocks of zeroes and instead emit data segments with offsets skipping the zeroes.
 	// This reduces the size of the WebAssembly binary. We use 8 bytes as an estimate for the
 	// overhead of adding a new segment (same as wasm-opt's memory-packing optimization uses).
-	const segmentOverhead = 10
+	segmentOverhead := logosWasmSegmentOverhead() // logos hook: configurable zero-run split threshold (#844)
 
 	// Generate at most this many segments. A higher number of segments gets rejected by some WebAssembly runtimes.
 	const maxNumSegments = 100000

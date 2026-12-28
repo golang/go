@@ -318,25 +318,7 @@ func walkFuncs(ctxt *Link, funcs []loader.Sym, f func(loader.Sym)) {
 // as comptime clones collapse to the base name; all other symbols keep
 // the full link name.
 func (state *pclntab) generateFuncnametab(ctxt *Link, funcs []loader.Sym) map[loader.Sym]uint32 {
-	nameOffsets := make(map[loader.Sym]uint32, state.nfunc)
-
-	// Write the null terminated strings.
-	writeFuncNameTab := func(ctxt *Link, s loader.Sym) {
-		symtab := ctxt.loader.MakeSymbolUpdater(s)
-		for s, off := range nameOffsets {
-			symtab.AddCStringAt(int64(off), logosDisplayName(ctxt.loader, s))
-		}
-	}
-
-	// Loop through the CUs, and calculate the size needed.
-	var size int64
-	walkFuncs(ctxt, funcs, func(s loader.Sym) {
-		nameOffsets[s] = uint32(size)
-		size += int64(len(logosDisplayName(ctxt.loader, s)) + 1) // NULL terminate
-	})
-
-	state.funcnametab = state.addGeneratedSym(ctxt, "runtime.funcnametab", size, 1, writeFuncNameTab)
-	return nameOffsets
+	return state.logosGenerateFuncnametab(ctxt, funcs) // logos hook: deduplicated & opt-in compact funcnametab
 }
 
 // walkFilenames walks funcs, calling a function for each filename used in each
@@ -982,7 +964,7 @@ func (ctxt *Link) pclntab(container loader.Bitmap) *pclntab {
 
 	state.generatePCHeader(ctxt)
 	nameOffsets := state.generateFuncnametab(ctxt, funcs)
-	cuOffsets := state.generateFilenameTabs(ctxt, compUnits, funcs)
+	cuOffsets := state.logosGenerateFilenameTabs(ctxt, compUnits, funcs) // logos hook: deduplicated & opt-in compact filetab
 	state.generatePctab(ctxt, funcs)
 	inlSyms := makeInlSyms(ctxt, funcs, nameOffsets)
 	state.generateFunctab(ctxt, funcs, inlSyms, cuOffsets, nameOffsets)

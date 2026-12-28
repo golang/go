@@ -26,6 +26,9 @@ const (
 // range, leaving leading zero gaps omitted from the Wasm Data section and
 // verifying bit-for-bit in-place startup unpacking at link time.
 func packWasmDataSects(ctxt *ld.Link, ldr *loader.Loader) {
+	if !logosWasmPackDataEnabled() {
+		return
+	}
 	packSym := ldr.Lookup("runtime.wasmSectPacks", 0)
 	if packSym == 0 || !ldr.AttrReachable(packSym) {
 		return

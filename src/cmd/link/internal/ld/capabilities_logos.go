@@ -22,6 +22,7 @@ import (
 
 var flagLogosCap = flag.String("logos.cap", "", "read logos capabilities policy from `file` (logos builds only)")
 var flagLogosTestPackage = flag.String("logos.test-package", "", "attribute a synthetic external test package to its origin")
+var flagLogosCapVerbose = flag.Bool("logos.cap-verbose", false, "emit every sink chain per dependency for capability warnings")
 
 type CapabilityKind uint8
 
@@ -652,15 +653,84 @@ func addFinding(out []capFinding, index map[string]int, f capFinding) []capFindi
 }
 
 func (a *logosCapAuditor) report() {
-	for _, f := range a.findings() {
-		a.judge(f)
+	findings := a.findings()
+	if *flagLogosJSON || *flagLogosCapVerbose {
+		for _, f := range findings {
+			a.judge(f)
+		}
+		return
+	}
+	var expanded []capFinding
+	for _, f := range findings {
+		if f.kind == CapSyscall {
+			expanded = append(expanded,
+				capFinding{kind: CapExec, sink: f.sink, dep: f.dep, chain: f.chain},
+				capFinding{kind: CapNet, sink: f.sink, dep: f.dep, chain: f.chain},
+			)
+			continue
+		}
+		expanded = append(expanded, f)
+	}
+	type warnKey struct {
+		ruleID string
+		dep    string
+	}
+	type warnGroup struct {
+		best  capFinding
+		extra int
+	}
+	warnIdx := make(map[warnKey]int)
+	var warnGroups []warnGroup
+	type reportItem struct {
+		isWarnGroup bool
+		groupIdx    int
+		finding     capFinding
+	}
+	var items []reportItem
+	for _, f := range expanded {
+		if f.kind != CapCgo {
+			rule := a.ruleFor(f.kind)
+			if rule.sev == logosWarn {
+				if capAllowlisted(rule.allow, f.dep) || isLogosTestBinary() {
+					continue
+				}
+				k := warnKey{ruleID: rule.id, dep: f.dep}
+				if gi, ok := warnIdx[k]; ok {
+					warnGroups[gi].extra++
+					if len(f.chain) < len(warnGroups[gi].best.chain) {
+						warnGroups[gi].best = f
+					}
+					continue
+				}
+				gi := len(warnGroups)
+				warnIdx[k] = gi
+				warnGroups = append(warnGroups, warnGroup{best: f})
+				items = append(items, reportItem{isWarnGroup: true, groupIdx: gi})
+				continue
+			}
+		}
+		items = append(items, reportItem{finding: f})
+	}
+	for _, it := range items {
+		if !it.isWarnGroup {
+			a.judge(it.finding)
+			continue
+		}
+		wg := warnGroups[it.groupIdx]
+		a.judge(wg.best)
+		if wg.extra > 0 {
+			rule := a.ruleFor(wg.best.kind)
+			fmt.Fprintf(os.Stderr, "  = note: '%s' also reaches %d additional %s sink(s); pass -ldflags=-logos.cap-verbose for all chains\n",
+				wg.best.dep, wg.extra, rule.id)
+		}
 	}
 }
 
 func (a *logosCapAuditor) judge(f capFinding) {
 	if f.kind == CapSyscall {
 		a.judge(capFinding{kind: CapExec, sink: f.sink, dep: f.dep, chain: f.chain})
-		a.judge(capFinding{kind: CapNet, sink: f.sink, dep: f.dep, chain: f.chain})
+		a.judge(capFinding{kind: CapNet, sink: f.sink, dep: f.dep, chain: f.chain},
+		)
 		return
 	}
 	if f.kind == CapCgo {
