@@ -108,9 +108,14 @@ not accept another row. Each phase also runs the exact Go benchmark with the
 same fixed work, -count=10, and -benchmem. Allocation bytes, allocation counts,
 binary bytes, binaries, and a separate CPU profile are preserved.
 
-This job checks measurement admission and the latency threshold. It does not
-manufacture a floor or grant G6 promotion without the remaining evidence
-required by logos-doc/IMPLEMENTATION.md.
+This job checks measurement admission and the latency threshold. On controlled
+hosts (`node misc/cgo/benchmark.mjs "$DIR"`), any blocked or unaccepted row
+exits nonzero. Shared CI runners pass `--shared-host` under single-CPU `taskset`
+affinity so build, calibration, sample-integrity, and clean-tree failures still
+fail the job while tenant jitter is recorded in `summary.json` without gating
+push status from an unreserved host. Neither mode manufactures a floor or
+grants G6 promotion without the remaining evidence required by
+logos-doc/IMPLEMENTATION.md.
 
 ## Matched latency baseline
 
