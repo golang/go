@@ -328,10 +328,12 @@ func TestQUICFragmentaryData(t *testing.T) {
 		if e.Kind == QUICWriteData {
 			// Provide the data one byte at a time.
 			for i := range e.Data {
-				if err := dst.conn.HandleData(e.Level, e.Data[i:i+1]); err != nil {
+				data := []byte{e.Data[i]}
+				if err := dst.conn.HandleData(e.Level, data); err != nil {
 					t.Errorf("HandleData: %v", err)
 					break
 				}
+				clear(data) // HandleData must not retain data
 			}
 			return true
 		}
