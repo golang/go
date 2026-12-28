@@ -162,29 +162,27 @@ type Encoder struct {
 
 // Flush finalizes the element's bitstream and returns its [RelElemIdx].
 func (w *Encoder) Flush() RelElemIdx {
-	var sb strings.Builder
-
-	// Backup the data so we write the relocations at the front.
-	var tmp bytes.Buffer
-	io.Copy(&tmp, &w.Data)
-
-	// TODO(mdempsky): Consider writing these out separately so they're
-	// easier to strip, along with function bodies, so that we can prune
-	// down to just the data that's relevant to go/types.
 	if w.encodingRelocHeader {
 		panic("encodingRelocHeader already true; recursive flush?")
 	}
 	w.encodingRelocHeader = true
-	w.Sync(SyncRelocs)
-	w.Len(len(w.Relocs))
+
+	// Encode the header separately so the payload can stay in place
+	// until we copy it into the final string.
+	header := Encoder{p: w.p, encodingRelocHeader: true}
+	header.Sync(SyncRelocs)
+	header.Len(len(w.Relocs))
 	for _, rEnt := range w.Relocs {
-		w.Sync(SyncReloc)
-		w.Len(int(rEnt.Kind))
-		w.Len(int(rEnt.Idx))
+		header.Sync(SyncReloc)
+		header.Len(int(rEnt.Kind))
+		header.Len(int(rEnt.Idx))
 	}
 
-	io.Copy(&sb, &w.Data)
-	io.Copy(&sb, &tmp)
+	var sb strings.Builder
+	sb.Grow(header.Data.Len() + w.Data.Len())
+	sb.Write(header.Data.Bytes())
+	sb.Write(w.Data.Bytes())
+	w.Data.Reset()
 	w.p.elems[w.k][w.Idx] = sb.String()
 
 	return w.Idx
