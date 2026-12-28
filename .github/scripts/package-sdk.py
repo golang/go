@@ -741,6 +741,18 @@ def detect_host_target() -> tuple[str, str]:
     return f"{sys_name}/{arch}", label
 
 
+def local_release_output(repo: Path, requested: Path | None, version: str) -> Path:
+    if not VERSION_RE.fullmatch(version):
+        raise SystemExit(f"invalid SDK version: {version!r}")
+    checkout = repo.resolve()
+    output = (requested or (checkout.parent / f"logos-dist-v{version}")).resolve()
+    if output.is_relative_to(checkout) or checkout.is_relative_to(output):
+        raise SystemExit("release output must be outside the checkout and must not contain it")
+    if output.exists() and (not output.is_dir() or any(output.iterdir())):
+        raise SystemExit(f"release output must be a new or empty directory: {output}")
+    return output
+
+
 def release_local(
     repo_dir: Path,
     dist_dir: Path | None,
@@ -752,6 +764,7 @@ def release_local(
 ) -> None:
     """End-to-end local bootstrap, 6-target build, sdk-inspect + native smoke test, and atomic publish."""
     repo_dir = repo_dir.resolve()
+    out_dir = local_release_output(repo_dir, dist_dir, version)
     head_sha = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=repo_dir, text=True).strip()
     if target_sha is None:
         target_sha = head_sha
@@ -770,9 +783,6 @@ def release_local(
         clean_env["GOTOOLCHAIN"] = "local"
         uproot = subprocess.check_output([go_exe, "env", "GOROOT"], env=clean_env, text=True).strip()
 
-    out_dir = (dist_dir or (repo_dir.parent / f"logos-dist-v{version}")).resolve()
-    if out_dir.exists():
-        shutil.rmtree(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
 
     boot_env = {k: v for k, v in os.environ.items() if k not in {"GOROOT", "BASH_ENV"}}
@@ -786,9 +796,8 @@ def release_local(
         archive, receipt = build_one(repo_dir, out_dir, version, target)
         built_items.append((target, archive, receipt))
 
-    subprocess.run(["git", "clean", "-fd"], cwd=repo_dir, check=True)
     if subprocess.check_output(["git", "status", "--porcelain"], cwd=repo_dir, text=True).strip():
-        raise SystemExit("git working tree is not clean after git clean -fd")
+        raise SystemExit("build left unexpected changes in the checkout; inspect git status before retrying")
 
     host_target, smoke_label = detect_host_target()
     with tempfile.TemporaryDirectory() as runner_work:
@@ -847,7 +856,7 @@ def main() -> None:
 
     rl_cmd = sub.add_parser("release-local")
     rl_cmd.add_argument("--repo-dir", type=Path, default=Path("."))
-    rl_cmd.add_argument("--dist-dir", type=Path, default=None)
+    rl_cmd.add_argument("--dist-dir", type=Path, default=None, help="New or empty output directory outside the checkout")
     rl_cmd.add_argument("--version", default="0.2.0")
     rl_cmd.add_argument("--title", default="LoGOs 0.2")
     rl_cmd.add_argument("--repo", default="gosuda/LoGOs")
