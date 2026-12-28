@@ -89,7 +89,11 @@ func (v *Float) String() string {
 }
 
 func (v *Float) appendJSON(b []byte) []byte {
-	return strconv.AppendFloat(b, math.Float64frombits(v.f.Load()), 'g', -1, 64)
+	f := math.Float64frombits(v.f.Load())
+	if math.IsNaN(f) || math.IsInf(f, 0) {
+		return append(b, "null"...)
+	}
+	return strconv.AppendFloat(b, f, 'g', -1, 64)
 }
 
 // Add adds delta to v.

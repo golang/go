@@ -9,6 +9,7 @@ import (
 	"crypto/sha1"
 	"encoding/json"
 	"fmt"
+	"math"
 	"net"
 	"net/http/httptest"
 	"reflect"
@@ -107,6 +108,21 @@ func TestFloat(t *testing.T) {
 	reqs.Add(-2)
 	if v := reqs.Value(); v != 0.75 {
 		t.Errorf("reqs.Value() = %v, want 0.75", v)
+	}
+}
+
+func TestFloatNonFiniteJSON(t *testing.T) {
+	for _, f := range []float64{math.NaN(), math.Inf(1), math.Inf(-1)} {
+		v := new(Float)
+		v.Set(f)
+		if s := v.String(); s != "null" {
+			t.Errorf("Float(%v).String() = %q, want \"null\"", f, s)
+		}
+		m := new(Map).Init()
+		m.Set("f", v)
+		if s := m.String(); !json.Valid([]byte(s)) {
+			t.Errorf("Map with Float(%v) = %q, which is not valid JSON", f, s)
+		}
 	}
 }
 
