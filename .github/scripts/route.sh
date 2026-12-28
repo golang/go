@@ -71,6 +71,12 @@ hit() {
     return 1
   }
 }
+diagnostics=false
+if [ "$ev" = pull_request ] && hit \
+  '^\.github/(scripts/diagnose-(asan|runtime-lock)\.sh|workflows/ci\.yml)$|^src/runtime/metrics_test\.go$|^src/cmd/compile/internal/logos/(compile_comptime_prepared_once_test\.go$|testdata/comptime_asan/)'; then
+  diagnostics=true
+fi
+echo "diagnostics=$diagnostics" >> "$GITHUB_OUTPUT"
 if hit '^\.github/scripts/|^\.github/workflows/|^\.depot/workflows/'; then all=true; fi
 want() { [[ " $suites " == *" all "* || " $suites " == *" $1 "* ]]; }
 any=false

@@ -110,6 +110,7 @@ for move in out in; do
     git commit -qm move-in
   fi
   run_pr
+  expect diagnostics=false
   expect core=true
   expect ssa=true
   expect compiler=true
@@ -128,6 +129,32 @@ for move in out in; do
   expect dogfood=false
   expect gate_any=false
 done
+
+for path in .github/scripts/diagnose-{asan,runtime-lock}.sh .github/workflows/ci.yml \
+  src/runtime/metrics_test.go src/cmd/compile/internal/logos/compile_comptime_prepared_once_test.go \
+  src/cmd/compile/internal/logos/testdata/comptime_asan/main.lgo; do
+  git branch -f routing-base HEAD
+  mkdir -p "$(dirname "$path")"
+  printf 'change\n' > "$path"
+  git add -- "$path"
+  git commit -qm diagnostic-input
+  run_pr
+  expect diagnostics=true
+  expect core=true
+  expect build=true
+  expect regression=true
+  run_push "$(git rev-parse routing-base)" "$(git rev-parse HEAD)"
+  expect diagnostics=false
+done
+
+git branch -f routing-base HEAD
+printf 'unrelated\n' > .github/scripts/other.sh
+git add .github/scripts/other.sh
+git commit -qm unrelated-ci
+run_pr
+expect diagnostics=false
+expect compiler=true
+expect cgo=true
 
 for name in café.go $'line\nbreak.go'; do
   git branch -f routing-base HEAD
@@ -205,7 +232,7 @@ dispatch() {
 }
 
 dispatch all true core=true ssa=true gc=true compiler=true cgo=true dogfood=true \
-  gate_any=true regression=true build=true bench=false
+  gate_any=true regression=true build=true bench=false diagnostics=false
 dispatch "gates dogfood" true dogfood=true gate_any=true core=false regression=false build=true
 if ! grep -Eq '^gates=fixture-gate[[:space:]]*$' "$scratch/output"; then
   printf 'dispatch gates dogfood: missing fixture gate\n' >&2

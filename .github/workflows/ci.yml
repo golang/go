@@ -24,6 +24,7 @@ jobs:
     timeout-minutes: 10
     outputs:
       core: ${{ steps.route.outputs.core }}
+      diagnostics: ${{ steps.route.outputs.diagnostics }}
       ssa: ${{ steps.route.outputs.ssa }}
       gc: ${{ steps.route.outputs.gc }}
       gates: ${{ steps.route.outputs.gates }}
@@ -75,6 +76,66 @@ jobs:
         with:
           name: toolchain
           path: "~/tc"
+
+  diagnostics:
+    needs: [route, build]
+    if: >-
+      needs.route.outputs.diagnostics == 'true' &&
+      github.repository == 'gosuda/LoGOs' &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - probe: asan
+            runner: depot-ubuntu-24.04-4
+          - probe: runtime-lock
+            runner: depot-ubuntu-24.04-16
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    steps:
+      - uses: "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1" # v7.0.1
+        with:
+          ref: "${{ github.event.pull_request.head.sha }}"
+          persist-credentials: false
+      - uses: "actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131" # v7.0.0
+        with:
+          name: toolchain
+          path: "~/tc"
+      - run: bash .github/scripts/setup.sh restore
+      - name: Collect diagnostic evidence
+        timeout-minutes: 8
+        env:
+          PROBE: ${{ matrix.probe }}
+          TESTED_REVISION: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          . .github/scripts/env.sh
+          evidence="$RUNNER_TEMP/$PROBE"
+          mkdir "$evidence"
+          revision=$(git rev-parse HEAD)
+          printf '%s\n' "$revision" > "$evidence/revision"
+          test "$revision" = "$TESTED_REVISION"
+          {
+            uname -srm
+            getconf GNU_LIBC_VERSION
+            nproc
+            go version
+            logos version
+            go env -json CC GOOS GOARCH GOAMD64 CGO_ENABLED
+            sha256sum bin/go bin/logos pkg/tool/linux_amd64/{compile,link,cgo}
+          } > "$evidence/host.txt"
+          cat "$evidence/host.txt"
+          .github/scripts/logos-test-env.sh bash ".github/scripts/diagnose-$PROBE.sh" \
+            "$evidence/samples" 2>&1 | tee "$evidence/console.log"
+      - name: Retain diagnostic evidence
+        if: always()
+        uses: "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9" # v7.0.2
+        with:
+          name: "${{ matrix.probe }}-${{ github.run_id }}-${{ github.run_attempt }}"
+          path: "${{ runner.temp }}/${{ matrix.probe }}"
+          retention-days: 30
+          if-no-files-found: error
 
   # Core suites share one toolchain; unit also owns the tagged-fact checks.
   unit:
