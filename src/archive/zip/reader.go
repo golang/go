@@ -584,8 +584,14 @@ func readDirectoryEnd(r io.ReaderAt, size int64) (dir *directoryEnd, baseOffset 
 	if d.directoryRecords == 0xffff || d.directorySize == 0xffffffff || d.directoryOffset == 0xffffffff {
 		p, err := findDirectory64End(r, directoryEndOffset)
 		if err == nil && p >= 0 {
-			directoryEndOffset = p
 			err = readDirectory64End(r, p, d)
+			if err != nil {
+				p1 := directoryEndOffset - directory64LocLen - directory64EndLen
+				if p1 >= 0 && p1 != p && readDirectory64End(r, p1, d) == nil {
+					p, err = p1, nil
+				}
+			}
+			directoryEndOffset = p
 		}
 		if err != nil {
 			return nil, 0, err

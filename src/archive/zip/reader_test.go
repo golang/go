@@ -1907,6 +1907,66 @@ func TestIssue83052(t *testing.T) {
 	}
 }
 
+func TestZip64WithPrefix(t *testing.T) {
+	var buf bytes.Buffer
+	zw := NewWriter(&buf)
+	fw, err := zw.Create("small.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fw.Write([]byte("hello")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := zw.CreateRaw(&FileHeader{
+		Name:               "big.bin",
+		Method:             Store,
+		Flags:              0x8,
+		CompressedSize64:   1 << 32,
+		UncompressedSize64: 1 << 32,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(buf.Bytes(), []byte("PK\x06\x07")) {
+		t.Fatal("archive has no zip64 end of central directory locator")
+	}
+	end := bytes.LastIndex(buf.Bytes(), []byte("PK\x05\x06"))
+	if end < 0 {
+		t.Fatal("archive has no directory end record")
+	}
+	binary.LittleEndian.PutUint16(buf.Bytes()[end+8:], 0xffff)
+	binary.LittleEndian.PutUint16(buf.Bytes()[end+10:], 0xffff)
+
+	for _, prefixLen := range []int{0, 1, 100, 5000} {
+		data := append(bytes.Repeat([]byte("#"), prefixLen), buf.Bytes()...)
+		zr, err := NewReader(bytes.NewReader(data), int64(len(data)))
+		if err != nil {
+			t.Errorf("prefix %d: NewReader: %v", prefixLen, err)
+			continue
+		}
+		var names []string
+		for _, f := range zr.File {
+			names = append(names, f.Name)
+		}
+		if want := []string{"small.txt", "big.bin"}; !slices.Equal(names, want) {
+			t.Errorf("prefix %d: names = %q, want %q", prefixLen, names, want)
+			continue
+		}
+		rc, err := zr.File[0].Open()
+		if err != nil {
+			t.Errorf("prefix %d: Open: %v", prefixLen, err)
+			continue
+		}
+		got, err := io.ReadAll(rc)
+		rc.Close()
+		if err != nil || string(got) != "hello" {
+			t.Errorf("prefix %d: read = %q, %v; want %q", prefixLen, got, err, "hello")
+		}
+	}
+}
+
 func BenchmarkReaderOneDeepDir(b *testing.B) {
 	var buf bytes.Buffer
 	zw := NewWriter(&buf)
