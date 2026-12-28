@@ -318,10 +318,17 @@ func GetFile(c Cache, id ActionID) (file string, entry Entry, err error) {
 	if err != nil {
 		return "", Entry{}, err
 	}
-	file = c.OutputFile(entry.OutputID)
-	info, err := os.Stat(file)
-	if err != nil {
-		return "", Entry{}, &entryNotFoundError{Err: err}
+	var info fs.FileInfo
+	if disk, ok := c.(*DiskCache); ok {
+		file, info = disk.outputFile(entry.OutputID)
+	} else {
+		file = c.OutputFile(entry.OutputID)
+	}
+	if info == nil {
+		info, err = os.Stat(file)
+		if err != nil {
+			return "", Entry{}, &entryNotFoundError{Err: err}
+		}
 	}
 	if info.IsDir() {
 		return "", Entry{}, &entryNotFoundError{Err: errors.New("file is a directory")}
@@ -390,19 +397,26 @@ func GetMmap(c Cache, id ActionID) ([]byte, Entry, bool, error) {
 
 // OutputFile returns the name of the cache file storing output with the given OutputID.
 func (c *DiskCache) OutputFile(out OutputID) string {
+	file, _ := c.outputFile(out)
+	return file
+}
+
+// outputFile also returns metadata when markUsed already statted the
+// returned path. For executables it only inspected the parent directory.
+func (c *DiskCache) outputFile(out OutputID) (string, fs.FileInfo) {
 	file := c.fileName(out, "d")
-	isDir := c.markUsed(file)
+	isDir, info := c.markUsed(file)
 	if isDir { // => cached executable
 		entries, err := os.ReadDir(file)
 		if err != nil {
-			return fmt.Sprintf("DO NOT USE - missing binary cache entry: %v", err)
+			return fmt.Sprintf("DO NOT USE - missing binary cache entry: %v", err), nil
 		}
 		if len(entries) != 1 {
-			return "DO NOT USE - invalid binary cache entry"
+			return "DO NOT USE - invalid binary cache entry", nil
 		}
-		return filepath.Join(file, entries[0].Name())
+		return filepath.Join(file, entries[0].Name()), nil
 	}
-	return file
+	return file, info
 }
 
 // Time constants for cache expiration.
@@ -433,16 +447,18 @@ const (
 // nearly all of the mtime updates that would otherwise happen,
 // while still keeping the mtimes useful for cache trimming.
 //
-// markUsed reports whether the file is a directory (an executable cache entry).
-func (c *DiskCache) markUsed(file string) (isDir bool) {
+// markUsed reports whether the file is a directory (an executable cache
+// entry) and returns its metadata only if no timestamp update was needed.
+func (c *DiskCache) markUsed(file string) (isDir bool, fresh fs.FileInfo) {
 	info, err := os.Stat(file)
 	if err != nil {
-		return false
+		return false, nil
 	}
 	if now := c.now(); now.Sub(info.ModTime()) >= mtimeInterval {
 		os.Chtimes(file, now, now)
+		return info.IsDir(), nil
 	}
-	return info.IsDir()
+	return info.IsDir(), info
 }
 
 func (c *DiskCache) Close() error {

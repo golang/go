@@ -443,6 +443,52 @@ func TestGetMmapRejectsDirectoryForEmptyOutput(t *testing.T) {
 	}
 }
 
+type redirectedOutputCache struct {
+	*DiskCache
+	path string
+}
+
+func (c *redirectedOutputCache) OutputFile(OutputID) string { return c.path }
+
+func TestGetFileValidatesResolvedOutput(t *testing.T) {
+	c, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := ActionID(dummyID(603))
+	if err := PutBytes(c, id, []byte("archive")); err != nil {
+		t.Fatal(err)
+	}
+	path, _, err := GetFile(c, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// A wrapper can resolve the same output ID to a different file.
+	wrapped := &redirectedOutputCache{c, filepath.Join(t.TempDir(), "missing")}
+	if _, _, err := GetFile(wrapped, id); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("GetFile with missing redirected output: got %v, want os.ErrNotExist", err)
+	}
+
+	// Simulate truncation between the output stat and the mtime refresh.
+	// markUsed reads the clock first for the action, then for the output.
+	now := time.Now().Add(2 * mtimeInterval)
+	calls := 0
+	c.now = func() time.Time {
+		calls++
+		if calls == 2 {
+			if err := os.Truncate(path, 0); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return now
+	}
+	_, _, err = GetFile(c, id)
+	if _, ok := errors.AsType[*entryNotFoundError](err); !ok {
+		t.Fatalf("GetFile after truncation: got %v, want *entryNotFoundError", err)
+	}
+}
+
 func TestGetFileRejectsDirectory(t *testing.T) {
 	probeInfo, err := os.Stat(t.TempDir())
 	if err != nil {
