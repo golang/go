@@ -83,12 +83,12 @@ exit 0
 
 	t0 := time.Now()
 	for _, f := range okFlags {
-		if !logosLinkerFlagSupported(sys.ArchAMD64, fakeCC, "", f) {
+		if !logosLinkerFlagSupported(sys.ArchAMD64, []string{fakeCC}, "", f) {
 			t.Fatalf("cold probe %s unexpectedly false", f)
 		}
 	}
 	for _, f := range badFlags {
-		if logosLinkerFlagSupported(sys.ArchAMD64, fakeCC, "", f) {
+		if logosLinkerFlagSupported(sys.ArchAMD64, []string{fakeCC}, "", f) {
 			t.Fatalf("cold negative probe %s unexpectedly true", f)
 		}
 	}
@@ -96,12 +96,12 @@ exit 0
 
 	t1 := time.Now()
 	for _, f := range okFlags {
-		if !logosLinkerFlagSupported(sys.ArchAMD64, fakeCC, "", f) {
+		if !logosLinkerFlagSupported(sys.ArchAMD64, []string{fakeCC}, "", f) {
 			t.Fatalf("warm probe %s unexpectedly false", f)
 		}
 	}
 	for _, f := range badFlags {
-		if logosLinkerFlagSupported(sys.ArchAMD64, fakeCC, "", f) {
+		if logosLinkerFlagSupported(sys.ArchAMD64, []string{fakeCC}, "", f) {
 			t.Fatalf("warm negative probe %s unexpectedly true", f)
 		}
 	}
@@ -121,7 +121,7 @@ exit 0
 	if err := os.Chtimes(fakeCC, future, future); err != nil {
 		t.Fatal(err)
 	}
-	if !logosLinkerFlagSupported(sys.ArchAMD64, fakeCC, "", "-no-pie") {
+	if !logosLinkerFlagSupported(sys.ArchAMD64, []string{fakeCC}, "", "-no-pie") {
 		t.Fatal("re-probed -no-pie unexpectedly false")
 	}
 	hits2, err := os.ReadFile(hitsFile)
@@ -138,7 +138,7 @@ exit 0
 	if err := os.Chtimes(fakeGold, future2, future2); err != nil {
 		t.Fatal(err)
 	}
-	if !logosLinkerFlagSupported(sys.ArchAMD64, fakeCC, "", "-no-pie") {
+	if !logosLinkerFlagSupported(sys.ArchAMD64, []string{fakeCC}, "", "-no-pie") {
 		t.Fatal("re-probed -no-pie after configured default ld.gold update unexpectedly false")
 	}
 	hits3, err := os.ReadFile(hitsFile)
@@ -154,11 +154,11 @@ exit 0
 	if err := os.Chtimes(fakeLLD, future3, future3); err != nil {
 		t.Fatal(err)
 	}
-	if !logosLinkerFlagSupported(sys.ArchAMD64, fakeCC, "lld", "-Wl,--build-id=0x1234") {
+	if !logosLinkerFlagSupported(sys.ArchAMD64, []string{fakeCC}, "lld", "-Wl,--build-id=0x1234") {
 		t.Fatal("cold -fuse-ld=lld probe unexpectedly false")
 	}
 	hitsBeforeWarm, _ := os.ReadFile(hitsFile)
-	if !logosLinkerFlagSupported(sys.ArchAMD64, fakeCC, "lld", "-Wl,--build-id=0x1234") {
+	if !logosLinkerFlagSupported(sys.ArchAMD64, []string{fakeCC}, "lld", "-Wl,--build-id=0x1234") {
 		t.Fatal("warm -fuse-ld=lld probe unexpectedly false")
 	}
 	hitsAfterWarm, _ := os.ReadFile(hitsFile)
@@ -169,7 +169,7 @@ exit 0
 	if err := os.Chtimes(fakeLLD, future4, future4); err != nil {
 		t.Fatal(err)
 	}
-	if !logosLinkerFlagSupported(sys.ArchAMD64, fakeCC, "lld", "-Wl,--build-id=0x1234") {
+	if !logosLinkerFlagSupported(sys.ArchAMD64, []string{fakeCC}, "lld", "-Wl,--build-id=0x1234") {
 		t.Fatal("re-probed -fuse-ld=lld after underlying lld update unexpectedly false")
 	}
 	hitsAfterLLDTouch, _ := os.ReadFile(hitsFile)
@@ -182,7 +182,7 @@ exit 0
 	if err := os.Symlink(fakeBFD, ldLink); err != nil {
 		t.Fatal(err)
 	}
-	if !logosLinkerFlagSupported(sys.ArchAMD64, fakeCC, "", "-no-pie") {
+	if !logosLinkerFlagSupported(sys.ArchAMD64, []string{fakeCC}, "", "-no-pie") {
 		t.Fatal("re-probed -no-pie after ld symlink switch unexpectedly false")
 	}
 	hitsAfterSymlink, _ := os.ReadFile(hitsFile)
@@ -250,7 +250,7 @@ exec "$sel" "$@"
 	}
 	check := func(flag string, want bool, wantHits string) {
 		t.Helper()
-		if got := logosLinkerFlagSupported(sys.ArchAMD64, driver, "", flag); got != want {
+		if got := logosLinkerFlagSupported(sys.ArchAMD64, []string{driver}, "", flag); got != want {
 			t.Fatalf("%s: supported = %v, want %v", flag, got, want)
 		}
 		if got, err := os.ReadFile(hits); err != nil || string(got) != wantHits {
@@ -340,13 +340,13 @@ exit 0
 		if err := os.WriteFile(failModeFile, []byte(mode), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		if logosLinkerFlagSupported(sys.ArchAMD64, fakeCC, "", "-no-pie") {
+		if logosLinkerFlagSupported(sys.ArchAMD64, []string{fakeCC}, "", "-no-pie") {
 			t.Fatalf("expected failure during transient mode %q", mode)
 		}
 		if err := os.Remove(failModeFile); err != nil {
 			t.Fatal(err)
 		}
-		if !logosLinkerFlagSupported(sys.ArchAMD64, fakeCC, "", "-no-pie") {
+		if !logosLinkerFlagSupported(sys.ArchAMD64, []string{fakeCC}, "", "-no-pie") {
 			t.Fatalf("transient mode %q poisoned persistent negative cache for -no-pie", mode)
 		}
 		if err := os.RemoveAll(filepath.Join(tmp, "gocache")); err != nil {
@@ -370,7 +370,7 @@ exit 0
 		t.Fatal(err)
 	}
 	for i := 0; i < 2; i++ {
-		if !logosLinkerFlagSupported(sys.ArchAMD64, opaqueCC, "", "-no-pie") {
+		if !logosLinkerFlagSupported(sys.ArchAMD64, []string{opaqueCC}, "", "-no-pie") {
 			t.Fatal("opaqueCC probe unexpectedly false")
 		}
 	}
@@ -452,19 +452,19 @@ exit 0
 	}
 
 	const probeFlag = "-Wl,--build-id=0x1234567890abcdef"
-	if !logosLinkerFlagSupported(sys.ArchAMD64, linuxClang, "", probeFlag) {
+	if !logosLinkerFlagSupported(sys.ArchAMD64, []string{linuxClang}, "", probeFlag) {
 		t.Fatal("expected linux target-prefixed clang symlink to accept --build-id")
 	}
-	if logosLinkerFlagSupported(sys.ArchAMD64, mingwClang, "", probeFlag) {
+	if logosLinkerFlagSupported(sys.ArchAMD64, []string{mingwClang}, "", probeFlag) {
 		t.Fatal("mingw target-prefixed clang symlink reused cached flag result from linux symlink sharing driverReal")
 	}
 
 	// Also verify PATH-based bare driver names sharing driverReal do not collide.
 	t.Setenv("PATH", tmp+string(os.PathListSeparator)+os.Getenv("PATH"))
-	if !logosLinkerFlagSupported(sys.ArchAMD64, "x86_64-linux-gnu-clang", "", probeFlag) {
+	if !logosLinkerFlagSupported(sys.ArchAMD64, []string{"x86_64-linux-gnu-clang"}, "", probeFlag) {
 		t.Fatal("expected bare linux target-prefixed clang to accept --build-id")
 	}
-	if logosLinkerFlagSupported(sys.ArchAMD64, "x86_64-w64-mingw32-clang", "", probeFlag) {
+	if logosLinkerFlagSupported(sys.ArchAMD64, []string{"x86_64-w64-mingw32-clang"}, "", probeFlag) {
 		t.Fatal("bare mingw target-prefixed clang reused cached flag result from bare linux symlink")
 	}
 }

@@ -603,10 +603,11 @@ func logosEnsureTrivialC(trivialPath string) bool {
 	return true
 }
 
-func logosLinkerFlagSupported(arch *sys.Arch, linker, altLinker, flag string) bool {
+func logosLinkerFlagSupported(arch *sys.Arch, command []string, altLinker, flag string) bool {
+	linker := command[0]
 	archArgs := hostlinkArchArgs(arch)
 	untrimmedExtra := append(append([]string(nil), ldflag...), flagExtldflags...)
-	flags := append([]string(nil), archArgs...)
+	flags := slices.Concat(command[1:], archArgs)
 	flags = append(flags, trimLinkerArgv(untrimmedExtra)...)
 	if altLinker != "" {
 		flags = append(flags, "-fuse-ld="+altLinker)
@@ -626,7 +627,9 @@ func logosLinkerFlagSupported(arch *sys.Arch, linker, altLinker, flag string) bo
 	cacheDir := logosProbeCacheDir()
 	cacheKey := ""
 	driverInvoked, driverReal, driverSize, driverMod, driverOK := logosResolveDriverIdentity(linker)
-	if cacheDir != "" && driverOK {
+	// A wrapper may select another compiler using its own arguments.
+	// The cache validates one driver and its linker, not that extra tool.
+	if len(command) == 1 && cacheDir != "" && driverOK {
 		cacheKey = logosProbeCacheKey(linker, driverInvoked, driverReal, driverSize, driverMod, keyFlags, routing.routingArgs)
 		if cacheKey != "" {
 			if raw, err := os.ReadFile(filepath.Join(cacheDir, cacheKey)); err == nil {
