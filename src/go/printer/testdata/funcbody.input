@@ -1,0 +1,17 @@
+// Copyright 2026 The Go Authors. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package funcbody
+
+func f[T interface{ m(); n() }]() {}
+
+func g(x interface{ m(); n() }) {}
+
+func h(x struct{ int; string }) {}
+
+var _ = func(x interface{ m(); n() }) {}
+
+func empty() {}
+
+func emptyShortParams(a, b int) {}

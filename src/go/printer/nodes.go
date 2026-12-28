@@ -889,10 +889,11 @@ func (p *printer) expr1(pos token.Pos, expr ast.Expr, prec1, depth int) {
 		p.setPos(x.Type.Pos())
 		p.print(token.FUNC)
 		// See the comment in funcDecl about how the header size is computed.
-		startCol := p.out.Column - len("func")
+		start := p.out
+		start.Column -= len("func")
 		p.signature(x.Type)
 		p.exprLev++
-		p.funcBody(p.distanceFrom(x.Type.Pos(), startCol), blank, x.Body)
+		p.funcBody(p.distanceFrom(x.Type.Pos(), start), blank, x.Body)
 		p.exprLev--
 
 	case *ast.ParenExpr:
@@ -2125,11 +2126,12 @@ func (p *printer) funcBody(headerSize int, sep whiteSpace, b *ast.BlockStmt) {
 }
 
 // distanceFrom returns the column difference between p.out (the current output
-// position) and startOutCol. If the start position is on a different line from
-// the current position (or either is unknown), the result is infinity.
-func (p *printer) distanceFrom(startPos token.Pos, startOutCol int) int {
-	if startPos.IsValid() && p.pos.IsValid() && p.posFor(startPos).Line == p.pos.Line {
-		return p.out.Column - startOutCol
+// position) and startOut. If the start position is on a different line from
+// the current position in either the source or the output (or either is
+// unknown), the result is infinity.
+func (p *printer) distanceFrom(startPos token.Pos, startOut token.Position) int {
+	if startPos.IsValid() && p.pos.IsValid() && p.posFor(startPos).Line == p.pos.Line && p.out.Line == startOut.Line {
+		return p.out.Column - startOut.Column
 	}
 	return infinity
 }
@@ -2138,17 +2140,18 @@ func (p *printer) funcDecl(d *ast.FuncDecl) {
 	p.setComment(d.Doc)
 	p.setPos(d.Pos())
 	p.print(token.FUNC, blank)
-	// We have to save startCol only after emitting FUNC; otherwise it can be on a
+	// We have to save start only after emitting FUNC; otherwise it can be on a
 	// different line (all whitespace preceding the FUNC is emitted only when the
 	// FUNC is emitted).
-	startCol := p.out.Column - len("func ")
+	start := p.out
+	start.Column -= len("func ")
 	if d.Recv != nil {
 		p.parameters(d.Recv, funcParam) // method: print receiver
 		p.print(blank)
 	}
 	p.expr(d.Name)
 	p.signature(d.Type)
-	p.funcBody(p.distanceFrom(d.Pos(), startCol), vtab, d.Body)
+	p.funcBody(p.distanceFrom(d.Pos(), start), vtab, d.Body)
 }
 
 func (p *printer) decl(decl ast.Decl) {
