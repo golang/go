@@ -461,6 +461,9 @@ func (s *state) walkRange(dot reflect.Value, r *parse.RangeNode) {
 				s.errorf("can't use %v iterate over more than one variable", val)
 				break
 			}
+			if val.IsNil() {
+				break
+			}
 			run := false
 			for v := range val.Seq() {
 				run = true
@@ -474,6 +477,9 @@ func (s *state) walkRange(dot reflect.Value, r *parse.RangeNode) {
 			return
 		}
 		if val.Type().CanSeq2() {
+			if val.IsNil() {
+				break
+			}
 			run := false
 			for i, v := range val.Seq2() {
 				run = true
