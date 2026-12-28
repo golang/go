@@ -50,8 +50,8 @@ TEXT	runtime·asanpoison(SB),NOSPLIT|NOFRAME,$0-16
 	MOVD	$__asan_poison_go(SB), FARG
 	BR	asancall<>(SB)
 
-// func runtime·asanregisterglobals(addr unsafe.Pointer, n uintptr)
-TEXT	runtime·asanregisterglobals(SB),NOSPLIT|NOFRAME,$0-16
+// func runtime·asanregisterglobals0(addr unsafe.Pointer, n uintptr)
+TEXT	runtime·asanregisterglobals0(SB),NOSPLIT|NOFRAME,$0-16
 	MOVD	addr+0(FP), RARG0
 	MOVD	n+8(FP), RARG1
 	// void __asan_register_globals_go(void *addr, uintptr_t n);

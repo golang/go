@@ -59,8 +59,15 @@ func asanunpoison(addr unsafe.Pointer, sz uintptr)
 //go:noescape
 func asanpoison(addr unsafe.Pointer, sz uintptr)
 
+// Hold execLock while registering globals: the ASan allocator may race pthread_create in newm1, which takes execLock.rlock()
+func asanregisterglobals(addr unsafe.Pointer, n uintptr) {
+	execLock.lock()
+	asanregisterglobals0(addr, n)
+	execLock.unlock()
+}
+
 //go:noescape
-func asanregisterglobals(addr unsafe.Pointer, n uintptr)
+func asanregisterglobals0(addr unsafe.Pointer, n uintptr)
 
 //go:noescape
 func lsanregisterrootregion(addr unsafe.Pointer, n uintptr)

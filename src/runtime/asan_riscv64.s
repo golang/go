@@ -44,8 +44,8 @@ TEXT	runtime·asanpoison(SB), NOSPLIT, $0-16
 	MOV	$__asan_poison_go(SB), X14
 	JMP	asancall<>(SB)
 
-// func runtime·asanregisterglobals(addr unsafe.Pointer, n uintptr)
-TEXT	runtime·asanregisterglobals(SB), NOSPLIT, $0-16
+// func runtime·asanregisterglobals0(addr unsafe.Pointer, n uintptr)
+TEXT	runtime·asanregisterglobals0(SB), NOSPLIT, $0-16
 	MOV	addr+0(FP), X10
 	MOV	n+8(FP), X11
 	// void __asan_register_globals_go(void *addr, uintptr_t n);
