@@ -45,3 +45,42 @@ func TestWasmSettingsControls(t *testing.T) {
 		t.Fatalf("plain go read logos.toml wasm_loader")
 	}
 }
+
+func TestWasmDataPackAndSegOverheadSettings(t *testing.T) {
+	mod := logosModule(t, "[build]\nwasm_data_pack = false\nwasm_seg_overhead = 48\n")
+
+	s, err := Load(mod, Flags{Logos: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.WasmDataPack == nil || *s.WasmDataPack {
+		t.Fatalf("WasmDataPack = %v, want false", s.WasmDataPack)
+	}
+	if s.WasmSegOverhead == nil || *s.WasmSegOverhead != 48 {
+		t.Fatalf("WasmSegOverhead = %v, want 48", s.WasmSegOverhead)
+	}
+
+	sPlain, err := Load(mod, Flags{Logos: false})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sPlain.WasmDataPack != nil || sPlain.WasmSegOverhead != nil {
+		t.Fatalf("plain go read logos.toml wasm data controls: pack=%v seg=%v", sPlain.WasmDataPack, sPlain.WasmSegOverhead)
+	}
+}
+
+func TestWasmDataControlsWorkspaceRoots(t *testing.T) {
+	rootA := logosModule(t, "[build]\nwasm_data_pack = true\nwasm_seg_overhead = 24\n")
+	rootB := logosModule(t, "[build]\nwasm_data_pack = false\nwasm_seg_overhead = 64\n")
+
+	s, err := Load("", Flags{Logos: true, Roots: []string{rootA, rootB}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.WasmDataPack == nil || *s.WasmDataPack {
+		t.Fatalf("workspace WasmDataPack = %v, want false", s.WasmDataPack)
+	}
+	if s.WasmSegOverhead == nil || *s.WasmSegOverhead != 64 {
+		t.Fatalf("workspace WasmSegOverhead = %v, want 64", s.WasmSegOverhead)
+	}
+}

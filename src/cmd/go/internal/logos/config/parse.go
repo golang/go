@@ -219,7 +219,7 @@ func keyOwner(table, key string) (string, bool) {
 	switch key {
 	case "strict_files":
 		owner = "project"
-	case "cgo", "cgo_allowlist", "opt_level", "target_cpu", "arena", "preemptible_loops", "wasm_loader", "reflect_opt":
+	case "cgo", "cgo_allowlist", "opt_level", "target_cpu", "arena", "preemptible_loops", "wasm_loader", "reflect_opt", "strip", "wasm_data_pack", "wasm_seg_overhead":
 		owner = "build"
 	case "transitive_reflect", "transitive_exec", "transitive_net", "transitive_unsafe",
 		"reflect_allowlist", "transitive_exec_allowlist", "transitive_net_allowlist", "transitive_unsafe_allowlist":
@@ -275,8 +275,10 @@ func (p *parser) parseKeyVal() error {
 		key == "reflect_allowlist" || key == "transitive_exec_allowlist" ||
 		key == "transitive_net_allowlist" || key == "transitive_unsafe_allowlist":
 		err = p.parseArrayValue(key)
-	case key == "arena" || key == "preemptible_loops" || key == "wasm_loader" || key == "reflect_opt":
+	case key == "arena" || key == "preemptible_loops" || key == "wasm_loader" || key == "reflect_opt" || key == "wasm_data_pack":
 		err = p.parseBoolValue(key, valStart)
+	case key == "wasm_seg_overhead":
+		err = p.parseBuildIntValue(key, valStart)
 	case isLintThreshold(key):
 		err = p.parseIntValue(key, valStart)
 	default:
@@ -430,7 +432,7 @@ func (p *parser) assignString(key, s string, valStart int) error {
 			return p.errorf(valStart, "invalid %s value %q (want deny, warn, or allow)", key, s)
 		}
 		assignSeverity(&p.file.Capabilities, key, s)
-	case "opt_level", "target_cpu":
+	case "opt_level", "target_cpu", "strip":
 		return p.assignBuildEnum(key, s, valStart)
 	default:
 		if isLintGroup(key) {
@@ -443,6 +445,7 @@ func (p *parser) assignString(key, s string, valStart int) error {
 var buildEnums = map[string][]string{
 	"opt_level":  {"O0", "O1", "O2", "O3", "Os"},
 	"target_cpu": {"deterministic", "baseline", "native"},
+	"strip":      {"auto", "none", "debug", "symbols", "compact", "all"},
 }
 
 func (p *parser) assignBuildEnum(key, s string, valStart int) error {
@@ -454,6 +457,8 @@ func (p *parser) assignBuildEnum(key, s string, valStart int) error {
 		p.file.Build.OptLevel = s
 	case "target_cpu":
 		p.file.Build.TargetCPU = s
+	case "strip":
+		p.file.Build.Strip = s
 	}
 	return nil
 }

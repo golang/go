@@ -35,3 +35,41 @@ func TestBuildWasmControlsParseAndFormat(t *testing.T) {
 		t.Fatalf("round-trip WasmLoader mismatch")
 	}
 }
+
+func TestBuildWasmDataPackAndSegOverheadParseAndFormat(t *testing.T) {
+	f, err := Parse("logos.toml", []byte("[build]\nwasm_data_pack = false\nwasm_seg_overhead = 32\n"))
+	if err != nil {
+		t.Fatalf("Parse failed: %v", err)
+	}
+	if f.Build.WasmDataPack == nil || *f.Build.WasmDataPack {
+		t.Fatalf("WasmDataPack = %v, want false", f.Build.WasmDataPack)
+	}
+	if f.Build.WasmSegOverhead == nil || *f.Build.WasmSegOverhead != 32 {
+		t.Fatalf("WasmSegOverhead = %v, want 32", f.Build.WasmSegOverhead)
+	}
+	out := string(f.Format())
+	if !strings.Contains(out, "wasm_data_pack = false\n") || !strings.Contains(out, "wasm_seg_overhead = 32\n") {
+		t.Fatalf("Format omitted wasm data controls:\n%s", out)
+	}
+	rt, err := Parse("logos.toml", []byte(out))
+	if err != nil {
+		t.Fatalf("round-trip Parse failed: %v", err)
+	}
+	if rt.Build.WasmDataPack == nil || *rt.Build.WasmDataPack != false {
+		t.Fatalf("round-trip WasmDataPack mismatch")
+	}
+	if rt.Build.WasmSegOverhead == nil || *rt.Build.WasmSegOverhead != 32 {
+		t.Fatalf("round-trip WasmSegOverhead mismatch")
+	}
+
+	for _, bad := range []string{
+		"[build]\nwasm_seg_overhead = 0\n",
+		"[build]\nwasm_seg_overhead = -4\n",
+		"[build]\nwasm_seg_overhead = \"32\"\n",
+		"[build]\nwasm_data_pack = \"false\"\n",
+	} {
+		if _, err := Parse("logos.toml", []byte(bad)); err == nil {
+			t.Errorf("Parse unexpectedly accepted %q", bad)
+		}
+	}
+}

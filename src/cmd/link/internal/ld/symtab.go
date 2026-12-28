@@ -792,6 +792,7 @@ func (ctxt *Link) symtab(pcln *pclntab) []sym.SymKind {
 		lastmoduledatap.SetData(nil)
 		lastmoduledatap.AddAddr(ctxt.Arch, moduledata.Sym())
 	}
+	ctxt.logosPruneSyntheticSymtab() // logos hook: prune synthetic non-text symtab entries
 	return symGroupType
 }
 

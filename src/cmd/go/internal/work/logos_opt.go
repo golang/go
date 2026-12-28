@@ -50,6 +50,7 @@ func logosApplyOpt() {
 	if s.ReflectOpt {
 		forcedLdflags = append(forcedLdflags, logosReflectOptLdflag)
 	}
+	logosApplyStripAndWasmData(s)
 	logosApplyLoopStride()
 	variant := os.Getenv("LOGOSEJECT_IN_VARIANT") != ""
 	if !variant {

@@ -67,6 +67,9 @@ type Settings struct {
 	Cgo                       Cgo
 	Arena                     bool
 	ReflectOpt                bool
+	Strip                     string
+	WasmDataPack              *bool
+	WasmSegOverhead           *int
 	Experiment                string
 	Pedantic                  config.PedanticMode
 	JSON, WasmLoader, LintCmd bool
@@ -141,6 +144,8 @@ func Load(modRoot string, flags Flags) (*Settings, error) {
 	s.Cgo = cgoDecision(roots, flags.GOROOTSrc, flags.Env.CGO_ENABLED, flags.RaceRuntime)
 	s.Arena = anyRootArena(roots)
 	s.ReflectOpt = resolveReflectOpt(roots, s.OptLevel)
+	s.Strip = resolveStripMode(roots)
+	s.WasmDataPack, s.WasmSegOverhead = resolveWasmDataControls(f, roots)
 	if s.Arena {
 		s.Experiment = WithArena(flags.Env.GOEXPERIMENT)
 	} else {
@@ -387,4 +392,88 @@ var optLevelFlags = map[string][]string{
 func validOptLevel(level string) bool {
 	_, ok := optLevelFlags[level]
 	return ok
+}
+
+// resolveStripMode resolves the workspace-wide [build] strip setting across
+// main-module roots under logos. When multiple workspace roots specify explicit
+// modes, the most conservative mode wins (none > debug > auto > symbols > compact > all).
+func resolveStripMode(roots []string) string {
+	rank := func(mode string) int {
+		switch mode {
+		case "none":
+			return 6
+		case "debug":
+			return 5
+		case "auto":
+			return 4
+		case "symbols":
+			return 3
+		case "compact":
+			return 2
+		case "all":
+			return 1
+		default:
+			return 0
+		}
+	}
+	best := ""
+	bestRank := 0
+	for _, root := range roots {
+		m := ModuleAt(root)
+		if m.Err != nil || m.File == nil || m.File.Build.Strip == "" {
+			continue
+		}
+		if r := rank(m.File.Build.Strip); r > bestRank {
+			bestRank = r
+			best = m.File.Build.Strip
+		}
+	}
+	if best == "" {
+		return "auto"
+	}
+	return best
+}
+
+// resolveWasmDataControls resolves workspace-wide [build] wasm_data_pack and
+// wasm_seg_overhead settings across main-module roots under logos. Any root
+// setting wasm_data_pack = false opts out of raw DEFLATE section packing, and
+// when multiple roots set wasm_seg_overhead the highest threshold wins.
+func resolveWasmDataControls(f *config.File, roots []string) (*bool, *int) {
+	var pack *bool
+	var overhead *int
+	apply := func(cf *config.File) {
+		if cf == nil {
+			return
+		}
+		if cf.Build.WasmDataPack != nil {
+			v := *cf.Build.WasmDataPack
+			if pack == nil {
+				pack = &v
+			} else if !v {
+				f := false
+				pack = &f
+			}
+		}
+		if cf.Build.WasmSegOverhead != nil {
+			n := *cf.Build.WasmSegOverhead
+			if overhead == nil || n > *overhead {
+				v := n
+				overhead = &v
+			}
+		}
+	}
+	if len(roots) == 0 {
+		apply(f)
+		return pack, overhead
+	}
+	for _, root := range roots {
+		m := ModuleAt(root)
+		if m.Err == nil && m.File != nil {
+			apply(m.File)
+		}
+	}
+	if pack == nil && overhead == nil {
+		apply(f)
+	}
+	return pack, overhead
 }

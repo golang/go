@@ -71,6 +71,16 @@ type Build struct {
 	// reflection metadata pruning under logos builds. Nil means the default,
 	// which is enabled at O2, O3, and Os.
 	ReflectOpt *bool
+	// Strip controls automatic linker symbol/DWARF/pclntab stripping under logos
+	// builds: one of "auto", "none", "debug", "symbols", "compact", or "all".
+	// Empty or "auto" selects the optimization-tier default.
+	Strip string
+	// WasmDataPack controls 64 KiB raw DEFLATE packing of .gopclntab, .types,
+	// and .noptrdata on wasm builds. Nil means true (raw-size default).
+	WasmDataPack *bool
+	// WasmSegOverhead sets the minimum zero-run byte length required to split
+	// a wasm active data segment. Nil means 10 (raw-size default).
+	WasmSegOverhead *int
 }
 
 // Capabilities holds the [capabilities] table (M12): severity keys, each one
@@ -182,6 +192,21 @@ func (f *File) Format() []byte {
 		} else {
 			b.WriteString("reflect_opt = false\n")
 		}
+	}
+	if f.Build.Strip != "" && f.Build.Strip != "auto" {
+		b.WriteString("strip = ")
+		appendQuoted(&b, f.Build.Strip)
+		b.WriteByte('\n')
+	}
+	if f.Build.WasmDataPack != nil {
+		if *f.Build.WasmDataPack {
+			b.WriteString("wasm_data_pack = true\n")
+		} else {
+			b.WriteString("wasm_data_pack = false\n")
+		}
+	}
+	if f.Build.WasmSegOverhead != nil {
+		fmt.Fprintf(&b, "wasm_seg_overhead = %d\n", *f.Build.WasmSegOverhead)
 	}
 	writeCapabilities(&b, f.Capabilities)
 	return []byte(b.String())

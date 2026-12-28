@@ -1,0 +1,130 @@
+env GOPROXY=off
+env GOTOOLCHAIN=local
+
+# Default -O=2 under logos strips DWARF (-w) and synthetic symtab entries (-logos.symstrip)
+# while preserving STEXT symbols for objdump/nm, user package globals (even when named
+# arginfo0, wrapnil, stkobj, or opendefer), buildinfo for go version -m, and panic traces.
+cd app
+logos build -x -o $WORK/app_o2$GOEXE .
+stderr 'link.*-w -logos\.symstrip'
+exec go version -m $WORK/app_o2$GOEXE
+stdout 'example\.com/autostrip'
+go tool objdump -s 'main\.TargetFunc' $WORK/app_o2$GOEXE
+stdout 'main\.TargetFunc'
+go tool nm $WORK/app_o2$GOEXE
+stdout '(?m)\smain\.TargetFunc$'
+stdout '(?m)\smain\.arginfo0$'
+stdout '(?m)\smain\.wrapnil$'
+stdout '(?m)\smain\.stkobj$'
+stdout '(?m)\smain\.opendefer$'
+! stdout 'main\.TargetFunc\.arginfo'
+
+# -O=0 and -O=1 keep full debug and symbol tables by default.
+logos build -x -O=0 -o $WORK/app_o0$GOEXE .
+! stderr 'link.*-logos\.symstrip'
+logos build -x -O=1 -o $WORK/app_o1$GOEXE .
+! stderr 'link.*-logos\.symstrip'
+
+# -O=s automatically strips the OS symbol table and DWARF (-s).
+logos build -x -O=s -o $WORK/app_os$GOEXE .
+stderr 'link.*-s -logos\.symstrip'
+
+# User -ldflags come after automatic flags and cleanly override them.
+logos build -x -O=s -ldflags=-s=false -o $WORK/app_os_keep$GOEXE .
+go tool objdump -s 'main\.TargetFunc' $WORK/app_os_keep$GOEXE
+stdout 'main\.TargetFunc'
+
+# logos test and plain go build do not auto-strip.
+logos test -x -c -o $WORK/app.test$GOEXE .
+! stderr 'link.*-logos\.symstrip'
+
+cd ../plain
+go build -x -o $WORK/plain$GOEXE .
+! stderr 'link.*-logos\.symstrip'
+
+# Declarative [build] strip = "none" disables auto-stripping, and wasm data controls forward on wasm.
+cd ../nostrip
+logos build -x -o $WORK/nostrip$GOEXE .
+! stderr 'link.*-logos\.symstrip'
+
+cd ../wasmcfg
+env GOOS=js
+env GOARCH=wasm
+logos build -x -o $WORK/cfg.wasm .
+stderr 'link.*-logos\.wasm-pack-data=false -logos\.wasm-seg-overhead=32'
+
+-- app/go.mod --
+module example.com/autostrip
+
+go 1.27
+
+-- app/main.lgo --
+package main
+
+var (
+	arginfo0  = 10
+	wrapnil   = 20
+	stkobj    = 11
+	opendefer = 1
+)
+
+//go:noinline
+func TargetFunc(x int) int {
+	return x + arginfo0 + wrapnil + stkobj + opendefer - 1
+}
+
+func main() {
+	if TargetFunc(1) != 42 {
+		panic("unexpected result")
+	}
+}
+
+-- app/main_test.lgo --
+package main
+
+import "testing"
+
+func TestTargetFunc(t *testing.T) {
+	if TargetFunc(1) != 42 {
+		t.Fatal("bad")
+	}
+}
+
+-- plain/go.mod --
+module example.com/plainstrip
+
+go 1.27
+
+-- plain/main.go --
+package main
+
+func main() {}
+
+-- nostrip/go.mod --
+module example.com/nostrip
+
+go 1.27
+
+-- nostrip/logos.toml --
+[build]
+strip = "none"
+
+-- nostrip/main.lgo --
+package main
+
+func main() {}
+
+-- wasmcfg/go.mod --
+module example.com/wasmcfg
+
+go 1.27
+
+-- wasmcfg/logos.toml --
+[build]
+wasm_data_pack = false
+wasm_seg_overhead = 32
+
+-- wasmcfg/main.lgo --
+package main
+
+func main() {}
