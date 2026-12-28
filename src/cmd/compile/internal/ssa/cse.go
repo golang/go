@@ -429,8 +429,8 @@ func cse(f *Func) {
 					if w.Pos.IsStmt() == src.PosIsStmt && w.Op != OpNilCheck {
 						// about to lose a statement marker, w
 						// w is an input to v; if they're in the same block
-						// and the same line, v is a good-enough new statement boundary.
-						if w.Block == v.Block && w.Pos.Line() == v.Pos.Line() {
+						// and the same file and line, v is a good-enough new statement boundary.
+						if w.Block == v.Block && w.Pos.SameFileAndLine(v.Pos) {
 							v.Pos = v.Pos.WithIsStmt()
 							w.Pos = w.Pos.WithNotStmt()
 						} // TODO and if this fails?
