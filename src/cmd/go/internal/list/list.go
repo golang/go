@@ -773,6 +773,7 @@ func runList(ctx context.Context, cmd *base.Command, args []string) {
 			b.NeedExport = true
 			logosImplicitExport = true
 		}
+		b.EphemeralExport = logosImplicitExport
 		b.NeedCompiledGoFiles = *listCompiled
 		if cfg.BuildCover {
 			load.PrepareForCoverageBuild(moduleLoader, pkgs)

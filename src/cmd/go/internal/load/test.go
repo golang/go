@@ -350,6 +350,7 @@ func TestPackagesAndErrors(ld *modload.Loader, ctx context.Context, done func(),
 		Internal: PackageInternal{
 			Build:          &build.Package{Name: "main"},
 			BuildInfo:      p.Internal.BuildInfo,
+			BuildInfoNoVCS: p.Internal.BuildInfoNoVCS,
 			Asmflags:       p.Internal.Asmflags,
 			Gcflags:        p.Internal.Gcflags,
 			Ldflags:        ldflags,

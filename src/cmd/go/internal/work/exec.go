@@ -299,7 +299,7 @@ func trimpathInvariant(p *load.Package) bool {
 func linkOnlyVCS(p *load.Package) bool {
 	return cfg.BuildToolchainName == "gc" && !cfg.BuildLinkshared &&
 		(ldBuildmode == "exe" || ldBuildmode == "pie") &&
-		p.Name == "main" && !p.Internal.ForceLibrary && !p.IsTestOnly()
+		p.Name == "main" && !p.Internal.ForceLibrary && (!p.IsTestOnly() || p.Internal.TestmainGo != nil)
 }
 
 // buildActionID computes the action ID for a build action and returns the
@@ -1022,31 +1022,17 @@ func (b *Builder) build(ctx context.Context, a *Action) (err error) {
 	srcfiles = append(srcfiles, gofiles...)
 	srcfiles = append(srcfiles, sfiles...)
 	srcfiles = append(srcfiles, cfiles...)
-	if a.early == nil {
-		if err := b.cacheSrcFiles(a, srcfiles); err != nil && need&needCompiledGoFiles != 0 {
-			return err
-		}
-	}
 
 	// Sanity check only, since Package.load already checked as well.
 	if len(gofiles) == 0 {
 		return &load.NoGoError{Package: p}
 	}
 
-	// Prepare Go vet config if needed.
 	if need&needVet != 0 {
 		buildVetConfig(a, srcfiles, a.Deps)
-		need &^= needVet
 	}
-	if need&needCompiledGoFiles != 0 {
-		if err := b.loadCachedCompiledGoFiles(a); err != nil {
-			return fmt.Errorf("loading compiled Go files from cache: %w", err)
-		}
-		need &^= needCompiledGoFiles
-	}
-	if need == 0 {
-		// Nothing left to do.
-		return nil
+	if need&^(needVet|needCompiledGoFiles) == 0 {
+		return b.logosFinishCompiledSrcFiles(a, srcfiles, need)
 	}
 
 	// Collect symbol ABI requirements from assembly.
@@ -1252,11 +1238,14 @@ func (b *Builder) build(ctx context.Context, a *Action) (err error) {
 	if err := b.updateBuildID(a, objpkg); err != nil {
 		return err
 	}
+	if err := b.logosFinishCompiledSrcFiles(a, srcfiles, need); err != nil {
+		return err
+	}
 	if b.quietVetCompile(a) {
 		a.output = nil
 	}
 
-	a.built = objpkg
+	b.logosFinalizeCompileTarget(a, objpkg)
 	return nil
 }
 
@@ -1557,6 +1546,7 @@ func (b *Builder) vet(ctx context.Context, a *Action) error {
 
 	a.Failed = nil // vet of dependency may have failed but we can still succeed
 	defer func() { a.Deps[0].inputSnapshot = nil }()
+	defer b.logosAutoCleanAfterVet(a)
 
 	if a.Deps[0].Failed != nil {
 		// The build of the package has failed. Skip vet check.

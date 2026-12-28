@@ -1,0 +1,170 @@
+[short] skip 'compiles packages and verifies GOCACHE reuse and junk cleanup'
+
+env GOCACHE=$WORK/gocache
+cd app
+
+# 1. Warm std/user package cache via plain logos build, then verify
+# --json-diagnostics reuses GOROOT/std archives without recompiling std.
+logos build -o $WORK/app$GOEXE ./cmd/app
+logos build --json-diagnostics -x -o $WORK/app2$GOEXE ./cmd/app
+! stderr 'compile.* -p fmt '
+
+# 2. First logos lint compiles with -logos.lintonly; second logos lint hits
+# GOCACHE without invoking cmd/compile; editing source invalidates the lint cache.
+logos lint -x ./pkg/clean
+stderr 'compile.*-logos\.lintonly'
+logos lint -x ./pkg/clean
+! stderr 'compile.*-logos\.lintonly'
+
+cp pkg/clean/clean_v2.lgo.txt pkg/clean/clean.lgo
+logos lint -x ./pkg/clean
+stderr 'compile.*-logos\.lintonly'
+
+# 3. Prebuild cache inspector under $WORK/gocache, then verify cache-bypassing
+# logos eject writes zero single-use entries into a fresh $WORK/ejectcache.
+go build -o $WORK/checkcache$GOEXE ../checkcache.go
+env GOCACHE=$WORK/ejectcache
+env GODEBUG=gocachehash=1
+logos eject -o $WORK/ejected
+cp stderr $WORK/eject.hashes
+env GODEBUG=
+exists $WORK/ejected/pkg/clean/clean.go
+grep 'return 99' $WORK/ejected/pkg/clean/clean.go
+exec $WORK/checkcache$GOEXE $WORK/ejectcache $WORK/eject.hashes
+
+# 4. Explicit logos list -compiled -export must persist a readable export archive after exit.
+env GOCACHE=$WORK/gocache
+logos list -compiled -export -f '{{.Export}}' ./pkg/clean
+cp stdout $WORK/export_path.txt
+exec $WORK/checkcache$GOEXE -exists $WORK/export_path.txt
+
+-- app/go.mod --
+module example.com/demo
+
+go 1.27
+
+-- app/logos.toml --
+[build]
+cgo = "forbid"
+
+-- app/cmd/app/main.lgo --
+package main
+
+import (
+	"fmt"
+	"example.com/demo/pkg/clean"
+)
+
+func main() {
+	fmt.Println(clean.Value())
+}
+
+-- app/pkg/clean/clean.lgo --
+package clean
+
+func Value() int {
+	return 42
+}
+
+-- app/pkg/clean/clean_v2.lgo.txt --
+package clean
+
+func Value() int {
+	return 99
+}
+
+-- checkcache.go --
+package main
+
+import (
+	"bytes"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+)
+
+func main() {
+	if len(os.Args) == 3 && os.Args[1] == "-exists" {
+		raw, err := os.ReadFile(os.Args[2])
+		if err != nil {
+			panic(err)
+		}
+		p := string(raw)
+		for len(p) > 0 && (p[len(p)-1] == '\n' || p[len(p)-1] == '\r') {
+			p = p[:len(p)-1]
+		}
+		fi, err := os.Stat(p)
+		if err != nil || !fi.Mode().IsRegular() || fi.Size() == 0 {
+			fmt.Fprintf(os.Stderr, "expected non-empty persisted export archive at %q (err=%v)\n", p, err)
+			os.Exit(1)
+		}
+		return
+	}
+	dir := os.Args[1]
+	trace, err := os.ReadFile(os.Args[2])
+	if err != nil {
+		panic(err)
+	}
+	reusable := make(map[string]bool)
+	seen := make(map[string]bool)
+	action := regexp.MustCompile(`(?m)^HASH\[(moduleIndex|build [^\]]+|link [^\]]+)\]: ([0-9a-f]{64})\r?$`)
+	for _, m := range action.FindAllSubmatch(trace, -1) {
+		label, id := string(m[1]), string(m[2])
+		if strings.Contains(label, "example.com/demo") {
+			seen[label] = true
+		} else {
+			reusable[id] = true
+		}
+	}
+	for _, label := range []string{"build example.com/demo/pkg/clean", "build example.com/demo/cmd/app", "link example.com/demo/cmd/app"} {
+		if !seen[label] {
+			panic("missing eject action: " + label)
+		}
+	}
+	subkey := regexp.MustCompile(`(?m)^HASH subkey ([0-9a-f]{64}) "[^"]+" = ([0-9a-f]{64})\r?$`)
+	for _, m := range subkey.FindAllSubmatch(trace, -1) {
+		if reusable[string(m[1])] {
+			reusable[string(m[2])] = true
+		}
+	}
+	payloads := make(map[string]bool)
+	var data []string
+	err = filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		name := d.Name()
+		if d.IsDir() || len(name) != 66 {
+			return nil
+		}
+		switch name[64:] {
+		case "-a":
+			if !reusable[name[:64]] {
+				return fmt.Errorf("single-use or unaccounted action: %s", path)
+			}
+			raw, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			fields := bytes.Fields(raw)
+			if len(fields) != 5 || string(fields[1]) != name[:64] {
+				return fmt.Errorf("invalid index: %s", path)
+			}
+			payloads[string(fields[2])] = true
+		case "-d":
+			data = append(data, name[:64])
+		}
+		return nil
+	})
+	if err != nil {
+		panic(err)
+	}
+	for _, id := range data {
+		if !payloads[id] {
+			panic("unreferenced payload: " + id)
+		}
+	}
+}

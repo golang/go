@@ -8,7 +8,6 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"strings"
@@ -782,19 +781,8 @@ func (b *Builder) updateBuildID(a *Action, target string) error {
 
 	c := cache.Default()
 
-	// Cache output from compile/link, even if we don't do the rest.
-	switch a.Mode {
-	case "build":
-		if a.early == nil {
-			cache.PutCompilerOutput(c, a.actionID, a.output)
-		}
-	case "link":
-		if logosJSONLink() {
-			cache.PutBytes(c, cache.Subkey(a.actionID, "link-diagnostics"), sh.linkDiagnostics)
-			sh.linkDiagnostics = nil
-		}
-		cache.PutBytes(c, cache.Subkey(a.actionID, "link-stdout"), a.output)
-	}
+	// Cache output from compile/link when reusable, deduplicating silent link steps.
+	b.logosRecordBuildOutputs(c, a, sh)
 
 	// Find occurrences of old ID and compute new content-based ID.
 	r, err := os.Open(target)
@@ -845,39 +833,8 @@ func (b *Builder) updateBuildID(a *Action, target string) error {
 	// much larger, so the cache-footprint-to-utility ratio
 	// of executables is much lower for executables.
 	if a.Mode == "build" {
-		if a.early != nil && a.early.ctx.Err() != nil {
-			return a.early.ctx.Err()
-		}
-		r, err := os.Open(target)
-		if err == nil {
-			if a.output == nil {
-				panic("internal error: a.output not set")
-			}
-			var outputID cache.OutputID
-			var file io.ReadSeeker = r
-			if _, ok := c.(*cache.DiskCache); ok && len(a.output) == 0 {
-				file = cache.SilentArchive{ReadSeeker: r}
-			}
-			if dc, ok := c.(*cache.DiskCache); !b.NeedExport && ok {
-				if a.Package != nil && a.Package.Standard {
-					outputID, _, err = dc.PutOptionalStandard(a.actionID, file)
-				} else {
-					outputID, _, err = dc.PutOptional(a.actionID, file)
-				}
-			} else {
-				outputID, _, err = c.Put(a.actionID, file)
-			}
-			r.Close()
-			if err == nil && cfg.BuildX {
-				sh.ShowCmd("", "%s # internal", joinUnambiguously(str.StringList("cp", target, c.OutputFile(outputID))))
-			}
-			if b.NeedExport {
-				if err != nil {
-					return err
-				}
-				a.Package.Export = c.OutputFile(outputID)
-				a.Package.BuildID = a.buildID
-			}
+		if err := b.logosStoreBuildArchive(c, a, target, sh); err != nil {
+			return err
 		}
 	}
 	if dc, ok := c.(*cache.DiskCache); ok {

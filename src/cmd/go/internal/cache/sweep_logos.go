@@ -261,6 +261,7 @@ func (c *DiskCache) FinishReuseSweep() {
 }
 
 func (c *DiskCache) finishReuseSweep() {
+	c.cleanPostCompilationJunk()
 	if c.sweep == nil {
 		return
 	}
@@ -361,6 +362,13 @@ func (c *DiskCache) reclaim(now time.Time) (sweepReport, error) {
 	}
 	slices.SortFunc(eligible, compareEviction)
 	c.sweep.evict(eligible, cutoff, &report, &links)
+	if report.Removed > 0 {
+		if b := c.budget.Load(); b != nil {
+			for i := range b.dirtyShards {
+				b.dirtyShards[i].Store(true)
+			}
+		}
+	}
 	return report, nil
 }
 

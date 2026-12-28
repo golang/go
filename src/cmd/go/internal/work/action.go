@@ -50,6 +50,7 @@ type Builder struct {
 	IsCmdList           bool // running as part of go list; set p.Stale and additional fields below
 	NeedError           bool // list needs p.Error
 	NeedExport          bool // list needs p.Export
+	EphemeralExport     bool // implicit logos list lowering export; do not force persistent GOCACHE writes
 	NeedCompiledGoFiles bool // list needs p.CompiledGoFiles
 	AllowErrors         bool // errors don't immediately exit the program
 
@@ -111,6 +112,7 @@ type Action struct {
 	Objdir           string         // directory for intermediate objects
 	Target           string         // goal of the action: the created package or executable
 	built            string         // the actual created package or executable
+	cachedArchive    string         // set only after a successful archive cache write
 	cachedExecutable string         // set only after a successful executable cache write, empty when the write was skipped or failed.
 	actionID         cache.ActionID // cache ID of action input
 	buildID          string         // build ID of action output

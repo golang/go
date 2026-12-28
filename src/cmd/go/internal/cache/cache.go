@@ -530,6 +530,9 @@ func (c *DiskCache) trimSubdir(subdir string, cutoff time.Time) {
 	f.Close()
 
 	for _, name := range names {
+		if c.trimSubdirJunk(subdir, name) {
+			continue
+		}
 		// Remove only cache entries (xxxx-a and xxxx-d).
 		if !strings.HasSuffix(name, "-a") && !strings.HasSuffix(name, "-d") {
 			continue
@@ -539,9 +542,15 @@ func (c *DiskCache) trimSubdir(subdir string, cutoff time.Time) {
 		if err == nil && info.ModTime().Before(cutoff) {
 			if info.IsDir() { // executable cache entry
 				os.RemoveAll(entry)
+				if idx, ok := tagShardIndex(name); ok {
+					c.invalidateBudgetShard(byte(idx))
+				}
 				continue
 			}
 			os.Remove(entry)
+			if idx, ok := tagShardIndex(name); ok {
+				c.invalidateBudgetShard(byte(idx))
+			}
 		}
 	}
 }
@@ -604,6 +613,7 @@ func (c *DiskCache) writeIndexEntry(id ActionID, out OutputID, size int64, polic
 		return err
 	}
 	os.Chtimes(file, c.now(), c.now()) // mainly for tests
+	c.invalidateBudgetShard(id[0])
 
 	return nil
 }
@@ -738,7 +748,11 @@ func PutCompilerOutput(c Cache, actionID ActionID, data []byte) error {
 	id := Subkey(actionID, "stdout")
 	if dc, ok := c.(*DiskCache); ok && len(data) == 0 && !verify {
 		err := os.Remove(dc.fileName(id, "a"))
-		if err == nil || errors.Is(err, fs.ErrNotExist) {
+		if err == nil {
+			dc.invalidateBudgetShard(id[0])
+			return nil
+		}
+		if errors.Is(err, fs.ErrNotExist) {
 			return nil
 		}
 	}
@@ -844,6 +858,7 @@ func (c *DiskCache) copyFile(file io.ReadSeeker, executableName string, out Outp
 		// File now exists with correct size.
 		// Only one possible zero-length file, so contents are OK too.
 		// Early return here makes sure there's a "last byte" for code below.
+		c.invalidateBudgetShard(out[0])
 		return nil
 	}
 
@@ -891,6 +906,7 @@ func (c *DiskCache) copyFile(file io.ReadSeeker, executableName string, out Outp
 		return err
 	}
 	os.Chtimes(name, c.now(), c.now()) // mainly for tests
+	c.invalidateBudgetShard(out[0])
 
 	return nil
 }

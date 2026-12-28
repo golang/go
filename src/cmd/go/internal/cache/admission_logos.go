@@ -59,6 +59,8 @@ type optionalBudget struct {
 	seen        map[ActionID]struct{}
 	ring        []ActionID
 	ringHead    int
+	shards      [256]cachedShardUsage
+	dirtyShards [256]atomic.Bool
 }
 
 var (
@@ -300,12 +302,16 @@ func (b *optionalBudget) walkLocked(visit func(path string, size int64)) error {
 }
 
 func (b *optionalBudget) walkUsageLocked(visit func(path string, logical, allocated int64)) error {
+	return b.walkUsageRefreshLocked(nil, visit)
+}
+
+func (b *optionalBudget) walkUsageRefreshLocked(forceRefresh *[256]bool, visit func(path string, logical, allocated int64)) error {
 	if b.measure != nil {
 		return b.measure(func(path string, size int64) {
 			visit(path, size, size)
 		})
 	}
-	return listManagedFiles(b.dir, func(f managedFile) {
+	return b.listManagedCachedLocked(forceRefresh, func(f managedFile) {
 		visit(f.path, f.size.logical, f.size.allocated)
 	})
 }
@@ -460,7 +466,17 @@ func (b *optionalBudget) usageLocked(key ActionID, tag string) (used, execUsed, 
 			stored[m.tag] = 0
 		}
 	}
-	err = b.walkUsageLocked(func(path string, logical, blocks int64) {
+	var forceRefresh [256]bool
+	forceRefresh[key[0]] = true
+	if idx, ok := tagShardIndex(tag); ok {
+		forceRefresh[idx] = true
+	}
+	for t := range stored {
+		if idx, ok := tagShardIndex(t); ok {
+			forceRefresh[idx] = true
+		}
+	}
+	err = b.walkUsageRefreshLocked(&forceRefresh, func(path string, logical, blocks int64) {
 		used = satAddInt64(used, logical)
 		if isOptionalExecutableOutputPath(path) {
 			execUsed = satAddInt64(execUsed, logical)

@@ -14,11 +14,14 @@ import (
 	"path/filepath"
 	"strings"
 
+	"cmd/go/internal/base"
+	"cmd/go/internal/cache"
 	"cmd/go/internal/cfg"
 	"cmd/go/internal/fsys"
 	"cmd/go/internal/load"
 	"cmd/go/internal/logos/settings"
 	"cmd/go/internal/str"
+	"cmd/internal/robustio"
 )
 
 type lintActor struct{}
@@ -67,11 +70,55 @@ func logosGenerates(p *load.Package) bool {
 	return p.UsesCgo() || p.UsesSwig()
 }
 
+func (b *Builder) logosLintCacheKey(a *Action) (cache.ActionID, *inputSnapshot, bool) {
+	if a == nil || a.Package == nil || cfg.BuildA || cfg.BuildN || cfg.BuildToolchainName != "gc" || logosNoCacheReason(a) != "" {
+		return cache.ActionID{}, nil, false
+	}
+	baseID, _, inputs, _, _, err := b.buildActionID(a)
+	if err != nil {
+		return cache.ActionID{}, nil, false
+	}
+	h := cache.NewHash("logos lint " + a.Package.ImportPath)
+	fmt.Fprintf(h, "lintonly-v1 %x\n", baseID)
+	fmt.Fprintf(h, "cwd %q\n", base.Cwd())
+	for _, f := range a.Package.GoFiles {
+		abs := mkAbs(a.Package.Dir, f)
+		if actual := fsys.Actual(abs); actual != abs {
+			fmt.Fprintf(h, "overlay %q %q\n", abs, actual)
+		}
+	}
+	var snap *inputSnapshot
+	if len(inputs) > 0 {
+		snap = &inputSnapshot{files: inputs}
+	}
+	return h.Sum(), snap, true
+}
+
 func (lintActor) Act(b *Builder, ctx context.Context, a *Action) error {
 	p := a.Package
 	sh := b.Shell(a)
+	lintID, snap, canCache := b.logosLintCacheKey(a)
+	if canCache {
+		if out, _, err := cache.GetBytes(cache.Default(), lintID); err == nil {
+			if cfg.BuildV {
+				sh.Printf("%s\n", p.ImportPath)
+			}
+			return sh.reportCmd("", "", out, nil)
+		}
+		if snap != nil {
+			if err := snap.captureFileInfo(); err != nil {
+				return err
+			}
+			a.inputSnapshot = snap
+			defer func() { a.inputSnapshot = nil }()
+		}
+	}
+
 	if err := sh.Mkdir(a.Objdir); err != nil {
 		return err
+	}
+	if !cfg.BuildWork && !cfg.BuildN {
+		defer func() { _ = robustio.RemoveAll(a.Objdir) }()
 	}
 	embed, err := lintEmbedConfig(p)
 	if err != nil {
@@ -79,6 +126,14 @@ func (lintActor) Act(b *Builder, ctx context.Context, a *Action) error {
 	}
 	icfg := lintImportConfig(a)
 	_, out, err := BuildToolchain.gc(b, a, "", icfg, embed, "", false, "", str.StringList(p.GoFiles))
+	if err == nil && canCache && changedInput(a) == "" {
+		c := cache.Default()
+		if dc, ok := c.(*cache.DiskCache); ok {
+			_, _, _ = dc.PutOptional(lintID, bytes.NewReader(out))
+		} else {
+			_ = cache.PutBytes(c, lintID, out)
+		}
+	}
 	return sh.reportCmd("", "", out, err)
 }
 
@@ -139,9 +194,19 @@ func logosCompilePolicy(a *Action) []byte {
 	return nil
 }
 
+func logosUseJSONFlag(a *Action) bool {
+	if !settings.Current().JSON {
+		return false
+	}
+	if a != nil && a.Package != nil && logosStandardProvenance(a.Package) && !a.Package.IsLogos() && logosCompilePolicy(a) == nil {
+		return false
+	}
+	return true
+}
+
 func logosLintFlags(sh *Shell, a *Action) ([]string, error) {
 	var flags []string
-	if settings.Current().JSON {
+	if logosUseJSONFlag(a) {
 		flags = append(flags, "-logos.json")
 	}
 	if cfg.Logos {
@@ -224,7 +289,7 @@ func logosLintActionID(h io.Writer, a *Action) {
 			fmt.Fprintf(h, "logos lint owned\n")
 		}
 	}
-	if settings.Current().JSON {
+	if logosUseJSONFlag(a) {
 		fmt.Fprintf(h, "logos json\n")
 	}
 	if cfg.Logos {

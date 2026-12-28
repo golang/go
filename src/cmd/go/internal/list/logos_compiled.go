@@ -443,6 +443,7 @@ func logosHintsAndDiags(p *load.Package, stage string) (json.RawMessage, []json.
 	if err != nil {
 		return nil, nil
 	}
+	defer os.RemoveAll(work)
 	importcfg := filepath.Join(work, "importcfg")
 	if err := os.WriteFile(importcfg, logosImportCfg(p), 0o666); err != nil {
 		return nil, nil
