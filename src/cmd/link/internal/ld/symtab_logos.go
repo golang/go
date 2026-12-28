@@ -6,13 +6,79 @@ package ld
 
 import (
 	"flag"
+	"os"
+	"os/exec"
 	"strings"
 
+	"cmd/internal/objabi"
 	"cmd/link/internal/loader"
 	"cmd/link/internal/sym"
 )
 
 var flagLogosSymstrip = flag.Bool("logos.symstrip", false, "prune compiler-synthetic non-text metadata symbols from OS symbol tables")
+
+// LogosOmitWasmProducerSec reports whether optional WebAssembly "producers"
+// custom toolchain-identification metadata should be omitted.
+func LogosOmitWasmProducerSec() bool {
+	return *FlagS || *flagLogosSymstrip
+}
+
+func logosMustPreserveHostSymtab(ctxt *Link) bool {
+	if ctxt == nil {
+		return false
+	}
+	if ctxt.linkShared || ctxt.canUsePlugins || len(ctxt.Shlibs) > 0 || (ctxt.Loaded && ctxt.DynlinkingGo()) {
+		return true
+	}
+	switch ctxt.BuildMode {
+	case BuildModePlugin, BuildModeShared, BuildModeCArchive:
+		return true
+	}
+	return false
+}
+
+// logosDarwinHostlinkStripArgs returns external linker flags for Darwin when
+// symbol table suppression (-s) is active. Because -s implies -w, combineDwarf
+// is disabled on Darwin, so passing -Wl,-S ensures ld suppresses STAB debug
+// entries directly during external linking.
+func logosDarwinHostlinkStripArgs(ctxt *Link) []string {
+	if ctxt == nil || ctxt.HeadType != objabi.Hdarwin {
+		return nil
+	}
+	if (!*FlagS && !debug_s) || logosMustPreserveHostSymtab(ctxt) {
+		return nil
+	}
+	return []string{"-Wl,-S"}
+}
+
+// logosDarwinHostlinkPostStrip runs `strip -S -x` on Darwin external links when
+// -s (debug_s) disabled combineDwarf, removing non-global local symbols before
+// UUID rewriting and Mach-O code signing while preserving dynamically exported
+// symbols.
+func logosDarwinHostlinkPostStrip(ctxt *Link, combineDwarf bool) {
+	if ctxt == nil || ctxt.HeadType != objabi.Hdarwin || combineDwarf {
+		return
+	}
+	if (!*FlagS && !debug_s) || logosMustPreserveHostSymtab(ctxt) {
+		return
+	}
+	stripCmd := ctxt.findExtLinkTool("strip")
+	if _, err := exec.LookPath(stripCmd); err != nil {
+		return
+	}
+	stripArgs := []string{"-S", "-x", *flagOutfile}
+	if ctxt.Debugvlog != 0 {
+		ctxt.Logf("host link strip: %q", stripCmd)
+		for _, v := range stripArgs {
+			ctxt.Logf(" %q", v)
+		}
+		ctxt.Logf("\n")
+	}
+	cmd := exec.Command(stripCmd, stripArgs...)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		Exitf("%s: running strip failed: %v\n%s\n%s", os.Args[0], err, cmd, out)
+	}
+}
 
 // logosShouldPruneSyntheticDataSym reports whether a non-text, untyped symbol
 // is a compiler- or linker-generated auxiliary record identified by non-identifier

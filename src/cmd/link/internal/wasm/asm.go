@@ -206,7 +206,9 @@ func asmb2(ctxt *ld.Link, ldr *loader.Loader) {
 	writeElementSec(ctxt, elemFuncIdx)
 	writeCodeSec(ctxt, fns)
 	writeDataSec(ctxt)
-	writeProducerSec(ctxt)
+	if !ld.LogosOmitWasmProducerSec() {
+		writeProducerSec(ctxt)
+	}
 	if !*ld.FlagS {
 		writeNameSec(ctxt, len(hostImports), fns)
 	}

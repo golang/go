@@ -5,8 +5,10 @@
 package ld
 
 import (
+	"slices"
 	"testing"
 
+	"cmd/internal/objabi"
 	"cmd/link/internal/sym"
 )
 
@@ -59,5 +61,58 @@ func TestLogosShouldPruneSyntheticDataSym(t *testing.T) {
 			t.Errorf("logosShouldPruneSyntheticDataSym(%q, %v, hashed=%v, typed=%v) = %v, want %v",
 				c.name, c.st, c.contentHashed, c.hasGoType, got, c.want)
 		}
+	}
+}
+
+func TestLogosOmitWasmProducerSec(t *testing.T) {
+	oldS, oldSym := *FlagS, *flagLogosSymstrip
+	t.Cleanup(func() {
+		*FlagS, *flagLogosSymstrip = oldS, oldSym
+	})
+
+	*FlagS, *flagLogosSymstrip = false, false
+	if LogosOmitWasmProducerSec() {
+		t.Fatal("expected false when neither -s nor -logos.symstrip is set")
+	}
+
+	*FlagS, *flagLogosSymstrip = false, true
+	if !LogosOmitWasmProducerSec() {
+		t.Fatal("expected true when -logos.symstrip is set")
+	}
+
+	*FlagS, *flagLogosSymstrip = true, false
+	if !LogosOmitWasmProducerSec() {
+		t.Fatal("expected true when -s is set")
+	}
+}
+
+func TestLogosDarwinHostlinkStripArgs(t *testing.T) {
+	oldS, oldDebugS := *FlagS, debug_s
+	t.Cleanup(func() {
+		*FlagS, debug_s = oldS, oldDebugS
+	})
+
+	darwin := &Link{HeadType: objabi.Hdarwin, BuildMode: BuildModeExe}
+	linux := &Link{HeadType: objabi.Hlinux, BuildMode: BuildModeExe}
+	plugin := &Link{HeadType: objabi.Hdarwin, BuildMode: BuildModePlugin}
+	carchive := &Link{HeadType: objabi.Hdarwin, BuildMode: BuildModeCArchive}
+
+	*FlagS, debug_s = false, false
+	if got := logosDarwinHostlinkStripArgs(darwin); len(got) != 0 {
+		t.Fatalf("unstripped darwin args = %v, want empty", got)
+	}
+
+	*FlagS, debug_s = true, false
+	if got := logosDarwinHostlinkStripArgs(darwin); !slices.Equal(got, []string{"-Wl,-S"}) {
+		t.Fatalf("stripped darwin args = %v, want [-Wl,-S]", got)
+	}
+	if got := logosDarwinHostlinkStripArgs(linux); len(got) != 0 {
+		t.Fatalf("linux args = %v, want empty", got)
+	}
+	if got := logosDarwinHostlinkStripArgs(plugin); len(got) != 0 {
+		t.Fatalf("darwin plugin args = %v, want empty", got)
+	}
+	if got := logosDarwinHostlinkStripArgs(carchive); len(got) != 0 {
+		t.Fatalf("darwin c-archive args = %v, want empty", got)
 	}
 }
