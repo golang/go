@@ -2662,6 +2662,93 @@ func testMaxIdleConns(t *testing.T, db *DB) {
 	}
 }
 
+type evictConnector struct {
+	mu      sync.Mutex
+	nextID  int
+	closed  []int
+	blockID int
+	blocked chan struct{}
+	release chan struct{}
+}
+
+func (c *evictConnector) Connect(context.Context) (driver.Conn, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.nextID++
+	return &evictConn{c, c.nextID}, nil
+}
+
+func (c *evictConnector) Driver() driver.Driver { return nil }
+
+type evictConn struct {
+	c  *evictConnector
+	id int
+}
+
+func (c *evictConn) Prepare(string) (driver.Stmt, error) { return nil, driver.ErrSkip }
+func (c *evictConn) Begin() (driver.Tx, error)           { return nil, driver.ErrSkip }
+
+func (c *evictConn) Close() error {
+	if c.id == c.c.blockID {
+		close(c.c.blocked)
+		<-c.c.release
+	}
+	c.c.mu.Lock()
+	c.c.closed = append(c.c.closed, c.id)
+	c.c.mu.Unlock()
+	return nil
+}
+
+func TestSetMaxIdleConnsEvictedConnsClosedOnce(t *testing.T) {
+	synctest.Test(t, testSetMaxIdleConnsEvictedConnsClosedOnce)
+}
+func testSetMaxIdleConnsEvictedConnsClosedOnce(t *testing.T) {
+	ec := &evictConnector{blockID: 3, blocked: make(chan struct{}), release: make(chan struct{})}
+	db := OpenDB(ec)
+	defer db.Close()
+	ctx := context.Background()
+	db.SetMaxIdleConns(4)
+
+	getConns := func() []*Conn {
+		var cs []*Conn
+		for range 4 {
+			c, err := db.Conn(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			cs = append(cs, c)
+		}
+		return cs
+	}
+	putConns := func(cs []*Conn) {
+		for _, c := range cs {
+			if err := c.Close(); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	putConns(getConns())
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		db.SetMaxIdleConns(2)
+	}()
+	<-ec.blocked
+	db.SetMaxIdleConns(4)
+	putConns(getConns())
+	close(ec.release)
+	<-done
+
+	ec.mu.Lock()
+	closed := slices.Clone(ec.closed)
+	ec.mu.Unlock()
+	slices.Sort(closed)
+	if want := []int{3, 4}; !slices.Equal(closed, want) {
+		t.Errorf("closed connections = %v, want %v", closed, want)
+	}
+}
+
 func TestMaxOpenConns(t *testing.T) {
 	testDatabase(t, testMaxOpenConns)
 }
