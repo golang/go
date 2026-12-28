@@ -59,7 +59,15 @@ func (fsys dotFileHidingFileSystem) Open(name string) (fs.File, error) {
 	}
 	file, err := fsys.FS.Open(name)
 	if rdf, ok := file.(fs.ReadDirFile); ok {
-		file = dotFileHidingFile{rdf}
+		// Only wrap directories so regular files retain their Seek method.
+		info, err := file.Stat()
+		if err != nil {
+			file.Close()
+			return nil, err
+		}
+		if info.IsDir() {
+			file = dotFileHidingFile{rdf}
+		}
 	}
 	return file, err
 }

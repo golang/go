@@ -1663,6 +1663,15 @@ func TestFileServerFS(t *testing.T) {
 	res.Body.Close()
 }
 
+func TestFileServerFSDotFileHiding(t *testing.T) {
+	h := FileServerFS(dotFileHidingFileSystem{os.DirFS("testdata")})
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest("GET", "/file", nil))
+	if w.Code != StatusOK || w.Body.String() != "0123456789\n" {
+		t.Errorf("GET /file = %d %q, want 200 %q", w.Code, w.Body.String(), "0123456789\n")
+	}
+}
+
 func TestServeFileFS(t *testing.T) {
 	filename := "index.html"
 	contents := []byte("index.html says hello")
