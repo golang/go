@@ -251,6 +251,15 @@ func (b *Builder) gccToolIDArgs(compiler []string, language string) (id, exe str
 	if id != "" {
 		return id, exe, nil
 	}
+	if diskID, diskExe, ok := logosLoadGccToolIDDisk(b, key, compiler, language); ok {
+		if key != "" {
+			b.id.Lock()
+			b.gccToolIDCache[key] = diskID
+			b.gccToolIDCache[key+".exe"] = diskExe
+			b.id.Unlock()
+		}
+		return diskID, diskExe, nil
+	}
 
 	// Invoke the driver with -### to see the subcommands and the
 	// version strings. Use -x to set the language. Pretend to
@@ -340,6 +349,7 @@ func (b *Builder) gccToolIDArgs(compiler []string, language string) (id, exe str
 		b.gccToolIDCache[key+".exe"] = exe
 		b.id.Unlock()
 	}
+	logosStoreGccToolIDDisk(b, key, compiler, language, id, exe, out)
 
 	return id, exe, nil
 }

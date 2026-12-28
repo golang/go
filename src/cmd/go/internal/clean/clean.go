@@ -175,7 +175,16 @@ func runClean(ctx context.Context, cmd *base.Command, args []string) {
 				}
 			}
 
-			if err := sh.RemoveAll(filepath.Join(dir, "logos-lowered")); err != nil && !printedErrors {
+			if err := sh.RemoveAll(
+				filepath.Join(dir, "logos-lowered"),
+				filepath.Join(dir, "logos-gccid-v1"),
+				filepath.Join(dir, "logos-gccid-v2"),
+				filepath.Join(dir, "logos-linkprobe-v1"),
+				filepath.Join(dir, "logos-linkprobe-v2"),
+				filepath.Join(dir, "logos-linkprobe-v3"),
+				filepath.Join(dir, "logos-linkprobe-v4"),
+				filepath.Join(dir, "logos-linkprobe-v5"),
+			); err != nil && !printedErrors {
 				printedErrors = true
 				base.Error(err)
 			}

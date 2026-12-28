@@ -2223,31 +2223,7 @@ func (ctxt *Link) passLongArgsInResponseFile(argv []string, altLinker string) []
 var createTrivialCOnce sync.Once
 
 func linkerFlagSupported(arch *sys.Arch, linker, altLinker, flag string) bool {
-	createTrivialCOnce.Do(func() {
-		src := filepath.Join(*flagTmpdir, "trivial.c")
-		if err := os.WriteFile(src, []byte("int main() { return 0; }"), 0666); err != nil {
-			Errorf("WriteFile trivial.c failed: %v", err)
-		}
-	})
-
-	flags := hostlinkArchArgs(arch)
-
-	moreFlags := trimLinkerArgv(append(ldflag, flagExtldflags...))
-	flags = append(flags, moreFlags...)
-
-	if altLinker != "" {
-		flags = append(flags, "-fuse-ld="+altLinker)
-	}
-	trivialPath := filepath.Join(*flagTmpdir, "trivial.c")
-	outPath := filepath.Join(*flagTmpdir, "a.out")
-	flags = append(flags, "-o", outPath, flag, trivialPath)
-
-	cmd := exec.Command(linker, flags...)
-	cmd.Env = append([]string{"LC_ALL=C"}, os.Environ()...)
-	out, err := cmd.CombinedOutput()
-	// GCC says "unrecognized command line option ‘-no-pie’"
-	// clang says "unknown argument: '-no-pie'"
-	return err == nil && !bytes.Contains(out, []byte("unrecognized")) && !bytes.Contains(out, []byte("unknown"))
+	return logosLinkerFlagSupported(arch, linker, altLinker, flag) // logos hook: persistent flag-probe cache (#854)
 }
 
 // peHasLoadConfigDirectorySupport checks whether the external linker

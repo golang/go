@@ -11,6 +11,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -242,15 +243,17 @@ func (b *optionalBudget) noteOptionalHistory(key ActionID) {
 			files = append(files, historyFile{entry.Name(), info.ModTime()})
 		}
 	}
-	for len(files) > slots {
-		oldest := 0
-		for i := range files {
-			if files[i].modtime.Before(files[oldest].modtime) {
-				oldest = i
+	if len(files) > slots {
+		slices.SortFunc(files, func(a, b historyFile) int {
+			if c := a.modtime.Compare(b.modtime); c != 0 {
+				return c
 			}
+			return strings.Compare(a.name, b.name)
+		})
+		evict := len(files) - slots
+		for i := 0; i < evict; i++ {
+			os.Remove(filepath.Join(dir, files[i].name))
 		}
-		os.Remove(filepath.Join(dir, files[oldest].name))
-		files = append(files[:oldest], files[oldest+1:]...)
 	}
 }
 
@@ -698,29 +701,42 @@ func (b *optionalBudget) removeSightingsLocked(key ActionID) {
 }
 
 func (b *optionalBudget) pruneSightingsLocked(sightings []optionalSighting, bound int) {
-	for bound > 0 {
-		keys := make(map[ActionID]struct{})
-		for _, s := range sightings {
-			keys[s.key] = struct{}{}
+	if bound <= 0 || len(sightings) < bound {
+		return
+	}
+	type keyOldest struct {
+		key     ActionID
+		modTime time.Time
+		path    string
+	}
+	byKey := make(map[ActionID]keyOldest, len(sightings))
+	for _, s := range sightings {
+		cur, ok := byKey[s.key]
+		if !ok || s.modTime.Before(cur.modTime) || (s.modTime.Equal(cur.modTime) && s.path < cur.path) {
+			byKey[s.key] = keyOldest{key: s.key, modTime: s.modTime, path: s.path}
 		}
-		if len(keys) < bound {
-			return
+	}
+	if len(byKey) < bound {
+		return
+	}
+	ordered := make([]keyOldest, 0, len(byKey))
+	for _, ko := range byKey {
+		ordered = append(ordered, ko)
+	}
+	slices.SortFunc(ordered, func(a, b keyOldest) int {
+		if c := a.modTime.Compare(b.modTime); c != 0 {
+			return c
 		}
-		oldest := sightings[0]
-		for _, s := range sightings[1:] {
-			if s.modTime.Before(oldest.modTime) || (s.modTime.Equal(oldest.modTime) && s.path < oldest.path) {
-				oldest = s
-			}
+		return strings.Compare(a.path, b.path)
+	})
+	evictKeys := make(map[ActionID]struct{}, len(ordered)-(bound-1))
+	for i := 0; i <= len(ordered)-bound; i++ {
+		evictKeys[ordered[i].key] = struct{}{}
+	}
+	for _, s := range sightings {
+		if _, drop := evictKeys[s.key]; drop {
+			os.Remove(s.path)
 		}
-		var kept []optionalSighting
-		for _, s := range sightings {
-			if s.key == oldest.key {
-				os.Remove(s.path)
-				continue
-			}
-			kept = append(kept, s)
-		}
-		sightings = kept
 	}
 }
 
