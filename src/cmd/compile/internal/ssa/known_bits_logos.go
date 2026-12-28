@@ -211,12 +211,14 @@ func (kb *knownBitsState) foldLogosMul(v *Value) (value, known int64) {
 	return int64(valU), int64(knownU)
 }
 
-// simplifyLogos runs demanded-bit simplification, intra-block load forwarding,
-// and redundant mask-projection elimination. Because simplifyDemandedBitsLogos
-// can alter undemanded bits of intermediate values (invalidating cached facts
-// on their transitive users) and simplifyLoadForwardingLogos can allocate new
-// zero constants past the initial f.NumValues(), mask projection runs on a
-// fresh knownBitsState sized to the post-rewrite function.
+// simplifyLogos runs demanded-bit simplification, intra-block scalar load
+// forwarding, and a post-rewrite full-width mask/fill projection pass.
+//
+// Because simplifyDemandedBitsLogos can relax non-demanded bits of intermediate
+// values (invalidating pre-rewrite full-width known-bits entries) and
+// simplifyLoadForwardingLogos can allocate new zero constants (growing
+// f.NumValues()), rewriteLogosMaskProjection runs against a fresh
+// knownBitsState sized to the post-rewrite f.NumValues().
 func (kb *knownBitsState) simplifyLogos(f *Func, blocks []*Block) {
 	if !logosO2Enabled() {
 		return
@@ -224,9 +226,10 @@ func (kb *knownBitsState) simplifyLogos(f *Func, blocks []*Block) {
 	kb.simplifyDemandedBitsLogos(f, blocks)
 	simplifyLoadForwardingLogos(f, blocks)
 
+	n := f.NumValues()
 	postKB := &knownBitsState{
-		entries:         f.Cache.allocKnownBitsEntriesSlice(f.NumValues()),
-		seenValues:      f.Cache.allocBitset(f.NumValues()),
+		entries:         f.Cache.allocKnownBitsEntriesSlice(n),
+		seenValues:      f.Cache.allocBitset(n),
 		reachableBlocks: kb.reachableBlocks,
 	}
 	defer f.Cache.freeKnownBitsEntriesSlice(postKB.entries)
@@ -242,7 +245,8 @@ func (kb *knownBitsState) simplifyLogos(f *Func, blocks []*Block) {
 }
 
 // rewriteLogosMaskProjection replaces x & y (or x | y) with a copy of one
-// operand when full-width known bits prove the operation changes no bit.
+// operand when post-rewrite known bits prove the mask/fill changes no bit at
+// target width.
 func (kb *knownBitsState) rewriteLogosMaskProjection(v *Value) {
 	if v.Uses == 0 || !v.Type.IsInteger() {
 		return
