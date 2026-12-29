@@ -574,3 +574,32 @@ class SDKArchiveTests(unittest.TestCase):
         sym_sums.write_text(f'{sym_digest}  {sym_zip.name}\n', encoding='ascii')
         sym_report = self.inspect_sdk(sym_zip, sym_sums, 'windows/amd64', 'failed')
         self.assertIn('unexpected ZIP member', sym_report['failure'])
+
+    def test_release_acceptance_request_frozen_inputs(self) -> None:
+        request_path = ROOT / 'logos-doc/validation/release-acceptance-request.json'
+        payload = json.loads(request_path.read_text(encoding='utf-8'))
+        self.assertIsInstance(payload, dict)
+        self.assertNotIn('src_tree', payload)
+        self.assertIsInstance(payload.get('scope'), str)
+        self.assertTrue(payload['scope'].strip())
+        frozen_inputs = payload.get('frozen_inputs')
+        self.assertIsInstance(frozen_inputs, dict)
+        expected_paths = {
+            'src/cmd/go/testdata/script/logos_redteam_80.txt',
+            'src/cmd/go/testdata/script/logos_repro.txt',
+            'src/cmd/go/testdata/script/logos_eject_example.txt',
+            'src/cmd/go/testdata/script/logos_lsp.txt',
+            'src/cmd/go/testdata/script/logos_sum_crossarch.txt',
+            'test/logos/example/order_service.lgo',
+        }
+        self.assertEqual(set(frozen_inputs.keys()), expected_paths)
+        for rel_path, expected_sha256 in frozen_inputs.items():
+            self.assertRegex(expected_sha256, r'\A[0-9a-f]{64}\Z')
+            target = ROOT / rel_path
+            self.assertTrue(target.is_file(), f'missing frozen input: {rel_path}')
+            actual_sha256 = hashlib.sha256(target.read_bytes()).hexdigest()
+            self.assertEqual(
+                actual_sha256,
+                expected_sha256,
+                f'stale frozen_inputs sha256 for {rel_path}',
+            )
