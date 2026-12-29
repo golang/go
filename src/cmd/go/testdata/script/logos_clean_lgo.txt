@@ -1,5 +1,7 @@
-# Verify go clean and logos clean remove build and test binaries named after
-# standalone .lgo and _test.lgo files, matching .go and _test.go cleanup.
+# Verify logos clean (and go clean relaunching in a LoGOs-only package) removes
+# build and test binaries named after standalone .lgo and _test.lgo files, while
+# plain go clean (and recursive clean into a Go package) leaves files matching
+# .lgo fixture stems untouched in Go packages.
 
 env GOPROXY=off
 env GOTOOLCHAIN=local
@@ -18,6 +20,28 @@ logos clean
 ! exists extra.test.exe
 exists keep.txt
 exists lib.lgo
+exists helper.lgo
+exists extra_test.lgo
+
+cd ../gopkg
+cp stub.bin helper
+cp stub.bin helper.exe
+cp stub.bin extra.test
+cp stub.bin extra.test.exe
+cp stub.bin goscript
+cp stub.bin goscript.exe
+cp stub.bin keep.txt
+
+go clean
+exists helper
+exists helper.exe
+exists extra.test
+exists extra.test.exe
+! exists goscript
+! exists goscript.exe
+exists keep.txt
+exists p.go
+exists goscript.go
 exists helper.lgo
 exists extra_test.lgo
 
@@ -42,4 +66,32 @@ package cleanlgo_test
 -- pkg/stub.bin --
 binary
 -- pkg/keep.txt --
+keep
+-- gopkg/go.mod --
+module example.com/cleangopkg
+
+go 1.27
+-- gopkg/p.go --
+package cleangopkg
+
+func GoValue() int { return 9 }
+-- gopkg/goscript.go --
+//go:build ignore
+
+package main
+
+func main() {}
+-- gopkg/helper.lgo --
+//go:build ignore
+
+package main
+
+func main() {}
+-- gopkg/extra_test.lgo --
+//go:build ignore
+
+package cleangopkg_test
+-- gopkg/stub.bin --
+binary
+-- gopkg/keep.txt --
 keep

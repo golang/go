@@ -383,7 +383,7 @@ func clean(p *load.Package) {
 			toRemove[base] = true
 			toRemove[base+".exe"] = true
 		}
-		logosMarkCleanTargets(name, toRemove)
+		logosMarkCleanTargets(p, name, toRemove)
 	}
 
 	for _, dir := range dirs {
