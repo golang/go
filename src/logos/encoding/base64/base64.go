@@ -24,6 +24,49 @@ package base64
 
 import "strconv"
 
+const (
+	stdAlphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+	urlAlphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+)
+
+var stdDecodeMap = [256]uint8{
+	0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+	0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+	0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x3e, 0xff, 0xff, 0xff, 0x3f,
+	0x34, 0x35, 0x36, 0x37, 0x38, 0x39, 0x3a, 0x3b, 0x3c, 0x3d, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+	0xff, 0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e,
+	0x0f, 0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18, 0x19, 0xff, 0xff, 0xff, 0xff, 0xff,
+	0xff, 0x1a, 0x1b, 0x1c, 0x1d, 0x1e, 0x1f, 0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x28,
+	0x29, 0x2a, 0x2b, 0x2c, 0x2d, 0x2e, 0x2f, 0x30, 0x31, 0x32, 0x33, 0xff, 0xff, 0xff, 0xff, 0xff,
+	0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+	0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+	0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+	0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+	0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+	0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+	0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+	0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+}
+
+var urlDecodeMap = [256]uint8{
+	0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+	0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+	0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x3e, 0xff, 0xff,
+	0x34, 0x35, 0x36, 0x37, 0x38, 0x39, 0x3a, 0x3b, 0x3c, 0x3d, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+	0xff, 0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e,
+	0x0f, 0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18, 0x19, 0xff, 0xff, 0xff, 0xff, 0x3f,
+	0xff, 0x1a, 0x1b, 0x1c, 0x1d, 0x1e, 0x1f, 0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x28,
+	0x29, 0x2a, 0x2b, 0x2c, 0x2d, 0x2e, 0x2f, 0x30, 0x31, 0x32, 0x33, 0xff, 0xff, 0xff, 0xff, 0xff,
+	0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+	0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+	0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+	0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+	0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+	0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+	0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+	0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+}
+
 // CorruptInputError reports the raw input offset of the first illegal byte.
 type CorruptInputError int64
 
@@ -76,29 +119,64 @@ func (e Encoding) Encode(dst, src []byte) []byte {
 	if len(dst) < out {
 		panic("base64: short destination buffer")
 	}
+	enc := stdAlphabet
+	if e.url {
+		enc = urlAlphabet
+	}
+	_ = enc[63]
 	i := 0
 	j := 0
+	for len(src)-i >= 12 {
+		s := src[i : i+12]
+		d := dst[j : j+16]
+		w0 := uint32(s[0])<<16 | uint32(s[1])<<8 | uint32(s[2])
+		w1 := uint32(s[3])<<16 | uint32(s[4])<<8 | uint32(s[5])
+		w2 := uint32(s[6])<<16 | uint32(s[7])<<8 | uint32(s[8])
+		w3 := uint32(s[9])<<16 | uint32(s[10])<<8 | uint32(s[11])
+		d[0] = enc[(w0>>18)&0x3f]
+		d[1] = enc[(w0>>12)&0x3f]
+		d[2] = enc[(w0>>6)&0x3f]
+		d[3] = enc[w0&0x3f]
+		d[4] = enc[(w1>>18)&0x3f]
+		d[5] = enc[(w1>>12)&0x3f]
+		d[6] = enc[(w1>>6)&0x3f]
+		d[7] = enc[w1&0x3f]
+		d[8] = enc[(w2>>18)&0x3f]
+		d[9] = enc[(w2>>12)&0x3f]
+		d[10] = enc[(w2>>6)&0x3f]
+		d[11] = enc[w2&0x3f]
+		d[12] = enc[(w3>>18)&0x3f]
+		d[13] = enc[(w3>>12)&0x3f]
+		d[14] = enc[(w3>>6)&0x3f]
+		d[15] = enc[w3&0x3f]
+		i += 12
+		j += 16
+	}
 	for len(src)-i >= 3 {
-		w := uint32(src[i])<<16 | uint32(src[i+1])<<8 | uint32(src[i+2])
-		dst[j] = e.charAt(byte(w >> 18))
-		dst[j+1] = e.charAt(byte(w>>12) & 0x3f)
-		dst[j+2] = e.charAt(byte(w>>6) & 0x3f)
-		dst[j+3] = e.charAt(byte(w) & 0x3f)
+		s := src[i : i+3]
+		d := dst[j : j+4]
+		w := uint32(s[0])<<16 | uint32(s[1])<<8 | uint32(s[2])
+		d[0] = enc[(w>>18)&0x3f]
+		d[1] = enc[(w>>12)&0x3f]
+		d[2] = enc[(w>>6)&0x3f]
+		d[3] = enc[w&0x3f]
 		i += 3
 		j += 4
 	}
 	switch len(src) - i {
 	case 1:
-		dst[j] = e.charAt(src[i] >> 2)
-		dst[j+1] = e.charAt((src[i] & 0x03) << 4)
+		v := src[i]
+		dst[j] = enc[(v>>2)&0x3f]
+		dst[j+1] = enc[(v&0x03)<<4]
 		if !e.raw {
 			dst[j+2] = '='
 			dst[j+3] = '='
 		}
 	case 2:
-		dst[j] = e.charAt(src[i] >> 2)
-		dst[j+1] = e.charAt((src[i]&0x03)<<4 | src[i+1]>>4)
-		dst[j+2] = e.charAt((src[i+1] & 0x0f) << 2)
+		v0, v1 := src[i], src[i+1]
+		dst[j] = enc[(v0>>2)&0x3f]
+		dst[j+1] = enc[((v0&0x03)<<4)|(v1>>4)]
+		dst[j+2] = enc[(v1&0x0f)<<2]
 		if !e.raw {
 			dst[j+3] = '='
 		}
@@ -112,10 +190,72 @@ func (e Encoding) Encode(dst, src []byte) []byte {
 // return and line feed are ignored. Decode panics when dst is too short;
 // size dst with DecodedLen.
 func (e Encoding) Decode(dst, src []byte) (int, error) {
+	return decode(e, dst, src)
+}
+
+// EncodeToString returns the encoding of src. It allocates for the output.
+func (e Encoding) EncodeToString(src []byte) string {
+	dst := make([]byte, e.EncodedLen(len(src)))
+	return string(e.Encode(dst, src))
+}
+
+// DecodeString decodes s and returns the decoded bytes. It allocates for
+// the output. It rejects the same inputs Decode rejects.
+func (e Encoding) DecodeString(s string) ([]byte, error) {
+	dst := make([]byte, e.DecodedLen(len(s)))
+	n, err := decode(e, dst, s)
+	return dst[:n], err
+}
+
+func (e Encoding) decodeTable() *[256]uint8 {
+	if e.url {
+		return &urlDecodeMap
+	}
+	return &stdDecodeMap
+}
+
+func decode[S ~string | ~[]byte](e Encoding, dst []byte, src S) (int, error) {
+	dec := e.decodeTable()
 	n := 0
 	i := 0
 	for {
-		v, sig, pads, padAt, next, err := e.gather(src, i)
+		for len(src)-i >= 16 && len(dst)-n >= 12 {
+			s := src[i : i+16]
+			d0, d1, d2, d3 := dec[s[0]], dec[s[1]], dec[s[2]], dec[s[3]]
+			d4, d5, d6, d7 := dec[s[4]], dec[s[5]], dec[s[6]], dec[s[7]]
+			d8, d9, d10, d11 := dec[s[8]], dec[s[9]], dec[s[10]], dec[s[11]]
+			d12, d13, d14, d15 := dec[s[12]], dec[s[13]], dec[s[14]], dec[s[15]]
+			if (d0|d1|d2|d3|d4|d5|d6|d7|d8|d9|d10|d11|d12|d13|d14|d15)&0xc0 != 0 {
+				break
+			}
+			out := dst[n : n+12]
+			w0 := uint32(d0)<<18 | uint32(d1)<<12 | uint32(d2)<<6 | uint32(d3)
+			w1 := uint32(d4)<<18 | uint32(d5)<<12 | uint32(d6)<<6 | uint32(d7)
+			w2 := uint32(d8)<<18 | uint32(d9)<<12 | uint32(d10)<<6 | uint32(d11)
+			w3 := uint32(d12)<<18 | uint32(d13)<<12 | uint32(d14)<<6 | uint32(d15)
+			out[0], out[1], out[2] = byte(w0>>16), byte(w0>>8), byte(w0)
+			out[3], out[4], out[5] = byte(w1>>16), byte(w1>>8), byte(w1)
+			out[6], out[7], out[8] = byte(w2>>16), byte(w2>>8), byte(w2)
+			out[9], out[10], out[11] = byte(w3>>16), byte(w3>>8), byte(w3)
+			i += 16
+			n += 12
+		}
+		for len(src)-i >= 4 && len(dst)-n >= 3 {
+			s := src[i : i+4]
+			d0, d1, d2, d3 := dec[s[0]], dec[s[1]], dec[s[2]], dec[s[3]]
+			if (d0|d1|d2|d3)&0xc0 != 0 {
+				break
+			}
+			out := dst[n : n+3]
+			w := uint32(d0)<<18 | uint32(d1)<<12 | uint32(d2)<<6 | uint32(d3)
+			out[0], out[1], out[2] = byte(w>>16), byte(w>>8), byte(w)
+			i += 4
+			n += 3
+		}
+		if i == len(src) {
+			return n, nil
+		}
+		v, sig, pads, padAt, next, err := gather(e, dec, src, i)
 		if err != nil {
 			return n, err
 		}
@@ -123,7 +263,7 @@ func (e Encoding) Decode(dst, src []byte) (int, error) {
 			return n, nil
 		}
 		if sig+pads < 4 {
-			return e.finishShort(dst, n, src, v, sig)
+			return e.finishShort(dst, n, len(src), v, sig)
 		}
 		done, m, err := e.writeQuantum(dst, n, v, sig, pads, padAt)
 		n = m
@@ -137,62 +277,7 @@ func (e Encoding) Decode(dst, src []byte) (int, error) {
 	}
 }
 
-// EncodeToString returns the encoding of src. It allocates for the output.
-func (e Encoding) EncodeToString(src []byte) string {
-	dst := make([]byte, e.EncodedLen(len(src)))
-	return string(e.Encode(dst, src))
-}
-
-// DecodeString decodes s and returns the decoded bytes. It allocates for
-// the output. It rejects the same inputs Decode rejects.
-func (e Encoding) DecodeString(s string) ([]byte, error) {
-	dst := make([]byte, e.DecodedLen(len(s)))
-	n, err := e.Decode(dst, []byte(s))
-	return dst[:n], err
-}
-
-func (e Encoding) charAt(v byte) byte {
-	switch {
-	case v < 26:
-		return 'A' + v
-	case v < 52:
-		return 'a' + v - 26
-	case v < 62:
-		return '0' + v - 52
-	case v == 62:
-		if e.url {
-			return '-'
-		}
-		return '+'
-	default:
-		if e.url {
-			return '_'
-		}
-		return '/'
-	}
-}
-
-func (e Encoding) value(c byte) (byte, bool) {
-	switch {
-	case c >= 'A' && c <= 'Z':
-		return c - 'A', true
-	case c >= 'a' && c <= 'z':
-		return c - 'a' + 26, true
-	case c >= '0' && c <= '9':
-		return c - '0' + 52, true
-	case c == '+' && !e.url:
-		return 62, true
-	case c == '/' && !e.url:
-		return 63, true
-	case c == '-' && e.url:
-		return 62, true
-	case c == '_' && e.url:
-		return 63, true
-	}
-	return 0, false
-}
-
-func (e Encoding) gather(src []byte, i int) ([4]byte, int, int, int, int, error) {
+func gather[S ~string | ~[]byte](e Encoding, dec *[256]uint8, src S, i int) ([4]byte, int, int, int, int, error) {
 	var v [4]byte
 	sig := 0
 	pads := 0
@@ -214,11 +299,8 @@ func (e Encoding) gather(src []byte, i int) ([4]byte, int, int, int, int, error)
 			i++
 			continue
 		}
-		d, ok := e.value(c)
-		if !ok {
-			return v, 0, 0, 0, 0, CorruptInputError(i)
-		}
-		if pads > 0 {
+		d := dec[c]
+		if d == 0xff || pads > 0 {
 			return v, 0, 0, 0, 0, CorruptInputError(i)
 		}
 		v[sig] = d
@@ -239,10 +321,7 @@ func (e Encoding) writeQuantum(dst []byte, n int, v [4]byte, sig, pads, padAt in
 		dst[n+2] = v[2]<<6 | v[3]
 		return false, n + 3, nil
 	case 1:
-		if sig != 3 {
-			return true, n, CorruptInputError(padAt)
-		}
-		if v[2]&0x03 != 0 {
+		if sig != 3 || v[2]&0x03 != 0 {
 			return true, n, CorruptInputError(padAt)
 		}
 		if len(dst)-n < 2 {
@@ -252,10 +331,7 @@ func (e Encoding) writeQuantum(dst []byte, n int, v [4]byte, sig, pads, padAt in
 		dst[n+1] = v[1]<<4 | v[2]>>2
 		return true, n + 2, nil
 	case 2:
-		if sig != 2 {
-			return true, n, CorruptInputError(padAt)
-		}
-		if v[1]&0x0f != 0 {
+		if sig != 2 || v[1]&0x0f != 0 {
 			return true, n, CorruptInputError(padAt)
 		}
 		if len(dst)-n < 1 {
@@ -268,14 +344,14 @@ func (e Encoding) writeQuantum(dst []byte, n int, v [4]byte, sig, pads, padAt in
 	}
 }
 
-func (e Encoding) finishShort(dst []byte, n int, src []byte, v [4]byte, sig int) (int, error) {
+func (e Encoding) finishShort(dst []byte, n, srcLen int, v [4]byte, sig int) (int, error) {
 	if !e.raw {
-		return n, CorruptInputError(len(src))
+		return n, CorruptInputError(srcLen)
 	}
 	switch sig {
 	case 2:
 		if v[1]&0x0f != 0 {
-			return n, CorruptInputError(len(src))
+			return n, CorruptInputError(srcLen)
 		}
 		if len(dst)-n < 1 {
 			panic("base64: short destination buffer")
@@ -284,7 +360,7 @@ func (e Encoding) finishShort(dst []byte, n int, src []byte, v [4]byte, sig int)
 		return n + 1, nil
 	case 3:
 		if v[2]&0x03 != 0 {
-			return n, CorruptInputError(len(src))
+			return n, CorruptInputError(srcLen)
 		}
 		if len(dst)-n < 2 {
 			panic("base64: short destination buffer")
@@ -293,11 +369,11 @@ func (e Encoding) finishShort(dst []byte, n int, src []byte, v [4]byte, sig int)
 		dst[n+1] = v[1]<<4 | v[2]>>2
 		return n + 2, nil
 	default:
-		return n, CorruptInputError(len(src))
+		return n, CorruptInputError(srcLen)
 	}
 }
 
-func checkTail(n int, src []byte, i int) (int, error) {
+func checkTail[S ~string | ~[]byte](n int, src S, i int) (int, error) {
 	for i < len(src) {
 		if src[i] != '\r' && src[i] != '\n' {
 			return n, CorruptInputError(i)

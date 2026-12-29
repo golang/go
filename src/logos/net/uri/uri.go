@@ -17,6 +17,55 @@ import (
 
 const maxHostLen = 254
 
+const (
+	flagSchemeStart uint8 = 1 << iota
+	flagSchemeCont
+	flagUnreserved
+	flagUser
+	flagPassword
+	flagHost
+	flagPath
+	flagQuery
+)
+
+var uriCharMask = [256]uint8{
+	0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+	0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+	0x00, 0xf8, 0x00, 0x00, 0xf8, 0x00, 0xf8, 0xf8, 0xf8, 0xf8, 0xf8, 0xfa, 0xf8, 0xfe, 0xfe, 0xc0,
+	0xfe, 0xfe, 0xfe, 0xfe, 0xfe, 0xfe, 0xfe, 0xfe, 0xfe, 0xfe, 0xf0, 0xf8, 0x00, 0xf8, 0x00, 0x80,
+	0xc0, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+	0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x20, 0x00, 0x20, 0x00, 0xfc,
+	0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+	0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0xfc, 0x00,
+	0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+	0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+	0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+	0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+	0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+	0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+	0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+	0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+}
+
+var uriHexTable = [256]uint8{
+	0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+	0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+	0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+	0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+	0xff, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+	0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+	0xff, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+	0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+	0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+	0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+	0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+	0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+	0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+	0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+	0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+	0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+}
+
 // ErrInvalidFormat reports text with no usable scheme split or authority shape.
 var ErrInvalidFormat = errors.New("uri: invalid format")
 
@@ -54,16 +103,14 @@ func (c Component) IsEmpty() bool {
 // Decoded returns the percent-decoded text. Invalid % sequences stay
 // literal and never fail. Text without '%' returns without allocation.
 func (c Component) Decoded() string {
-	if c.Text == "" {
-		return ""
-	}
-	if !c.Encoded {
+	if c.Text == "" || !c.Encoded {
 		return c.Text
 	}
 	if strings.IndexByte(c.Text, '%') < 0 {
 		return c.Text
 	}
-	return string(appendDecoded(nil, c.Text))
+	var stack [128]byte
+	return string(appendDecoded(stack[:0], c.Text))
 }
 
 // AppendDecoded appends the percent-decoded text to dst. Raw text is
@@ -80,7 +127,11 @@ func (c Component) String() string {
 	if c.Encoded || c.Text == "" {
 		return c.Text
 	}
-	return string(appendEncoded(nil, c.Text, isUnreserved))
+	if firstInvalid(c.Text, flagUnreserved) < 0 {
+		return c.Text
+	}
+	var stack [128]byte
+	return string(appendEncoded(stack[:0], c.Text, flagUnreserved))
 }
 
 // A URI is a parsed RFC 3986 reference. Components from Parse borrow the
@@ -110,39 +161,50 @@ type URI struct {
 // Parse splits s into scheme and the remaining components. Every component
 // borrows s. The success path allocates nothing.
 func Parse(s string) (URI, error) {
-	colon := strings.IndexByte(s, ':')
-	if colon < 0 {
+	if len(s) > 0 && uriCharMask[s[0]]&flagSchemeStart != 0 {
+		i := 1
+		for i < len(s) && uriCharMask[s[i]]&flagSchemeCont != 0 {
+			i++
+		}
+		if i < len(s) && s[i] == ':' {
+			return parseAfterScheme(s[:i], s[i+1:])
+		}
+	}
+	if strings.IndexByte(s, ':') < 0 {
 		return URI{}, fmt.Errorf("uri: parse %q: %w", s, ErrInvalidFormat)
 	}
-	scheme := s[:colon]
-	if !isValidScheme(scheme) {
-		return URI{}, fmt.Errorf("uri: parse %q: %w", s, ErrUnexpectedCharacter)
-	}
-	return parseAfterScheme(scheme, s[colon+1:])
+	return URI{}, fmt.Errorf("uri: parse %q: %w", s, ErrUnexpectedCharacter)
 }
 
 // String renders the URI. Encoded components print unchanged, so a parsed
 // URI never double-encodes. Empty optional parts stay absent.
 func (u URI) String() string {
-	return string(u.AppendString(nil))
+	var stack [192]byte
+	return string(u.AppendString(stack[:0]))
 }
 
 // AppendString appends the rendered URI to dst.
 func (u URI) AppendString(dst []byte) []byte {
+	need := u.minRenderedLen()
+	if cap(dst)-len(dst) < need {
+		buf := make([]byte, len(dst), len(dst)+need)
+		copy(buf, dst)
+		dst = buf
+	}
 	dst = append(dst, u.Scheme...)
 	dst = append(dst, ':')
 	if u.HasAuthority || u.HasHost || u.HasUser || u.HasPassword || u.HasPort {
 		dst = append(dst, '/', '/')
 		if u.HasUser {
-			dst = appendComponent(dst, u.User, isUserChar)
+			dst = appendComponent(dst, u.User, flagUser)
 			if u.HasPassword {
 				dst = append(dst, ':')
-				dst = appendComponent(dst, u.Password, isPasswordChar)
+				dst = appendComponent(dst, u.Password, flagPassword)
 			}
 			dst = append(dst, '@')
 		}
 		if u.HasHost {
-			dst = appendComponent(dst, u.Host, isHostChar)
+			dst = appendComponent(dst, u.Host, flagHost)
 		}
 		if u.HasPort {
 			dst = append(dst, ':')
@@ -155,21 +217,50 @@ func (u URI) AppendString(dst []byte) []byte {
 			dst = append(dst, '/')
 		}
 	}
-	dst = appendComponent(dst, u.Path, isPathChar)
+	dst = appendComponent(dst, u.Path, flagPath)
 	if u.HasQuery {
 		dst = append(dst, '?')
-		dst = appendComponent(dst, u.Query, isQueryChar)
+		dst = appendComponent(dst, u.Query, flagQuery)
 	}
 	if u.HasFragment {
 		dst = append(dst, '#')
-		dst = appendComponent(dst, u.Fragment, isQueryChar)
+		dst = appendComponent(dst, u.Fragment, flagQuery)
 	}
 	return dst
 }
 
+func (u URI) minRenderedLen() int {
+	n := len(u.Scheme) + 1 + len(u.Path.Text)
+	if u.HasAuthority || u.HasHost || u.HasUser || u.HasPassword || u.HasPort {
+		n += 2
+		if u.HasUser {
+			n += len(u.User.Text) + 1
+			if u.HasPassword {
+				n += 1 + len(u.Password.Text)
+			}
+		}
+		if u.HasHost {
+			n += len(u.Host.Text)
+		}
+		if u.HasPort {
+			n += 1 + portDigits(u.Port)
+		}
+		if u.Path.Text == "" && u.HasAuthority && !u.HasHost && !u.HasUser && !u.HasPassword && !u.HasPort {
+			n++
+		}
+	}
+	if u.HasQuery {
+		n += 1 + len(u.Query.Text)
+	}
+	if u.HasFragment {
+		n += 1 + len(u.Fragment.Text)
+	}
+	return n
+}
+
 // Resolve parses ref against b following RFC 3986 section 5.2 and returns
 // the merged URI. Absolute refs replace b. Relative refs merge paths with
-// dot-segment removal. The result allocates.
+// dot-segment removal.
 func (b URI) Resolve(ref string) (URI, error) {
 	r, err := parseReference(ref)
 	if err != nil {
@@ -244,10 +335,7 @@ func parseUserinfo(info string, u *URI) {
 }
 
 func parseHostPort(hp string, u *URI) error {
-	if hp == "" {
-		return fmt.Errorf("uri: authority %q: %w", hp, ErrInvalidFormat)
-	}
-	if hp[0] == ']' {
+	if hp == "" || hp[0] == ']' {
 		return fmt.Errorf("uri: authority %q: %w", hp, ErrInvalidFormat)
 	}
 	if hp[0] == '[' {
@@ -305,11 +393,11 @@ func parsePortNum(s string) (uint16, error) {
 	}
 	n := 0
 	for i := 0; i < len(s); i++ {
-		c := s[i]
-		if c < '0' || c > '9' {
+		d := uint(s[i] - '0')
+		if d > 9 {
 			return 0, fmt.Errorf("uri: port %q: %w", s, ErrInvalidPort)
 		}
-		n = n*10 + int(c-'0')
+		n = n*10 + int(d)
 		if n > 65535 {
 			return 0, fmt.Errorf("uri: port %q: %w", s, ErrInvalidPort)
 		}
@@ -327,7 +415,8 @@ func checkHostLen(host string) error {
 func parsePathQueryFragment(text string, start int, u *URI) {
 	end := len(text)
 	for i := start; i < len(text); i++ {
-		if text[i] == '?' || text[i] == '#' {
+		c := text[i]
+		if c == '?' || c == '#' {
 			end = i
 			break
 		}
@@ -354,8 +443,8 @@ func parsePathQueryFragment(text string, start int, u *URI) {
 }
 
 func parseReference(s string) (URI, error) {
-	if schemeEnd(s) >= 0 {
-		return Parse(s)
+	if colon := schemeEnd(s); colon >= 0 {
+		return parseAfterScheme(s[:colon], s[colon+1:])
 	}
 	return parseAfterScheme("", s)
 }
@@ -388,7 +477,7 @@ func (b URI) resolveParsed(r URI) URI {
 			Password:     r.Password,
 			Host:         r.Host,
 			Port:         r.Port,
-			Path:         Encoded(removeDotSegments(renderEncoded(r.Path, isPathChar))),
+			Path:         Encoded(removeDotSegments(renderEncoded(r.Path, flagPath))),
 			Query:        r.Query,
 			Fragment:     r.Fragment,
 			HasUser:      r.HasUser,
@@ -425,15 +514,15 @@ func (b URI) resolveMerge(r URI) URI {
 			out.HasQuery = b.HasQuery
 		}
 	} else if r.Path.Text[0] == '/' {
-		out.Path = Encoded(removeDotSegments(renderEncoded(r.Path, isPathChar)))
+		out.Path = Encoded(removeDotSegments(renderEncoded(r.Path, flagPath)))
 		out.Query = r.Query
 		out.HasQuery = r.HasQuery
 	} else {
-		basePath := renderEncoded(b.Path, isPathChar)
+		basePath := renderEncoded(b.Path, flagPath)
 		if basePath == "" && (b.HasAuthority || b.HasHost || b.HasUser || b.HasPassword || b.HasPort) {
 			basePath = "/"
 		}
-		out.Path = Encoded(removeDotSegments(mergePaths(basePath, renderEncoded(r.Path, isPathChar))))
+		out.Path = Encoded(mergePaths(basePath, renderEncoded(r.Path, flagPath)))
 		out.Query = r.Query
 		out.HasQuery = r.HasQuery
 	}
@@ -449,21 +538,46 @@ func slashForAuthority(u URI) URI {
 	return u
 }
 
-func renderEncoded(c Component, valid func(byte) bool) string {
-	if c.Encoded {
+func renderEncoded(c Component, mask uint8) string {
+	if c.Encoded || c.Text == "" {
 		return c.Text
 	}
-	if c.Text == "" {
-		return ""
+	if firstInvalid(c.Text, mask) < 0 {
+		return c.Text
 	}
-	return string(appendEncoded(nil, c.Text, valid))
+	var stack [128]byte
+	return string(appendEncoded(stack[:0], c.Text, mask))
+}
+
+func hasDotSegment[S ~string | ~[]byte](s S) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] == '.' && (i == 0 || s[i-1] == '/') {
+			if i+1 == len(s) || s[i+1] == '/' {
+				return true
+			}
+			if s[i+1] == '.' && (i+2 == len(s) || s[i+2] == '/') {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func removeDotSegments(s string) string {
-	if s == "" {
-		return ""
+	if s == "" || !hasDotSegment(s) {
+		return s
 	}
-	buf := []byte(s)
+	var stack [128]byte
+	var buf []byte
+	if len(s) <= len(stack) {
+		buf = append(stack[:0], s...)
+	} else {
+		buf = []byte(s)
+	}
+	return removeDotSegmentsBuf(buf)
+}
+
+func removeDotSegmentsBuf(buf []byte) string {
 	in := 0
 	out := 0
 	for in < len(buf) {
@@ -519,20 +633,24 @@ func mergePaths(base, rel string) string {
 	if base == "" {
 		return removeDotSegments(rel)
 	}
-	slash := -1
-	for i := len(base) - 1; i >= 0; i-- {
-		if base[i] == '/' {
-			slash = i
-			break
-		}
-	}
+	slash := strings.LastIndexByte(base, '/')
 	if slash < 0 {
 		return removeDotSegments(rel)
 	}
-	merged := make([]byte, 0, slash+2+len(rel))
+	need := slash + 1 + len(rel)
+	var stack [192]byte
+	var merged []byte
+	if need <= len(stack) {
+		merged = stack[:0]
+	} else {
+		merged = make([]byte, 0, need)
+	}
 	merged = append(merged, base[:slash+1]...)
 	merged = append(merged, rel...)
-	return removeDotSegments(string(merged))
+	if !hasDotSegment(merged) {
+		return string(merged)
+	}
+	return removeDotSegmentsBuf(merged)
 }
 
 func startsWithAt(buf []byte, at int, s string) bool {
@@ -564,146 +682,109 @@ func popSegment(buf []byte, out int) int {
 	return out
 }
 
-func appendComponent(dst []byte, c Component, valid func(byte) bool) []byte {
+func appendComponent(dst []byte, c Component, mask uint8) []byte {
 	if c.Encoded || c.Text == "" {
 		return append(dst, c.Text...)
 	}
-	return appendEncoded(dst, c.Text, valid)
+	return appendEncoded(dst, c.Text, mask)
+}
+
+func portDigits(p uint16) int {
+	switch {
+	case p < 10:
+		return 1
+	case p < 100:
+		return 2
+	case p < 1000:
+		return 3
+	case p < 10000:
+		return 4
+	default:
+		return 5
+	}
 }
 
 func appendPort(dst []byte, p uint16) []byte {
-	if p == 0 {
-		return append(dst, '0')
+	if p < 10 {
+		return append(dst, byte(p)+'0')
 	}
 	var buf [5]byte
-	n := 0
+	i := len(buf)
 	v := p
 	for v > 0 {
-		buf[n] = byte(v%10) + '0'
-		n++
+		i--
+		buf[i] = byte(v%10) + '0'
 		v /= 10
 	}
-	for i := n - 1; i >= 0; i-- {
-		dst = append(dst, buf[i])
-	}
-	return dst
+	return append(dst, buf[i:]...)
 }
 
 const upperHex = "0123456789ABCDEF"
 
-func appendEncoded(dst []byte, s string, valid func(byte) bool) []byte {
-	start := 0
+func firstInvalid(s string, mask uint8) int {
 	for i := 0; i < len(s); i++ {
-		if valid(s[i]) {
+		if uriCharMask[s[i]]&mask == 0 {
+			return i
+		}
+	}
+	return -1
+}
+
+func appendEncoded(dst []byte, s string, mask uint8) []byte {
+	bad := firstInvalid(s, mask)
+	if bad < 0 {
+		return append(dst, s...)
+	}
+	dst = append(dst, s[:bad]...)
+	c0 := s[bad]
+	dst = append(dst, '%', upperHex[c0>>4], upperHex[c0&15])
+	start := bad + 1
+	for i := start; i < len(s); i++ {
+		if uriCharMask[s[i]]&mask != 0 {
 			continue
 		}
 		dst = append(dst, s[start:i]...)
-		dst = append(dst, '%', upperHex[s[i]>>4], upperHex[s[i]&15])
+		c := s[i]
+		dst = append(dst, '%', upperHex[c>>4], upperHex[c&15])
 		start = i + 1
 	}
 	return append(dst, s[start:]...)
 }
 
 func appendDecoded(dst []byte, s string) []byte {
-	i := 0
-	for i < len(s) {
-		c := s[i]
-		if c != '%' {
-			dst = append(dst, c)
-			i++
-			continue
+	if dst == nil && len(s) > 0 {
+		dst = make([]byte, 0, len(s))
+	}
+	for len(s) > 0 {
+		pct := strings.IndexByte(s, '%')
+		if pct < 0 {
+			return append(dst, s...)
 		}
-		if i+2 >= len(s) {
-			dst = append(dst, '%')
-			i++
-			continue
+		dst = append(dst, s[:pct]...)
+		if pct+2 >= len(s) {
+			return append(dst, s[pct:]...)
 		}
-		hi, ok1 := hexVal(s[i+1])
-		lo, ok2 := hexVal(s[i+2])
-		if !ok1 || !ok2 {
+		hi := uriHexTable[s[pct+1]]
+		lo := uriHexTable[s[pct+2]]
+		if (hi|lo)&0xf0 != 0 {
 			dst = append(dst, '%')
-			i++
+			s = s[pct+1:]
 			continue
 		}
 		dst = append(dst, hi<<4|lo)
-		i += 3
+		s = s[pct+3:]
 	}
 	return dst
 }
 
-func hexVal(c byte) (byte, bool) {
-	switch {
-	case '0' <= c && c <= '9':
-		return c - '0', true
-	case 'a' <= c && c <= 'f':
-		return c - 'a' + 10, true
-	case 'A' <= c && c <= 'F':
-		return c - 'A' + 10, true
-	}
-	return 0, false
-}
-
 func isValidScheme(s string) bool {
-	if s == "" {
-		return false
-	}
-	c0 := s[0]
-	if !(('A' <= c0 && c0 <= 'Z') || ('a' <= c0 && c0 <= 'z')) {
+	if s == "" || uriCharMask[s[0]]&flagSchemeStart == 0 {
 		return false
 	}
 	for i := 1; i < len(s); i++ {
-		c := s[i]
-		if ('A' <= c && c <= 'Z') || ('a' <= c && c <= 'z') || ('0' <= c && c <= '9') {
-			continue
+		if uriCharMask[s[i]]&flagSchemeCont == 0 {
+			return false
 		}
-		if c == '+' || c == '-' || c == '.' {
-			continue
-		}
-		return false
 	}
 	return true
-}
-
-func isUnreserved(c byte) bool {
-	switch {
-	case 'A' <= c && c <= 'Z':
-		return true
-	case 'a' <= c && c <= 'z':
-		return true
-	case '0' <= c && c <= '9':
-		return true
-	}
-	switch c {
-	case '-', '.', '_', '~':
-		return true
-	}
-	return false
-}
-
-func isSubDelim(c byte) bool {
-	switch c {
-	case '!', '$', '&', '\'', '(', ')', '*', '+', ',', ';', '=':
-		return true
-	}
-	return false
-}
-
-func isUserChar(c byte) bool {
-	return isUnreserved(c) || isSubDelim(c)
-}
-
-func isPasswordChar(c byte) bool {
-	return isUserChar(c) || c == ':'
-}
-
-func isHostChar(c byte) bool {
-	return isPasswordChar(c) || c == '[' || c == ']'
-}
-
-func isPathChar(c byte) bool {
-	return isUserChar(c) || c == '/' || c == ':' || c == '@'
-}
-
-func isQueryChar(c byte) bool {
-	return isPathChar(c) || c == '?'
 }
