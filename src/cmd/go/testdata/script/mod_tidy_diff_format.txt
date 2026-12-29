@@ -1,0 +1,24 @@
+# 'go mod tidy -diff' should report formatting-only changes that
+# 'go mod tidy' would make to go.mod.
+
+# An extra blank line in go.mod is removed by tidy, so -diff must report it.
+! go mod tidy -diff
+stdout 'diff current/go.mod tidy/go.mod'
+stdout '(?m)^-$'
+! stdout 'diff current/go.sum tidy/go.sum'
+cmp go.mod go.mod.orig
+
+-- go.mod --
+module example.com/tidy
+
+
+go 1.22
+-- go.mod.orig --
+module example.com/tidy
+
+
+go 1.22
+-- hello.go --
+package main
+
+func main() {}
