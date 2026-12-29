@@ -701,6 +701,7 @@ func TestShrinkStackDuringNilSelect(t *testing.T) {
 			for !start.Load() {
 				runtime.Gosched()
 			}
+			stackGrowthRecursive(20) // make the stack big enough to shrink
 			var c1, c2 chan int
 			select {
 			case <-c1:
