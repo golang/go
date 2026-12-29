@@ -195,6 +195,9 @@ func markNextUnsafeNumericCalls(root syntax.Node, info *types2.Info, out map[*sy
 			case syntax.Shl, syntax.Shr, syntax.Add, syntax.Sub, syntax.Mul:
 				walk(e.X, true)
 				walk(e.Y, true)
+			case syntax.And, syntax.Or, syntax.Xor, syntax.AndNot:
+				walk(e.X, unsafe)
+				walk(e.Y, unsafe)
 			case syntax.Div, syntax.Rem:
 				lhsUnsafe := unsafe
 				if tv, ok := info.Types[e.Y]; ok && tv.Value != nil {

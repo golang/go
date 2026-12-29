@@ -226,13 +226,24 @@ func (check *Checker) logosBuiltinUnknownLen(dst *constant.Value, v constant.Val
 	return true
 }
 
-// LogosComptimeMetaValid reports whether comptime.<fname>[targ]() is
-// statically supported without reporting diagnostics. When targ still
-// mentions a type parameter or pending comptime form, validation defers to
-// concrete instantiation and returns true.
+// LogosComptimeMetaValid reports whether a metadata rewrite is safe.
+// NumField requires a struct or tuple for every permitted type.
+// Other methods may defer unknown types.
 func LogosComptimeMetaValid(fname string, targ Type, caches ...map[Type]bool) bool {
 	if targ == nil || !isValid(targ) {
 		return false
+	}
+	if fname == "NumField" {
+		return underIs(logosPeelComptimeView(targ), func(u Type) bool {
+			if u == nil {
+				return false
+			}
+			switch logosPeelComptimeUnder(u).(type) {
+			case *Struct, *LogosTuple:
+				return true
+			}
+			return false
+		})
 	}
 	var cache map[Type]bool
 	if len(caches) != 0 {
@@ -242,11 +253,6 @@ func LogosComptimeMetaValid(fname string, targ Type, caches ...map[Type]bool) bo
 		return true
 	}
 	switch fname {
-	case "NumField":
-		u := logosPeelComptimeUnder(targ)
-		_, okSt := u.(*Struct)
-		_, okTup := u.(*LogosTuple)
-		return okSt || okTup
 	case "Comparable", "PkgPath":
 		return true
 	case "TypeString":

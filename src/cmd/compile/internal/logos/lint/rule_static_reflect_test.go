@@ -6,6 +6,7 @@ package lint
 
 import (
 	"internal/testenv"
+	"strings"
 	"testing"
 )
 
@@ -247,6 +248,12 @@ func calc[T any]() (uint, uintptr) {
 	wrapped := uint(reflect.TypeFor[One]().NumField() << (bits.UintSize - 1))
 	return wrapped, reflect.TypeFor[T]().Size()
 }
+
+func bitwise() (int, int) {
+	const shift = bits.UintSize - 1
+	return ((((reflect.TypeFor[One]().NumField() | 0) & 1) ^ 0) &^ 0) << shift,
+		(3 &^ (0 ^ (1 & (0 | reflect.TypeFor[One]().NumField())))) << shift
+}
 `
 		in := checkSrc(t, KindLgo, "wrap_and_layout.lgo", src)
 		var matches []Result
@@ -259,6 +266,90 @@ func calc[T any]() (uint, uintptr) {
 			t.Fatalf("expected only Size() in generic layout pos to match (wrapping shift skipped), got %+v", matches)
 		}
 		rewritten := applyAtomicFix(t, src, matches[0].Pos, matches[0].End, matches[0].Fixes[0])
+		if !strings.Contains(rewritten, "comptime.SizeOf[T]()") {
+			t.Fatalf("rewritten source does not contain comptime.SizeOf[T]():\n%s", rewritten)
+		}
 		_ = checkSrc(t, KindLgo, "wrap_and_layout.lgo", rewritten)
+	})
+
+	t.Run("does not rewrite guarded field counts for unproven type parameters", func(t *testing.T) {
+		const src = `package p
+
+import "reflect"
+
+type Record struct{ N int }
+
+func countAny[A any]() int {
+	if reflect.TypeFor[A]().Kind() != reflect.Struct {
+		return 0
+	}
+	return reflect.TypeFor[A]().NumField()
+}
+
+var _ = countAny[int]()
+
+func countMixed[M int|Record]() int {
+	if reflect.TypeFor[M]().Kind() != reflect.Struct {
+		return 0
+	}
+	return reflect.TypeFor[M]().NumField()
+}
+
+var _ = countMixed[int]()
+
+func countStruct[S ~struct{ N int }]() int { return reflect.TypeFor[S]().NumField() }
+
+var _ = countStruct[Record]()
+`
+		var matches []Result
+		for _, res := range Run(checkSrc(t, KindLgo, "guarded_field_counts.lgo", src)) {
+			if res.Rule == "perf::static_reflect" {
+				matches = append(matches, res)
+			}
+		}
+		if len(matches) != 1 || len(matches[0].Fixes) != 1 {
+			t.Fatalf("expected only proven struct field count to match, got %+v", matches)
+		}
+		rewritten := applyAtomicFix(t, src, matches[0].Pos, matches[0].End, matches[0].Fixes[0])
+		if !strings.Contains(rewritten, "comptime.NumField[S]()") {
+			t.Fatalf("rewritten source does not contain comptime.NumField[S]():\n%s", rewritten)
+		}
+		_ = checkSrc(t, KindLgo, "guarded_field_counts.lgo", rewritten)
+	})
+
+	t.Run("field count on nested type argument", func(t *testing.T) {
+		const src = `package p
+
+import "reflect"
+
+type Box[V any] struct{ Value V }
+
+func count[V any]() (int, int) {
+	return reflect.TypeFor[Box[V]]().NumField(), reflect.TypeFor[
+		Box[Box[V]],
+	]().NumField()
+}
+
+var _, _ = count[int]()
+`
+		var matches []Result
+		for _, res := range Run(checkSrc(t, KindLgo, "nested_type_argument.lgo", src)) {
+			if res.Rule == "perf::static_reflect" {
+				matches = append(matches, res)
+			}
+		}
+		if len(matches) != 2 {
+			t.Fatalf("expected exactly two static_reflect findings for nested type argument, got %+v", matches)
+		}
+		for _, match := range matches {
+			if len(match.Fixes) != 1 {
+				t.Fatalf("expected exactly one fix for static_reflect finding, got %+v", match)
+			}
+			rewritten := applyAtomicFix(t, src, match.Pos, match.End, match.Fixes[0])
+			if !strings.Contains(rewritten, "comptime.NumField[") {
+				t.Fatalf("rewritten source does not contain comptime.NumField fix:\n%s", rewritten)
+			}
+			_ = checkSrc(t, KindLgo, "nested_type_argument.lgo", rewritten)
+		}
 	})
 }

@@ -203,6 +203,9 @@ func markLintUnsafeNumericCalls(root syntax.Node, info *types2.Info, out map[*sy
 			case syntax.Shl, syntax.Shr, syntax.Add, syntax.Sub, syntax.Mul:
 				walk(e.X, true)
 				walk(e.Y, true)
+			case syntax.And, syntax.Or, syntax.Xor, syntax.AndNot:
+				walk(e.X, unsafe)
+				walk(e.Y, unsafe)
 			case syntax.Div, syntax.Rem:
 				lhsUnsafe := unsafe
 				if tv, ok := info.Types[e.Y]; ok && tv.Value != nil {
@@ -483,7 +486,7 @@ func extractLintReflectTarget(pass *Pass, f *syntax.File, src []byte, rcall *syn
 		if targType == nil {
 			return nil, "", nil, "", false
 		}
-		targText, ok := staticReflectNodeText(src, targs[0])
+		targText, ok := staticReflectTypeForArgText(src, idx)
 		if !ok {
 			targText = types2.TypeString(targType, types2.RelativeTo(pass.Pkg))
 			if !staticReflectTypeSpellable(pass, f, rcall.Pos(), targType) {
@@ -752,16 +755,19 @@ func staticReflectShadowedAt(pass *Pass, f *syntax.File, pos syntax.Pos, name st
 	return true
 }
 
-func staticReflectNodeText(src []byte, n syntax.Node) (string, bool) {
-	if len(src) == 0 || n == nil {
+func staticReflectTypeForArgText(src []byte, idx *syntax.IndexExpr) (string, bool) {
+	endPos, ok := syntax.BracketEnd(src, idx.Pos(), syntax.LogosMode)
+	if !ok {
 		return "", false
 	}
-	s, ok1 := sourceOffset(src, syntax.StartPos(n))
-	e, ok2 := sourceOffset(src, syntax.EndPos(n))
-	if !ok1 || !ok2 || s >= e || e > len(src) {
+	s, ok1 := sourceOffset(src, idx.Pos())
+	e, ok2 := sourceOffset(src, endPos)
+	if !ok1 || !ok2 || s+1 >= e-1 {
 		return "", false
 	}
-	return strings.TrimSpace(string(src[s:e])), true
+	text := strings.TrimSpace(string(src[s+1 : e-1]))
+	text = strings.TrimSpace(strings.TrimSuffix(text, ","))
+	return text, text != ""
 }
 
 func staticReflectHasInnerComment(src []byte, startPos, endPos syntax.Pos) bool {

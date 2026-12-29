@@ -298,10 +298,19 @@ func topBit() (uint, int, string) {
 		reflect.TypeFor[One]().NumField() + 1,
 		reflect.TypeFor[One]().Name()
 }
+
+func safe() int { return reflect.TypeFor[One]().NumField() | 0 }
+
+func bitwise() (int, int) {
+	const shift = bits.UintSize - 1
+	return ((((reflect.TypeFor[One]().NumField() | 0) & 1) ^ 0) &^ 0) << shift,
+		(3 &^ (0 ^ (1 & (0 | reflect.TypeFor[One]().NumField())))) << shift
+}
 `
 		rewritten, edits, tasks := runNextSingleFile(t, "shiftwrap.lgo", src)
-		if len(tasks) != 2 {
-			t.Fatalf("expected 2 fallback tasks for wrapping shift/add numeric queries, got %+v (edits=%+v)", tasks, edits)
+		_, _, _ = runNextSingleFile(t, "shiftwrap.lgo", rewritten)
+		if len(tasks) != 4 {
+			t.Fatalf("expected 4 fallback tasks for wrapping shift/add/bitwise numeric queries, got %+v (edits=%+v)", tasks, edits)
 		}
 		if !strings.Contains(rewritten, `reflect.TypeFor[One]().NumField() << (bits.UintSize - 1)`) {
 			t.Fatalf("expected shift query to remain non-constant:\n%s", rewritten)
@@ -309,6 +318,40 @@ func topBit() (uint, int, string) {
 		if !strings.Contains(rewritten, `comptime.TypeName[One]()`) {
 			t.Fatalf("expected string metadata query to rewrite:\n%s", rewritten)
 		}
-		_, _, _ = runNextSingleFile(t, "shiftwrap.lgo", rewritten)
+		if !strings.Contains(rewritten, `int(comptime.NumField[One]()) | 0`) {
+			t.Fatalf("expected standalone bitwise control to rewrite:\n%s", rewritten)
+		}
+	})
+
+	t.Run("keeps guarded field counts dynamic while rewriting known struct shapes", func(t *testing.T) {
+		const src = `package p
+
+import "reflect"
+
+type Pair struct{ X, Y int }
+
+type Box[T any] struct{ V T }
+
+func count[T any]() int {
+	if reflect.TypeFor[T]().Kind() != reflect.Struct {
+		return 0
+	}
+	return reflect.TypeFor[T]().NumField()
+}
+
+func boxCount[T any]() int { return reflect.TypeFor[Box[T]]().NumField() }
+
+func top() (int, int, int) {
+	return count[int](), count[Pair](), boxCount[int]()
+}
+`
+		rewritten, _, _ := runNextSingleFile(t, "guardedcount.lgo", src)
+		if !strings.Contains(rewritten, "reflect.TypeFor[T]().NumField()") || !strings.Contains(rewritten, "int(comptime.NumField[Box[T]]())") {
+			t.Fatalf("expected guarded NumField to stay dynamic and Box[T] NumField to rewrite:\n%s", rewritten)
+		}
+		again, _, _ := runNextSingleFile(t, "guardedcount.lgo", rewritten)
+		if again != rewritten {
+			t.Fatalf("expected second pass to be idempotent:\nfirst:\n%s\nsecond:\n%s", rewritten, again)
+		}
 	})
 }
