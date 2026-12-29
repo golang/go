@@ -633,13 +633,23 @@ func (r *Resolver) goLookupHostOrder(ctx context.Context, name string, order hos
 	return
 }
 
-// lookup entries from /etc/hosts
-func goLookupIPFiles(name string) (addrs []IPAddr, canonical string) {
+// lookup entries from /etc/hosts for the address family of network
+func goLookupIPFiles(network, name string) (addrs []IPAddr, canonical string) {
 	addr, canonical := lookupStaticHost(name)
 	for _, haddr := range addr {
 		haddr, zone := splitHostZone(haddr)
 		if ip := ParseIP(haddr); ip != nil {
 			addr := IPAddr{IP: ip, Zone: zone}
+			switch ipVersion(network) {
+			case '4':
+				if !ipv4only(addr) {
+					continue
+				}
+			case '6':
+				if !ipv6only(addr) {
+					continue
+				}
+			}
 			addrs = append(addrs, addr)
 		}
 	}
@@ -657,7 +667,7 @@ func (r *Resolver) goLookupIP(ctx context.Context, network, host string, order h
 func (r *Resolver) goLookupIPCNAMEOrder(ctx context.Context, network, name string, order hostLookupOrder, conf *dnsConfig) (addrs []IPAddr, cname dnsmessage.Name, err error) {
 	if order == hostLookupFilesDNS || order == hostLookupFiles {
 		var canonical string
-		addrs, canonical = goLookupIPFiles(name)
+		addrs, canonical = goLookupIPFiles(network, name)
 
 		if len(addrs) > 0 {
 			var err error
@@ -868,7 +878,7 @@ func (r *Resolver) goLookupIPCNAMEOrder(ctx context.Context, network, name strin
 	if len(addrs) == 0 && !(network == "CNAME" && cname.Length > 0) {
 		if order == hostLookupDNSFiles {
 			var canonical string
-			addrs, canonical = goLookupIPFiles(name)
+			addrs, canonical = goLookupIPFiles(network, name)
 			if len(addrs) > 0 {
 				var err error
 				cname, err = dnsmessage.NewName(canonical)
