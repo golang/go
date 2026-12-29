@@ -6,6 +6,7 @@ package walk
 
 import (
 	"go/constant"
+	"slices"
 	"testing"
 
 	"cmd/compile/internal/ir"
@@ -68,5 +69,78 @@ func TestReflectOptRetainsFoldedIndexEffects(t *testing.T) {
 	}, nil, nil)
 	if len(emitted) != 2 || emitted[1] != stmt2 {
 		t.Fatalf("logosEmitEffects = %v, want [blankAssign(impureRecv), stmt2]", emitted)
+	}
+}
+
+func TestReflectOptFieldByNameBFSAndRelations(t *testing.T) {
+	fn := regionTestFn()
+	defer func() { ir.CurFunc = nil }()
+
+	intType := types.Types[types.TINT]
+	strType := types.Types[types.TSTRING]
+	byteSlice := types.NewSlice(types.Types[types.TUINT8])
+	arr2Int := types.NewArray(intType, 2)
+
+	makeNamedStruct := func(name string, fields ...*types.Field) *types.Type {
+		st := types.NewStruct(fields)
+		decl := ir.NewDeclNameAt(src.NoXPos, ir.OTYPE, types.LocalPkg.Lookup(name))
+		nt := types.NewNamed(decl)
+		nt.SetUnderlying(st)
+		types.CalcSize(nt)
+		return nt
+	}
+
+	embA := makeNamedStruct("ReflectOptEmbA",
+		types.NewField(src.NoXPos, types.LocalPkg.Lookup("Shared"), intType),
+		types.NewField(src.NoXPos, types.LocalPkg.Lookup("OnlyA"), strType),
+	)
+	embB := makeNamedStruct("ReflectOptEmbB",
+		types.NewField(src.NoXPos, types.LocalPkg.Lookup("Shared"), intType),
+		types.NewField(src.NoXPos, types.LocalPkg.Lookup("OnlyB"), intType),
+	)
+	fEmbA := types.NewField(src.NoXPos, embA.Sym(), embA)
+	fEmbA.Embedded = 1
+	fEmbB := types.NewField(src.NoXPos, embB.Sym(), types.NewPtr(embB))
+	fEmbB.Embedded = 1
+	outer := makeNamedStruct("ReflectOptOuter",
+		fEmbA,
+		fEmbB,
+		types.NewField(src.NoXPos, types.LocalPkg.Lookup("Top"), intType),
+	)
+
+	if sf, found, valid := logosEvalFieldByName(outer, "Top"); !valid || !found || !slices.Equal(sf.index, []int{2}) {
+		t.Fatalf("FieldByName(Top) = (%v, %v, %v), want index [2]", sf, found, valid)
+	}
+	if sf, found, valid := logosEvalFieldByName(outer, "OnlyA"); !valid || !found || !slices.Equal(sf.index, []int{0, 1}) {
+		t.Fatalf("FieldByName(OnlyA) = (%v, %v, %v), want index [0 1]", sf, found, valid)
+	}
+	if sf, found, valid := logosEvalFieldByName(outer, "OnlyB"); !valid || !found || !slices.Equal(sf.index, []int{1, 1}) {
+		t.Fatalf("FieldByName(OnlyB) = (%v, %v, %v), want index [1 1]", sf, found, valid)
+	}
+	if _, found, valid := logosEvalFieldByName(outer, "Shared"); !valid || found {
+		t.Fatalf("FieldByName(Shared) = (found=%v, valid=%v), want ambiguous annihilation (false, true)", found, valid)
+	}
+	if sf, ok := logosEvalFieldByIndex(outer, []int{1, 1}); !ok || sf.field.Sym.Name != "OnlyB" || !slices.Equal(sf.index, []int{1}) {
+		t.Fatalf("FieldByIndex([1 1]) = (%v, %v), want OnlyB with leaf index [1]", sf, ok)
+	}
+
+	if !logosIRReflectConvertibleTo(byteSlice, strType) || !logosIRReflectConvertibleTo(arr2Int, types.NewSlice(intType)) {
+		t.Fatal("expected string->[]byte and []int->[2]int to be convertible")
+	}
+	if logosIRReflectConvertibleTo(strType, types.Types[types.TFLOAT64]) {
+		t.Fatal("did not expect float64->string to be convertible")
+	}
+	biChan := types.NewChan(intType, types.Cboth)
+	recvChan := types.NewChan(intType, types.Crecv)
+	if !logosIRReflectAssignableTo(recvChan, biChan) || logosIRReflectAssignableTo(biChan, recvChan) {
+		t.Fatal("unexpected channel direction assignability result")
+	}
+
+	localOuter := typecheck.TempAt(src.NoXPos, fn, outer)
+	selTop := typecheck.Expr(ir.NewSelectorExpr(src.NoXPos, ir.ODOT, localOuter, types.LocalPkg.Lookup("Top")))
+	addrTop := typecheck.Expr(ir.NewAddrExpr(src.NoXPos, selTop))
+	lval, typ, ok := logosExtractFixedAddrLval(addrTop)
+	if !ok || lval == nil || lval.base != localOuter || len(lval.path) != 1 || lval.path[0].Name != "Top" || !types.Identical(typ, intType) {
+		t.Fatalf("logosExtractFixedAddrLval(&localOuter.Top) = (%+v, %v, %v)", lval, typ, ok)
 	}
 }
