@@ -1030,8 +1030,11 @@ func (r *ctReducer) reduceExpr(e syntax.Expr, f *ctFrame) syntax.Expr {
 				}
 			}
 		case "IsStruct", "IsArray", "IsInterface", "IsPointer", "IsSlice", "IsMap",
+			"IsChan", "IsFunc", "IsBasic",
 			"Len", "SizeOf", "AlignOf", "HasPointers", "HasUnexported",
-			"TypeName", "TypeString", "PkgPath", "Comparable", "NumField":
+			"TypeName", "TypeString", "PkgPath", "KindString",
+			"Comparable", "NumField", "Bits",
+			"Implements", "AssignableTo", "ConvertibleTo":
 			if tv := f.info.Types[e]; tv.Value != nil {
 				return r.constant(e.Pos(), tv.Value)
 			}

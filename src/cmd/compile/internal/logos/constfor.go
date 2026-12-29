@@ -1569,8 +1569,12 @@ func (c *cfLeaf) subCall(n *syntax.CallExpr) bool {
 	}
 	if name := cfComptimeCall(n, c.run.info); name != "" {
 		switch name {
-		case "Len", "SizeOf", "AlignOf", "HasPointers", "HasUnexported",
-			"TypeName", "TypeString", "PkgPath", "Comparable", "NumField":
+		case "IsStruct", "IsArray", "IsInterface", "IsPointer", "IsSlice", "IsMap",
+			"IsChan", "IsFunc", "IsBasic",
+			"Len", "SizeOf", "AlignOf", "HasPointers", "HasUnexported",
+			"TypeName", "TypeString", "PkgPath", "KindString",
+			"Comparable", "NumField", "Bits",
+			"Implements", "AssignableTo", "ConvertibleTo":
 			if v, ok := typeConst(c.run.info, n); ok {
 				s, e := cfCallSpan(ctx, n)
 				_, spelled := c.fl.cfConstExprAndSpelling(n.Pos(), v)

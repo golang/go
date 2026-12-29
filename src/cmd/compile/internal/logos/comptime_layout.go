@@ -43,8 +43,11 @@ func cfCallSpan(ctx cfCtx, call *syntax.CallExpr) (int, int) {
 func isComptimeFoldableCallName(name string) bool {
 	switch name {
 	case "IsStruct", "IsArray", "IsInterface", "IsPointer", "IsSlice", "IsMap",
+		"IsChan", "IsFunc", "IsBasic",
 		"Len", "SizeOf", "AlignOf", "HasPointers", "HasUnexported",
-		"TypeName", "TypeString", "PkgPath", "Comparable", "NumField":
+		"TypeName", "TypeString", "PkgPath", "KindString",
+		"Comparable", "NumField", "Bits",
+		"Implements", "AssignableTo", "ConvertibleTo":
 		return true
 	}
 	return false
@@ -52,24 +55,35 @@ func isComptimeFoldableCallName(name string) bool {
 
 func isComptimeMetaCallName(name string) bool {
 	switch name {
-	case "TypeName", "TypeString", "PkgPath", "Comparable", "NumField":
+	case "TypeName", "TypeString", "PkgPath", "KindString",
+		"Comparable", "NumField", "Bits",
+		"Implements", "AssignableTo", "ConvertibleTo":
 		return true
 	}
 	return false
 }
 
 // comptimeCallConst extracts the pre-conversion untyped constant value for a
-// compile-time intrinsic call, recovering exact integer counts for NumField
-// and layout constants even when contextual assignment converted Info.Types[call]
-// to float or complex.
+// compile-time intrinsic call, recovering exact integer counts for NumField,
+// Bits, and layout constants even when contextual assignment converted
+// Info.Types[call] to float or complex.
 func comptimeCallConst(call *syntax.CallExpr, info *types2.Info) (constant.Value, bool) {
 	if call == nil || info == nil {
 		return nil, false
 	}
-	if cfComptimeCall(call, info) == "NumField" {
+	switch cfComptimeCall(call, info) {
+	case "NumField":
 		if idx, ok := syntax.Unparen(call.Fun).(*syntax.IndexExpr); ok {
 			if targs := syntax.UnpackListExpr(idx.Index); len(targs) == 1 {
 				if n, ok := types2.LogosComptimeNumField(info.TypeOf(targs[0])); ok {
+					return constant.MakeInt64(n), true
+				}
+			}
+		}
+	case "Bits":
+		if idx, ok := syntax.Unparen(call.Fun).(*syntax.IndexExpr); ok {
+			if targs := syntax.UnpackListExpr(idx.Index); len(targs) == 1 {
+				if n, ok := types2.LogosComptimeFixedBits(info.TypeOf(targs[0])); ok {
 					return constant.MakeInt64(n), true
 				}
 			}
@@ -120,9 +134,9 @@ func (fl *fileLower) cfConstExprAndSpelling(pos syntax.Pos, v constant.Value) (s
 }
 
 // lowerComptimeMeta lowers concrete compile-time metadata calls
-// (TypeName, TypeString, PkgPath, Comparable, NumField) in non-generic
-// declarations and expressions to plain Go constant literals and records
-// their eject splices.
+// (TypeName, TypeString, PkgPath, KindString, Comparable, NumField, Bits,
+// Implements, AssignableTo, ConvertibleTo) in non-generic declarations and
+// expressions to plain Go constant literals and records their eject splices.
 func (fl *fileLower) lowerComptimeMeta() {
 	info := fl.pkg.info
 	ctx := cfCtx{buf: fl.srcMap, starts: fl.start}

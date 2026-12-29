@@ -107,8 +107,11 @@ func (s *ctReceiverSurvey) inspect(info *types2.Info, root syntax.Node) {
 			case "TypeOf", "Fields":
 				return false
 			case "IsStruct", "IsArray", "IsInterface", "IsPointer", "IsSlice", "IsMap",
+				"IsChan", "IsFunc", "IsBasic",
 				"Len", "SizeOf", "AlignOf", "HasPointers", "HasUnexported",
-				"TypeName", "TypeString", "PkgPath", "Comparable", "NumField":
+				"TypeName", "TypeString", "PkgPath", "KindString",
+				"Comparable", "NumField", "Bits",
+				"Implements", "AssignableTo", "ConvertibleTo":
 				_, folded := typeConst(info, n)
 				return !folded
 			}
