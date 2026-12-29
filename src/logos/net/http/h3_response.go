@@ -37,6 +37,8 @@ type h3ResponseWriter struct {
 	finished            bool
 	err                 error
 	frameHeader         [16]byte
+	fieldsBuf           [8]h3Field
+	fieldWire           [128]byte
 }
 
 var (
@@ -62,7 +64,7 @@ func (w *h3ResponseWriter) WriteHeader(status int) {
 	if status < 100 || status > 999 || status == stdhttp.StatusSwitchingProtocols {
 		panic(fmt.Sprintf("http3: invalid WriteHeader code %d", status))
 	}
-	section := h3ResponseFieldSection{remaining: w.maxFieldSectionSize}
+	section := h3ResponseFieldSection{fields: w.fieldsBuf[:0], remaining: w.maxFieldSectionSize}
 	w.err = w.collectInitialFields(&section, status)
 	if w.err != nil {
 		return
@@ -146,6 +148,7 @@ func (w *h3ResponseWriter) finish() error {
 	if !w.finished {
 		w.err = w.finishResponse()
 		w.pending = h3ResponseFieldSection{}
+		clear(w.fieldsBuf[:])
 		w.finished = true
 	}
 	return w.err
@@ -205,7 +208,7 @@ func (w *h3ResponseWriter) sendFieldSection(fields []h3Field) error {
 	if len(fields) == 0 {
 		return nil
 	}
-	payload, err := appendH3Fields(nil, fields)
+	payload, err := appendH3Fields(w.fieldWire[:0], fields)
 	if err != nil {
 		return err
 	}
@@ -259,10 +262,10 @@ func (s *h3ResponseFieldSection) add(name, value string) error {
 
 func (s *h3ResponseFieldSection) addValues(name string, values []string) error {
 	for _, value := range values {
-		if !httpguts.ValidHeaderFieldValue(value) {
+		if !h3ValidFieldValue(value) {
 			return fmt.Errorf("http3: invalid response field value for %q", name)
 		}
-		if err := s.add(name, strings.Trim(value, " \t")); err != nil {
+		if err := s.add(name, h3TrimOWS(value)); err != nil {
 			return err
 		}
 	}
@@ -282,7 +285,7 @@ type h3InitialResponseFields struct {
 }
 
 func (w *h3ResponseWriter) collectInitialFields(section *h3ResponseFieldSection, status int) error {
-	if err := section.add(":status", strconv.Itoa(status)); err != nil {
+	if err := section.add(":status", h3StatusText(status)); err != nil {
 		return err
 	}
 	connectionFields, err := h3ResponseConnectionFields(w.header)
@@ -310,7 +313,7 @@ func (w *h3ResponseWriter) collectInitialFields(section *h3ResponseFieldSection,
 		}
 	}
 	if status >= 200 && !initial.hasDate && !h3OmitResponseField("date", connectionFields) {
-		if err := section.add("date", time.Now().UTC().Format(stdhttp.TimeFormat)); err != nil {
+		if err := section.add("date", h3CurrentDate()); err != nil {
 			return err
 		}
 	}
@@ -327,10 +330,10 @@ func (f *h3InitialResponseFields) addHeaderField(section *h3ResponseFieldSection
 	if strings.HasPrefix(key, stdhttp.TrailerPrefix) {
 		return nil
 	}
-	if !httpguts.ValidHeaderFieldName(key) {
+	if !h3ValidToken(key) {
 		return fmt.Errorf("http3: invalid response field name %q", key)
 	}
-	name := strings.ToLower(key)
+	name := h3LowerASCIIHeaderName(key)
 	_, trailer := f.trailers[name]
 	if trailer || h3OmitResponseField(name, f.connectionFields) {
 		return nil
@@ -348,7 +351,7 @@ func (f *h3InitialResponseFields) addHeaderField(section *h3ResponseFieldSection
 		f.hasType = true
 	case "content-encoding":
 		for _, value := range values {
-			f.encoded = f.encoded || strings.Trim(value, " \t") != ""
+			f.encoded = f.encoded || h3TrimOWS(value) != ""
 		}
 	}
 	return section.addValues(name, values)
@@ -459,17 +462,17 @@ func h3DeclaredResponseTrailers(header stdhttp.Header, connectionFields map[stri
 }
 
 func (w *h3ResponseWriter) writeTrailers() error {
-	section := h3ResponseFieldSection{remaining: w.maxFieldSectionSize}
+	section := h3ResponseFieldSection{fields: w.fieldsBuf[:0], remaining: w.maxFieldSectionSize}
 	for key, values := range w.header {
 		rawName, prefixed := strings.CutPrefix(key, stdhttp.TrailerPrefix)
 		if !prefixed && len(w.declaredTrailers) == 0 {
 			continue
 		}
-		name := strings.ToLower(rawName)
+		name := h3LowerASCIIHeaderName(rawName)
 		if _, declared := w.declaredTrailers[name]; !declared && !prefixed {
 			continue
 		}
-		if !httpguts.ValidHeaderFieldName(rawName) || !httpguts.ValidTrailerHeader(name) || h3OmitResponseField(name, w.connectionFields) {
+		if !h3ValidToken(rawName) || !httpguts.ValidTrailerHeader(name) || h3OmitResponseField(name, w.connectionFields) {
 			return fmt.Errorf("http3: invalid response trailer name %q", rawName)
 		}
 		if err := section.addValues(name, values); err != nil {

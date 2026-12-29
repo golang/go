@@ -107,13 +107,604 @@ var h3QPACKStaticTable = [...][2]string{
 	98: {"x-frame-options", "sameorigin"},
 }
 
-var h3QPACKStaticNames, h3QPACKStaticNext = func() (map[string]byte, [len(h3QPACKStaticTable)]byte) {
-	names := make(map[string]byte, len(h3QPACKStaticTable))
-	var nextPlusOne [len(h3QPACKStaticTable)]byte
-	for i := len(h3QPACKStaticTable) - 1; i >= 0; i-- {
-		name := h3QPACKStaticTable[i][0]
-		nextPlusOne[i] = names[name]
-		names[name] = byte(i + 1)
+// lookupH3QPACKStatic returns 1-based QPACK static table indices: exactPlusOne
+// when (name, value) matches a static entry and !sensitive, and namePlusOne for
+// the lowest-numbered static entry matching name.
+func lookupH3QPACKStatic(name, value string, sensitive bool) (exactPlusOne, namePlusOne byte) {
+	switch len(name) {
+	case 3:
+		if name != "age" {
+			return 0, 0
+		}
+		if sensitive {
+			return 0, 3
+		}
+		if value == "0" {
+			return 3, 3
+		}
+		return 0, 3
+	case 4:
+		switch name {
+		case "date":
+			if sensitive {
+				return 0, 7
+			}
+			if value == "" {
+				return 7, 7
+			}
+			return 0, 7
+		case "etag":
+			if sensitive {
+				return 0, 8
+			}
+			if value == "" {
+				return 8, 8
+			}
+			return 0, 8
+		case "link":
+			if sensitive {
+				return 0, 12
+			}
+			if value == "" {
+				return 12, 12
+			}
+			return 0, 12
+		case "vary":
+			if sensitive {
+				return 0, 60
+			}
+			switch value {
+			case "accept-encoding":
+				return 60, 60
+			case "origin":
+				return 61, 60
+			}
+			return 0, 60
+		}
+	case 5:
+		switch name {
+		case ":path":
+			if sensitive {
+				return 0, 2
+			}
+			if value == "/" {
+				return 2, 2
+			}
+			return 0, 2
+		case "range":
+			if sensitive {
+				return 0, 56
+			}
+			if value == "bytes=0-" {
+				return 56, 56
+			}
+			return 0, 56
+		}
+	case 6:
+		switch name {
+		case "cookie":
+			if sensitive {
+				return 0, 6
+			}
+			if value == "" {
+				return 6, 6
+			}
+			return 0, 6
+		case "accept":
+			if sensitive {
+				return 0, 30
+			}
+			switch value {
+			case "*/*":
+				return 30, 30
+			case "application/dns-message":
+				return 31, 30
+			}
+			return 0, 30
+		case "origin":
+			if sensitive {
+				return 0, 91
+			}
+			if value == "" {
+				return 91, 91
+			}
+			return 0, 91
+		case "server":
+			if sensitive {
+				return 0, 93
+			}
+			if value == "" {
+				return 93, 93
+			}
+			return 0, 93
+		}
+	case 7:
+		switch name {
+		case "referer":
+			if sensitive {
+				return 0, 14
+			}
+			if value == "" {
+				return 14, 14
+			}
+			return 0, 14
+		case ":method":
+			if sensitive {
+				return 0, 16
+			}
+			switch value {
+			case "CONNECT":
+				return 16, 16
+			case "DELETE":
+				return 17, 16
+			case "GET":
+				return 18, 16
+			case "HEAD":
+				return 19, 16
+			case "OPTIONS":
+				return 20, 16
+			case "POST":
+				return 21, 16
+			case "PUT":
+				return 22, 16
+			}
+			return 0, 16
+		case ":scheme":
+			if sensitive {
+				return 0, 23
+			}
+			switch value {
+			case "http":
+				return 23, 23
+			case "https":
+				return 24, 23
+			}
+			return 0, 23
+		case ":status":
+			if sensitive {
+				return 0, 25
+			}
+			switch value {
+			case "103":
+				return 25, 25
+			case "200":
+				return 26, 25
+			case "304":
+				return 27, 25
+			case "404":
+				return 28, 25
+			case "503":
+				return 29, 25
+			case "100":
+				return 64, 25
+			case "204":
+				return 65, 25
+			case "206":
+				return 66, 25
+			case "302":
+				return 67, 25
+			case "400":
+				return 68, 25
+			case "403":
+				return 69, 25
+			case "421":
+				return 70, 25
+			case "425":
+				return 71, 25
+			case "500":
+				return 72, 25
+			}
+			return 0, 25
+		case "alt-svc":
+			if sensitive {
+				return 0, 84
+			}
+			if value == "clear" {
+				return 84, 84
+			}
+			return 0, 84
+		case "purpose":
+			if sensitive {
+				return 0, 92
+			}
+			if value == "prefetch" {
+				return 92, 92
+			}
+			return 0, 92
+		}
+	case 8:
+		switch name {
+		case "location":
+			if sensitive {
+				return 0, 13
+			}
+			if value == "" {
+				return 13, 13
+			}
+			return 0, 13
+		case "if-range":
+			if sensitive {
+				return 0, 90
+			}
+			if value == "" {
+				return 90, 90
+			}
+			return 0, 90
+		}
+	case 9:
+		switch name {
+		case "expect-ct":
+			if sensitive {
+				return 0, 88
+			}
+			if value == "" {
+				return 88, 88
+			}
+			return 0, 88
+		case "forwarded":
+			if sensitive {
+				return 0, 89
+			}
+			if value == "" {
+				return 89, 89
+			}
+			return 0, 89
+		}
+	case 10:
+		switch name {
+		case ":authority":
+			if sensitive {
+				return 0, 1
+			}
+			if value == "" {
+				return 1, 1
+			}
+			return 0, 1
+		case "set-cookie":
+			if sensitive {
+				return 0, 15
+			}
+			if value == "" {
+				return 15, 15
+			}
+			return 0, 15
+		case "early-data":
+			if sensitive {
+				return 0, 87
+			}
+			if value == "1" {
+				return 87, 87
+			}
+			return 0, 87
+		case "user-agent":
+			if sensitive {
+				return 0, 96
+			}
+			if value == "" {
+				return 96, 96
+			}
+			return 0, 96
+		}
+	case 12:
+		if name != "content-type" {
+			return 0, 0
+		}
+		if sensitive {
+			return 0, 45
+		}
+		switch value {
+		case "application/dns-message":
+			return 45, 45
+		case "application/javascript":
+			return 46, 45
+		case "application/json":
+			return 47, 45
+		case "application/x-www-form-urlencoded":
+			return 48, 45
+		case "image/gif":
+			return 49, 45
+		case "image/jpeg":
+			return 50, 45
+		case "image/png":
+			return 51, 45
+		case "text/css":
+			return 52, 45
+		case "text/html; charset=utf-8":
+			return 53, 45
+		case "text/plain":
+			return 54, 45
+		case "text/plain;charset=utf-8":
+			return 55, 45
+		}
+		return 0, 45
+	case 13:
+		switch name {
+		case "if-none-match":
+			if sensitive {
+				return 0, 10
+			}
+			if value == "" {
+				return 10, 10
+			}
+			return 0, 10
+		case "last-modified":
+			if sensitive {
+				return 0, 11
+			}
+			if value == "" {
+				return 11, 11
+			}
+			return 0, 11
+		case "accept-ranges":
+			if sensitive {
+				return 0, 33
+			}
+			if value == "bytes" {
+				return 33, 33
+			}
+			return 0, 33
+		case "cache-control":
+			if sensitive {
+				return 0, 37
+			}
+			switch value {
+			case "max-age=0":
+				return 37, 37
+			case "max-age=2592000":
+				return 38, 37
+			case "max-age=604800":
+				return 39, 37
+			case "no-cache":
+				return 40, 37
+			case "no-store":
+				return 41, 37
+			case "public, max-age=31536000":
+				return 42, 37
+			}
+			return 0, 37
+		case "authorization":
+			if sensitive {
+				return 0, 85
+			}
+			if value == "" {
+				return 85, 85
+			}
+			return 0, 85
+		}
+	case 14:
+		if name != "content-length" {
+			return 0, 0
+		}
+		if sensitive {
+			return 0, 5
+		}
+		if value == "0" {
+			return 5, 5
+		}
+		return 0, 5
+	case 15:
+		switch name {
+		case "accept-encoding":
+			if sensitive {
+				return 0, 32
+			}
+			if value == "gzip, deflate, br" {
+				return 32, 32
+			}
+			return 0, 32
+		case "accept-language":
+			if sensitive {
+				return 0, 73
+			}
+			if value == "" {
+				return 73, 73
+			}
+			return 0, 73
+		case "x-forwarded-for":
+			if sensitive {
+				return 0, 97
+			}
+			if value == "" {
+				return 97, 97
+			}
+			return 0, 97
+		case "x-frame-options":
+			if sensitive {
+				return 0, 98
+			}
+			switch value {
+			case "deny":
+				return 98, 98
+			case "sameorigin":
+				return 99, 98
+			}
+			return 0, 98
+		}
+	case 16:
+		switch name {
+		case "content-encoding":
+			if sensitive {
+				return 0, 43
+			}
+			switch value {
+			case "br":
+				return 43, 43
+			case "gzip":
+				return 44, 43
+			}
+			return 0, 43
+		case "x-xss-protection":
+			if sensitive {
+				return 0, 63
+			}
+			if value == "1; mode=block" {
+				return 63, 63
+			}
+			return 0, 63
+		}
+	case 17:
+		if name != "if-modified-since" {
+			return 0, 0
+		}
+		if sensitive {
+			return 0, 9
+		}
+		if value == "" {
+			return 9, 9
+		}
+		return 0, 9
+	case 19:
+		switch name {
+		case "content-disposition":
+			if sensitive {
+				return 0, 4
+			}
+			if value == "" {
+				return 4, 4
+			}
+			return 0, 4
+		case "timing-allow-origin":
+			if sensitive {
+				return 0, 94
+			}
+			if value == "*" {
+				return 94, 94
+			}
+			return 0, 94
+		}
+	case 22:
+		if name != "x-content-type-options" {
+			return 0, 0
+		}
+		if sensitive {
+			return 0, 62
+		}
+		if value == "nosniff" {
+			return 62, 62
+		}
+		return 0, 62
+	case 23:
+		if name != "content-security-policy" {
+			return 0, 0
+		}
+		if sensitive {
+			return 0, 86
+		}
+		if value == "script-src 'none'; object-src 'none'; base-uri 'none'" {
+			return 86, 86
+		}
+		return 0, 86
+	case 25:
+		switch name {
+		case "strict-transport-security":
+			if sensitive {
+				return 0, 57
+			}
+			switch value {
+			case "max-age=31536000":
+				return 57, 57
+			case "max-age=31536000; includesubdomains":
+				return 58, 57
+			case "max-age=31536000; includesubdomains; preload":
+				return 59, 57
+			}
+			return 0, 57
+		case "upgrade-insecure-requests":
+			if sensitive {
+				return 0, 95
+			}
+			if value == "1" {
+				return 95, 95
+			}
+			return 0, 95
+		}
+	case 27:
+		if name != "access-control-allow-origin" {
+			return 0, 0
+		}
+		if sensitive {
+			return 0, 36
+		}
+		if value == "*" {
+			return 36, 36
+		}
+		return 0, 36
+	case 28:
+		switch name {
+		case "access-control-allow-headers":
+			if sensitive {
+				return 0, 34
+			}
+			switch value {
+			case "cache-control":
+				return 34, 34
+			case "content-type":
+				return 35, 34
+			case "*":
+				return 76, 34
+			}
+			return 0, 34
+		case "access-control-allow-methods":
+			if sensitive {
+				return 0, 77
+			}
+			switch value {
+			case "get":
+				return 77, 77
+			case "get, post, options":
+				return 78, 77
+			case "options":
+				return 79, 77
+			}
+			return 0, 77
+		}
+	case 29:
+		switch name {
+		case "access-control-expose-headers":
+			if sensitive {
+				return 0, 80
+			}
+			if value == "content-length" {
+				return 80, 80
+			}
+			return 0, 80
+		case "access-control-request-method":
+			if sensitive {
+				return 0, 82
+			}
+			switch value {
+			case "get":
+				return 82, 82
+			case "post":
+				return 83, 82
+			}
+			return 0, 82
+		}
+	case 30:
+		if name != "access-control-request-headers" {
+			return 0, 0
+		}
+		if sensitive {
+			return 0, 81
+		}
+		if value == "content-type" {
+			return 81, 81
+		}
+		return 0, 81
+	case 32:
+		if name != "access-control-allow-credentials" {
+			return 0, 0
+		}
+		if sensitive {
+			return 0, 74
+		}
+		switch value {
+		case "FALSE":
+			return 74, 74
+		case "TRUE":
+			return 75, 74
+		}
+		return 0, 74
 	}
-	return names, nextPlusOne
-}()
+	return 0, 0
+}
