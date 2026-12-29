@@ -468,3 +468,91 @@ exit 0
 		t.Fatal("bare mingw target-prefixed clang reused cached flag result from bare linux symlink")
 	}
 }
+
+func TestLogosLinkerFlagSupportedSelfHealingUnlinkAndMtimeRefresh(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX wrapper test")
+	}
+	tmp := t.TempDir()
+	cacheRoot := filepath.Join(tmp, "gocache")
+	t.Setenv("GOCACHE", cacheRoot)
+	oldTmp := *flagTmpdir
+	*flagTmpdir = filepath.Join(tmp, "linktmp")
+	if err := os.MkdirAll(*flagTmpdir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		*flagTmpdir = oldTmp
+		createTrivialCOnce = sync.Once{}
+		logosDriverProgMemo = sync.Map{}
+	})
+	createTrivialCOnce = sync.Once{}
+	logosDriverProgMemo = sync.Map{}
+
+	fakeLD := filepath.Join(tmp, "fake-ld")
+	if err := os.WriteFile(fakeLD, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	failFile := filepath.Join(tmp, "transient_fail")
+	fakeCC := filepath.Join(tmp, "fake-cc")
+	script := `#!/bin/sh
+for arg in "$@"; do
+  case "$arg" in
+    '-###')
+      echo ' "` + fakeLD + `" -m elf_x86_64' >&2
+      exit 0
+      ;;
+  esac
+done
+if [ -f "` + failFile + `" ]; then
+  echo "ld: No space left on device" >&2
+  exit 1
+fi
+exit 0
+`
+	if err := os.WriteFile(fakeCC, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	if !logosLinkerFlagSupported(sys.ArchAMD64, []string{fakeCC}, "", "-no-pie") {
+		t.Fatal("cold -no-pie unexpectedly false")
+	}
+	probeDir := filepath.Join(cacheRoot, logosProbeCacheVersion)
+	entries, err := os.ReadDir(probeDir)
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("ReadDir(%s) = %v, %v; want 1 entry", probeDir, entries, err)
+	}
+	entryPath := filepath.Join(probeDir, entries[0].Name())
+
+	// Backdate >1h and confirm warm hit refreshes mtime so Trim() retains active entries.
+	old := time.Now().Add(-2 * time.Hour).Truncate(time.Second)
+	if err := os.Chtimes(entryPath, old, old); err != nil {
+		t.Fatal(err)
+	}
+	if !logosLinkerFlagSupported(sys.ArchAMD64, []string{fakeCC}, "", "-no-pie") {
+		t.Fatal("warm -no-pie unexpectedly false")
+	}
+	info, err := os.Stat(entryPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !info.ModTime().After(old) {
+		t.Fatalf("expected warm probe hit on >1h entry to refresh mtime: got %v, old %v", info.ModTime(), old)
+	}
+
+	// Update underlying fakeLD mtime AND arm transient ENOSPC failure so no replacement is written;
+	// the invalidated entry MUST be unlinked immediately instead of lingering on disk.
+	if err := os.WriteFile(failFile, []byte("1"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	future := time.Now().Add(5 * time.Second)
+	if err := os.Chtimes(fakeLD, future, future); err != nil {
+		t.Fatal(err)
+	}
+	if logosLinkerFlagSupported(sys.ArchAMD64, []string{fakeCC}, "", "-no-pie") {
+		t.Fatal("expected transient failure after ld invalidation")
+	}
+	if _, err := os.Lstat(entryPath); !os.IsNotExist(err) {
+		t.Fatalf("permanently invalidated linkprobe entry survived lookup: err=%v", err)
+	}
+}

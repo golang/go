@@ -411,3 +411,165 @@ func BenchmarkPopulatedCacheUsageScan(b *testing.B) {
 		}
 	})
 }
+
+func TestToolProbeAutoCleanAndTrim(t *testing.T) {
+	dir := t.TempDir()
+	c, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Unix(1750000000, 0)
+	c.now = func() time.Time { return now }
+
+	// 1. Legacy superseded probe directories must be removed on Close().
+	for _, legacy := range []string{"logos-gccid-v1", "logos-linkprobe-v1", "logos-linkprobe-v2", "logos-linkprobe-v3"} {
+		legacyFile := filepath.Join(dir, legacy, "old.json")
+		if err := os.MkdirAll(filepath.Dir(legacyFile), 0o777); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(legacyFile, []byte("{}"), 0o666); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// 2. Active probe directories with stale temp files (>5m), fresh temp files (<5m),
+	// active entries (<5d), and expired entries (>5d+1h).
+	gccDir := filepath.Join(dir, "logos-gccid-v2")
+	linkDir := filepath.Join(dir, "logos-linkprobe-v4")
+	for _, d := range []string{gccDir, linkDir} {
+		if err := os.MkdirAll(d, 0o777); err != nil {
+			t.Fatal(err)
+		}
+	}
+	staleGccTmp := filepath.Join(gccDir, "gccid-abandoned")
+	freshGccTmp := filepath.Join(gccDir, "gccid-inflight")
+	activeGccEntry := filepath.Join(gccDir, "active.json")
+	expiredGccEntry := filepath.Join(gccDir, "expired.json")
+
+	staleLinkTmp := filepath.Join(linkDir, "probe-abandoned")
+	expiredLinkOnly := filepath.Join(linkDir, "expired-probe")
+
+	for _, p := range []string{staleGccTmp, freshGccTmp, activeGccEntry, expiredGccEntry, staleLinkTmp, expiredLinkOnly} {
+		if err := os.WriteFile(p, []byte("{}"), 0o666); err != nil {
+			t.Fatal(err)
+		}
+	}
+	staleTmpTime := now.Add(-10 * time.Minute)
+	freshTmpTime := now.Add(-1 * time.Minute)
+	activeTime := now.Add(-24 * time.Hour)
+	expiredTime := now.Add(-trimLimit - 2*mtimeInterval)
+
+	for p, mt := range map[string]time.Time{
+		staleGccTmp:     staleTmpTime,
+		freshGccTmp:     freshTmpTime,
+		activeGccEntry:  activeTime,
+		expiredGccEntry: expiredTime,
+		staleLinkTmp:    staleTmpTime,
+		expiredLinkOnly: expiredTime,
+	} {
+		if err := os.Chtimes(p, mt, mt); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Seed recent trim.txt so Close() runs ONLY post-compilation cleanup (not 5-day Trim()).
+	if err := os.WriteFile(filepath.Join(dir, "trim.txt"), []byte(strconv.FormatInt(now.Unix(), 10)), 0o666); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+
+	for _, legacy := range []string{"logos-gccid-v1", "logos-linkprobe-v1", "logos-linkprobe-v2", "logos-linkprobe-v3"} {
+		if _, err := os.Lstat(filepath.Join(dir, legacy)); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("legacy superseded probe dir %s survived Close: err=%v", legacy, err)
+		}
+	}
+	if _, err := os.Lstat(staleGccTmp); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("stale gccid-* temp survived Close: err=%v", err)
+	}
+	if _, err := os.Lstat(staleLinkTmp); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("stale probe-* temp survived Close: err=%v", err)
+	}
+	for _, keep := range []string{freshGccTmp, activeGccEntry, expiredGccEntry, expiredLinkOnly} {
+		if _, err := os.Lstat(keep); err != nil {
+			t.Errorf("post-compilation cleanup removed non-temp or fresh file %s: %v", keep, err)
+		}
+	}
+
+	// Force Trim(): expired entries must be removed, active/fresh entries kept, and emptied linkDir removed.
+	_ = os.Remove(filepath.Join(dir, "trim.txt"))
+	if err := c.Trim(); err != nil {
+		t.Fatalf("Trim: %v", err)
+	}
+	if _, err := os.Lstat(expiredGccEntry); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("expired gccid entry survived Trim: err=%v", err)
+	}
+	if _, err := os.Lstat(expiredLinkOnly); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("expired linkprobe entry survived Trim: err=%v", err)
+	}
+	if _, err := os.Lstat(linkDir); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("empty logos-linkprobe-v4 dir survived Trim: err=%v", err)
+	}
+	for _, keep := range []string{freshGccTmp, activeGccEntry} {
+		if _, err := os.Lstat(keep); err != nil {
+			t.Errorf("Trim removed active/fresh entry %s: %v", keep, err)
+		}
+	}
+}
+
+func TestPostSweepWritesReArmExitAutoCleanAndReapUnlockedClaims(t *testing.T) {
+	dir := t.TempDir()
+	c, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	allowUnlimitedFreeSpace(c)
+	if !c.configureOptionalBudgetTrial(64<<20, 32, nil) {
+		t.Fatal("configureOptionalBudgetTrial failed")
+	}
+
+	// Simulate mid-command FinishReuseSweep (as in `logos list -compiled` before hints caching).
+	c.finishReuseSweep()
+	if !c.postCleanedOnExit.Load() {
+		t.Fatal("expected finishReuseSweep to mark postCleanedOnExit=true")
+	}
+
+	// Place a stale (>5m) unlocked build claim in action shard 0x4a, then write an optional entry in shard 0x4a.
+	claimID := ActionID{0x4a, 0x11, 0x22}
+	shardDir := filepath.Join(dir, "4a")
+	if err := os.MkdirAll(shardDir, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	staleClaim := filepath.Join(shardDir, fmt.Sprintf("build-%x-a", claimID))
+	if err := os.WriteFile(staleClaim, nil, 0o666); err != nil {
+		t.Fatal(err)
+	}
+	old := time.Now().Add(-10 * time.Minute)
+	if err := os.Chtimes(staleClaim, old, old); err != nil {
+		t.Fatal(err)
+	}
+
+	postSweepKey := ActionID{0x4a, 0x33, 0x44}
+	if _, _, err := c.PutOptional(postSweepKey, bytes.NewReader([]byte("post-sweep-hints-payload"))); err != nil {
+		t.Fatalf("PutOptional after sweep: %v", err)
+	}
+	if c.postCleanedOnExit.Load() {
+		t.Fatal("expected post-sweep write to re-arm postCleanedOnExit=false")
+	}
+
+	// releaseAtExit() must reap both the settled committed marker and the stale unlocked build claim.
+	c.releaseAtExit()
+
+	if _, err := os.Lstat(staleClaim); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("stale unlocked build claim survived releaseAtExit: err=%v", err)
+	}
+	pendingDir := filepath.Join(dir, optionalPendingDirName)
+	prefix := fmt.Sprintf("%x-", postSweepKey)
+	entries, _ := os.ReadDir(pendingDir)
+	for _, e := range entries {
+		if len(e.Name()) >= len(prefix) && e.Name()[:len(prefix)] == prefix {
+			t.Errorf("post-sweep settled committed marker %s survived releaseAtExit", e.Name())
+		}
+	}
+}

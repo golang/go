@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 )
@@ -165,5 +166,103 @@ exit 0
 	}
 	if id1 == id2 {
 		t.Fatalf("toolchain-selection shim cached stale compiler ID across .swift-version change: %q", id2)
+	}
+}
+
+func TestLogosGccToolIDDiskSelfHealingUnlinkAndMtimeRefresh(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX shell wrapper test")
+	}
+	tmp := t.TempDir()
+	cacheRoot := filepath.Join(tmp, "gocache")
+	t.Setenv("GOCACHE", cacheRoot)
+
+	binDir := filepath.Join(tmp, "prefix", "bin")
+	libexecDir := filepath.Join(tmp, "prefix", "libexec")
+	for _, d := range []string{binDir, libexecDir} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	fakeCC1 := filepath.Join(libexecDir, "cc1")
+	if err := os.WriteFile(fakeCC1, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	fakeCC := filepath.Join(binDir, "fake-cc")
+	script := "#!/bin/sh\necho 'gcc version 14.2.0' >&2\necho ' \"" + fakeCC1 + "\" -quiet -' >&2\nexit 0\n"
+	if err := os.WriteFile(fakeCC, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	b1 := NewBuilder(filepath.Join(tmp, "w1"), nil)
+	t.Cleanup(func() { b1.Close() })
+	if _, _, err := b1.gccToolIDArgs([]string{fakeCC}, "c"); err != nil {
+		t.Fatal(err)
+	}
+
+	probeDir := filepath.Join(cacheRoot, logosGccIDCacheDir)
+	entries, err := os.ReadDir(probeDir)
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("ReadDir(%s) = %v, %v; want 1 entry", probeDir, entries, err)
+	}
+	entryPath := filepath.Join(probeDir, entries[0].Name())
+
+	// Backdate entry >1 hour; next disk hit must refresh its mtime so Trim() retains it.
+	old := time.Now().Add(-2 * time.Hour).Truncate(time.Second)
+	if err := os.Chtimes(entryPath, old, old); err != nil {
+		t.Fatal(err)
+	}
+	b2 := NewBuilder(filepath.Join(tmp, "w2"), nil)
+	t.Cleanup(func() { b2.Close() })
+	if _, _, err := b2.gccToolIDArgs([]string{fakeCC}, "c"); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(entryPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !info.ModTime().After(old) {
+		t.Fatalf("expected disk hit on >1h entry to refresh mtime: got %v, old %v", info.ModTime(), old)
+	}
+
+	var memKey string
+	for k := range b1.gccToolIDCache {
+		if !strings.HasSuffix(k, ".exe") {
+			memKey = k
+			break
+		}
+	}
+	diskP, _ := logosGccIDDiskPath(b2, memKey, []string{fakeCC}, "c")
+	if diskP == "" {
+		t.Fatal("logosGccIDDiskPath returned empty path")
+	}
+	if err := os.WriteFile(diskP, []byte("{corrupt-json"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, ok := logosLoadGccToolIDDisk(b2, memKey, []string{fakeCC}, "c"); ok {
+		t.Fatal("corrupt disk entry unexpectedly hit")
+	}
+	if _, err := os.Lstat(diskP); !os.IsNotExist(err) {
+		t.Fatalf("corrupt gccid cache file survived invalidation: err=%v", err)
+	}
+
+	// Repopulate, then invalidate cc1 backend; logosLoadGccToolIDDisk must unlink diskP immediately.
+	b3 := NewBuilder(filepath.Join(tmp, "w3"), nil)
+	t.Cleanup(func() { b3.Close() })
+	if _, _, err := b3.gccToolIDArgs([]string{fakeCC}, "c"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(diskP); err != nil {
+		t.Fatalf("expected repopulated diskP %s: %v", diskP, err)
+	}
+	future := time.Now().Add(5 * time.Second)
+	if err := os.Chtimes(fakeCC1, future, future); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, ok := logosLoadGccToolIDDisk(b3, memKey, []string{fakeCC}, "c"); ok {
+		t.Fatal("stale backend entry unexpectedly hit")
+	}
+	if _, err := os.Lstat(diskP); !os.IsNotExist(err) {
+		t.Fatalf("invalidated gccid cache file survived backend update: err=%v", err)
 	}
 }

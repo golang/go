@@ -527,6 +527,7 @@ func (c *DiskCache) Trim() error {
 		c.trimSubdir(subdir, cutoff)
 	}
 	c.trimLowered(cutoff)
+	c.trimToolProbes(cutoff)
 	if DebugTest {
 		c.reportUsage(now, cutoff)
 	}
@@ -632,6 +633,7 @@ func (c *DiskCache) writeIndexEntry(id ActionID, out OutputID, size int64, polic
 		return err
 	}
 	os.Chtimes(file, c.now(), c.now()) // mainly for tests
+	c.noteShardWrite(id[0])
 	c.invalidateBudgetShard(id[0])
 
 	return nil

@@ -681,6 +681,7 @@ func (c *DiskCache) settleOptional(b *optionalBudget, r optionalReservation, com
 		os.Remove(r.path)
 		return
 	}
+	c.postCleanedOnExit.Store(false)
 	// The next admission measures the files and outstanding charges under
 	// the same lock. A failed marker update leaves the reservation in place.
 	if r.marker.kind == optionalCopyExecutable {

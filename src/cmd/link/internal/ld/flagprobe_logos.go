@@ -18,6 +18,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"cmd/internal/quoted"
 	"cmd/internal/sys"
@@ -28,7 +29,10 @@ var (
 	logosDriverProgMemo sync.Map
 )
 
-const logosProbeCacheVersion = "logos-linkprobe-v4"
+const (
+	logosProbeCacheVersion      = "logos-linkprobe-v4"
+	logosProbeMtimeRefreshEvery = time.Hour
+)
 
 type logosProbeCacheEntry struct {
 	Supported  bool                `json:"supported"`
@@ -632,10 +636,17 @@ func logosLinkerFlagSupported(arch *sys.Arch, command []string, altLinker, flag 
 	if len(command) == 1 && cacheDir != "" && driverOK {
 		cacheKey = logosProbeCacheKey(linker, driverInvoked, driverReal, driverSize, driverMod, keyFlags, routing.routingArgs)
 		if cacheKey != "" {
-			if raw, err := os.ReadFile(filepath.Join(cacheDir, cacheKey)); err == nil {
-				var entry logosProbeCacheEntry
-				if json.Unmarshal(raw, &entry) == nil && logosValidateProbeCacheEntry(entry) {
-					return entry.Supported
+			cachePath := filepath.Join(cacheDir, cacheKey)
+			if info, err := os.Lstat(cachePath); err == nil && info.Mode().IsRegular() {
+				if raw, err := os.ReadFile(cachePath); err == nil {
+					var entry logosProbeCacheEntry
+					if json.Unmarshal(raw, &entry) == nil && logosValidateProbeCacheEntry(entry) {
+						if now := time.Now(); now.Sub(info.ModTime()) >= logosProbeMtimeRefreshEvery {
+							_ = os.Chtimes(cachePath, now, now)
+						}
+						return entry.Supported
+					}
+					_ = os.Remove(cachePath)
 				}
 			}
 		}

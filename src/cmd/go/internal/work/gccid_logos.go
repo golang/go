@@ -13,6 +13,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"time"
 
 	"cmd/go/internal/cache"
 	"cmd/go/internal/cfg"
@@ -20,7 +21,10 @@ import (
 	"cmd/internal/quoted"
 )
 
-const logosGccIDCacheDir = "logos-gccid-v2"
+const (
+	logosGccIDCacheDir             = "logos-gccid-v2"
+	logosGccIDMtimeRefreshInterval = time.Hour
+)
 
 type logosGccIDDiskEntry struct {
 	ID          string `json:"id"`
@@ -249,23 +253,33 @@ func logosLoadGccToolIDDisk(b *Builder, memKey string, compiler []string, langua
 	if p == "" {
 		return "", "", false
 	}
+	info, err := os.Lstat(p)
+	if err != nil || !info.Mode().IsRegular() {
+		return "", "", false
+	}
 	raw, err := os.ReadFile(p)
 	if err != nil {
 		return "", "", false
 	}
 	var entry logosGccIDDiskEntry
 	if err := json.Unmarshal(raw, &entry); err != nil || entry.ID == "" || entry.BackendExe == "" || entry.BackendStat == "" {
+		_ = os.Remove(p)
 		return "", "", false
 	}
 	bst, err := os.Stat(entry.BackendExe)
 	if err != nil || !bst.Mode().IsRegular() || statString(bst) != entry.BackendStat {
+		_ = os.Remove(p)
 		return "", "", false
 	}
 	if entry.Exe != "" {
 		st, err := os.Stat(entry.Exe)
 		if err != nil || !st.Mode().IsRegular() || statString(st) != entry.ExeStat {
+			_ = os.Remove(p)
 			return "", "", false
 		}
+	}
+	if now := time.Now(); now.Sub(info.ModTime()) >= logosGccIDMtimeRefreshInterval {
+		_ = os.Chtimes(p, now, now)
 	}
 	return entry.ID, entry.Exe, true
 }

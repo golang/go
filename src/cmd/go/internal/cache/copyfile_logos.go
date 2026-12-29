@@ -82,6 +82,14 @@ func isBrokenZeroBytePayload(name string, size int64) bool {
 	return out != emptySHA256
 }
 
+func (c *DiskCache) noteShardWrite(shard byte) {
+	if c == nil {
+		return
+	}
+	c.touchedPayloadShards[shard].Store(true)
+	c.postCleanedOnExit.Store(false)
+}
+
 func (c *DiskCache) openPayloadTarget(stripe *payloadWriterStripe, entryPath, name, executableName string, size int64, perm os.FileMode) (*os.File, *payloadWriterSlot, error) {
 	for range 4 {
 		stripe.mu.Lock()
@@ -175,7 +183,7 @@ func (c *DiskCache) logosCopyFile(file io.ReadSeeker, executableName string, out
 	}
 
 	stripe := &c.payloadWriterStripes[out[0]&63]
-	c.touchedPayloadShards[out[0]].Store(true)
+	c.noteShardWrite(out[0])
 
 	for attempt := range 2 {
 		f, slot, err := c.openPayloadTarget(stripe, entryPath, name, executableName, size, perm)
@@ -331,20 +339,30 @@ func (c *DiskCache) cleanPayloadStaging() {
 		if !c.touchedPayloadShards[i].Swap(false) {
 			continue
 		}
-		shardDir := filepath.Join(c.dir, shardHexNames[i])
+		shardHex := shardHexNames[i]
+		shardDir := filepath.Join(c.dir, shardHex)
 		entries, err := os.ReadDir(shardDir)
 		if err != nil {
 			continue
 		}
 		for _, e := range entries {
 			name := e.Name()
-			if isShardPayloadTempFile(name) && !e.IsDir() {
+			if e.IsDir() {
+				continue
+			}
+			if isShardPayloadTempFile(name) {
 				if info, err := e.Info(); err == nil && now.Sub(info.ModTime()) > stalePayloadTempAge {
 					_ = os.Remove(filepath.Join(shardDir, name))
 				}
 				continue
 			}
-			if !e.IsDir() && len(name) == hexSize+2 && strings.HasSuffix(name, "-d") {
+			if isShardBuildClaimFile(shardHex, name) {
+				if info, err := e.Info(); err == nil && now.Sub(info.ModTime()) > stalePayloadTempAge {
+					_ = tryRemoveUnlockedBuildClaim(filepath.Join(shardDir, name))
+				}
+				continue
+			}
+			if len(name) == hexSize+2 && strings.HasSuffix(name, "-d") {
 				if info, err := e.Info(); err == nil && info.Mode().IsRegular() && isBrokenZeroBytePayload(name, info.Size()) && now.Sub(info.ModTime()) > stalePayloadTempAge {
 					if os.Remove(filepath.Join(shardDir, name)) == nil {
 						c.invalidateBudgetShard(byte(i))

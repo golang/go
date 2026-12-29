@@ -18,7 +18,6 @@ import (
 	"io/fs"
 	"maps"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -339,6 +338,9 @@ func logosPersistLowered(pkg, name, dir string, text []byte) (string, error) {
 	}
 	hashDir := filepath.Join(root, fmt.Sprintf("%x", h.Sum(nil)))
 	out := filepath.Join(hashDir, name)
+	if logosReusePersistedLowered(hashDir, out, text) {
+		return out, nil
+	}
 	if err := os.MkdirAll(hashDir, 0o777); err != nil {
 		return "", err
 	}
@@ -435,10 +437,23 @@ func logosStagedName(p *load.Package, name string) string {
 }
 
 func logosHintsAndDiags(p *load.Package, stage string) (json.RawMessage, []json.RawMessage) {
-	exe, err := os.Executable()
-	if err != nil {
+	sources, overlaid, ok := logosHintSourcesInfo(p)
+	if !ok || len(sources) == 0 {
 		return nil, nil
 	}
+	embedJSON, embedActuals, embedOverlaid, hasEmbed := logosHintEmbedInfo(p)
+	if embedOverlaid {
+		overlaid = true
+	}
+	wantGoLint := settings.Current().JSON && !p.IsLogos() && p.Internal.LogosLint != nil &&
+		p.Internal.TestmainGo == nil && p.Error == nil && !p.UsesCgo() && !p.UsesSwig()
+	hintsKey, snap, canCache := logosHintsCacheKey(p, sources, embedJSON, embedActuals, wantGoLint, overlaid)
+	if canCache {
+		if hints, diags, hit := logosLoadCachedHintsAndDiags(hintsKey); hit {
+			return hints, diags
+		}
+	}
+
 	work, err := os.MkdirTemp(stage, "hints")
 	if err != nil {
 		return nil, nil
@@ -448,30 +463,31 @@ func logosHintsAndDiags(p *load.Package, stage string) (json.RawMessage, []json.
 	if err := os.WriteFile(importcfg, logosImportCfg(p), 0o666); err != nil {
 		return nil, nil
 	}
-	sources, ok := logosHintSources(p)
-	if !ok || len(sources) == 0 {
-		return nil, nil
-	}
 	out := filepath.Join(work, "hints.json")
-	args := []string{"tool", "compile", "-p", p.ImportPath, "-importcfg", importcfg,
+	compileArgs := []string{"-p", p.ImportPath, "-importcfg", importcfg,
 		"-logos.mode=hints", "-logos.hintsout=" + out, "-o", filepath.Join(work, "x.a")}
-	if embedCfg, ok := logosHintEmbedCfg(p, work); ok {
-		args = append(args, "-embedcfg", embedCfg)
+	if hasEmbed {
+		embedPath := filepath.Join(work, "embedcfg")
+		if err := os.WriteFile(embedPath, embedJSON, 0o666); err == nil {
+			compileArgs = append(compileArgs, "-embedcfg", embedPath)
+		} else {
+			canCache = false
+		}
 	}
-	wantGoLint := settings.Current().JSON && !p.IsLogos() && p.Internal.LogosLint != nil &&
-		p.Internal.TestmainGo == nil && p.Error == nil && !p.UsesCgo() && !p.UsesSwig()
 	if wantGoLint {
 		cfgFile := filepath.Join(work, "logos.cfg.json")
 		if err := os.WriteFile(cfgFile, p.Internal.LogosLint, 0o666); err == nil {
-			args = append(args, "-logos.cfg="+cfgFile, "-logos.lintonly", "-logos.json")
+			compileArgs = append(compileArgs, "-logos.cfg="+cfgFile, "-logos.lintonly", "-logos.json")
 		} else {
 			wantGoLint = false
+			canCache = false
 		}
 	}
-	cmd := exec.Command(exe, append(args, sources...)...)
-	cmd.Args[0] = "logos"
-	cmd.Dir = p.Dir
-	cmd.Env = cfg.SelfEnv(logosHintsEnv(p))
+	compileArgs = append(compileArgs, sources...)
+	cmd, ok := logosHintsCompileCmd(p, compileArgs)
+	if !ok {
+		return nil, nil
+	}
 	var combined bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &combined, &combined
 	runErr := cmd.Run()
@@ -491,31 +507,10 @@ func logosHintsAndDiags(p *load.Package, stage string) (json.RawMessage, []json.
 			}
 		}
 	}
+	if canCache && runErr == nil && snap.unchanged() {
+		logosStoreCachedHintsAndDiags(hintsKey, hints, diags)
+	}
 	return hints, diags
-}
-
-func logosHintEmbedCfg(p *load.Package, work string) (string, bool) {
-	if len(p.Internal.Embed) == 0 {
-		return "", false
-	}
-	var embed struct {
-		Patterns map[string][]string
-		Files    map[string]string
-	}
-	embed.Patterns = p.Internal.Embed
-	embed.Files = make(map[string]string, len(p.EmbedFiles))
-	for _, file := range p.EmbedFiles {
-		embed.Files[file] = fsys.Actual(filepath.Join(p.Dir, file))
-	}
-	js, err := json.Marshal(&embed)
-	if err != nil {
-		return "", false
-	}
-	path := filepath.Join(work, "embedcfg")
-	if err := os.WriteFile(path, js, 0o666); err != nil {
-		return "", false
-	}
-	return path, true
 }
 
 func logosImportCfg(p *load.Package) []byte {
@@ -526,21 +521,6 @@ func logosImportCfg(p *load.Package) []byte {
 		}
 	}
 	return buf
-}
-
-func logosHintSources(p *load.Package) ([]string, bool) {
-	files := make([]string, 0, len(p.GoFiles))
-	for _, name := range p.GoFiles {
-		path := filepath.Join(p.Dir, name)
-		if back, ok := overlayReplaces[path]; ok {
-			path = back
-		}
-		if _, err := os.Stat(path); err != nil {
-			return nil, false
-		}
-		files = append(files, path)
-	}
-	return files, true
 }
 
 func logosHintsEnv(p *load.Package) []string {

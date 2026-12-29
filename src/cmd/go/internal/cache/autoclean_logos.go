@@ -19,6 +19,21 @@ import (
 
 const staleLoweredTempAge = 5 * time.Minute
 
+var legacySupersededProbeDirs = [...]string{
+	"logos-gccid-v1",
+	"logos-linkprobe-v1",
+	"logos-linkprobe-v2",
+	"logos-linkprobe-v3",
+}
+
+var activeProbeCacheDirs = [...]struct {
+	dir        string
+	tempPrefix string
+}{
+	{dir: "logos-gccid-v2", tempPrefix: "gccid-"},
+	{dir: "logos-linkprobe-v4", tempPrefix: "probe-"},
+}
+
 // PutLinkOutput caches linker stdout or diagnostics for a subkey of a link
 // action. When data is empty (the common silent link case) and verify mode is
 // off, it removes any pre-existing stale warning index instead of writing a
@@ -84,8 +99,10 @@ func PutBytesDualNoVerify(c Cache, id1, id2 ActionID, data []byte) error {
 // completed or crashed builds at the end of a compilation command:
 //   - dead-PID sweep leases in logos-active/
 //   - expired dead-PID reservations and settled committed markers in optional-pending/
-//   - stale .logos-tmp-d-* staging files and 0-byte truncated payloads in touched shards
+//   - stale .logos-tmp-d-* staging files, 0-byte truncated payloads, and stale
+//     unlocked build-<ActionID>-a claim files in touched shards
 //   - stale .tmp-* staging files and empty hash directories in logos-lowered/
+//   - superseded legacy tool-probe directories and stale gccid-*/probe-* temp files
 func (c *DiskCache) cleanPostCompilationJunk() {
 	if c == nil || c.dir == "" {
 		return
@@ -94,6 +111,7 @@ func (c *DiskCache) cleanPostCompilationJunk() {
 	c.cleanDeadSweepLeases()
 	c.cleanSettledAndDeadPendingMarkers()
 	c.cleanStaleLoweredStaging()
+	c.cleanToolProbeStaging()
 }
 
 func (c *DiskCache) cleanDeadSweepLeases() {
@@ -196,6 +214,69 @@ func (c *DiskCache) cleanStaleLoweredStaging() {
 		}
 		if kept == 0 {
 			_ = os.Remove(hashDir)
+		}
+	}
+}
+
+func (c *DiskCache) cleanToolProbeStaging() {
+	c.sweepToolProbes(time.Time{}, false)
+}
+
+func (c *DiskCache) trimToolProbes(cutoff time.Time) {
+	c.sweepToolProbes(cutoff, true)
+}
+
+func (c *DiskCache) sweepToolProbes(cutoff time.Time, expireOld bool) {
+	if c == nil || c.dir == "" {
+		return
+	}
+	for _, legacy := range legacySupersededProbeDirs {
+		p := filepath.Join(c.dir, legacy)
+		if info, err := os.Lstat(p); err == nil && info.IsDir() {
+			_ = os.RemoveAll(p)
+		}
+	}
+	now := c.now()
+	for _, spec := range activeProbeCacheDirs {
+		probeDir := filepath.Join(c.dir, spec.dir)
+		info, err := os.Lstat(probeDir)
+		if err != nil || !info.IsDir() {
+			continue
+		}
+		entries, err := os.ReadDir(probeDir)
+		if err != nil {
+			continue
+		}
+		kept := 0
+		for _, e := range entries {
+			if e.IsDir() {
+				kept++
+				continue
+			}
+			name := e.Name()
+			einfo, err := e.Info()
+			if err != nil || !einfo.Mode().IsRegular() {
+				kept++
+				continue
+			}
+			if strings.HasPrefix(name, spec.tempPrefix) {
+				if now.Sub(einfo.ModTime()) > staleLoweredTempAge {
+					if os.Remove(filepath.Join(probeDir, name)) == nil {
+						continue
+					}
+				}
+				kept++
+				continue
+			}
+			if expireOld && einfo.ModTime().Before(cutoff) {
+				if os.Remove(filepath.Join(probeDir, name)) == nil {
+					continue
+				}
+			}
+			kept++
+		}
+		if kept == 0 {
+			_ = os.Remove(probeDir)
 		}
 	}
 }
