@@ -76,6 +76,16 @@ func TestLogosReflectOptActivationAndClassifiers(t *testing.T) {
 	if logosIsMethodSigInspectorSym("reflect.TypeOf") {
 		t.Fatal("did not expect reflect.TypeOf to trigger full method signature retention")
 	}
+	if !logosIsPtrElemChildIfaceSym("internal/reflectlite.Value.assignTo") ||
+		logosIsPtrElemChildIfaceSym("internal/reflectlite.TypeOf") ||
+		logosIsFullChildIfaceSym("internal/reflectlite.Value.assignTo") {
+		t.Fatal("expected internal/reflectlite.Value.assignTo to activate only pointer-element ChildIface tier")
+	}
+	if !logosIsFullChildIfaceSym("reflect.valueInterface") ||
+		!logosIsFullChildIfaceSym("reflect.TypeAssert[io.Reader]") ||
+		logosIsFullChildIfaceSym("reflect.DeepEqual") {
+		t.Fatal("unexpected full ChildIface symbol classification")
+	}
 }
 
 func TestLogosReflectOptEndToEndPruningAndSize(t *testing.T) {
@@ -404,5 +414,162 @@ func main() {
 	_, semNM := buildAndInspect("semantics_opt", semanticsProg, "", "semantics-ok")
 	if !strings.Contains(semNM, "reflect.typesByString") {
 		t.Fatal("expected reflect.typesByString to be reachable when reflect.PointerTo/SliceOf are used")
+	}
+
+	// Verify Tier-1 pointer-element ChildIface pruning on errors.As + sort.Slice:
+	// LiveTargetErr passed as &liveTarget (**LiveTargetErr) to errors.As keeps
+	// Error(), while DeadNestedErr stored only as a struct field of a boxed/sorted
+	// Holder struct has its heavy Error() method pruned.
+	const reflectliteTierProg = `package main
+
+import (
+	"errors"
+	"sort"
+)
+
+type DeadNestedErr struct {
+	Code int
+}
+
+var deadSink int
+
+//go:noinline
+func (e *DeadNestedErr) Error() string {
+	acc := e.Code
+	for i := 1; i <= 64; i++ {
+		acc = acc*33 + i
+	}
+	deadSink = acc
+	return "dead-nested-err"
+}
+
+type LiveTargetErr struct {
+	Msg string
+}
+
+//go:noinline
+func (e *LiveTargetErr) Error() string {
+	return e.Msg
+}
+
+type Holder struct {
+	Order int
+	Dead  *DeadNestedErr
+}
+
+//go:noinline
+func boxAny(v any) any { return v }
+
+func main() {
+	items := []Holder{{Order: 2}, {Order: 1}}
+	sort.Slice(items, func(i, j int) bool { return items[i].Order < items[j].Order })
+	_ = boxAny(items[0])
+
+	var err error = &LiveTargetErr{Msg: "boom"}
+	var target *LiveTargetErr
+	if !errors.As(err, &target) || target.Error() != "boom" || items[0].Order != 1 {
+		panic("errors.As or sort.Slice failed")
+	}
+	println("lite-ok")
+}
+`
+	liteNoOptSize, liteNoOptNM := buildAndInspect("lite_noopt", reflectliteTierProg, "[build]\nreflect_opt = false\n", "lite-ok")
+	liteOptSize, liteOptNM := buildAndInspect("lite_opt", reflectliteTierProg, "", "lite-ok")
+	t.Logf("reflectlite ChildIface tier stripped size: reflect_opt=false -> %d bytes, reflect_opt=true -> %d bytes (saved %d bytes)",
+		liteNoOptSize, liteOptSize, liteNoOptSize-liteOptSize)
+	if !strings.Contains(liteNoOptNM, "main.(*DeadNestedErr).Error") {
+		t.Fatal("expected reflect_opt=false baseline to retain DeadNestedErr.Error via blunt ChildIface cascade")
+	}
+	if strings.Contains(liteOptNM, "main.(*DeadNestedErr).Error") {
+		t.Fatal("expected reflect_opt=true pointer-element tier to prune DeadNestedErr.Error")
+	}
+	if !strings.Contains(liteOptNM, "main.(*LiveTargetErr).Error") {
+		t.Fatal("expected reflect_opt=true to retain LiveTargetErr.Error")
+	}
+
+	// Verify deeper static reflection folding: ValueOf(&cfg).Elem() + CanSet +
+	// SetInt/SetString/SetBool/Set, FieldByName 2-tuple + StructTag.Lookup 2-tuple,
+	// FieldByIndex, SliceOf/ArrayOf/MapOf/ChanOf, AssignableTo/ConvertibleTo, and
+	// OverflowInt/OverflowUint/OverflowFloat eliminate all reflect.* symbols and typelinks.
+	const deepStaticProg = `package main
+
+import "reflect"
+
+type BaseMeta struct {
+	Version int64 ` + "`env:\"APP_VER\"`" + `
+}
+
+type AppConfig struct {
+	BaseMeta
+	Port    int64  ` + "`json:\"port\" env:\"APP_PORT\"`" + `
+	Host    string ` + "`json:\"host\"`" + `
+	Enabled bool
+	Tag     string
+}
+
+func main() {
+	var cfg AppConfig
+	v := reflect.ValueOf(&cfg).Elem()
+	if !v.CanAddr() || !v.CanSet() || reflect.ValueOf(cfg).CanSet() {
+		panic("bad CanAddr/CanSet")
+	}
+	v.FieldByName("Version").SetInt(3)
+	v.FieldByName("Port").SetInt(9090)
+	v.FieldByName("Host").SetString("0.0.0.0")
+	v.FieldByName("Enabled").SetBool(true)
+	reflect.Indirect(reflect.ValueOf(&cfg)).FieldByName("Tag").Set(reflect.ValueOf("v2"))
+
+	t := reflect.TypeFor[AppConfig]()
+	fPort, okPort := t.FieldByName("Port")
+	if !okPort || fPort.Name != "Port" {
+		panic("bad FieldByName Port")
+	}
+	envName, hasEnv := fPort.Tag.Lookup("env")
+	_, hasMissingTag := fPort.Tag.Lookup("missing")
+	if !hasEnv || envName != "APP_PORT" || hasMissingTag {
+		panic("bad Tag.Lookup")
+	}
+	fVerName, okVer := t.FieldByName("Version")
+	fVer := t.FieldByIndex([]int{0, 0})
+	if !okVer || len(fVerName.Index) != 2 || fVer.Name != "Version" || len(fVer.Index) != 1 || fVer.Index[0] != 0 {
+		panic("bad FieldByIndex")
+	}
+	if _, okNone := t.FieldByName("NoSuchField"); okNone {
+		panic("unexpected NoSuchField")
+	}
+
+	slT := reflect.SliceOf(t)
+	arT := reflect.ArrayOf(4, reflect.TypeFor[int32]())
+	mpT := reflect.MapOf(reflect.TypeFor[string](), t)
+	chT := reflect.ChanOf(reflect.RecvDir, reflect.TypeFor[int]())
+	if slT.Kind() != reflect.Slice || arT.Len() != 4 || mpT.Key().Kind() != reflect.String || chT.ChanDir() != reflect.RecvDir {
+		panic("bad composite constructors")
+	}
+	if !reflect.TypeFor[chan int]().AssignableTo(chT) || !reflect.TypeFor[int32]().ConvertibleTo(reflect.TypeFor[string]()) {
+		panic("bad AssignableTo/ConvertibleTo")
+	}
+	if !reflect.TypeFor[int8]().OverflowInt(200) || reflect.TypeFor[uint8]().OverflowUint(200) || reflect.TypeFor[float32]().OverflowFloat(1.5) {
+		panic("bad Overflow*")
+	}
+	println("deep-ok", cfg.Version, cfg.Host, cfg.Port, cfg.Enabled, cfg.Tag)
+}
+`
+	deepNoOptSize, deepNoOptNM := buildAndInspect("deep_noopt", deepStaticProg, "[build]\nreflect_opt = false\n", "deep-ok 3 0.0.0.0 9090 true v2")
+	deepOptSize, deepOptNM := buildAndInspect("deep_opt", deepStaticProg, "", "deep-ok 3 0.0.0.0 9090 true v2")
+	t.Logf("deep static reflect folding stripped size: reflect_opt=false -> %d bytes, reflect_opt=true -> %d bytes (saved %d bytes / %.1f KiB)",
+		deepNoOptSize, deepOptSize, deepNoOptSize-deepOptSize, float64(deepNoOptSize-deepOptSize)/1024.0)
+	if deepOptSize >= deepNoOptSize {
+		t.Fatalf("expected deep_opt (%d bytes) < deep_noopt (%d bytes)", deepOptSize, deepNoOptSize)
+	}
+	if !strings.Contains(deepNoOptNM, "reflect.SliceOf") || !strings.Contains(deepNoOptNM, "reflect.MapOf") {
+		t.Fatal("expected deep_noopt baseline to link reflect.SliceOf and reflect.MapOf")
+	}
+	if strings.Contains(deepOptNM, "reflect.SliceOf") ||
+		strings.Contains(deepOptNM, "reflect.ArrayOf") ||
+		strings.Contains(deepOptNM, "reflect.MapOf") ||
+		strings.Contains(deepOptNM, "reflect.ChanOf") ||
+		strings.Contains(deepOptNM, "reflect.typesByString") ||
+		strings.Contains(deepOptNM, "reflect.Value.SetInt") {
+		t.Fatal("expected deep_opt to eliminate composite constructors, SetInt, and typelink consumers")
 	}
 }

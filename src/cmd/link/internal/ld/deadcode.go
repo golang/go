@@ -30,17 +30,18 @@ type deadcodePass struct {
 	reflectSeen        bool               // whether we have seen a reflect method call
 	dynlink            bool
 
-	methodsigstmp        []methodsig // scratch buffer for decoding method signatures
-	pkginits             []loader.Sym
-	mapinitnoop          loader.Sym
-	traceOff             *traceOffPlan
-	arenaOff             *traceOffPlan
-	profOff              *traceOffPlan
-	logosReflectOpt      bool
-	reflectAnySeen       bool
-	reflectMethodSigSeen bool
-	pendingMethodSigs    []logosPendingTypeEdge
-	pendingChildIface    []logosPendingTypeEdge
+	methodsigstmp           []methodsig // scratch buffer for decoding method signatures
+	pkginits                []loader.Sym
+	mapinitnoop             loader.Sym
+	traceOff                *traceOffPlan
+	arenaOff                *traceOffPlan
+	profOff                 *traceOffPlan
+	logosReflectOpt         bool
+	reflectPtrElemIfaceSeen bool
+	reflectAnySeen          bool
+	reflectMethodSigSeen    bool
+	pendingMethodSigs       []logosPendingTypeEdge
+	pendingChildIface       []logosPendingTypeEdge
 }
 
 func (d *deadcodePass) init() {
