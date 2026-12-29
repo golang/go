@@ -6,10 +6,21 @@
 
 package arena
 
-import "reflect"
+import (
+	"reflect"
+	"sync"
+)
+
+var fixedPtrTypeCache sync.Map // map[reflect.Type]bool
 
 func fixedElementHasPointers[T any]() bool {
-	return fixedTypeHasPointers(reflect.TypeFor[T]())
+	t := reflect.TypeFor[T]()
+	if v, ok := fixedPtrTypeCache.Load(t); ok {
+		return v.(bool)
+	}
+	has := fixedTypeHasPointers(t)
+	fixedPtrTypeCache.LoadOrStore(t, has)
+	return has
 }
 
 func fixedTypeHasPointers(t reflect.Type) bool {

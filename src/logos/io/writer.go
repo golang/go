@@ -48,7 +48,7 @@ func (w *FixedWriter) Reserve(n int) []byte {
 
 // Commit publishes n reserved bytes, panicking past the window.
 func (w *FixedWriter) Commit(n int) {
-	if n < 0 || w.end+n > len(w.buf) {
+	if n < 0 || n > len(w.buf)-w.end {
 		panic("io: Commit beyond reserved window")
 	}
 	w.end += n
@@ -99,7 +99,7 @@ func (w *StreamWriter) Reserve(n int) []byte {
 
 // Commit publishes n reserved bytes, panicking past the window.
 func (w *StreamWriter) Commit(n int) {
-	if n < 0 || w.end+n > len(w.buf) {
+	if n < 0 || n > len(w.buf)-w.end {
 		panic("io: Commit beyond reserved window")
 	}
 	w.end += n
