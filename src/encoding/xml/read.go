@@ -350,11 +350,9 @@ func (d *Decoder) unmarshal(val reflect.Value, start *StartElement) error {
 		}
 	}
 
-	if val.Kind() == reflect.Pointer {
-		if val.IsNil() {
-			val.Set(reflect.New(val.Type().Elem()))
-		}
-		val = val.Elem()
+	val, ok := allocPointers(val)
+	if !ok {
+		return errUnmarshalDepth
 	}
 
 	if val.CanInterface() {
@@ -633,14 +631,25 @@ Loop:
 	return nil
 }
 
+func allocPointers(val reflect.Value) (reflect.Value, bool) {
+	for n := 0; val.Kind() == reflect.Pointer; n++ {
+		if n > maxUnmarshalDepth {
+			return val, false
+		}
+		if val.IsNil() {
+			val.Set(reflect.New(val.Type().Elem()))
+		}
+		val = val.Elem()
+	}
+	return val, true
+}
+
 func copyValue(dst reflect.Value, src []byte) (err error) {
 	dst0 := dst
 
-	if dst.Kind() == reflect.Pointer {
-		if dst.IsNil() {
-			dst.Set(reflect.New(dst.Type().Elem()))
-		}
-		dst = dst.Elem()
+	dst, ok := allocPointers(dst)
+	if !ok {
+		return errUnmarshalDepth
 	}
 
 	// Save accumulated data.

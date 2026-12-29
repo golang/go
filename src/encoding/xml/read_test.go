@@ -1099,6 +1099,54 @@ func TestUnmarshalIntoNil(t *testing.T) {
 
 }
 
+type selfPointer *selfPointer
+
+type pointerCycleA *pointerCycleB
+
+type pointerCycleB *pointerCycleA
+
+func TestUnmarshalPointerToPointer(t *testing.T) {
+	type T struct {
+		XMLName Name     `xml:"T"`
+		Elem    **int    `xml:"elem"`
+		Attr    ***int   `xml:"attr,attr"`
+		Elems   []**int  `xml:"elems"`
+		Text    **string `xml:",chardata"`
+		After   string   `xml:"after"`
+	}
+	const data = `<T attr="1"><elem>2</elem><elems>3</elems><elems>4</elems>text<after>done</after></T>`
+	var got T
+	if err := Unmarshal([]byte(data), &got); err != nil {
+		t.Fatalf("Unmarshal: %v", err)
+	}
+	if got.Elem == nil || *got.Elem == nil || **got.Elem != 2 {
+		t.Errorf("Elem = %v, want pointer to pointer to 2", got.Elem)
+	}
+	if got.Attr == nil || *got.Attr == nil || **got.Attr == nil || ***got.Attr != 1 {
+		t.Errorf("Attr = %v, want pointer to pointer to pointer to 1", got.Attr)
+	}
+	if len(got.Elems) != 2 || **got.Elems[0] != 3 || **got.Elems[1] != 4 {
+		t.Errorf("Elems = %v, want elements 3 and 4", got.Elems)
+	}
+	if got.Text == nil || *got.Text == nil || **got.Text != "text" {
+		t.Errorf("Text = %v, want pointer to pointer to %q", got.Text, "text")
+	}
+	if got.After != "done" {
+		t.Errorf("After = %q, want %q", got.After, "done")
+	}
+}
+
+func TestUnmarshalPointerCycle(t *testing.T) {
+	var self selfPointer
+	if err := Unmarshal([]byte(`<T></T>`), &self); err != errUnmarshalDepth {
+		t.Errorf("Unmarshal into selfPointer = %v, want %v", err, errUnmarshalDepth)
+	}
+	var a pointerCycleA
+	if err := Unmarshal([]byte(`<T></T>`), &a); err != errUnmarshalDepth {
+		t.Errorf("Unmarshal into pointerCycleA = %v, want %v", err, errUnmarshalDepth)
+	}
+}
+
 func TestCVE202228131(t *testing.T) {
 	type nested struct {
 		Parent *nested `xml:",any"`
