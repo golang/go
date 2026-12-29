@@ -14,11 +14,16 @@ import (
 func libc_getgrouplist_trampoline()
 
 func Getgrouplist(name *byte, gid uint32, gids *uint32, n *int32) error {
-	_, _, errno := syscall_syscall6(abi.FuncPCABI0(libc_getgrouplist_trampoline),
+	rv, _, errno := syscall_syscall6(abi.FuncPCABI0(libc_getgrouplist_trampoline),
 		uintptr(unsafe.Pointer(name)), uintptr(gid), uintptr(unsafe.Pointer(gids)),
 		uintptr(unsafe.Pointer(n)), 0, 0)
-	if errno != 0 {
-		return errno
+	if int32(rv) == -1 {
+		// getgrouplist returns -1 when the buffer is too small, but on
+		// Darwin it may not set errno.
+		if errno != 0 {
+			return errno
+		}
+		return syscall.ENOMEM
 	}
 	return nil
 }
