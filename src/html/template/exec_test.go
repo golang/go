@@ -1792,6 +1792,44 @@ func TestParseExecuteRace(t *testing.T) {
 	}
 }
 
+// https://golang.org/issue/69404
+func TestParseFilesExecuteRace(t *testing.T) {
+	tmpl := New("root")
+	if _, err := tmpl.New("page").Parse("old {{.}}"); err != nil {
+		t.Fatal(err)
+	}
+	reading := make(chan bool)
+	release := make(chan bool)
+	readFile := func(string) (string, []byte, error) {
+		close(reading)
+		<-release
+		return "page", []byte("new {{.}}"), nil
+	}
+	done := make(chan error)
+	go func() {
+		_, err := parseFiles(tmpl, readFile, "page")
+		done <- err
+	}()
+	<-reading
+	// Execute while ParseFiles is still reading the file. ParseFiles
+	// must then fail without resetting the existing "page" template.
+	var sb strings.Builder
+	if err := tmpl.ExecuteTemplate(&sb, "page", "data"); err != nil {
+		t.Fatal(err)
+	}
+	close(release)
+	if err := <-done; err == nil {
+		t.Fatal("ParseFiles succeeded after Execute")
+	}
+	sb.Reset()
+	if err := tmpl.ExecuteTemplate(&sb, "page", "data"); err != nil {
+		t.Fatalf("existing template was lost: %v", err)
+	}
+	if got, want := sb.String(), "old data"; got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+}
+
 func TestRecursiveExecute(t *testing.T) {
 	tmpl := New("")
 

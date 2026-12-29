@@ -194,6 +194,12 @@ func (t *Template) DefinedTemplates() string {
 func (t *Template) Parse(text string) (*Template, error) {
 	t.nameSpace.mu.Lock()
 	defer t.nameSpace.mu.Unlock()
+	return t.parseLocked(text)
+}
+
+// parseLocked is the implementation of Parse, without the lock.
+// The caller must hold t.nameSpace.mu.
+func (t *Template) parseLocked(text string) (*Template, error) {
 	if err := t.checkCanParseLocked(); err != nil {
 		return nil, err
 	}
@@ -432,12 +438,22 @@ func parseFiles(t *Template, readFile func(string) (string, []byte, error), file
 		if t == nil {
 			t = New(name)
 		}
+		// Hold the lock from the check until the templates are updated,
+		// as in Parse: if Execute ran in between, it would escape the
+		// old templates, and the new template created here would be
+		// left empty in the set when Parse then failed.
+		t.nameSpace.mu.Lock()
+		if err := t.checkCanParseLocked(); err != nil {
+			t.nameSpace.mu.Unlock()
+			return nil, err
+		}
 		if name == t.Name() {
 			tmpl = t
 		} else {
-			tmpl = t.New(name)
+			tmpl = t.new(name)
 		}
-		_, err = tmpl.Parse(s)
+		_, err = tmpl.parseLocked(s)
+		t.nameSpace.mu.Unlock()
 		if err != nil {
 			return nil, err
 		}
