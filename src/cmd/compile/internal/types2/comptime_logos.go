@@ -62,6 +62,12 @@ func logosComptimePackage() *Package {
 			fn := NewFunc(nopos, pkg, name, NewSignatureType(nil, nil, []*TypeParam{tp}, params, results, false))
 			pkg.Scope().Insert(fn)
 		}
+		addGeneric2 := func(name, tparam1, tparam2 string, params, results *Tuple) {
+			tp1 := NewTypeParam(NewTypeName(nopos, nil, tparam1, nil), logosComptimeAny)
+			tp2 := NewTypeParam(NewTypeName(nopos, nil, tparam2, nil), logosComptimeAny)
+			fn := NewFunc(nopos, pkg, name, NewSignatureType(nil, nil, []*TypeParam{tp1, tp2}, params, results, false))
+			pkg.Scope().Insert(fn)
+		}
 		fieldSlice := NewSlice(fieldNamed)
 		addGeneric("Fields", "T", NewTuple(), NewTuple(NewVar(nopos, pkg, "", fieldSlice)))
 		addGeneric("IsStruct", "T", NewTuple(), NewTuple(NewVar(nopos, pkg, "", Typ[Bool])))
@@ -71,6 +77,9 @@ func logosComptimePackage() *Package {
 		addGeneric("IsPointer", "T", NewTuple(), NewTuple(NewVar(nopos, pkg, "", Typ[Bool])))
 		addGeneric("IsSlice", "T", NewTuple(), NewTuple(NewVar(nopos, pkg, "", Typ[Bool])))
 		addGeneric("IsMap", "T", NewTuple(), NewTuple(NewVar(nopos, pkg, "", Typ[Bool])))
+		addGeneric("IsChan", "T", NewTuple(), NewTuple(NewVar(nopos, pkg, "", Typ[Bool])))
+		addGeneric("IsFunc", "T", NewTuple(), NewTuple(NewVar(nopos, pkg, "", Typ[Bool])))
+		addGeneric("IsBasic", "T", NewTuple(), NewTuple(NewVar(nopos, pkg, "", Typ[Bool])))
 		addGeneric("SizeOf", "T", NewTuple(), NewTuple(NewVar(nopos, pkg, "", Typ[Int])))
 		addGeneric("AlignOf", "T", NewTuple(), NewTuple(NewVar(nopos, pkg, "", Typ[Int])))
 		addGeneric("HasPointers", "T", NewTuple(), NewTuple(NewVar(nopos, pkg, "", Typ[Bool])))
@@ -78,8 +87,13 @@ func logosComptimePackage() *Package {
 		addGeneric("TypeName", "T", NewTuple(), NewTuple(NewVar(nopos, pkg, "", Typ[String])))
 		addGeneric("TypeString", "T", NewTuple(), NewTuple(NewVar(nopos, pkg, "", Typ[String])))
 		addGeneric("PkgPath", "T", NewTuple(), NewTuple(NewVar(nopos, pkg, "", Typ[String])))
+		addGeneric("KindString", "T", NewTuple(), NewTuple(NewVar(nopos, pkg, "", Typ[String])))
 		addGeneric("Comparable", "T", NewTuple(), NewTuple(NewVar(nopos, pkg, "", Typ[Bool])))
 		addGeneric("NumField", "T", NewTuple(), NewTuple(NewVar(nopos, pkg, "", Typ[Int])))
+		addGeneric("Bits", "T", NewTuple(), NewTuple(NewVar(nopos, pkg, "", Typ[Int])))
+		addGeneric2("Implements", "T", "I", NewTuple(), NewTuple(NewVar(nopos, pkg, "", Typ[Bool])))
+		addGeneric2("AssignableTo", "T", "U", NewTuple(), NewTuple(NewVar(nopos, pkg, "", Typ[Bool])))
+		addGeneric2("ConvertibleTo", "T", "U", NewTuple(), NewTuple(NewVar(nopos, pkg, "", Typ[Bool])))
 		addGeneric("TypeOf", "X", NewTuple(), NewTuple(NewVar(nopos, pkg, "", typeNamed)))
 		pkg.Scope().Insert(NewFunc(nopos, pkg, "Error", NewSignatureType(
 			nil, nil, nil,
@@ -99,8 +113,11 @@ func logosComptimeEnsure(imp *Package) {
 	for _, name := range []string{
 		"StructTag", "Type", "Field", "Fields", "Elem",
 		"IsStruct", "IsArray", "IsInterface", "IsPointer", "IsSlice", "IsMap",
+		"IsChan", "IsFunc", "IsBasic",
 		"Len", "SizeOf", "AlignOf", "HasPointers", "HasUnexported",
-		"TypeName", "TypeString", "PkgPath", "Comparable", "NumField",
+		"TypeName", "TypeString", "PkgPath", "KindString",
+		"Comparable", "NumField", "Bits",
+		"Implements", "AssignableTo", "ConvertibleTo",
 		"TypeOf", "Error",
 	} {
 		if imp.Scope().Lookup(name) == nil {

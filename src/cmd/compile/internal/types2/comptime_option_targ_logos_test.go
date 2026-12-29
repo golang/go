@@ -66,6 +66,9 @@ func checkOptionForms[T any]() int {
 	const if comptime.IsArray[[2](int64?)]() {
 		out += 50
 	}
+	const if comptime.AssignableTo[int64?, int64?]() && comptime.ConvertibleTo[int64?, int64?]() && comptime.Implements[error?, error]() {
+		out += 5
+	}
 	const if comptime.TypeOf[int64?]() == comptime.TypeOf[T]() {
 		out += 1
 	}

@@ -83,13 +83,13 @@ func (check *Checker) logosComptimeValueUse(e *syntax.SelectorExpr, obj Object) 
 }
 
 // logosTypeKind answers IsStruct, IsArray, IsInterface, IsPointer, IsSlice,
-// and IsMap in a const-if condition. A concrete X gives an untyped boolean
-// constant. An X that logosComptimeUnknown reports, such as a type parameter,
-// the unbound field type of a const for, or a comptime.Elem over either, even
-// under transparent const-view or read-only wrappers, gives a boolean value
-// that is not a constant: the answer is per instantiation, so the
-// condition is deferred to the copies. It reports false for any other
-// call shape, which the normal check then rejects.
+// IsMap, IsChan, IsFunc, and IsBasic in a const-if condition. A concrete X
+// gives an untyped boolean constant. An X that logosComptimeUnknown reports,
+// such as a type parameter, the unbound field type of a const for, or a
+// comptime.Elem over either, even under transparent const-view or read-only
+// wrappers, gives a boolean value that is not a constant: the answer is per
+// instantiation, so the condition is deferred to the copies. It reports false
+// for any other call shape, which the normal check then rejects.
 func (check *Checker) logosTypeKind(x *operand, call *syntax.CallExpr, name string) bool {
 	idx, ok := call.Fun.(*syntax.IndexExpr)
 	if !ok || len(call.ArgList) != 0 {
@@ -146,6 +146,12 @@ func (check *Checker) logosTypeKind(x *operand, call *syntax.CallExpr, name stri
 			matches = logosComptimeSlice(targ)
 		case "IsMap":
 			matches = logosComptimeMap(targ)
+		case "IsChan":
+			matches = logosComptimeChan(targ)
+		case "IsFunc":
+			matches = logosComptimeFuncType(targ)
+		case "IsBasic":
+			matches = logosComptimeBasic(targ)
 		default:
 			panic("unexpected comptime type-kind predicate")
 		}
