@@ -75,12 +75,12 @@ func Asin(x complex128) complex128 {
 	case math.IsInf(re, 0):
 		return complex(math.Copysign(math.Pi/2, re), math.Copysign(re, im))
 	}
-	ct := complex(-imag(x), real(x)) // i * x
-	xx := x * x
-	x1 := complex(1-real(xx), -imag(xx)) // 1 - x*x
-	x2 := Sqrt(x1)                       // x2 = sqrt(1 - x*x)
-	w := Log(ct + x2)
-	return complex(imag(w), -real(w)) // -i * w
+	a := Sqrt(complex(1-real(x), -imag(x)))
+	b := Sqrt(complex(1+real(x), imag(x)))
+	return complex(
+		math.Atan2(real(x), real(a)*real(b)-imag(a)*imag(b)),
+		math.Asinh(real(a)*imag(b)-imag(a)*real(b)),
+	)
 }
 
 // Asinh returns the inverse hyperbolic sine of x.
@@ -111,9 +111,8 @@ func Asinh(x complex128) complex128 {
 	case math.IsInf(im, 0):
 		return complex(math.Copysign(im, re), math.Copysign(math.Pi/2, im))
 	}
-	xx := x * x
-	x1 := complex(1+real(xx), imag(xx)) // 1 + x*x
-	return Log(x + Sqrt(x1))            // log(x + sqrt(1 + x*x))
+	w := Asin(complex(-imag(x), real(x)))
+	return complex(imag(w), -real(w))
 }
 
 // Complex circular arc cosine

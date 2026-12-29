@@ -1593,3 +1593,62 @@ func BenchmarkTanh(b *testing.B) {
 		Tanh(complex(2.5, 3.5))
 	}
 }
+
+func cComponentsClose(a, b complex128, e float64) bool {
+	return tolerance(real(a), real(b), e) && tolerance(imag(a), imag(b), e)
+}
+
+type extremeTest struct {
+	in, want complex128
+}
+
+func testExtreme(t *testing.T, name string, f func(complex128) complex128, tests []extremeTest, eq func(a, b complex128, e float64) bool) {
+	t.Helper()
+	for _, tt := range tests {
+		if got := f(tt.in); !eq(got, tt.want, 1e-14) {
+			t.Errorf("%s(%g) = %g, want %g", name, tt.in, got, tt.want)
+		}
+	}
+}
+
+func TestAsinExtreme(t *testing.T) {
+	testExtreme(t, "Asin", Asin, []extremeTest{
+		{complex(1e10, 0), complex(1.5707963267948966, 23.7189981105004)},
+		{complex(0, 1e10), complex(0, 23.7189981105004)},
+		{complex(-1e10, 1e-22), complex(-1.5707963267948966, 23.7189981105004)},
+		{complex(463951.2731190531, 0), complex(1.5707963267948966, 13.740681991423106)},
+		{complex(1e300, 1), complex(1.5707963267948966, 691.4686750787736)},
+		{complex(1e-20, 1e-20), complex(1e-20, 1e-20)},
+	}, cComponentsClose)
+}
+
+func TestAcosExtreme(t *testing.T) {
+	testExtreme(t, "Acos", Acos, []extremeTest{
+		{complex(1e10, 0), complex(0, -23.7189981105004)},
+		{complex(-1e10, 1), complex(3.141592653489793, -23.7189981105004)},
+		{complex(1e5, 3), complex(2.9999999992499995e-05, -12.206072645955174)},
+		{complex(-1e150, 1e150), complex(2.356194490192345, -346.4274847199468)},
+		{complex(1e-20, 1e-20), complex(1.5707963267948966, -1e-20)},
+	}, cSoclose)
+}
+
+func TestAsinhExtreme(t *testing.T) {
+	testExtreme(t, "Asinh", Asinh, []extremeTest{
+		{complex(-1e10, 0), complex(-23.7189981105004, 0)},
+		{complex(0, 1e10), complex(23.7189981105004, 1.5707963267948966)},
+		{complex(1e300, 1), complex(691.4686750787736, 1e-300)},
+		{complex(-1e300, -1), complex(-691.4686750787736, -1e-300)},
+		{complex(-1e5, 1e-12), complex(-12.206072645555174, 9.999999999499998e-18)},
+		{complex(1e-20, 1e-20), complex(1e-20, 1e-20)},
+	}, cComponentsClose)
+}
+
+func TestAcoshExtreme(t *testing.T) {
+	testExtreme(t, "Acosh", Acosh, []extremeTest{
+		{complex(1e10, 0), complex(23.7189981105004, 0)},
+		{complex(0, 1e10), complex(23.7189981105004, 1.5707963267948966)},
+		{complex(1e5, 3), complex(12.206072645955174, 2.9999999992499995e-05)},
+		{complex(-1e150, 1e150), complex(346.4274847199468, 2.356194490192345)},
+		{complex(1e-20, 1e-20), complex(1e-20, 1.5707963267948966)},
+	}, cSoclose)
+}
