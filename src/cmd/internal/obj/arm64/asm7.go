@@ -3714,6 +3714,15 @@ func (c *ctxt7) checkShiftAmount(p *obj.Prog, a *obj.Addr) {
 }
 
 func (c *ctxt7) asmout(p *obj.Prog, out []uint32) (count int) {
+	// ZR and SP have the same encoding (31) in a base register field, which
+	// the hardware interprets as SP. Reject ZR as a base register instead of
+	// silently assembling an access relative to SP.
+	if p.From.Type == obj.TYPE_MEM && p.From.Reg == REGZERO {
+		c.ctxt.Diag("cannot use ZR as base register: %v", p)
+	}
+	if p.To.Type == obj.TYPE_MEM && p.To.Reg == REGZERO {
+		c.ctxt.Diag("cannot use ZR as base register: %v", p)
+	}
 	o := c.oplook(p)
 
 	var os [5]uint32

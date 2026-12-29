@@ -579,4 +579,8 @@ TEXT errors(SB),$0
 	VMOVI	$0xFF00FF00FF00FF01, V0                       // ERROR "invalid 64-bit MOVI immediate"
 	VMOVI	$66, V0.D1                                    // ERROR "invalid arrangement"
 	VMOVI	$66, V0.Q1                                    // ERROR "invalid arrangement"
+	MOVD	R0, 8(ZR)                                     // ERROR "cannot use ZR as base register"
+	MOVD	(ZR), R0                                      // ERROR "cannot use ZR as base register"
+	MOVD.P	8(ZR), R0                                     // ERROR "cannot use ZR as base register"
+
 	RET
