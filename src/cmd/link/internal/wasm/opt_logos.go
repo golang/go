@@ -11,8 +11,12 @@ import (
 	"cmd/link/internal/ld"
 	"cmd/link/internal/loader"
 	"cmd/link/internal/sym"
+	"cmp"
 	"encoding/binary"
 	"fmt"
+	"slices"
+	"strings"
+	"unicode/utf8"
 )
 
 var (
@@ -55,6 +59,42 @@ func collectNonZeroRelocs(relocs loader.Relocs) []nonZeroReloc {
 	return out
 }
 
+func isWasmWordOrDot(b byte) bool {
+	return b == '.' || b == '_' || ('0' <= b && b <= '9') || ('A' <= b && b <= 'Z') || ('a' <= b && b <= 'z')
+}
+
+// sanitizeWasmFuncName matches nameRegexp.ReplaceAllString(s, "_") (`[^\w.]`)
+// without invoking the regexp engine, returning s directly with zero allocations
+// when every byte already belongs to `[0-9A-Za-z_.]`.
+func sanitizeWasmFuncName(s string) string {
+	i := 0
+	for i < len(s) && isWasmWordOrDot(s[i]) {
+		i++
+	}
+	if i == len(s) {
+		return s
+	}
+	var b strings.Builder
+	b.Grow(len(s))
+	b.WriteString(s[:i])
+	for j := i; j < len(s); {
+		c := s[j]
+		if c < utf8.RuneSelf {
+			if isWasmWordOrDot(c) {
+				b.WriteByte(c)
+			} else {
+				b.WriteByte('_')
+			}
+			j++
+			continue
+		}
+		_, width := utf8.DecodeRuneInString(s[j:])
+		b.WriteByte('_')
+		j += width
+	}
+	return b.String()
+}
+
 func decodeUlebAt(b []byte, pos int) (val uint64, next int, ok bool) {
 	shift := uint(0)
 	for pos < len(b) && shift < 64 {
@@ -91,26 +131,69 @@ func decodeSlebAt(b []byte, pos int) (val int64, next int, ok bool) {
 // start bitmap plus ordered instruction start offsets. Returns nil on any
 // unrecognized encoding.
 func parseWasmInstStarts(P []byte, rels []nonZeroReloc) ([]bool, []int32) {
-	if len(P) < 2 || P[len(P)-1] != 0x0b {
-		return nil, nil
-	}
-	relAt := make(map[int]objabi.RelocType, len(rels))
-	for _, r := range rels {
-		relAt[int(r.off)] = r.typ
-	}
-	nDecls, pos, ok := decodeUlebAt(P, 0)
+	isStart, starts, ok := parseWasmInstStartsInto(P, rels, nil, nil)
 	if !ok {
 		return nil, nil
+	}
+	return isStart, starts
+}
+
+func parseWasmInstStartsInto(P []byte, rels []nonZeroReloc, isStartBuf []bool, startsBuf []int32) ([]bool, []int32, bool) {
+	if len(P) < 2 || P[len(P)-1] != 0x0b {
+		return isStartBuf, startsBuf[:0], false
+	}
+	orderedRels := rels
+	for i := 1; i < len(rels); i++ {
+		if rels[i].off < rels[i-1].off {
+			orderedRels = slices.Clone(rels)
+			slices.SortStableFunc(orderedRels, func(a, b nonZeroReloc) int {
+				return cmp.Compare(a.off, b.off)
+			})
+			break
+		}
+	}
+
+	nDecls, pos, ok := decodeUlebAt(P, 0)
+	if !ok {
+		return isStartBuf, startsBuf[:0], false
 	}
 	for i := uint64(0); i < nDecls; i++ {
 		_, pos, ok = decodeUlebAt(P, pos)
 		if !ok || pos >= len(P) {
-			return nil, nil
+			return isStartBuf, startsBuf[:0], false
 		}
 		pos++ // valtype
 	}
-	isStart := make([]bool, len(P))
-	starts := make([]int32, 0, len(P)/2)
+
+	var isStart []bool
+	if cap(isStartBuf) < len(P) {
+		isStart = make([]bool, len(P))
+	} else {
+		isStart = isStartBuf[:len(P)]
+		clear(isStart)
+	}
+	var starts []int32
+	if cap(startsBuf) < len(P)/2 {
+		starts = make([]int32, 0, len(P)/2)
+	} else {
+		starts = startsBuf[:0]
+	}
+
+	relIdx := 0
+	relTypeAt := func(off int32) (objabi.RelocType, bool) {
+		for relIdx < len(orderedRels) && orderedRels[relIdx].off < off {
+			relIdx++
+		}
+		found := false
+		var typ objabi.RelocType
+		for relIdx < len(orderedRels) && orderedRels[relIdx].off == off {
+			typ = orderedRels[relIdx].typ
+			found = true
+			relIdx++
+		}
+		return typ, found
+	}
+
 	for pos < len(P) {
 		isStart[pos] = true
 		starts = append(starts, int32(pos))
@@ -119,78 +202,78 @@ func parseWasmInstStarts(P []byte, rels []nonZeroReloc) ([]bool, []int32) {
 		switch {
 		case op == 0x02 || op == 0x03 || op == 0x04: // block, loop, if
 			if pos >= len(P) {
-				return nil, nil
+				return isStart, starts[:0], false
 			}
 			pos++
 		case op == 0x0c || op == 0x0d || (op >= 0x20 && op <= 0x24): // br, br_if, local/global
 			_, pos, ok = decodeUlebAt(P, pos)
 			if !ok {
-				return nil, nil
+				return isStart, starts[:0], false
 			}
 		case op == 0x0e: // br_table
 			cnt, p2, ok2 := decodeUlebAt(P, pos)
 			if !ok2 {
-				return nil, nil
+				return isStart, starts[:0], false
 			}
 			pos = p2
 			for k := uint64(0); k <= cnt; k++ {
 				_, pos, ok = decodeUlebAt(P, pos)
 				if !ok {
-					return nil, nil
+					return isStart, starts[:0], false
 				}
 			}
 		case op == 0x10: // call
-			if rt, has := relAt[pos]; has && (rt == objabi.R_CALL || rt == objabi.R_WASMIMPORT) {
+			if rt, has := relTypeAt(int32(pos)); has && (rt == objabi.R_CALL || rt == objabi.R_WASMIMPORT) {
 				// 0 bytes in P before relocation expansion
 			} else {
 				_, pos, ok = decodeUlebAt(P, pos)
 				if !ok {
-					return nil, nil
+					return isStart, starts[:0], false
 				}
 			}
 		case op == 0x11: // call_indirect
 			_, pos, ok = decodeUlebAt(P, pos)
 			if !ok || pos >= len(P) {
-				return nil, nil
+				return isStart, starts[:0], false
 			}
 			pos++ // tableidx
 		case op >= 0x28 && op <= 0x3e: // scalar load/store
 			_, pos, ok = decodeUlebAt(P, pos)
 			if !ok {
-				return nil, nil
+				return isStart, starts[:0], false
 			}
 			_, pos, ok = decodeUlebAt(P, pos)
 			if !ok {
-				return nil, nil
+				return isStart, starts[:0], false
 			}
 		case op == 0x3f || op == 0x40: // memory.size, memory.grow
 			if pos >= len(P) {
-				return nil, nil
+				return isStart, starts[:0], false
 			}
 			pos++
 		case op == 0x41 || op == 0x42: // i32.const, i64.const
-			if rt, has := relAt[pos]; has && (rt == objabi.R_ADDR || rt == objabi.R_WASMADDR32) {
+			if rt, has := relTypeAt(int32(pos)); has && (rt == objabi.R_ADDR || rt == objabi.R_WASMADDR32) {
 				// 0 bytes in P before relocation expansion
 			} else {
 				_, pos, ok = decodeSlebAt(P, pos)
 				if !ok {
-					return nil, nil
+					return isStart, starts[:0], false
 				}
 			}
 		case op == 0x43: // f32.const
 			pos += 4
 			if pos > len(P) {
-				return nil, nil
+				return isStart, starts[:0], false
 			}
 		case op == 0x44: // f64.const
 			pos += 8
 			if pos > len(P) {
-				return nil, nil
+				return isStart, starts[:0], false
 			}
 		case op == 0xfc:
 			sub, p2, ok2 := decodeUlebAt(P, pos)
 			if !ok2 {
-				return nil, nil
+				return isStart, starts[:0], false
 			}
 			pos = p2
 			switch {
@@ -200,35 +283,35 @@ func parseWasmInstStarts(P []byte, rels []nonZeroReloc) ([]bool, []int32) {
 			case sub == 11: // memory.fill
 				pos++
 			default:
-				return nil, nil
+				return isStart, starts[:0], false
 			}
 			if pos > len(P) {
-				return nil, nil
+				return isStart, starts[:0], false
 			}
 		case op == 0xfd:
 			sub, p2, ok2 := decodeUlebAt(P, pos)
 			if !ok2 {
-				return nil, nil
+				return isStart, starts[:0], false
 			}
 			pos = p2
 			switch {
 			case sub <= 11 || sub == 92 || sub == 93: // v128 load/store
 				_, pos, ok = decodeUlebAt(P, pos)
 				if !ok {
-					return nil, nil
+					return isStart, starts[:0], false
 				}
 				_, pos, ok = decodeUlebAt(P, pos)
 				if !ok {
-					return nil, nil
+					return isStart, starts[:0], false
 				}
 			case sub >= 84 && sub <= 91: // v128 load/store lane
 				_, pos, ok = decodeUlebAt(P, pos)
 				if !ok {
-					return nil, nil
+					return isStart, starts[:0], false
 				}
 				_, pos, ok = decodeUlebAt(P, pos)
 				if !ok || pos >= len(P) {
-					return nil, nil
+					return isStart, starts[:0], false
 				}
 				pos++
 			case sub == 12 || sub == 13: // v128.const, i8x16.shuffle
@@ -236,22 +319,22 @@ func parseWasmInstStarts(P []byte, rels []nonZeroReloc) ([]bool, []int32) {
 			case sub >= 21 && sub <= 34: // extract/replace lane
 				_, pos, ok = decodeUlebAt(P, pos)
 				if !ok {
-					return nil, nil
+					return isStart, starts[:0], false
 				}
 			}
 			if pos > len(P) {
-				return nil, nil
+				return isStart, starts[:0], false
 			}
 		case op == 0x00 || op == 0x01 || op == 0x05 || op == 0x0b || op == 0x0f || op == 0x1a || op == 0x1b || (op >= 0x45 && op <= 0xc4):
 			// 0 immediates
 		default:
-			return nil, nil
+			return isStart, starts[:0], false
 		}
 	}
 	if pos != len(P) {
-		return nil, nil
+		return isStart, starts[:0], false
 	}
-	return isStart, starts
+	return isStart, starts, true
 }
 
 // argStorePush describes one pure `[global.get 0; <push i64>; i64.store 3 <off>]`
@@ -352,15 +435,18 @@ func buildAndOptimizeWasmFuncs(
 ) (codeFns []*wasmFunc, elemFuncIdx []uint32, buildid []byte) {
 	numReal := len(ctxt.Textp)
 	numImports := len(hostImports)
+	keepNames := !*ld.FlagS
 
 	if stackSwitch {
 		fns := make([]*wasmFunc, numReal)
 		elemIdx := make([]uint32, numReal)
+		var wfn bytes.Buffer
 		for i, fn := range ctxt.Textp {
-			wfn := new(bytes.Buffer)
-			if ldr.SymName(fn) == "go:buildid" {
-				writeUleb128(wfn, 0)
-				writeI32Const(wfn, 0)
+			wfn.Reset()
+			rawName := ldr.SymName(fn)
+			if rawName == "go:buildid" {
+				writeUleb128(&wfn, 0)
+				writeI32Const(&wfn, 0)
 				wfn.WriteByte(0x0b)
 				buildid = ldr.Data(fn)
 			} else {
@@ -377,18 +463,18 @@ func buildAndOptimizeWasmFuncs(
 					rs := r.Sym()
 					switch r.Type() {
 					case objabi.R_ADDR:
-						writeSleb128(wfn, ldr.SymValue(rs)+r.Add())
+						writeSleb128(&wfn, ldr.SymValue(rs)+r.Add())
 					case objabi.R_WASMADDR32:
 						addr := ldr.SymValue(rs) + r.Add()
 						if ldr.SymType(rs).IsText() || addr < -1<<31 || addr > 1<<31-1 {
 							ldr.Errorf(fn, "R_WASMADDR32 target %s+%d (%#x) out of 32-bit data range", ldr.SymName(rs), r.Add(), addr)
 							continue
 						}
-						writeSleb128(wfn, addr)
+						writeSleb128(&wfn, addr)
 					case objabi.R_CALL:
-						writeUleb128(wfn, uint64(int64(numImports)+ldr.SymValue(rs)>>16-funcValueOffset))
+						writeUleb128(&wfn, uint64(int64(numImports)+ldr.SymValue(rs)>>16-funcValueOffset))
 					case objabi.R_WASMIMPORT:
-						writeUleb128(wfn, uint64(hostImportMap[rs]))
+						writeUleb128(&wfn, uint64(hostImportMap[rs]))
 					default:
 						ldr.Errorf(fn, "bad reloc type %d (%s)", r.Type(), sym.RelocName(ctxt.Arch, r.Type()))
 					}
@@ -396,8 +482,11 @@ func buildAndOptimizeWasmFuncs(
 				wfn.Write(P[off:])
 			}
 			typ := resolveWasmFuncType(ldr, fn, types)
-			name := nameRegexp.ReplaceAllString(ldr.SymName(fn), "_")
-			fns[i] = &wasmFunc{Name: name, Type: typ, Code: wfn.Bytes()}
+			var name string
+			if keepNames {
+				name = sanitizeWasmFuncName(rawName)
+			}
+			fns[i] = &wasmFunc{Name: name, Type: typ, Code: bytes.Clone(wfn.Bytes())}
 			elemIdx[i] = uint32(numImports + i)
 		}
 		return fns, elemIdx, buildid
@@ -449,6 +538,9 @@ func buildAndOptimizeWasmFuncs(
 	nilCnt := 0
 	indCnt := 0
 
+	var isStartScratch []bool
+	var startsScratch []int32
+
 	for i, fn := range ctxt.Textp {
 		if ldr.SymName(fn) == "go:buildid" {
 			continue
@@ -456,10 +548,14 @@ func buildAndOptimizeWasmFuncs(
 		P := ldr.Data(fn)
 		rels := collectNonZeroRelocs(ldr.Relocs(fn))
 		allRelocs[i] = rels
-		isStart, starts := parseWasmInstStarts(P, rels)
-		startIdxMap := make(map[int32]int, len(starts))
-		for idx, off := range starts {
-			startIdxMap[off] = idx
+
+		var parseOK bool
+		isStartScratch, startsScratch, parseOK = parseWasmInstStartsInto(P, rels, isStartScratch, startsScratch)
+		var isStart []bool
+		var starts []int32
+		if parseOK {
+			isStart = isStartScratch
+			starts = startsScratch
 		}
 
 		var sites []sitePlan
@@ -485,7 +581,7 @@ func buildAndOptimizeWasmFuncs(
 
 			// Attempt 1..4-arg fusion on standard direct calls when instruction starts are verified.
 			if kind == siteDirectCall && isStart != nil {
-				if sIdx, ok := startIdxMap[sOff]; ok {
+				if sIdx, ok := slices.BinarySearch(starts, sOff); ok {
 					var rev [4]argStorePush
 					nRev := 0
 					curSIdx := sIdx
@@ -594,6 +690,9 @@ func buildAndOptimizeWasmFuncs(
 
 	var helpers []*irFunc
 	addHelper := func(name string, sig *wasmFuncType, chunks [][]byte, targets []int) int {
+		if !keepNames {
+			name = ""
+		}
 		id := numReal + len(helpers)
 		helpers = append(helpers, &irFunc{
 			name:    name,
@@ -733,9 +832,14 @@ func buildAndOptimizeWasmFuncs(
 
 	// Pass 2: emit allIR using sites, rets, and remaining relocations in monotonic offset order.
 	allIR := make([]*irFunc, numReal+len(helpers))
+	var cur bytes.Buffer
 	for i, fn := range ctxt.Textp {
-		name := nameRegexp.ReplaceAllString(ldr.SymName(fn), "_")
-		if ldr.SymName(fn) == "go:buildid" {
+		rawName := ldr.SymName(fn)
+		var name string
+		if keepNames {
+			name = sanitizeWasmFuncName(rawName)
+		}
+		if rawName == "go:buildid" {
 			wfn := new(bytes.Buffer)
 			writeUleb128(wfn, 0)
 			writeI32Const(wfn, 0)
@@ -750,9 +854,23 @@ func buildAndOptimizeWasmFuncs(
 		sites := fnSites[i]
 		rets := fnRets[i]
 
+		estTargets := len(sites) + len(rets) + 1
+		chunkArena := make([]byte, 0, len(P)+16)
 		var chunks [][]byte
 		var targets []int
-		cur := new(bytes.Buffer)
+		if estTargets > 1 {
+			chunks = make([][]byte, 0, estTargets+1)
+			targets = make([]int, 0, estTargets)
+		}
+		flushChunk := func() {
+			start := len(chunkArena)
+			chunkArena = append(chunkArena, cur.Bytes()...)
+			end := len(chunkArena)
+			chunks = append(chunks, chunkArena[start:end:end])
+			cur.Reset()
+		}
+
+		cur.Reset()
 		off := int32(0)
 		si := 0
 		rti := 0
@@ -769,21 +887,20 @@ func buildAndOptimizeWasmFuncs(
 				off = r.off
 				switch r.typ {
 				case objabi.R_ADDR:
-					writeSleb128(cur, ldr.SymValue(r.sym)+r.add)
+					writeSleb128(&cur, ldr.SymValue(r.sym)+r.add)
 				case objabi.R_WASMADDR32:
 					addr := ldr.SymValue(r.sym) + r.add
 					if ldr.SymType(r.sym).IsText() || addr < -1<<31 || addr > 1<<31-1 {
 						ldr.Errorf(fn, "R_WASMADDR32 target %s+%d (%#x) out of 32-bit data range", ldr.SymName(r.sym), r.add, addr)
 					} else {
-						writeSleb128(cur, addr)
+						writeSleb128(&cur, addr)
 					}
 				case objabi.R_CALL:
 					tIdx := int(ldr.SymValue(r.sym)>>16 - funcValueOffset)
-					chunks = append(chunks, bytes.Clone(cur.Bytes()))
-					cur.Reset()
+					flushChunk()
 					targets = append(targets, tIdx)
 				case objabi.R_WASMIMPORT:
-					writeUleb128(cur, uint64(hostImportMap[r.sym]))
+					writeUleb128(&cur, uint64(hostImportMap[r.sym]))
 				default:
 					ldr.Errorf(fn, "bad reloc type %d (%s)", r.typ, sym.RelocName(ctxt.Arch, r.typ))
 				}
@@ -808,8 +925,7 @@ func buildAndOptimizeWasmFuncs(
 				emitPlainRelocsUpTo(rp.startOff)
 				cur.Write(P[off:rp.startOff])
 				cur.WriteByte(0x10) // call $ret0_N
-				chunks = append(chunks, bytes.Clone(cur.Bytes()))
-				cur.Reset()
+				flushChunk()
 				targets = append(targets, hIdx)
 				cur.WriteByte(0x0f) // return
 				off = rp.endOff
@@ -828,13 +944,12 @@ func buildAndOptimizeWasmFuncs(
 					depth, _, _ := decodeUlebAt(P, int(rels[sp.addrRelIdx+1].off)+1)
 					cur.Write(P[off:sp.startOff])
 					cur.WriteByte(0x42)
-					writeSleb128(cur, ldr.SymValue(rAddr.sym)+rAddr.add)
+					writeSleb128(&cur, ldr.SymValue(rAddr.sym)+rAddr.add)
 					cur.WriteByte(0x10)
-					chunks = append(chunks, bytes.Clone(cur.Bytes()))
-					cur.Reset()
+					flushChunk()
 					targets = append(targets, msNoCtxtHelper)
 					cur.WriteByte(0x0d)
-					writeUleb128(cur, depth-1)
+					writeUleb128(&cur, depth-1)
 					emitted = true
 				}
 			case siteMsCtxt:
@@ -842,13 +957,12 @@ func buildAndOptimizeWasmFuncs(
 					depth, _, _ := decodeUlebAt(P, int(rels[sp.addrRelIdx+1].off)+1)
 					cur.Write(P[off:sp.startOff])
 					cur.WriteByte(0x42)
-					writeSleb128(cur, ldr.SymValue(rAddr.sym)+rAddr.add)
+					writeSleb128(&cur, ldr.SymValue(rAddr.sym)+rAddr.add)
 					cur.WriteByte(0x10)
-					chunks = append(chunks, bytes.Clone(cur.Bytes()))
-					cur.Reset()
+					flushChunk()
 					targets = append(targets, msCtxtHelper)
 					cur.WriteByte(0x0d)
-					writeUleb128(cur, depth-1)
+					writeUleb128(&cur, depth-1)
 					emitted = true
 				}
 			case siteNilCheck:
@@ -856,33 +970,30 @@ func buildAndOptimizeWasmFuncs(
 					depth, _, _ := decodeUlebAt(P, int(rels[sp.addrRelIdx+1].off)+1)
 					cur.Write(P[off:sp.startOff])
 					cur.WriteByte(0x42)
-					writeSleb128(cur, ldr.SymValue(rAddr.sym)+rAddr.add)
+					writeSleb128(&cur, ldr.SymValue(rAddr.sym)+rAddr.add)
 					cur.WriteByte(0x10)
-					chunks = append(chunks, bytes.Clone(cur.Bytes()))
-					cur.Reset()
+					flushChunk()
 					targets = append(targets, nilHelper)
 					cur.WriteByte(0x0d)
-					writeUleb128(cur, depth-1)
+					writeUleb128(&cur, depth-1)
 					emitted = true
 				}
 			case siteDirectNoresume:
 				if hIdx, ok := noresHelper[sp.tgtIdx]; ok {
 					cur.Write(P[off:sp.startOff])
 					cur.WriteByte(0x42)
-					writeSleb128(cur, ldr.SymValue(rAddr.sym)+rAddr.add)
+					writeSleb128(&cur, ldr.SymValue(rAddr.sym)+rAddr.add)
 					cur.WriteByte(0x10)
-					chunks = append(chunks, bytes.Clone(cur.Bytes()))
-					cur.Reset()
+					flushChunk()
 					targets = append(targets, hIdx)
 					emitted = true
 				} else if callNrElemHelper >= 0 {
 					cur.Write(P[off:sp.startOff])
-					writeI32Const(cur, int32(funcValueOffset+sp.tgtIdx))
+					writeI32Const(&cur, int32(funcValueOffset+sp.tgtIdx))
 					cur.WriteByte(0x42)
-					writeSleb128(cur, ldr.SymValue(rAddr.sym)+rAddr.add)
+					writeSleb128(&cur, ldr.SymValue(rAddr.sym)+rAddr.add)
 					cur.WriteByte(0x10)
-					chunks = append(chunks, bytes.Clone(cur.Bytes()))
-					cur.Reset()
+					flushChunk()
 					targets = append(targets, callNrElemHelper)
 					emitted = true
 				}
@@ -891,26 +1002,24 @@ func buildAndOptimizeWasmFuncs(
 				if hIdx, ok := directHelpers[k][sp.tgtIdx]; ok {
 					cur.Write(P[off:sp.startOff])
 					for j := 0; j < k; j++ {
-						emitArgPush(cur, ldr, sp.args[j], rels)
+						emitArgPush(&cur, ldr, sp.args[j], rels)
 					}
 					cur.WriteByte(0x42)
-					writeSleb128(cur, ldr.SymValue(rAddr.sym)+rAddr.add)
+					writeSleb128(&cur, ldr.SymValue(rAddr.sym)+rAddr.add)
 					cur.WriteByte(0x10)
-					chunks = append(chunks, bytes.Clone(cur.Bytes()))
-					cur.Reset()
+					flushChunk()
 					targets = append(targets, hIdx)
 					emitted = true
 				} else if eHelper := callElemHelpers[k]; eHelper >= 0 {
 					cur.Write(P[off:sp.startOff])
 					for j := 0; j < k; j++ {
-						emitArgPush(cur, ldr, sp.args[j], rels)
+						emitArgPush(&cur, ldr, sp.args[j], rels)
 					}
-					writeI32Const(cur, int32(funcValueOffset+sp.tgtIdx))
+					writeI32Const(&cur, int32(funcValueOffset+sp.tgtIdx))
 					cur.WriteByte(0x42)
-					writeSleb128(cur, ldr.SymValue(rAddr.sym)+rAddr.add)
+					writeSleb128(&cur, ldr.SymValue(rAddr.sym)+rAddr.add)
 					cur.WriteByte(0x10)
-					chunks = append(chunks, bytes.Clone(cur.Bytes()))
-					cur.Reset()
+					flushChunk()
 					targets = append(targets, eHelper)
 					emitted = true
 				}
@@ -918,10 +1027,9 @@ func buildAndOptimizeWasmFuncs(
 				if indHelper >= 0 {
 					cur.Write(P[off:sp.startOff])
 					cur.WriteByte(0x42)
-					writeSleb128(cur, ldr.SymValue(rAddr.sym)+rAddr.add)
+					writeSleb128(&cur, ldr.SymValue(rAddr.sym)+rAddr.add)
 					cur.WriteByte(0x10)
-					chunks = append(chunks, bytes.Clone(cur.Bytes()))
-					cur.Reset()
+					flushChunk()
 					targets = append(targets, indHelper)
 					emitted = true
 				}
@@ -941,7 +1049,11 @@ func buildAndOptimizeWasmFuncs(
 
 		emitPlainRelocsUpTo(int32(len(P)))
 		cur.Write(P[off:])
-		chunks = append(chunks, bytes.Clone(cur.Bytes()))
+		if len(chunks) == 0 {
+			chunks = [][]byte{bytes.Clone(cur.Bytes())}
+		} else {
+			flushChunk()
+		}
 		allIR[i] = &irFunc{name: name, typ: fnTypes[i], chunks: chunks, targets: targets}
 	}
 	for i, h := range helpers {
@@ -951,14 +1063,15 @@ func buildAndOptimizeWasmFuncs(
 	// Pass 3: multi-pass Identical Code Folding (ICF) over allIR.
 	totalIR := len(allIR)
 	canon := make([]int, totalIR)
+	nextCanon := make([]int, totalIR)
 	for i := range canon {
 		canon[i] = i
 	}
-	keyBuf := new(bytes.Buffer)
+	var keyBuf bytes.Buffer
 	var hdr [4]byte
+	seen := make(map[string]int, totalIR)
 	for iter := 0; iter < 3; iter++ {
-		seen := make(map[string]int, totalIR)
-		nextCanon := make([]int, totalIR)
+		clear(seen)
 		uniqueCnt := 0
 		for i, fn := range allIR {
 			keyBuf.Reset()
@@ -966,16 +1079,16 @@ func buildAndOptimizeWasmFuncs(
 			keyBuf.Write(hdr[:])
 			for k, t := range fn.targets {
 				keyBuf.Write(fn.chunks[k])
-				writeUleb128(keyBuf, uint64(numImports+canon[t]))
+				writeUleb128(&keyBuf, uint64(numImports+canon[t]))
 			}
 			keyBuf.Write(fn.chunks[len(fn.targets)])
-			key := keyBuf.String()
-			if cIdx, ok := seen[key]; ok {
+			kb := keyBuf.Bytes()
+			if cIdx, ok := seen[string(kb)]; ok {
 				nextCanon[i] = cIdx
 			} else {
 				cIdx = uniqueCnt
 				uniqueCnt++
-				seen[key] = cIdx
+				seen[string(kb)] = cIdx
 				nextCanon[i] = cIdx
 			}
 		}
@@ -986,7 +1099,7 @@ func buildAndOptimizeWasmFuncs(
 				break
 			}
 		}
-		canon = nextCanon
+		canon, nextCanon = nextCanon, canon
 		if !changed {
 			break
 		}
@@ -999,21 +1112,22 @@ func buildAndOptimizeWasmFuncs(
 		}
 	}
 	codeFns = make([]*wasmFunc, numUnique)
+	var body bytes.Buffer
 	for i, fn := range allIR {
 		cIdx := canon[i]
 		if codeFns[cIdx] != nil {
 			continue
 		}
-		body := new(bytes.Buffer)
+		body.Reset()
 		for k, t := range fn.targets {
 			body.Write(fn.chunks[k])
-			writeUleb128(body, uint64(numImports+canon[t]))
+			writeUleb128(&body, uint64(numImports+canon[t]))
 		}
 		body.Write(fn.chunks[len(fn.targets)])
 		codeFns[cIdx] = &wasmFunc{
 			Name: fn.name,
 			Type: fn.typ,
-			Code: body.Bytes(),
+			Code: bytes.Clone(body.Bytes()),
 		}
 	}
 

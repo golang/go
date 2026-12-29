@@ -9,6 +9,9 @@ import (
 	"compress/flate"
 	"encoding/binary"
 	"io"
+	"runtime"
+	"sync"
+	"sync/atomic"
 
 	"cmd/link/internal/ld"
 	"cmd/link/internal/loader"
@@ -21,10 +24,210 @@ const (
 	wasmPackEntrySize = 16 + 2*wasmPackMaxChunks // 272 bytes
 )
 
-// packWasmDataSects losslessly compresses .gopclntab and .types in 64 KiB
-// raw DEFLATE blocks packed at the high end of each section's linear-memory
-// range, leaving leading zero gaps omitted from the Wasm Data section and
-// verifying bit-for-bit in-place startup unpacking at link time.
+type wasmPackWorker struct {
+	zw      *flate.Writer
+	zr      io.ReadCloser
+	compBuf bytes.Buffer
+	srcRdr  bytes.Reader
+	stdOut  [wasmPackChunkSize]byte
+	mirOut  [wasmPackChunkSize]byte
+	litCnt  [16]uint16
+	distCnt [16]uint16
+	clCnt   [16]uint16
+	litSym  [288]uint16
+	distSym [32]uint16
+	clSym   [19]uint16
+	lens    [320]uint8
+}
+
+var wasmPackWorkerPool = sync.Pool{
+	New: func() any {
+		return new(wasmPackWorker)
+	},
+}
+
+func acquireWasmPackWorker() *wasmPackWorker {
+	return wasmPackWorkerPool.Get().(*wasmPackWorker)
+}
+
+func releaseWasmPackWorker(w *wasmPackWorker) {
+	w.compBuf.Reset()
+	w.srcRdr.Reset(nil)
+	wasmPackWorkerPool.Put(w)
+}
+
+func (w *wasmPackWorker) deflateBest(raw []byte) []byte {
+	w.compBuf.Reset()
+	if w.zw == nil {
+		zw, err := flate.NewWriter(&w.compBuf, flate.BestCompression)
+		if err != nil {
+			return nil
+		}
+		w.zw = zw
+	} else {
+		w.zw.Reset(&w.compBuf)
+	}
+	if _, err := w.zw.Write(raw); err != nil {
+		return nil
+	}
+	if err := w.zw.Close(); err != nil {
+		return nil
+	}
+	return w.compBuf.Bytes()
+}
+
+func (w *wasmPackWorker) verifyInflate(comp, expected []byte) bool {
+	expLen := len(expected)
+	if expLen > wasmPackChunkSize {
+		return verifyRuntimeInflateFallback(comp, expected)
+	}
+	w.srcRdr.Reset(comp)
+	if w.zr == nil {
+		w.zr = flate.NewReader(&w.srcRdr)
+	} else if rst, ok := w.zr.(flate.Resetter); ok {
+		if err := rst.Reset(&w.srcRdr, nil); err != nil {
+			return false
+		}
+	} else {
+		w.zr = flate.NewReader(&w.srcRdr)
+	}
+	if expLen > 0 {
+		n, err := io.ReadFull(w.zr, w.stdOut[:expLen])
+		if n != expLen || (err != nil && err != io.ErrUnexpectedEOF) {
+			_ = w.zr.Close()
+			return false
+		}
+	}
+	var extra [1]byte
+	nExtra, errEOF := w.zr.Read(extra[:])
+	closeErr := w.zr.Close()
+	if nExtra != 0 || errEOF != io.EOF || closeErr != nil {
+		return false
+	}
+	if !bytes.Equal(w.stdOut[:expLen], expected) {
+		return false
+	}
+
+	gotMir, ok := runtimeInflateMirrorScratch(
+		w.mirOut[:0],
+		comp,
+		expLen,
+		&w.litCnt,
+		&w.distCnt,
+		&w.clCnt,
+		&w.litSym,
+		&w.distSym,
+		&w.clSym,
+		&w.lens,
+	)
+	return ok && bytes.Equal(gotMir, expected)
+}
+
+func (w *wasmPackWorker) compressAndVerifyChunk(raw []byte) []byte {
+	comp := w.deflateBest(raw)
+	if len(comp) == 0 || len(comp)+32 >= len(raw) || len(comp) > 0xffff {
+		return nil
+	}
+	if !w.verifyInflate(comp, raw) {
+		return nil
+	}
+	return bytes.Clone(comp)
+}
+
+// packWasmSectionBytes compresses a single section buffer in 64 KiB raw DEFLATE
+// chunks across bounded worker goroutines and verifies full in-place startup
+// unpacking before returning the packed image.
+func packWasmSectionBytes(orig []byte) (packed []byte, origLen, compStart, nChunks int, chunkLens []uint16, ok bool) {
+	origLen = len(orig)
+	for origLen > 0 && orig[origLen-1] == 0 {
+		origLen--
+	}
+	if origLen < 512 {
+		return nil, 0, 0, 0, nil, false
+	}
+	nChunks = (origLen + wasmPackChunkSize - 1) / wasmPackChunkSize
+	if nChunks > wasmPackMaxChunks {
+		return nil, 0, 0, 0, nil, false
+	}
+
+	chunks := make([][]byte, nChunks)
+	chunkLens = make([]uint16, nChunks)
+
+	workers := min(nChunks, max(1, runtime.GOMAXPROCS(0)))
+	if workers == 1 {
+		w := acquireWasmPackWorker()
+		for k := 0; k < nChunks; k++ {
+			start := k * wasmPackChunkSize
+			end := min(start+wasmPackChunkSize, origLen)
+			raw := orig[start:end]
+			if comp := w.compressAndVerifyChunk(raw); comp != nil {
+				chunks[k] = comp
+				chunkLens[k] = uint16(len(comp))
+			} else {
+				chunks[k] = raw
+			}
+		}
+		releaseWasmPackWorker(w)
+	} else {
+		var next atomic.Int32
+		var wg sync.WaitGroup
+		wg.Add(workers)
+		for range workers {
+			go func() {
+				defer wg.Done()
+				w := acquireWasmPackWorker()
+				defer releaseWasmPackWorker(w)
+				for {
+					k := int(next.Add(1) - 1)
+					if k >= nChunks {
+						return
+					}
+					start := k * wasmPackChunkSize
+					end := min(start+wasmPackChunkSize, origLen)
+					raw := orig[start:end]
+					if comp := w.compressAndVerifyChunk(raw); comp != nil {
+						chunks[k] = comp
+						chunkLens[k] = uint16(len(comp))
+					} else {
+						chunks[k] = raw
+					}
+				}
+			}()
+		}
+		wg.Wait()
+	}
+
+	totalEnc := 0
+	anyCompressed := false
+	for k := 0; k < nChunks; k++ {
+		totalEnc += len(chunks[k])
+		if chunkLens[k] != 0 {
+			anyCompressed = true
+		}
+	}
+	if !anyCompressed || totalEnc+256 >= origLen {
+		return nil, 0, 0, 0, nil, false
+	}
+
+	compStart = origLen - totalEnc
+	packed = make([]byte, len(orig))
+	pos := compStart
+	for _, ch := range chunks {
+		pos += copy(packed[pos:], ch)
+	}
+	if pos != origLen {
+		return nil, 0, 0, 0, nil, false
+	}
+	if !simulateInPlaceUnpack(packed, orig, origLen, compStart, chunkLens) {
+		return nil, 0, 0, 0, nil, false
+	}
+	return packed, origLen, compStart, nChunks, chunkLens, true
+}
+
+// packWasmDataSects losslessly compresses .gopclntab, .types, and .noptrdata in
+// 64 KiB raw DEFLATE blocks packed at the high end of each section's
+// linear-memory range, leaving leading zero gaps omitted from the Wasm Data
+// section and verifying bit-for-bit in-place startup unpacking at link time.
 func packWasmDataSects(ctxt *ld.Link, ldr *loader.Loader) {
 	if !logosWasmPackDataEnabled() {
 		return
@@ -84,60 +287,9 @@ func packWasmDataSects(ctxt *ld.Link, ldr *loader.Loader) {
 		if dsIdx < 0 || dsIdx == packSectIdx {
 			continue
 		}
-		orig := dataSects[dsIdx].data
-		origLen := len(orig)
-		for origLen > 0 && orig[origLen-1] == 0 {
-			origLen--
-		}
-		if origLen < 512 {
-			continue
-		}
-		nChunks := (origLen + wasmPackChunkSize - 1) / wasmPackChunkSize
-		if nChunks > wasmPackMaxChunks {
-			continue
-		}
 
-		chunks := make([][]byte, nChunks)
-		chunkLens := make([]uint16, nChunks)
-		totalEnc := 0
-		anyCompressed := false
-
-		for k := 0; k < nChunks; k++ {
-			start := k * wasmPackChunkSize
-			end := start + wasmPackChunkSize
-			if end > origLen {
-				end = origLen
-			}
-			raw := orig[start:end]
-			comp := deflateRawBest(raw)
-			if len(comp) > 0 && len(comp)+32 < len(raw) && len(comp) <= 0xffff && verifyRuntimeInflate(comp, raw) {
-				chunks[k] = comp
-				chunkLens[k] = uint16(len(comp))
-				totalEnc += len(comp)
-				anyCompressed = true
-			} else {
-				chunks[k] = raw
-				chunkLens[k] = 0
-				totalEnc += len(raw)
-			}
-		}
-
-		if !anyCompressed || totalEnc+256 >= origLen {
-			continue
-		}
-
-		compStart := origLen - totalEnc
-		packed := make([]byte, len(orig))
-		pos := compStart
-		for _, ch := range chunks {
-			pos += copy(packed[pos:], ch)
-		}
-		if pos != origLen {
-			continue
-		}
-
-		// Full in-place section simulation before committing.
-		if !simulateInPlaceUnpack(packed, orig, origLen, compStart, chunkLens) {
+		packed, origLen, compStart, nChunks, chunkLens, ok := packWasmSectionBytes(dataSects[dsIdx].data)
+		if !ok {
 			continue
 		}
 
@@ -159,23 +311,16 @@ func packWasmDataSects(ctxt *ld.Link, ldr *loader.Loader) {
 }
 
 func deflateRawBest(raw []byte) []byte {
-	var buf bytes.Buffer
-	zw, err := flate.NewWriter(&buf, flate.BestCompression)
-	if err != nil {
+	w := acquireWasmPackWorker()
+	defer releaseWasmPackWorker(w)
+	comp := w.deflateBest(raw)
+	if comp == nil {
 		return nil
 	}
-	if _, err := zw.Write(raw); err != nil {
-		return nil
-	}
-	if err := zw.Close(); err != nil {
-		return nil
-	}
-	return buf.Bytes()
+	return bytes.Clone(comp)
 }
 
-func verifyRuntimeInflate(comp, expected []byte) bool {
-	// Notice our runtime stored-block fast path drains 32 bits from bitbuf and resets bitbuf=0:
-	// verify both stdlib flate AND exact runtime state-machine parity!
+func verifyRuntimeInflateFallback(comp, expected []byte) bool {
 	zr := flate.NewReader(bytes.NewReader(comp))
 	got, err := io.ReadAll(zr)
 	_ = zr.Close()
@@ -186,9 +331,17 @@ func verifyRuntimeInflate(comp, expected []byte) bool {
 	return ok && bytes.Equal(got2, expected)
 }
 
+func verifyRuntimeInflate(comp, expected []byte) bool {
+	w := acquireWasmPackWorker()
+	defer releaseWasmPackWorker(w)
+	return w.verifyInflate(comp, expected)
+}
+
 func simulateInPlaceUnpack(packed, orig []byte, origLen, compStart int, chunkLens []uint16) bool {
 	sim := bytes.Clone(packed)
-	scratch := make([]byte, wasmPackChunkSize)
+	w := acquireWasmPackWorker()
+	defer releaseWasmPackWorker(w)
+
 	compPos := compStart
 	dstPos := 0
 	for _, cl := range chunkLens {
@@ -201,21 +354,32 @@ func simulateInPlaceUnpack(packed, orig []byte, origLen, compStart int, chunkLen
 		}
 		if cl == 0 {
 			if compPos != dstPos {
-				for i := 0; i < rawLen; i++ {
-					sim[dstPos+i] = sim[compPos+i]
-				}
+				copy(sim[dstPos:dstPos+rawLen], sim[compPos:compPos+rawLen])
 			}
 			compPos += rawLen
 			dstPos += rawLen
 			continue
 		}
 		cLen := int(cl)
-		copy(scratch[:cLen], sim[compPos:compPos+cLen])
-		out, ok := runtimeInflateMirror(scratch[:cLen], rawLen)
+		if cLen > len(w.stdOut) || compPos+cLen > len(sim) {
+			return false
+		}
+		copy(w.stdOut[:cLen], sim[compPos:compPos+cLen])
+		out, ok := runtimeInflateMirrorScratch(
+			sim[dstPos:dstPos:dstPos+rawLen],
+			w.stdOut[:cLen],
+			rawLen,
+			&w.litCnt,
+			&w.distCnt,
+			&w.clCnt,
+			&w.litSym,
+			&w.distSym,
+			&w.clSym,
+			&w.lens,
+		)
 		if !ok || len(out) != rawLen {
 			return false
 		}
-		copy(sim[dstPos:dstPos+rawLen], out)
 		compPos += cLen
 		dstPos += rawLen
 	}
@@ -255,17 +419,30 @@ func mirrorBuildHuff(cnt []uint16, sym []uint16, lens []uint8, n int) {
 // used by runtime.wasmInflateChunk so any edge case (such as stored-block
 // bitbuf byte draining) is verified before emission.
 func runtimeInflateMirror(src []byte, dstCap int) ([]byte, bool) {
-	dst := make([]byte, 0, dstCap)
-	si := 0
-	srcLen := len(src)
-	bitbuf := uint32(0)
-	nbits := uint32(0)
-
 	var litCnt, distCnt, clCnt [16]uint16
 	var litSym [288]uint16
 	var distSym [32]uint16
 	var clSym [19]uint16
 	var lens [320]uint8
+	dst := make([]byte, 0, dstCap)
+	return runtimeInflateMirrorScratch(dst, src, dstCap, &litCnt, &distCnt, &clCnt, &litSym, &distSym, &clSym, &lens)
+}
+
+func runtimeInflateMirrorScratch(
+	dst []byte,
+	src []byte,
+	dstCap int,
+	litCnt, distCnt, clCnt *[16]uint16,
+	litSym *[288]uint16,
+	distSym *[32]uint16,
+	clSym *[19]uint16,
+	lens *[320]uint8,
+) ([]byte, bool) {
+	dst = dst[:0]
+	si := 0
+	srcLen := len(src)
+	bitbuf := uint32(0)
+	nbits := uint32(0)
 
 	for {
 		for nbits < 3 && si < srcLen {
@@ -294,7 +471,6 @@ func runtimeInflateMirror(src []byte, dstCap int) ([]byte, bool) {
 				nbits += 8
 			}
 			if nbits != 32 {
-				// Stored block where bitbuf had >32 bits isn't possible since nbits was <=29 before drop.
 				return nil, false
 			}
 			blen := int(bitbuf & 0xffff)
