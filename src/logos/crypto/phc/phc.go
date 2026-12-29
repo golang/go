@@ -46,7 +46,6 @@ THE SOFTWARE.
 package phc
 
 import (
-	"encoding/base64"
 	"strconv"
 	"strings"
 )
@@ -145,38 +144,40 @@ func (h Hash) String() string {
 		n += 2 + len(p.Key) + len(p.Value)
 	}
 	if h.Salt != nil {
-		n += 1 + base64.RawStdEncoding.EncodedLen(len(h.Salt))
+		n += 1 + rawStdEncodedLen(len(h.Salt))
 		if h.Hash != nil {
-			n += 1 + base64.RawStdEncoding.EncodedLen(len(h.Hash))
+			n += 1 + rawStdEncodedLen(len(h.Hash))
 		}
 	}
-	out := make([]byte, 0, n)
-	out = append(out, '$')
-	out = append(out, h.ID...)
+	var b strings.Builder
+	b.Grow(n)
+	b.WriteByte('$')
+	b.WriteString(h.ID)
 	if h.HasVersion {
-		out = append(out, "$v="...)
-		out = strconv.AppendUint(out, h.Version, 10)
+		b.WriteString("$v=")
+		var num [20]byte
+		b.Write(strconv.AppendUint(num[:0], h.Version, 10))
 	}
 	if len(h.Params) > 0 {
-		out = append(out, '$')
+		b.WriteByte('$')
 		for i, p := range h.Params {
 			if i > 0 {
-				out = append(out, ',')
+				b.WriteByte(',')
 			}
-			out = append(out, p.Key...)
-			out = append(out, '=')
-			out = append(out, p.Value...)
+			b.WriteString(p.Key)
+			b.WriteByte('=')
+			b.WriteString(p.Value)
 		}
 	}
 	if h.Salt != nil {
-		out = append(out, '$')
-		out = base64.RawStdEncoding.AppendEncode(out, h.Salt)
+		b.WriteByte('$')
+		writeRawStdBase64(&b, h.Salt)
 		if h.Hash != nil {
-			out = append(out, '$')
-			out = base64.RawStdEncoding.AppendEncode(out, h.Hash)
+			b.WriteByte('$')
+			writeRawStdBase64(&b, h.Hash)
 		}
 	}
-	return string(out)
+	return b.String()
 }
 
 // cursor walks $-separated fields while tracking byte offsets.
@@ -193,21 +194,27 @@ func (c *cursor) next() (field string, foff int, more bool) {
 	return field, foff, more
 }
 
-// peek reads the next field without consuming it.
-func (c *cursor) peek() (field string, foff int, more bool) {
-	field, _, more = strings.Cut(c.rest, "$")
-	return field, c.off, more
+// peek reads the next field without consuming it, returning the remaining tail.
+func (c *cursor) peek() (field, tail string, foff int, more bool) {
+	field, tail, more = strings.Cut(c.rest, "$")
+	return field, tail, c.off, more
+}
+
+// consume commits a prior peek result without re-scanning for '$'.
+func (c *cursor) consume(fieldLen int, tail string) {
+	c.rest = tail
+	c.off += 1 + fieldLen
 }
 
 // parseVersion consumes a $v=decimal field when present. It reports done
 // when the version field was also the last field.
 func parseVersion(h *Hash, c *cursor) (bool, error) {
-	field, foff, more := c.peek()
+	field, tail, foff, more := c.peek()
 	v, ok := cutVersion(field)
 	if !ok {
 		return false, nil
 	}
-	c.next()
+	c.consume(len(field), tail)
 	ver, good := parseDecimal(v)
 	if !good {
 		return true, &Error{Field: "version", Offset: foff, Reason: "bad decimal version"}
@@ -219,11 +226,11 @@ func parseVersion(h *Hash, c *cursor) (bool, error) {
 // parseParamsSection consumes a $name=value,... field when present. It
 // reports done when the parameter field was also the last field.
 func parseParamsSection(h *Hash, c *cursor) (bool, error) {
-	field, foff, more := c.peek()
-	if !strings.Contains(field, "=") {
+	field, tail, foff, more := c.peek()
+	if strings.IndexByte(field, '=') < 0 {
 		return false, nil
 	}
-	c.next()
+	c.consume(len(field), tail)
 	params, perr := parseParams(field, foff)
 	if perr != nil {
 		return true, perr
@@ -267,7 +274,8 @@ func parseParams(field string, off int) ([]Param, *Error) {
 	if len(field) > 0 && field[len(field)-1] == ',' {
 		return nil, &Error{Field: "params", Offset: off, Reason: "empty entry"}
 	}
-	var out []Param
+	est := min(strings.Count(field, ",")+1, 32)
+	out := make([]Param, 0, est)
 	var seen map[string]struct{}
 	for len(field) > 0 {
 		var entry string
@@ -275,7 +283,7 @@ func parseParams(field string, off int) ([]Param, *Error) {
 		p, reason := parseParam(entry)
 		if reason == "" {
 			if seen == nil && len(out)+1 >= paramSetThreshold {
-				seen = make(map[string]struct{}, len(out)+1)
+				seen = make(map[string]struct{}, max(est, len(out)+1))
 				for _, prev := range out {
 					seen[prev.Key] = struct{}{}
 				}
@@ -313,7 +321,7 @@ func parseParam(entry string) (Param, string) {
 		return Param{}, "reserved parameter name"
 	}
 	for i := range len(value) {
-		if !isValueByte(value[i]) {
+		if phcCharClass[value[i]]&charValue == 0 {
 			return Param{}, "bad parameter value"
 		}
 	}
@@ -330,20 +338,130 @@ func hasKey(params []Param, key string) bool {
 	return false
 }
 
-// parseBinary decodes an unpadded standard base64 section, rejecting
-// empty input and non-canonical trailing bits.
+// parseBinary decodes an unpadded standard base64 section in a single pass,
+// rejecting empty input and non-canonical trailing bits or line breaks with
+// the exact error classification of encoding/base64.RawStdEncoding.
 func parseBinary(field, name string, off int) ([]byte, *Error) {
-	if len(field) == 0 {
+	n := len(field)
+	if n == 0 {
 		return nil, &Error{Field: name, Offset: off, Reason: "must not be empty"}
 	}
-	raw, err := base64.RawStdEncoding.DecodeString(field)
-	if err != nil {
-		return nil, &Error{Field: name, Offset: off, Reason: "bad base64"}
+	rem := n & 3
+	if rem == 1 || b64DecLUT[field[0]] >= 0x40 {
+		return nil, &Error{Field: name, Offset: off, Reason: classifyMalformedBase64(field)}
 	}
-	if base64.RawStdEncoding.EncodeToString(raw) != field {
-		return nil, &Error{Field: name, Offset: off, Reason: "non-canonical base64"}
+	outLen := (n >> 2) * 3
+	if rem == 2 {
+		outLen++
+	} else if rem == 3 {
+		outLen += 2
 	}
-	return raw, nil
+	dst := make([]byte, outLen)
+	si, di := 0, 0
+	for n-si >= 4 {
+		d0 := b64DecLUT[field[si]]
+		d1 := b64DecLUT[field[si+1]]
+		d2 := b64DecLUT[field[si+2]]
+		d3 := b64DecLUT[field[si+3]]
+		if (d0|d1|d2|d3)&0xc0 != 0 {
+			return nil, &Error{Field: name, Offset: off, Reason: classifyMalformedBase64(field)}
+		}
+		v := uint32(d0)<<18 | uint32(d1)<<12 | uint32(d2)<<6 | uint32(d3)
+		dst[di] = byte(v >> 16)
+		dst[di+1] = byte(v >> 8)
+		dst[di+2] = byte(v)
+		si += 4
+		di += 3
+	}
+	switch rem {
+	case 2:
+		d0 := b64DecLUT[field[si]]
+		d1 := b64DecLUT[field[si+1]]
+		if (d0|d1)&0xc0 != 0 {
+			return nil, &Error{Field: name, Offset: off, Reason: classifyMalformedBase64(field)}
+		}
+		if d1&0x0f != 0 {
+			return nil, &Error{Field: name, Offset: off, Reason: "non-canonical base64"}
+		}
+		dst[di] = d0<<2 | d1>>4
+	case 3:
+		d0 := b64DecLUT[field[si]]
+		d1 := b64DecLUT[field[si+1]]
+		d2 := b64DecLUT[field[si+2]]
+		if (d0|d1|d2)&0xc0 != 0 {
+			return nil, &Error{Field: name, Offset: off, Reason: classifyMalformedBase64(field)}
+		}
+		if d2&0x03 != 0 {
+			return nil, &Error{Field: name, Offset: off, Reason: "non-canonical base64"}
+		}
+		v := uint32(d0)<<12 | uint32(d1)<<6 | uint32(d2)
+		dst[di] = byte(v >> 10)
+		dst[di+1] = byte(v >> 2)
+	}
+	return dst, nil
+}
+
+// classifyMalformedBase64 distinguishes embedded CR/LF (which RawStdEncoding
+// decodes but canonical re-encoding rejects) from corrupt base64 input.
+func classifyMalformedBase64(field string) string {
+	sig := 0
+	for i := range len(field) {
+		c := field[i]
+		if b64DecLUT[c] < 0x40 {
+			sig++
+			continue
+		}
+		if c != '\r' && c != '\n' {
+			return "bad base64"
+		}
+	}
+	if sig&3 == 1 {
+		return "bad base64"
+	}
+	return "non-canonical base64"
+}
+
+func rawStdEncodedLen(n int) int {
+	return (n/3)*4 + (n%3*4+2)/3
+}
+
+func writeRawStdBase64(b *strings.Builder, src []byte) {
+	var buf [128]byte
+	for len(src) > 96 {
+		encodeRawStdChunk(buf[:128], src[:96])
+		b.Write(buf[:128])
+		src = src[96:]
+	}
+	k := encodeRawStdChunk(buf[:], src)
+	b.Write(buf[:k])
+}
+
+func encodeRawStdChunk(dst, src []byte) int {
+	si, di := 0, 0
+	n := (len(src) / 3) * 3
+	for si < n {
+		v := uint32(src[si])<<16 | uint32(src[si+1])<<8 | uint32(src[si+2])
+		dst[di] = b64EncLUT[v>>18&0x3f]
+		dst[di+1] = b64EncLUT[v>>12&0x3f]
+		dst[di+2] = b64EncLUT[v>>6&0x3f]
+		dst[di+3] = b64EncLUT[v&0x3f]
+		si += 3
+		di += 4
+	}
+	switch len(src) - si {
+	case 1:
+		v := uint32(src[si])
+		dst[di] = b64EncLUT[v>>2&0x3f]
+		dst[di+1] = b64EncLUT[v<<4&0x3f]
+		di += 2
+	case 2:
+		v := uint32(src[si])<<8 | uint32(src[si+1])
+		dst[di] = b64EncLUT[v>>10&0x3f]
+		dst[di+1] = b64EncLUT[v>>4&0x3f]
+		dst[di+2] = b64EncLUT[v<<2&0x3f]
+		di += 3
+	}
+	return di
 }
 
 // cutVersion strips the v= prefix that marks a version field.
@@ -360,14 +478,17 @@ func parseDecimal(s string) (uint64, bool) {
 	if len(s) == 0 || len(s) > 1 && s[0] == '0' {
 		return 0, false
 	}
+	const maxUint64 = ^uint64(0)
+	var v uint64
 	for i := range len(s) {
-		if s[i] < '0' || s[i] > '9' {
+		d := s[i] - '0'
+		if d > 9 {
 			return 0, false
 		}
-	}
-	v, err := strconv.ParseUint(s, 10, 64)
-	if err != nil {
-		return 0, false
+		if v > maxUint64/10 || v == maxUint64/10 && uint64(d) > maxUint64%10 {
+			return 0, false
+		}
+		v = v*10 + uint64(d)
 	}
 	return v, true
 }
@@ -388,20 +509,9 @@ func validName(s string) bool {
 		return false
 	}
 	for i := range len(s) {
-		if !isNameByte(s[i]) {
+		if phcCharClass[s[i]]&charName == 0 {
 			return false
 		}
 	}
 	return true
-}
-
-// isNameByte reports PHC identifier bytes: lowercase, digits, minus.
-func isNameByte(c byte) bool {
-	return c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-'
-}
-
-// isValueByte reports PHC parameter value bytes.
-func isValueByte(c byte) bool {
-	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' ||
-		c == '/' || c == '+' || c == '.' || c == '-'
 }
