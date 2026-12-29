@@ -27,6 +27,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -1308,6 +1309,71 @@ func TestServerResumption(t *testing.T) {
 	runServerTestTLS13(t, testResumeHRR)
 }
 
+// ticketOrderConn records how many bytes have been read from the peer at
+// the time of each Write.
+type ticketOrderConn struct {
+	net.Conn
+	mu        sync.Mutex
+	readBytes int64
+	writes    []ticketOrderWrite
+}
+
+type ticketOrderWrite struct {
+	readBytes int64
+	n         int
+}
+
+func (c *ticketOrderConn) Read(b []byte) (int, error) {
+	n, err := c.Conn.Read(b)
+	c.mu.Lock()
+	c.readBytes += int64(n)
+	c.mu.Unlock()
+	return n, err
+}
+
+func (c *ticketOrderConn) Write(b []byte) (int, error) {
+	n, err := c.Conn.Write(b)
+	if n > 0 {
+		c.mu.Lock()
+		c.writes = append(c.writes, ticketOrderWrite{c.readBytes, n})
+		c.mu.Unlock()
+	}
+	return n, err
+}
+
+func TestServerSendsSessionTicketAfterClientFinished(t *testing.T) {
+	clientConn, serverConn := localPipe(t)
+	record := &ticketOrderConn{Conn: serverConn}
+
+	serverDone := make(chan error, 1)
+	go func() {
+		server := Server(record, testConfigServer())
+		serverDone <- server.Handshake()
+	}()
+
+	clientConfig := testConfigClient()
+	clientConfig.ClientSessionCache = NewLRUClientSessionCache(1)
+	client := Client(clientConn, clientConfig)
+	if err := client.Handshake(); err != nil {
+		t.Fatalf("client handshake: %v", err)
+	}
+	if err := <-serverDone; err != nil {
+		t.Fatalf("server handshake: %v", err)
+	}
+
+	record.mu.Lock()
+	defer record.mu.Unlock()
+	if len(record.writes) < 2 {
+		t.Fatalf("server made %d writes, want at least 2", len(record.writes))
+	}
+	// The first write is the server handshake flight. The session ticket must
+	// be written in a later write, after the server has read the client
+	// Finished message.
+	if last := record.writes[len(record.writes)-1]; last.readBytes <= record.writes[0].readBytes {
+		t.Errorf("server sent session ticket before reading client Finished: writes = %+v", record.writes)
+	}
+}
+
 func TestServerResumptionDisabled(t *testing.T) {
 	sessionFilePath := tempFile("")
 	defer os.Remove(sessionFilePath)
@@ -1790,7 +1856,9 @@ func expectError(t *testing.T, err error, sub string) {
 func TestKeyTooSmallForRSAPSS(t *testing.T) {
 	testenv.SetGODEBUG(t, "rsa1024min=0")
 	clientConn, serverConn := localPipe(t)
-	client := Client(clientConn, testConfigClient())
+	clientConfig := testConfigClient()
+	clientConfig.ClientSessionCache = NewLRUClientSessionCache(1)
+	client := Client(clientConn, clientConfig)
 	done := make(chan struct{})
 	go func() {
 		config := testConfigServer()
