@@ -687,6 +687,10 @@ func (hs *clientHandshakeStateTLS13) readServerCertificate() error {
 		c.sendAlert(alertIllegalParameter)
 		return errors.New("tls: certificate used with invalid signature algorithm")
 	}
+	if err := checkSignatureKeyUsage(c.peerCertificates[0]); err != nil {
+		c.sendAlert(alertIllegalParameter)
+		return errors.New("tls: invalid server certificate: " + err.Error())
+	}
 	sigType, sigHash, err := typeAndHashFromSignatureScheme(certVerify.signatureAlgorithm)
 	if err != nil {
 		return c.sendAlert(alertInternalError)

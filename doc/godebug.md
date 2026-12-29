@@ -154,6 +154,12 @@ for example,
 see the [runtime documentation](/pkg/runtime#hdr-Environment_Variables)
 and the [go command documentation](/cmd/go#hdr-Build_and_test_caching).
 
+### Go 1.29
+
+Go 1.29 changed crypto/tls to reject the certificate of a peer if its key signs
+the handshake, but its Key Usage extension doesn't include digital signature.
+Setting `tlskeyusage=0` disables this check.
+
 ### Go 1.28
 
 Go 1.28 moved P-384 and P-521 ahead of X25519 and P-256 in the TLS group preference order.

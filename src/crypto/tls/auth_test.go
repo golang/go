@@ -9,10 +9,17 @@ import (
 	"crypto/fips140"
 	"crypto/internal/cryptotest"
 	"crypto/mldsa"
+	"crypto/rand"
+	"crypto/rsa"
 	"crypto/tls/internal/fips140tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
 	"internal/testenv"
+	"math/big"
 	"strconv"
+	"strings"
 	"testing"
+	"time"
 )
 
 func TestSignatureSelection(t *testing.T) {
@@ -202,6 +209,80 @@ func TestSupportedSignatureAlgorithms(t *testing.T) {
 		}
 		if hash == 0 && sigAlg != Ed25519 && sigAlg != MLDSA44 && sigAlg != MLDSA65 && sigAlg != MLDSA87 {
 			t.Errorf("%v: missing hash", sigAlg)
+		}
+	}
+}
+
+// TestSignatureKeyUsage tests that a certificate is rejected if its Key Usage
+// extension doesn't allow the signature in the handshake.
+func TestSignatureKeyUsage(t *testing.T) {
+	newCert := func(t *testing.T, usage x509.KeyUsage) (Certificate, *x509.CertPool) {
+		key := testRSA2048Cert.PrivateKey.(*rsa.PrivateKey)
+		tmpl := &x509.Certificate{
+			SerialNumber: big.NewInt(1),
+			Subject:      pkix.Name{CommonName: "test"},
+			DNSNames:     []string{"example.golang"},
+			NotBefore:    testTime().Add(-time.Hour),
+			NotAfter:     testTime().Add(time.Hour),
+			KeyUsage:     usage,
+		}
+		der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cert, err := x509.ParseCertificate(der)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pool := x509.NewCertPool()
+		pool.AddCert(cert)
+		return Certificate{Certificate: [][]byte{der}, PrivateKey: key}, pool
+	}
+
+	for _, test := range []struct {
+		name    string
+		usage   x509.KeyUsage
+		godebug string
+		wantErr bool
+	}{
+		{"NoExtension", 0, "", false},
+		{"DigitalSignature", x509.KeyUsageDigitalSignature, "", false},
+		{"Both", x509.KeyUsageDigitalSignature | x509.KeyUsageKeyEncipherment, "", false},
+		{"KeyEncipherment", x509.KeyUsageKeyEncipherment, "", true},
+		{"KeyEncipherment/tlskeyusage=0", x509.KeyUsageKeyEncipherment, "tlskeyusage=0", false},
+	} {
+		for _, version := range []uint16{VersionTLS12, VersionTLS13} {
+			for _, peer := range []string{"server", "client"} {
+				t.Run(test.name+"/"+VersionName(version)+"/"+peer, func(t *testing.T) {
+					if test.godebug != "" {
+						testenv.SetGODEBUG(t, test.godebug)
+					}
+					cert, pool := newCert(t, test.usage)
+					clientConfig, serverConfig := testConfigClient(), testConfigServer()
+					clientConfig.MinVersion, clientConfig.MaxVersion = version, version
+					serverConfig.MinVersion, serverConfig.MaxVersion = version, version
+					if peer == "server" {
+						serverConfig.Certificates = []Certificate{cert}
+						clientConfig.ServerName = "example.golang"
+						clientConfig.RootCAs = pool
+					} else {
+						clientConfig.Certificates = []Certificate{cert}
+						serverConfig.ClientAuth = RequireAndVerifyClientCert
+						serverConfig.ClientCAs = pool
+					}
+					_, _, err := testHandshake(t, clientConfig, serverConfig)
+					if !test.wantErr {
+						if err != nil {
+							t.Fatalf("handshake failed: %v", err)
+						}
+						return
+					}
+					want := "tls: invalid " + peer + " certificate: key usage does not include digital signature"
+					if err == nil || !strings.Contains(err.Error(), want) {
+						t.Fatalf("handshake error: %v, want %q", err, want)
+					}
+				})
+			}
 		}
 	}
 }
