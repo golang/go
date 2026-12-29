@@ -1238,6 +1238,34 @@ func TestStripPasswordFromError(t *testing.T) {
 	}
 }
 
+func TestStripPasswordFromCheckRedirectError(t *testing.T) {
+	testCases := []struct {
+		location string
+		want     string
+	}{
+		{"http://user:password@dummy.faketld/", `Get "http://user:***@dummy.faketld/": refused`},
+		{"http://user@dummy.faketld/", `Get "http://user@dummy.faketld/": refused`},
+		{"/next?a=1", `Get "/next?a=1": refused`},
+		{"http://dummy.faketld/a b", `Get "http://dummy.faketld/a b": refused`},
+	}
+	for _, tc := range testCases {
+		client := &Client{
+			Transport: roundTripFunc(func(*Request) (*Response, error) {
+				return &Response{
+					StatusCode: StatusFound,
+					Header:     Header{"Location": {tc.location}},
+					Body:       NoBody,
+				}, nil
+			}),
+			CheckRedirect: func(*Request, []*Request) error { return errors.New("refused") },
+		}
+		_, err := client.Get("http://dummy.faketld/start")
+		if err == nil || err.Error() != tc.want {
+			t.Errorf("Location %q: got error %v, want %s", tc.location, err, tc.want)
+		}
+	}
+}
+
 func TestClientTimeout(t *testing.T) { runSynctest(t, testClientTimeout) }
 func testClientTimeout(t *testing.T, mode testMode) {
 	sawSlow := false
