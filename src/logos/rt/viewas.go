@@ -7,6 +7,7 @@ package rt
 import (
 	"reflect"
 	"strconv"
+	"sync"
 	"unsafe"
 )
 
@@ -32,14 +33,31 @@ func ViewAs[T any](b []byte) *T {
 	return viewAsAddr[T](b)
 }
 
+var viewAsPODCache sync.Map // map[reflect.Type]string
+
 func viewAsEnforcePOD[T any]() {
 	t := reflect.TypeFor[T]()
+	if v, ok := viewAsPODCache.Load(t); ok {
+		if msg := v.(string); msg != "" {
+			panic(msg)
+		}
+		return
+	}
+	msg := viewAsValidateType(t)
+	viewAsPODCache.LoadOrStore(t, msg)
+	if msg != "" {
+		panic(msg)
+	}
+}
+
+func viewAsValidateType(t reflect.Type) string {
 	if t.Kind() != reflect.Struct {
-		panic("logos: ViewAs: type " + t.String() + " is not a struct")
+		return "logos: ViewAs: type " + t.String() + " is not a struct"
 	}
 	if off, kind := viewAsScan(t, 0); kind != "" {
-		panic("logos: ViewAs: type " + t.String() + " is not POD: " + kind + " at offset " + strconv.FormatUint(uint64(off), 10))
+		return "logos: ViewAs: type " + t.String() + " is not POD: " + kind + " at offset " + strconv.FormatUint(uint64(off), 10)
 	}
+	return ""
 }
 
 func viewAsScan(t reflect.Type, base uintptr) (uintptr, string) {

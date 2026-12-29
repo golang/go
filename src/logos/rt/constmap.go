@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"unsafe"
 )
 
 func finalize(x uint64) uint64 {
@@ -212,6 +213,174 @@ func SortedAll[K comparable, V any](m map[K]V, compare func(a, b K) int) iter.Se
 	}
 }
 
+type rankedConstEntry[K comparable, V any] struct {
+	key  K
+	val  V
+	rank int
+}
+
+type ptrKeyCmp func(a, b unsafe.Pointer) int
+
+var dynamicKeyCmpCache sync.Map // map[reflect.Type]ptrKeyCmp
+
+func lookupDynamicKeyCompare(t reflect.Type) ptrKeyCmp {
+	if v, ok := dynamicKeyCmpCache.Load(t); ok {
+		fn, _ := v.(ptrKeyCmp)
+		return fn
+	}
+	fn := buildDynamicKeyCompare(t)
+	dynamicKeyCmpCache.LoadOrStore(t, fn)
+	return fn
+}
+
+func buildDynamicKeyCompare(t reflect.Type) ptrKeyCmp {
+	switch t.Kind() {
+	case reflect.String:
+		return func(a, b unsafe.Pointer) int { return strings.Compare(*(*string)(a), *(*string)(b)) }
+	case reflect.Int:
+		return func(a, b unsafe.Pointer) int { return cmp.Compare(*(*int)(a), *(*int)(b)) }
+	case reflect.Int8:
+		return func(a, b unsafe.Pointer) int { return cmp.Compare(*(*int8)(a), *(*int8)(b)) }
+	case reflect.Int16:
+		return func(a, b unsafe.Pointer) int { return cmp.Compare(*(*int16)(a), *(*int16)(b)) }
+	case reflect.Int32:
+		return func(a, b unsafe.Pointer) int { return cmp.Compare(*(*int32)(a), *(*int32)(b)) }
+	case reflect.Int64:
+		return func(a, b unsafe.Pointer) int { return cmp.Compare(*(*int64)(a), *(*int64)(b)) }
+	case reflect.Uint:
+		return func(a, b unsafe.Pointer) int { return cmp.Compare(*(*uint)(a), *(*uint)(b)) }
+	case reflect.Uint8:
+		return func(a, b unsafe.Pointer) int { return cmp.Compare(*(*uint8)(a), *(*uint8)(b)) }
+	case reflect.Uint16:
+		return func(a, b unsafe.Pointer) int { return cmp.Compare(*(*uint16)(a), *(*uint16)(b)) }
+	case reflect.Uint32:
+		return func(a, b unsafe.Pointer) int { return cmp.Compare(*(*uint32)(a), *(*uint32)(b)) }
+	case reflect.Uint64:
+		return func(a, b unsafe.Pointer) int { return cmp.Compare(*(*uint64)(a), *(*uint64)(b)) }
+	case reflect.Uintptr:
+		return func(a, b unsafe.Pointer) int { return cmp.Compare(*(*uintptr)(a), *(*uintptr)(b)) }
+	case reflect.Float32:
+		return func(a, b unsafe.Pointer) int { return cmp.Compare(*(*float32)(a), *(*float32)(b)) }
+	case reflect.Float64:
+		return func(a, b unsafe.Pointer) int { return cmp.Compare(*(*float64)(a), *(*float64)(b)) }
+	case reflect.Bool:
+		return func(a, b unsafe.Pointer) int { return CompareBool(*(*bool)(a), *(*bool)(b)) }
+	case reflect.Complex64:
+		return func(a, b unsafe.Pointer) int { return CompareComplex(*(*complex64)(a), *(*complex64)(b)) }
+	case reflect.Complex128:
+		return func(a, b unsafe.Pointer) int { return CompareComplex(*(*complex128)(a), *(*complex128)(b)) }
+	case reflect.Struct:
+		type fieldCmp struct {
+			off uintptr
+			cmp ptrKeyCmp
+		}
+		var fields []fieldCmp
+		for i := range t.NumField() {
+			f := t.Field(i)
+			if fc := buildDynamicKeyCompare(f.Type); fc != nil {
+				fields = append(fields, fieldCmp{off: f.Offset, cmp: fc})
+			}
+		}
+		if len(fields) == 0 {
+			return nil
+		}
+		return func(a, b unsafe.Pointer) int {
+			for i := range fields {
+				if c := fields[i].cmp(unsafe.Add(a, fields[i].off), unsafe.Add(b, fields[i].off)); c != 0 {
+					return c
+				}
+			}
+			return 0
+		}
+	case reflect.Array:
+		n := t.Len()
+		if n == 0 {
+			return nil
+		}
+		ec := buildDynamicKeyCompare(t.Elem())
+		if ec == nil {
+			return nil
+		}
+		elemSize := t.Elem().Size()
+		return func(a, b unsafe.Pointer) int {
+			for i := range n {
+				off := uintptr(i) * elemSize
+				if c := ec(unsafe.Add(a, off), unsafe.Add(b, off)); c != 0 {
+					return c
+				}
+			}
+			return 0
+		}
+	}
+	return nil
+}
+
+// sortEntriesByKeyPtr sorts entries in place by addressing keys directly
+// inside the single heap-allocated entries slice, avoiding by-value parameter
+// copies and heap escapes on every comparator call.
+func sortEntriesByKeyPtr[K comparable, V any](entries []ConstEntry[K, V], cmpFn ptrKeyCmp) {
+	n := len(entries)
+	if n <= 16 {
+		for i := 1; i < n; i++ {
+			for j := i; j > 0 && cmpFn(unsafe.Pointer(&entries[j].Key), unsafe.Pointer(&entries[j-1].Key)) < 0; j-- {
+				entries[j], entries[j-1] = entries[j-1], entries[j]
+			}
+		}
+		return
+	}
+	for i := (n - 2) / 2; i >= 0; i-- {
+		siftDownEntries(entries, i, n, cmpFn)
+	}
+	for end := n - 1; end > 0; end-- {
+		entries[0], entries[end] = entries[end], entries[0]
+		siftDownEntries(entries, 0, end, cmpFn)
+	}
+}
+
+func siftDownEntries[K comparable, V any](entries []ConstEntry[K, V], root, end int, cmpFn ptrKeyCmp) {
+	for {
+		child := 2*root + 1
+		if child >= end {
+			return
+		}
+		if child+1 < end && cmpFn(unsafe.Pointer(&entries[child].Key), unsafe.Pointer(&entries[child+1].Key)) < 0 {
+			child++
+		}
+		if cmpFn(unsafe.Pointer(&entries[root].Key), unsafe.Pointer(&entries[child].Key)) >= 0 {
+			return
+		}
+		entries[root], entries[child] = entries[child], entries[root]
+		root = child
+	}
+}
+
+func compareSameDynamicInterface(a, b any) int {
+	switch x := a.(type) {
+	case nil:
+		return 0
+	case string:
+		return strings.Compare(x, b.(string))
+	case int:
+		return cmp.Compare(x, b.(int))
+	case int64:
+		return cmp.Compare(x, b.(int64))
+	case uint64:
+		return cmp.Compare(x, b.(uint64))
+	case float64:
+		return cmp.Compare(x, b.(float64))
+	case bool:
+		return CompareBool(x, b.(bool))
+	case int32:
+		return cmp.Compare(x, b.(int32))
+	case uint32:
+		return cmp.Compare(x, b.(uint32))
+	case float32:
+		return cmp.Compare(x, b.(float32))
+	default:
+		return compareKeys(reflect.ValueOf(a), reflect.ValueOf(b))
+	}
+}
+
 // SortedAllDynamic is SortedAll for a key type only the run time knows: an
 // interface, a type parameter, or a struct with a field the generated code
 // cannot name. Keys of different dynamic types stay grouped by type in
@@ -219,9 +388,72 @@ func SortedAll[K comparable, V any](m map[K]V, compare func(a, b K) int) iter.Se
 // a group the order is SortedAll's, and a field of interface type has none.
 func SortedAllDynamic[K comparable, V any](m map[K]V) iter.Seq2[K, V] {
 	return func(yield func(K, V) bool) {
-		entries := captureEntries(m)
-		slices.SortFunc(entries, dynamicEntryOrder(entries))
-		ConstAll(entries)(yield)
+		if len(m) == 0 {
+			return
+		}
+		if len(m) == 1 {
+			for k, v := range m {
+				yield(k, v)
+			}
+			return
+		}
+		kt := reflect.TypeFor[K]()
+		if kt.Kind() != reflect.Interface {
+			entries := captureEntries(m)
+			if cmpFn := lookupDynamicKeyCompare(kt); cmpFn != nil {
+				sortEntriesByKeyPtr(entries, cmpFn)
+			}
+			ConstAll(entries)(yield)
+			return
+		}
+
+		ranked := make([]rankedConstEntry[K, V], 0, len(m))
+		var smallTypes [8]reflect.Type
+		nSmall := 0
+		var overflowTypes map[reflect.Type]int
+		rankOf := func(t reflect.Type) int {
+			if overflowTypes == nil {
+				for i := range nSmall {
+					if smallTypes[i] == t {
+						return i
+					}
+				}
+				if nSmall < len(smallTypes) {
+					smallTypes[nSmall] = t
+					nSmall++
+					return nSmall - 1
+				}
+				overflowTypes = make(map[reflect.Type]int, 16)
+				for i := range nSmall {
+					overflowTypes[smallTypes[i]] = i
+				}
+			}
+			if r, ok := overflowTypes[t]; ok {
+				return r
+			}
+			r := len(overflowTypes)
+			overflowTypes[t] = r
+			return r
+		}
+
+		for k, v := range m {
+			ranked = append(ranked, rankedConstEntry[K, V]{
+				key:  k,
+				val:  v,
+				rank: rankOf(reflect.TypeOf(k)),
+			})
+		}
+		slices.SortFunc(ranked, func(a, b rankedConstEntry[K, V]) int {
+			if a.rank != b.rank {
+				return cmp.Compare(a.rank, b.rank)
+			}
+			return compareSameDynamicInterface(any(a.key), any(b.key))
+		})
+		for i := range ranked {
+			if !yield(ranked[i].key, ranked[i].val) {
+				return
+			}
+		}
 	}
 }
 
@@ -231,27 +463,6 @@ func captureEntries[K comparable, V any](m map[K]V) []ConstEntry[K, V] {
 		entries = append(entries, ConstEntry[K, V]{Key: k, Val: v})
 	}
 	return entries
-}
-
-func dynamicEntryOrder[K comparable, V any](entries []ConstEntry[K, V]) func(a, b ConstEntry[K, V]) int {
-	if reflect.TypeFor[K]().Kind() != reflect.Interface {
-		return func(a, b ConstEntry[K, V]) int {
-			return compareKeys(reflect.ValueOf(a.Key), reflect.ValueOf(b.Key))
-		}
-	}
-	types := make(map[reflect.Type]int)
-	for _, e := range entries {
-		t := reflect.TypeOf(e.Key)
-		if _, ok := types[t]; !ok {
-			types[t] = len(types)
-		}
-	}
-	return func(a, b ConstEntry[K, V]) int {
-		if c := cmp.Compare(types[reflect.TypeOf(a.Key)], types[reflect.TypeOf(b.Key)]); c != 0 {
-			return c
-		}
-		return compareKeys(reflect.ValueOf(a.Key), reflect.ValueOf(b.Key))
-	}
 }
 
 func compareKeys(a, b reflect.Value) int {

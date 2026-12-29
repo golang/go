@@ -45,6 +45,25 @@ func fixedAlignUpAddr(x, align uintptr) uintptr {
 	return (x + align - 1) &^ (align - 1)
 }
 
+func fixedMulFits(avail, count, size int) (int, bool) {
+	if avail < 0 || count < 0 || size <= 0 || count > avail/size {
+		return 0, false
+	}
+	return count * size, true
+}
+
+func fixedTotalBytes(sLen, vLen, size int) int {
+	total := sLen + vLen
+	if total < sLen {
+		return int(^uint(0) >> 1)
+	}
+	want := total * size
+	if total > 0 && want/total != size {
+		return int(^uint(0) >> 1)
+	}
+	return want
+}
+
 func fixedExhausted(want, have int) string {
 	out := make([]byte, 0, 64)
 	out = append(out, "arena: fixed region exhausted (want "...)
@@ -177,15 +196,19 @@ func fixedAppend[T any](r Region, s []T, v []T) []T {
 	st := r.fixed
 	base := uintptr(unsafe.Pointer(unsafe.SliceData(st.buf)))
 	front := base + uintptr(st.used)
+	endBuf := base + uintptr(len(st.buf))
 	last := false
 	if len(s) > 0 {
 		start := uintptr(unsafe.Pointer(&s[0]))
-		end := start + uintptr(len(s))*uintptr(size)
-		last = start >= base && end == front && front%uintptr(align) == 0
+		if start >= base && start <= endBuf {
+			if sBytes, ok := fixedMulFits(int(endBuf-start), len(s), size); ok {
+				end := start + uintptr(sBytes)
+				last = end == front && front%uintptr(align) == 0
+			}
+		}
 	}
 	if last {
-		add := len(v) * size
-		if add <= len(st.buf)-st.used {
+		if add, ok := fixedMulFits(len(st.buf)-st.used, len(v), size); ok {
 			out := unsafe.Slice(&s[0], len(s)+len(v))
 			st.used += add
 			copy(out[len(s):], v)
@@ -200,25 +223,27 @@ func fixedAppend[T any](r Region, s []T, v []T) []T {
 	// cursor into allocated bytes still takes the copy path.
 	if len(s) > 0 {
 		start := uintptr(unsafe.Pointer(&s[0]))
-		se := start + uintptr(len(s))*uintptr(size)
-		we := se + uintptr(len(v))*uintptr(size)
-		if start >= base && se >= front && we <= base+uintptr(len(st.buf)) {
-			// The bounds above prove the whole result fits, but the
-			// built-in append checks the capacity of s, not the buffer:
-			// a capacity-clipped subslice would heap-allocate while the
-			// cursor still advances. Extend explicitly and copy only the
-			// appended elements, mirroring the cursor-adjacent path.
-			out := unsafe.Slice(&s[0], len(s)+len(v))
-			copy(out[len(s):], v)
-			st.used = int(we - base)
-			return out[:len(out):len(out)]
+		if start >= base && start <= endBuf {
+			if sBytes, ok := fixedMulFits(int(endBuf-start), len(s), size); ok {
+				se := start + uintptr(sBytes)
+				if se >= front {
+					if vBytes, ok := fixedMulFits(int(endBuf-se), len(v), size); ok {
+						we := se + uintptr(vBytes)
+						// The bounds above prove the whole result fits, but the
+						// built-in append checks the capacity of s, not the buffer:
+						// a capacity-clipped subslice would heap-allocate while the
+						// cursor still advances. Extend explicitly and copy only the
+						// appended elements, mirroring the cursor-adjacent path.
+						out := unsafe.Slice(&s[0], len(s)+len(v))
+						copy(out[len(s):], v)
+						st.used = int(we - base)
+						return out[:len(out):len(out)]
+					}
+				}
+			}
 		}
 	}
-	total := len(s) + len(v)
-	want := total * size
-	if want/total != size {
-		want = int(^uint(0) >> 1)
-	}
+	want := fixedTotalBytes(len(s), len(v), size)
 	at := int(fixedAlignUpAddr(base+uintptr(st.used), uintptr(align)) - base)
 	if at > len(st.buf) || want > len(st.buf)-at {
 		panic(fixedExhausted(want, len(st.buf)-st.used))
@@ -242,6 +267,7 @@ func fixedAppend[T any](r Region, s []T, v []T) []T {
 			}
 		}
 	}
+	total := len(s) + len(v)
 	st.used = at + want
 	out := unsafe.Slice((*T)(unsafe.Pointer(&st.buf[at])), total)
 	copy(out[len(s):], v)
