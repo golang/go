@@ -355,7 +355,11 @@ func selectgo(cas0 *scase, order0 *uint16, pc0 *uintptr, nsends, nrecvs int, blo
 	// to park on a channel. The window between when this G's status
 	// changes and when we set gp.activeStackChans is not safe for
 	// stack shrinking.
-	gp.parkingOnChan.Store(true)
+	// With only nil channels we hold no channel locks, so gopark can
+	// still be preempted, and nothing points into our stack.
+	if len(lockorder) != 0 {
+		gp.parkingOnChan.Store(true)
+	}
 	gopark(selparkcommit, nil, waitReason, traceBlockSelect, 1)
 	gp.activeStackChans = false
 

@@ -455,6 +455,13 @@ func ShrinkStackAndVerifyFramePointers() {
 	FPCallers(make([]uintptr, 1024))
 }
 
+// PreemptShrink asks the running goroutine gp to yield and to shrink its
+// stack at its next synchronous safe point, as the GC does.
+func PreemptShrink(gp *G) {
+	gp.preemptShrink = true
+	gp.stackguard0 = stackPreempt
+}
+
 type StackPoisonCopyRestore int
 
 func (s StackPoisonCopyRestore) Restore() { stackPoisonCopy = int(s) }
