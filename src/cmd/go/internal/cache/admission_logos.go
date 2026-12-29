@@ -49,19 +49,20 @@ const (
 type optionalMeasure func(visit func(path string, size int64)) error
 
 type optionalBudget struct {
-	mu          sync.Mutex
-	dir         string
-	lock        *lockedfile.Mutex
-	outputLocks [optionalOutputLockStripes]lockedfile.Mutex
-	limit       int64
-	execLimit   int64
-	measure     optionalMeasure
-	pending     int
-	seen        map[ActionID]struct{}
-	ring        []ActionID
-	ringHead    int
-	shards      [256]cachedShardUsage
-	dirtyShards [256]atomic.Bool
+	mu              sync.Mutex
+	dir             string
+	lock            *lockedfile.Mutex
+	outputLocks     [optionalOutputLockStripes]lockedfile.Mutex
+	limit           int64
+	execLimit       int64
+	measure         optionalMeasure
+	pending         int
+	seen            map[ActionID]struct{}
+	ring            []ActionID
+	ringHead        int
+	lastHistoryNano atomic.Int64
+	shards          [256]cachedShardUsage
+	dirtyShards     [256]atomic.Bool
 }
 
 var (
@@ -210,6 +211,26 @@ func (b *optionalBudget) optionalHistorySeen(key ActionID) bool {
 	return err == nil && info.Mode().IsRegular()
 }
 
+const optionalHistoryTimeStep = int64(time.Microsecond)
+
+func (b *optionalBudget) nextOptionalHistoryTime(floorNano int64) time.Time {
+	now := (time.Now().UnixNano() / optionalHistoryTimeStep) * optionalHistoryTimeStep
+	if floorNano > 0 {
+		floored := ((floorNano / optionalHistoryTimeStep) + 1) * optionalHistoryTimeStep
+		now = max(now, floored)
+	}
+	for {
+		prev := b.lastHistoryNano.Load()
+		next := now
+		if prev >= next {
+			next = prev + optionalHistoryTimeStep
+		}
+		if b.lastHistoryNano.CompareAndSwap(prev, next) {
+			return time.Unix(0, next)
+		}
+	}
+}
+
 // noteOptionalHistory records large writes best-effort. A later command can
 // then recognize a repeated artifact after this process's in-memory ring is gone.
 func (b *optionalBudget) noteOptionalHistory(key ActionID) {
@@ -221,10 +242,14 @@ func (b *optionalBudget) noteOptionalHistory(key ActionID) {
 	if err := os.MkdirAll(dir, 0o777); err != nil {
 		return
 	}
-	path := b.optionalHistoryPath(key)
-	now := time.Now()
-	if err := os.Chtimes(path, now, now); err != nil {
+	keyName := hex.EncodeToString(key[:])
+	path := filepath.Join(dir, keyName)
+	ts := b.nextOptionalHistoryTime(0)
+	if err := os.Chtimes(path, ts, ts); err != nil {
 		if err := os.WriteFile(path, nil, 0o666); err != nil {
+			return
+		}
+		if err := os.Chtimes(path, ts, ts); err != nil {
 			return
 		}
 	}
@@ -237,10 +262,24 @@ func (b *optionalBudget) noteOptionalHistory(key ActionID) {
 		modtime time.Time
 	}
 	files := make([]historyFile, 0, len(entries))
+	selfIdx := -1
+	var maxOtherNano int64
 	for _, entry := range entries {
 		info, err := entry.Info()
 		if err == nil && info.Mode().IsRegular() {
-			files = append(files, historyFile{entry.Name(), info.ModTime()})
+			mt := info.ModTime()
+			if entry.Name() == keyName {
+				selfIdx = len(files)
+			} else if n := mt.UnixNano(); n > maxOtherNano {
+				maxOtherNano = n
+			}
+			files = append(files, historyFile{entry.Name(), mt})
+		}
+	}
+	if selfIdx >= 0 && files[selfIdx].modtime.UnixNano() <= maxOtherNano {
+		ts = b.nextOptionalHistoryTime(maxOtherNano)
+		if err := os.Chtimes(path, ts, ts); err == nil {
+			files[selfIdx].modtime = ts
 		}
 	}
 	if len(files) > slots {
