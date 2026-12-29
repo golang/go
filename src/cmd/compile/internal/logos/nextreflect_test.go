@@ -354,4 +354,70 @@ func top() (int, int, int) {
 			t.Fatalf("expected second pass to be idempotent:\nfirst:\n%s\nsecond:\n%s", rewritten, again)
 		}
 	})
+
+	t.Run("rewrites chained static queries, relational intrinsics, bits, kind string, and generic/chan/func/unsafe types", func(t *testing.T) {
+		const src = `package p
+
+import (
+	"reflect"
+	"unsafe"
+)
+
+type Box[T any] struct{ V T }
+
+type Stringer interface{ String() string }
+
+func (Box[T]) String() string { return "box" }
+
+func inspectAll[T any](
+	b Box[int],
+	ch chan (<-chan int),
+	fn func(int, ...string) (bool, error),
+	up unsafe.Pointer,
+	mp map[string]Box[int],
+) (string, string, string, string, string, string, int, int, bool, bool, bool) {
+	return reflect.TypeOf(b).Name(),
+		reflect.TypeOf(ch).String(),
+		reflect.TypeOf(fn).Kind().String(),
+		reflect.TypeOf(up).PkgPath(),
+		reflect.PointerTo(reflect.TypeOf(b)).Elem().Name(),
+		reflect.SliceOf(reflect.TypeOf(mp).Key()).Elem().Name(),
+		reflect.ValueOf(float64(1.5)).Type().Bits(),
+		reflect.TypeFor[T]().FieldAlign(),
+		reflect.TypeOf(b).Implements(reflect.TypeFor[Stringer]()),
+		reflect.TypeOf(b).AssignableTo(reflect.TypeFor[any]()),
+		reflect.TypeFor[int32]().ConvertibleTo(reflect.TypeFor[string]())
+}
+`
+		rewritten, edits, tasks := runNextSingleFile(t, "expanded.lgo", src)
+		if len(tasks) != 0 {
+			t.Fatalf("expected 0 fallback tasks, got %+v", tasks)
+		}
+		if len(edits) != 12 {
+			t.Fatalf("expected 12 edits (11 queries + 1 import swap), got %d: %+v", len(edits), edits)
+		}
+		if strings.Contains(rewritten, `"reflect"`) {
+			t.Fatalf("expected reflect import to be replaced completely despite multi-ref queries:\n%s", rewritten)
+		}
+		for _, wantSub := range []string{
+			`comptime.TypeName[Box[int]]()`,
+			`comptime.TypeString[chan (<-chan int)]()`,
+			`comptime.KindString[func(int, ...string) (bool, error)]()`,
+			`comptime.PkgPath[unsafe.Pointer]()`,
+			`comptime.TypeName[string]()`,
+			`int(comptime.Bits[float64]())`,
+			`int(comptime.AlignOf[T]())`,
+			`comptime.Implements[Box[int], Stringer]()`,
+			`comptime.AssignableTo[Box[int], any]()`,
+			`comptime.ConvertibleTo[int32, string]()`,
+		} {
+			if !strings.Contains(rewritten, wantSub) {
+				t.Errorf("rewritten output missing %q:\n%s", wantSub, rewritten)
+			}
+		}
+		again, _, tasks2 := runNextSingleFile(t, "expanded.lgo", rewritten)
+		if again != rewritten || len(tasks2) != 0 {
+			t.Fatalf("expected idempotent compile-clean output, got tasks=%+v:\n%s", tasks2, again)
+		}
+	})
 }

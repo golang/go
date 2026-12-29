@@ -10,12 +10,12 @@ env GOTOOLCHAIN=local
 cd ctmod
 logos build -o $WORK/ct.exe .
 exec $WORK/ct.exe
-stdout 'User main\.User main sub\.SubUser example\.com/ctmod/sub true 2 ptr=true slice=true map=true gen=User:main\.User:2 box=SubUser fields=int,string concreteGen=int f64=2 shadow=true'
+stdout 'User main\.User main sub\.SubUser example\.com/ctmod/sub true 2 ptr=true slice=true map=true chan=true func=true basic=true kind=struct bits=64 impl=true assign=true conv=true gen=User:main\.User:2 box=SubUser fields=int,string concreteGen=int f64=2 shadow=true'
 
 logos eject -o $WORK/ejected
 go build -C $WORK/ejected -o $WORK/ct_ejected.exe .
 exec $WORK/ct_ejected.exe
-stdout 'User main\.User main sub\.SubUser example\.com/ctmod/sub true 2 ptr=true slice=true map=true gen=User:main\.User:2 box=SubUser fields=int,string concreteGen=int f64=2 shadow=true'
+stdout 'User main\.User main sub\.SubUser example\.com/ctmod/sub true 2 ptr=true slice=true map=true chan=true func=true basic=true kind=struct bits=64 impl=true assign=true conv=true gen=User:main\.User:2 box=SubUser fields=int,string concreteGen=int f64=2 shadow=true'
 cd ..
 
 # 2. logos lint perf::static_reflect JSON autofix + [build] reflect_opt configuration
@@ -24,31 +24,34 @@ logos lint --json-diagnostics .
 stderr '"rule_id":"perf::static_reflect"'
 stderr '"replacement":"comptime.TypeName\[Item\]\(\)"'
 stderr '"replacement":"int\(comptime.NumField\[Item\]\(\)\)"'
+stderr '"replacement":"comptime.KindString\[Item\]\(\)"'
 
 logos build -o $WORK/lint_o2.exe .
 exec $WORK/lint_o2.exe
-stdout 'Item 2'
+stdout 'Item 2 struct'
 
 cp logos_optin_o1.toml logos.toml
 logos build -O=1 -o $WORK/lint_o1.exe .
 exec $WORK/lint_o1.exe
-stdout 'Item 2'
+stdout 'Item 2 struct'
 
 cp logos_optout.toml logos.toml
 logos build -o $WORK/lint_off.exe .
 exec $WORK/lint_off.exe
-stdout 'Item 2'
+stdout 'Item 2 struct'
 cd ..
 
 # 3. logos next reflect-comptime source migration (.go -> .lgo)
 cd nextmod
 logos next --fix
-stderr 'logos next: patch for 1 files with 4 rewrites; 0 scan tasks'
+stderr 'logos next: patch for 1 files with 6 rewrites; 0 scan tasks'
 stdout '\+\t"comptime"'
 stdout '-\t"reflect"'
 stdout '\+\t\tcomptime\.TypeName\[Record\]\(\),'
 stdout '\+\t\tcomptime\.Comparable\[Record\]\(\),'
 stdout '\+\t\tint\(comptime\.NumField\[Record\]\(\)\),'
+stdout '\+\t\tcomptime\.KindString\[Record\]\(\),'
+stdout '\+\t\tcomptime\.ConvertibleTo\[int32, string\]\(\),'
 cd ..
 
 -- ctmod/go.mod --
@@ -74,6 +77,12 @@ import (
 type User struct {
 	ID   int
 	Name string
+}
+
+func (User) Label() string { return "u" }
+
+type Labeler interface {
+	Label() string
 }
 
 type Box[T any] struct{}
@@ -113,8 +122,8 @@ func fieldTypeNames[T any]() string {
 	return strings.Join(out, ",")
 }
 
-func kindFlags() (bool, bool, bool) {
-	var p, s, m bool
+func kindFlags() (bool, bool, bool, bool, bool, bool) {
+	var p, s, m, ch, fn, b bool
 	const if comptime.IsPointer[*User]() {
 		p = true
 	}
@@ -124,13 +133,22 @@ func kindFlags() (bool, bool, bool) {
 	const if comptime.IsMap[map[string]User]() {
 		m = true
 	}
-	return p, s, m
+	const if comptime.IsChan[chan User]() {
+		ch = true
+	}
+	const if comptime.IsFunc[func(User)]() {
+		fn = true
+	}
+	const if comptime.IsBasic[float64]() && !comptime.IsBasic[User]() {
+		b = true
+	}
+	return p, s, m, ch, fn, b
 }
 
 func main() {
-	p, s, m := kindFlags()
+	p, s, m, ch, fn, basic := kindFlags()
 	var b Box[sub.SubUser]
-	fmt.Printf("%s %s %s %s %s %v %d ptr=%v slice=%v map=%v gen=%s box=%s fields=%s concreteGen=%s f64=%.0f shadow=%v\n",
+	fmt.Printf("%s %s %s %s %s %v %d ptr=%v slice=%v map=%v chan=%v func=%v basic=%v kind=%s bits=%d impl=%v assign=%v conv=%v gen=%s box=%s fields=%s concreteGen=%s f64=%.0f shadow=%v\n",
 		comptime.TypeName[User](),
 		comptime.TypeString[User](),
 		comptime.PkgPath[User](),
@@ -138,7 +156,12 @@ func main() {
 		comptime.PkgPath[sub.SubUser](),
 		comptime.Comparable[User](),
 		comptime.NumField[User](),
-		p, s, m,
+		p, s, m, ch, fn, basic,
+		comptime.KindString[User](),
+		comptime.Bits[float64](),
+		comptime.Implements[User, Labeler](),
+		comptime.AssignableTo[chan int, <-chan int](),
+		comptime.ConvertibleTo[int32, string](),
 		describe[User](),
 		b.ElemName(),
 		fieldTypeNames[User](),
@@ -172,7 +195,7 @@ type Item struct {
 
 // main prints static reflect metadata for Item.
 func main() {
-	fmt.Println(reflect.TypeFor[Item]().Name(), reflect.TypeFor[Item]().NumField())
+	fmt.Println(reflect.TypeFor[Item]().Name(), reflect.TypeFor[Item]().NumField(), reflect.TypeFor[Item]().Kind().String())
 }
 -- nextmod/go.mod --
 module example.com/nextmod
@@ -199,5 +222,7 @@ func main() {
 		reflect.TypeFor[Record]().Name(),
 		reflect.TypeFor[Record]().Comparable(),
 		reflect.TypeFor[Record]().NumField(),
+		reflect.TypeFor[Record]().Kind().String(),
+		reflect.TypeFor[int32]().ConvertibleTo(reflect.TypeFor[string]()),
 	)
 }

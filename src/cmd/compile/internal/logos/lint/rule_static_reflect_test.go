@@ -352,4 +352,97 @@ var _, _ = count[int]()
 			_ = checkSrc(t, KindLgo, "nested_type_argument.lgo", rewritten)
 		}
 	})
+
+	t.Run("rewrites multi-ref relational Implements query and swaps sole reflect import", func(t *testing.T) {
+		const src = `package p
+
+import "reflect"
+
+type Runner interface{ Run() }
+
+type Worker struct{ ID int }
+
+func (Worker) Run() {}
+
+func ok() bool {
+	return reflect.PointerTo(reflect.TypeFor[Worker]()).Elem().Implements(reflect.TypeFor[Runner]())
+}
+`
+		const want = `package p
+
+import "comptime"
+
+type Runner interface{ Run() }
+
+type Worker struct{ ID int }
+
+func (Worker) Run() {}
+
+func ok() bool {
+	return comptime.Implements[Worker, Runner]()
+}
+`
+		var matches []Result
+		for _, res := range Run(checkSrc(t, KindLgo, "rel_impl.lgo", src)) {
+			if res.Rule == "perf::static_reflect" {
+				matches = append(matches, res)
+			}
+		}
+		if len(matches) != 1 || len(matches[0].Fixes) != 1 {
+			t.Fatalf("expected 1 relational perf::static_reflect autofix, got %+v", matches)
+		}
+		rewritten := applyAtomicFix(t, src, matches[0].Pos, matches[0].End, matches[0].Fixes[0])
+		if rewritten != want {
+			t.Fatalf("rewritten:\n%s\nwant:\n%s", rewritten, want)
+		}
+		_ = checkSrc(t, KindLgo, "rel_impl.lgo", rewritten)
+	})
+
+	t.Run("rewrites Kind().String(), fixed-width Bits(), ValueOf.Type(), and generic/chan/func/unsafe types while skipping unproven Bits/Implements", func(t *testing.T) {
+		const src = `package p
+
+import (
+	"reflect"
+	"unsafe"
+)
+
+type Box[T any] struct{ V T }
+
+func meta(b Box[int], ch chan (<-chan int), fn func(int) error, up unsafe.Pointer) (string, string, string, string, int) {
+	return reflect.TypeOf(b).Kind().String(),
+		reflect.TypeOf(ch).String(),
+		reflect.TypeOf(fn).String(),
+		reflect.TypeOf(up).Name(),
+		reflect.ValueOf(int32(7)).Type().Bits()
+}
+
+func guarded[T, U any]() (int, bool) {
+	if reflect.TypeFor[T]().Kind() != reflect.Int {
+		return 0, false
+	}
+	if reflect.TypeFor[U]().Kind() != reflect.Interface {
+		return reflect.TypeFor[T]().Bits(), false
+	}
+	return reflect.TypeFor[T]().Bits(), reflect.TypeFor[T]().Implements(reflect.TypeFor[U]())
+}
+
+var _, _ = guarded[int, any]()
+`
+		var matches []Result
+		for _, res := range Run(checkSrc(t, KindLgo, "expanded_lint.lgo", src)) {
+			if res.Rule == "perf::static_reflect" {
+				matches = append(matches, res)
+			}
+		}
+		if len(matches) != 5 {
+			t.Fatalf("expected 5 findings in meta() and 0 in guarded(), got %d: %+v", len(matches), matches)
+		}
+		for _, m := range matches {
+			if len(m.Fixes) != 1 {
+				t.Fatalf("expected autofix on %+v", m)
+			}
+			rewritten := applyAtomicFix(t, src, m.Pos, m.End, m.Fixes[0])
+			_ = checkSrc(t, KindLgo, "expanded_lint.lgo", rewritten)
+		}
+	})
 }
