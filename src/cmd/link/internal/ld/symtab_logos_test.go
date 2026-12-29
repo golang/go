@@ -6,6 +6,7 @@ package ld
 
 import (
 	"cmd/internal/objabi"
+	"cmd/internal/sys"
 	"internal/platform"
 	"internal/testenv"
 	"os"
@@ -17,6 +18,7 @@ import (
 	"strings"
 	"testing"
 
+	"cmd/link/internal/loader"
 	"cmd/link/internal/sym"
 )
 
@@ -136,6 +138,78 @@ func TestLogosShouldPruneSyntheticDataSym(t *testing.T) {
 			t.Errorf("logosShouldPruneSyntheticDataSym(%q, %v, hashed=%v, typed=%v) = %v, want %v",
 				c.name, c.st, c.contentHashed, c.hasGoType, got, c.want)
 		}
+	}
+}
+
+func TestLogosExtCarriersRejectsUnreachableAndHiddenSyms(t *testing.T) {
+	savedCarriers := CarrierSymByType
+	t.Cleanup(func() {
+		CarrierSymByType = savedCarriers
+	})
+	CarrierSymByType = [sym.SFirstUnallocated]struct {
+		Sym  loader.Sym
+		Size int64
+	}{}
+
+	er := loader.ErrorReporter{}
+	ldr := loader.NewLoader(0, &er)
+	ctxt := &Link{
+		Arch:      sys.ArchAMD64,
+		HeadType:  objabi.Hlinux,
+		BuildMode: BuildModeExe,
+		LinkMode:  LinkExternal,
+		loader:    ldr,
+	}
+
+	unreachNoptr := ldr.LookupOrCreateSym("runtime.noptrdata", 0)
+	ldr.SetAttrReachable(unreachNoptr, false)
+
+	reachData := ldr.CreateSymForUpdate("runtime.data", 0).Sym()
+
+	staleRodata := ldr.LookupOrCreateSym("stale.rodata", 0)
+	ldr.SetAttrReachable(staleRodata, false)
+	CarrierSymByType[sym.SRODATA].Sym = staleRodata
+
+	hiddenType := ldr.CreateSymForUpdate("type:*", 0).Sym()
+	ldr.SetAttrNotInSymbolTable(hiddenType, true)
+	CarrierSymByType[sym.STYPE].Sym = hiddenType
+
+	preExistingGroup := ldr.LookupOrCreateSym("go:rodata.*", 0)
+	ldr.SetAttrReachable(preExistingGroup, false)
+	ldr.SetAttrNotInSymbolTable(preExistingGroup, true)
+
+	ec := newLogosExtCarriers(ctxt)
+	if ec.noptrdata != 0 {
+		t.Fatalf("expected unreachable runtime.noptrdata to be rejected, got %d", ec.noptrdata)
+	}
+	if ec.data != reachData {
+		t.Fatalf("expected reachable runtime.data (%d), got %d", reachData, ec.data)
+	}
+	if ec.rodata != 0 {
+		t.Fatalf("expected unreachable CarrierSymByType[SRODATA] to be rejected, got %d", ec.rodata)
+	}
+
+	target := ldr.CreateSymForUpdate("main..stmp_0", 0).Sym()
+	if got := ec.carrierFor(target, sym.STYPE); got != 0 {
+		t.Fatalf("expected hidden STYPE carrier to be rejected, got %d", got)
+	}
+
+	unreachType := ldr.LookupOrCreateSym("type:unreach", 0)
+	ldr.SetAttrReachable(unreachType, false)
+	CarrierSymByType[sym.STYPE].Sym = unreachType
+	if got := ec.carrierFor(target, sym.STYPE); got != 0 {
+		t.Fatalf("expected unreachable STYPE carrier to be rejected, got %d", got)
+	}
+
+	gotRodata := ec.carrierFor(target, sym.SRODATA)
+	if gotRodata == 0 {
+		t.Fatal("expected SRODATA group carrier to be created")
+	}
+	if !ldr.AttrReachable(gotRodata) || ldr.AttrNotInSymbolTable(gotRodata) {
+		t.Fatalf("expected synthesized SRODATA carrier %d to be reachable and in symtab", gotRodata)
+	}
+	if CarrierSymByType[sym.SRODATA].Sym != gotRodata {
+		t.Fatalf("CarrierSymByType[SRODATA].Sym = %d, want %d", CarrierSymByType[sym.SRODATA].Sym, gotRodata)
 	}
 }
 

@@ -107,3 +107,54 @@ func TestLogosOptionalHistoryRapidBurstOrder(t *testing.T) {
 		b2.noteOptionalHistory(id)
 	})
 }
+
+// TestLogosOptionalHistoryCrossProcessBurstOrder verifies that when an earlier
+// process burst advances optional-history mtimes ahead of wall clock while the
+// directory remains at or below capacity, a subsequent optionalBudget instance
+// seeds its monotonic clock from on-disk history rather than stamping newer
+// entries behind the earlier burst.
+func TestLogosOptionalHistoryCrossProcessBurstOrder(t *testing.T) {
+	dir := t.TempDir()
+	const slots = 16
+	histDir := filepath.Join(dir, optionalHistoryDirName)
+	if err := os.MkdirAll(histDir, 0o777); err != nil {
+		t.Fatal(err)
+	}
+
+	b1 := &optionalBudget{
+		dir:  dir,
+		ring: make([]ActionID, slots),
+		seen: make(map[ActionID]struct{}, slots),
+	}
+	futureBase := time.Now().Add(10 * time.Second).Truncate(time.Microsecond)
+	for i := 1; i <= slots-1; i++ {
+		p := b1.optionalHistoryPath(traceActionID(i))
+		if err := os.WriteFile(p, nil, 0o666); err != nil {
+			t.Fatal(err)
+		}
+		ts := futureBase.Add(time.Duration(i) * time.Microsecond)
+		if err := os.Chtimes(p, ts, ts); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Simulate a second Go command attaching to the same cache directory while
+	// len(entries) <= slots.
+	b2 := &optionalBudget{
+		dir:  dir,
+		ring: make([]ActionID, slots),
+		seen: make(map[ActionID]struct{}, slots),
+	}
+	b2.noteOptionalHistory(traceActionID(16)) // brings len(entries) to slots (<= slots)
+	b2.noteOptionalHistory(traceActionID(1))  // refreshes key 1 while len(entries) == slots
+	b2.noteOptionalHistory(traceActionID(17)) // exceeds slots -> must evict key 2 (oldest unrefreshed)
+
+	if b2.optionalHistorySeen(traceActionID(2)) {
+		t.Fatal("oldest unrefreshed key 2 should have been evicted")
+	}
+	for _, keep := range []int{1, 3, 15, 16, 17} {
+		if !b2.optionalHistorySeen(traceActionID(keep)) {
+			t.Fatalf("recent or refreshed key %d was prematurely evicted", keep)
+		}
+	}
+}

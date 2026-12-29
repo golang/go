@@ -332,6 +332,13 @@ type logosExtCarriers struct {
 	allowRW   bool
 }
 
+func logosValidExtCarrier(ldr *loader.Loader, c loader.Sym) loader.Sym {
+	if c == 0 || !ldr.AttrReachable(c) || ldr.AttrNotInSymbolTable(c) {
+		return 0
+	}
+	return c
+}
+
 func newLogosExtCarriers(ctxt *Link) logosExtCarriers {
 	ldr := ctxt.loader
 	// Darwin and Windows ARM64 external relocations use narrow 24-bit/21-bit
@@ -344,16 +351,16 @@ func newLogosExtCarriers(ctxt *Link) logosExtCarriers {
 		if !allowRW {
 			return 0
 		}
-		s := ldr.Lookup(name, 0)
-		if s == 0 || ldr.AttrNotInSymbolTable(s) || len(ldr.Data(s)) != 0 || ldr.OuterSym(s) != 0 {
+		s := logosValidExtCarrier(ldr, ldr.Lookup(name, 0))
+		if s == 0 || len(ldr.Data(s)) != 0 || ldr.OuterSym(s) != 0 {
 			return 0
 		}
 		return s
 	}
 	return logosExtCarriers{
 		ctxt:      ctxt,
-		rodata:    CarrierSymByType[sym.SRODATA].Sym,
-		rorelro:   CarrierSymByType[sym.SRODATARELRO].Sym,
+		rodata:    logosValidExtCarrier(ldr, CarrierSymByType[sym.SRODATA].Sym),
+		rorelro:   logosValidExtCarrier(ldr, CarrierSymByType[sym.SRODATARELRO].Sym),
 		noptrdata: validBoundary("runtime.noptrdata"),
 		data:      validBoundary("runtime.data"),
 		bss:       validBoundary("runtime.bss"),
@@ -369,10 +376,12 @@ func (ec *logosExtCarriers) ensureGroupCarrier(slot *loader.Sym, name string, ki
 	ldr := ec.ctxt.loader
 	sb := ldr.CreateSymForUpdate(name, 0)
 	sb.SetType(kind)
+	sb.SetReachable(true)
 	sb.SetSize(0)
 	sb.SetAlign(int32(ec.ctxt.Arch.PtrSize))
 	sb.SetLocal(true)
 	c := sb.Sym()
+	ldr.SetAttrNotInSymbolTable(c, false)
 	if CarrierSymByType[kind].Sym == 0 {
 		setCarrierSym(kind, c)
 	} else {
@@ -394,11 +403,7 @@ func (ec *logosExtCarriers) carrierFor(s loader.Sym, st sym.SymKind) loader.Sym 
 	case sym.SRODATARELRO:
 		return ec.ensureGroupCarrier(&ec.rorelro, "go:rodata.relro.*", sym.SRODATARELRO)
 	case sym.STYPE, sym.SGOFUNC, sym.SGOSTRING, sym.SGCBITS, sym.SGCMASK:
-		c := CarrierSymByType[st].Sym
-		if c != 0 && !ldr.AttrNotInSymbolTable(c) {
-			return c
-		}
-		return 0
+		return logosValidExtCarrier(ldr, CarrierSymByType[st].Sym)
 	case sym.SNOPTRDATA:
 		return ec.noptrdata
 	case sym.SDATA:

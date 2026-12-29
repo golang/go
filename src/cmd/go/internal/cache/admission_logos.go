@@ -61,6 +61,7 @@ type optionalBudget struct {
 	ring            []ActionID
 	ringHead        int
 	lastHistoryNano atomic.Int64
+	historySeeded   atomic.Bool
 	shards          [256]cachedShardUsage
 	dirtyShards     [256]atomic.Bool
 }
@@ -254,9 +255,30 @@ func (b *optionalBudget) noteOptionalHistory(key ActionID) {
 		}
 	}
 	entries, err := os.ReadDir(dir)
-	if err != nil || len(entries) <= slots {
+	if err != nil {
 		return
 	}
+	if len(entries) <= slots {
+		if !b.historySeeded.Swap(true) {
+			var maxOtherNano int64
+			for _, entry := range entries {
+				if entry.Name() == keyName {
+					continue
+				}
+				if info, err := entry.Info(); err == nil && info.Mode().IsRegular() {
+					if n := info.ModTime().UnixNano(); n > maxOtherNano {
+						maxOtherNano = n
+					}
+				}
+			}
+			if ts.UnixNano() <= maxOtherNano {
+				ts = b.nextOptionalHistoryTime(maxOtherNano)
+				_ = os.Chtimes(path, ts, ts)
+			}
+		}
+		return
+	}
+	b.historySeeded.Store(true)
 	type historyFile struct {
 		name    string
 		modtime time.Time

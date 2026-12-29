@@ -50,12 +50,13 @@ type cachedPayloadCheck struct {
 }
 
 type cachedShardUsage struct {
-	dirPath  string
-	valid    bool
-	dirMeta  shardStatMeta
-	execDirs []cachedExecSubdir
-	payloads []cachedPayloadCheck
-	files    []managedFile // raw pre-dedup measurements
+	dirPath      string
+	valid        bool
+	hasMultiLink bool
+	dirMeta      shardStatMeta
+	execDirs     []cachedExecSubdir
+	payloads     []cachedPayloadCheck
+	files        []managedFile // raw pre-dedup measurements
 }
 
 func (c *DiskCache) invalidateBudgetShard(shard byte) {
@@ -98,19 +99,20 @@ func (b *optionalBudget) canReuseShardLocked(idx int, dirMeta shardStatMeta, now
 	return true
 }
 
-func scanRawShardFiles(shardDir, shard string) ([]managedFile, []cachedExecSubdir, []cachedPayloadCheck, error) {
+func scanRawShardFiles(shardDir, shard string) ([]managedFile, []cachedExecSubdir, []cachedPayloadCheck, bool, error) {
 	root, err := os.OpenRoot(shardDir)
 	if err != nil {
-		return nil, nil, nil, err
+		return nil, nil, nil, false, err
 	}
 	defer root.Close()
 	entries, err := readRootDir(root)
 	if err != nil {
-		return nil, nil, nil, err
+		return nil, nil, nil, false, err
 	}
 	var files []managedFile
 	var execDirs []cachedExecSubdir
 	var payloads []cachedPayloadCheck
+	hasMultiLink := false
 	for _, e := range entries {
 		f, ok := parseManagedName(shardDir, shard, e.Name())
 		if !ok {
@@ -121,7 +123,7 @@ func scanRawShardFiles(shardDir, shard string) ([]managedFile, []cachedExecSubdi
 			if errors.Is(err, fs.ErrNotExist) {
 				continue
 			}
-			return nil, nil, nil, err
+			return nil, nil, nil, false, err
 		}
 		f.modified = info.ModTime()
 		if info.IsDir() && !f.action {
@@ -130,7 +132,7 @@ func scanRawShardFiles(shardDir, shard string) ([]managedFile, []cachedExecSubdi
 				if errors.Is(err, fs.ErrNotExist) {
 					continue
 				}
-				return nil, nil, nil, err
+				return nil, nil, nil, false, err
 			}
 			execDirs = append(execDirs, cachedExecSubdir{
 				path: f.entry,
@@ -141,7 +143,7 @@ func scanRawShardFiles(shardDir, shard string) ([]managedFile, []cachedExecSubdi
 				if errors.Is(err, fs.ErrNotExist) {
 					continue
 				}
-				return nil, nil, nil, err
+				return nil, nil, nil, false, err
 			}
 			subEntries, subErr := readRootDir(subRoot)
 			if subErr != nil {
@@ -149,7 +151,7 @@ func scanRawShardFiles(shardDir, shard string) ([]managedFile, []cachedExecSubdi
 				if errors.Is(subErr, fs.ErrNotExist) {
 					continue
 				}
-				return nil, nil, nil, subErr
+				return nil, nil, nil, false, subErr
 			}
 			for _, se := range subEntries {
 				sinfo, err := subRoot.Lstat(se.Name())
@@ -158,7 +160,7 @@ func scanRawShardFiles(shardDir, shard string) ([]managedFile, []cachedExecSubdi
 						continue
 					}
 					subRoot.Close()
-					return nil, nil, nil, err
+					return nil, nil, nil, false, err
 				}
 				if !sinfo.Mode().IsRegular() {
 					continue
@@ -169,7 +171,10 @@ func scanRawShardFiles(shardDir, shard string) ([]managedFile, []cachedExecSubdi
 						continue
 					}
 					subRoot.Close()
-					return nil, nil, nil, err
+					return nil, nil, nil, false, err
+				}
+				if m.links > 1 && id != (fileID{}) {
+					hasMultiLink = true
 				}
 				ef := f
 				ef.path = filepath.Join(f.entry, se.Name())
@@ -189,7 +194,10 @@ func scanRawShardFiles(shardDir, shard string) ([]managedFile, []cachedExecSubdi
 			if errors.Is(err, fs.ErrNotExist) {
 				continue
 			}
-			return nil, nil, nil, err
+			return nil, nil, nil, false, err
+		}
+		if m.links > 1 && id != (fileID{}) {
+			hasMultiLink = true
 		}
 		f.path = f.entry
 		f.inode = id
@@ -199,7 +207,7 @@ func scanRawShardFiles(shardDir, shard string) ([]managedFile, []cachedExecSubdi
 			payloads = append(payloads, cachedPayloadCheck{path: f.path, size: m.logical})
 		}
 	}
-	return files, execDirs, payloads, nil
+	return files, execDirs, payloads, hasMultiLink, nil
 }
 
 func tagShardIndex(tag string) (int, bool) {
@@ -215,7 +223,7 @@ func tagShardIndex(tag string) (int, bool) {
 
 func (b *optionalBudget) listManagedCachedLocked(forceRefresh *[256]bool, visit func(managedFile)) error {
 	now := time.Now()
-	var linked map[fileID]bool
+	anyMultiLink := false
 	for i := range 256 {
 		shard := shardHexNames[i]
 		shardDir := b.shards[i].dirPath
@@ -239,7 +247,7 @@ func (b *optionalBudget) listManagedCachedLocked(forceRefresh *[256]bool, visit 
 		}
 		if !b.canReuseShardLocked(i, dirMeta, now, forceRefresh) {
 			b.dirtyShards[i].Store(false)
-			files, execDirs, payloads, err := scanRawShardFiles(shardDir, shard)
+			files, execDirs, payloads, hasMultiLink, err := scanRawShardFiles(shardDir, shard)
 			if err != nil {
 				if errors.Is(err, fs.ErrNotExist) {
 					b.shards[i] = cachedShardUsage{dirPath: shardDir}
@@ -248,23 +256,36 @@ func (b *optionalBudget) listManagedCachedLocked(forceRefresh *[256]bool, visit 
 				return err
 			}
 			b.shards[i] = cachedShardUsage{
-				dirPath:  shardDir,
-				valid:    true,
-				dirMeta:  dirMeta,
-				execDirs: execDirs,
-				payloads: payloads,
-				files:    files,
+				dirPath:      shardDir,
+				valid:        true,
+				hasMultiLink: hasMultiLink,
+				dirMeta:      dirMeta,
+				execDirs:     execDirs,
+				payloads:     payloads,
+				files:        files,
 			}
 		}
+		if b.shards[i].hasMultiLink {
+			anyMultiLink = true
+		}
+	}
+	if !anyMultiLink {
+		for i := range 256 {
+			for _, f := range b.shards[i].files {
+				visit(f)
+			}
+		}
+		return nil
+	}
+	linked := make(map[fileID]bool)
+	for i := range 256 {
 		for _, f := range b.shards[i].files {
-			if f.inode != (fileID{}) || f.size.links > 1 {
-				if linked == nil {
-					linked = make(map[fileID]bool)
-				}
+			if f.inode != (fileID{}) {
 				if linked[f.inode] {
 					f.size.logical, f.size.allocated = 0, 0
+				} else {
+					linked[f.inode] = true
 				}
-				linked[f.inode] = true
 			}
 			visit(f)
 		}

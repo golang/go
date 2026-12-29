@@ -13,6 +13,7 @@ const (
 	logosLICMMaxLoops     = 64
 	logosLICMOuterHoistO2 = 16
 	logosLICMOuterHoistO3 = 32
+	logosLICMStackBlocks  = 512
 )
 
 func logosLICMOuterCap() int {
@@ -41,7 +42,14 @@ func logosLICM(f *Func) bool {
 		return false
 	}
 
-	b2l := make([]*loop, f.NumBlocks(), f.NumBlocks()+len(nest.loops))
+	needB2L := f.NumBlocks() + len(nest.loops)
+	var b2lStack [logosLICMStackBlocks]*loop
+	var b2l []*loop
+	if needB2L <= len(b2lStack) {
+		b2l = b2lStack[:f.NumBlocks()]
+	} else {
+		b2l = make([]*loop, f.NumBlocks(), needB2L)
+	}
 	copy(b2l, nest.b2l)
 	loopOf := func(id ID) *loop {
 		if int(id) < len(b2l) {
@@ -56,7 +64,8 @@ func logosLICM(f *Func) bool {
 		b2l[id] = l
 	}
 
-	loops := slices.Clone(nest.loops)
+	var loopsBuf [logosLICMMaxLoops]*loop
+	loops := append(loopsBuf[:0], nest.loops...)
 	slices.SortFunc(loops, func(a, b *loop) int {
 		if c := cmp.Compare(b.depth, a.depth); c != 0 {
 			return c
@@ -64,11 +73,74 @@ func logosLICM(f *Func) bool {
 		return cmp.Compare(a.header.ID, b.header.ID)
 	})
 
+	// Map each loop header block ID to its sorted loop index (0..len(loops)-1)
+	// and partition a single pooled flat block buffer across all loops with
+	// reserved capacity for at most one synthesized preheader per direct child loop.
+	hdrIdx := f.Cache.allocInt8Slice(f.NumBlocks())
+	defer f.Cache.freeInt8Slice(hdrIdx)
+	for i, l := range loops {
+		hdrIdx[l.header.ID] = int8(i)
+	}
+
+	var blockCounts [logosLICMMaxLoops]int
+	var childCaps [logosLICMMaxLoops]int
+	for _, l := range loops {
+		if l.outer != nil {
+			childCaps[hdrIdx[l.outer.header.ID]]++
+		}
+	}
+	for _, b := range f.Blocks {
+		if bl := loopOf(b.ID); bl != nil {
+			blockCounts[hdrIdx[bl.header.ID]]++
+		}
+	}
+
+	totalSlots := 0
+	for i := range loops {
+		totalSlots += blockCounts[i] + childCaps[i]
+	}
+	if totalSlots == 0 {
+		return true
+	}
+	flatBlocks := f.Cache.allocBlockSlice(totalSlots)
+	defer f.Cache.freeBlockSlice(flatBlocks)
+
+	var loopBlocks [logosLICMMaxLoops][]*Block
+	pos := 0
+	for i := range loops {
+		capI := blockCounts[i] + childCaps[i]
+		loopBlocks[i] = flatBlocks[pos : pos : pos+capI]
+		pos += capI
+	}
+	for _, b := range f.Blocks {
+		if bl := loopOf(b.ID); bl != nil {
+			li := hdrIdx[bl.header.ID]
+			loopBlocks[li] = append(loopBlocks[li], b)
+		}
+	}
+
 	willHoist := f.Cache.allocBoolSlice(f.NumValues())
 	defer f.Cache.freeBoolSlice(willHoist)
 	outerCap := logosLICMOuterCap()
 
-	for _, l := range loops {
+	canHoistOp := func(v *Value) bool {
+		if usesSIMD(v) {
+			return false
+		}
+		if !opcodeTable[v.Op].earlyOk {
+			return false
+		}
+		if v.Type.IsMemory() || opcodeTable[v.Op].nilCheck || opcodeTable[v.Op].hasSideEffects || v.MemoryArg() != nil {
+			v.Fatalf("op %s has bad earlyOk mark", v.Op)
+		}
+		return !v.Type.IsPtrShaped()
+	}
+
+	for li, l := range loops {
+		blocks := loopBlocks[li]
+		if len(blocks) == 0 {
+			continue
+		}
 		h := l.header
 		if len(h.Preds) != 2 {
 			continue
@@ -86,19 +158,6 @@ func logosLICM(f *Func) bool {
 		clear(willHoist)
 		nonRemat := 0
 
-		canHoistOp := func(v *Value) bool {
-			if usesSIMD(v) {
-				return false
-			}
-			if !opcodeTable[v.Op].earlyOk {
-				return false
-			}
-			if v.Type.IsMemory() || opcodeTable[v.Op].nilCheck || opcodeTable[v.Op].hasSideEffects || v.MemoryArg() != nil {
-				v.Fatalf("op %s has bad earlyOk mark", v.Op)
-			}
-			return !v.Type.IsPtrShaped()
-		}
-
 		argsReady := func(v *Value) bool {
 			for _, a := range v.Args {
 				al := loopOf(a.Block.ID)
@@ -109,12 +168,10 @@ func logosLICM(f *Func) bool {
 			return true
 		}
 
+		anyHoist := false
 		for changed := true; changed; {
 			changed = false
-			for _, b := range f.Blocks {
-				if loopOf(b.ID) != l {
-					continue
-				}
+			for _, b := range blocks {
 				for _, v := range b.Values {
 					if willHoist[v.ID] {
 						continue
@@ -122,6 +179,7 @@ func logosLICM(f *Func) bool {
 					if v.Op == OpSelect0 || v.Op == OpSelect1 {
 						if len(v.Args) == 1 && willHoist[v.Args[0].ID] {
 							willHoist[v.ID] = true
+							anyHoist = true
 							changed = true
 						}
 						continue
@@ -136,9 +194,13 @@ func logosLICM(f *Func) bool {
 					if !opcodeTable[v.Op].rematerializeable {
 						nonRemat++
 					}
+					anyHoist = true
 					changed = true
 				}
 			}
+		}
+		if !anyHoist {
+			continue
 		}
 
 		var dest *Block
@@ -156,38 +218,49 @@ func logosLICM(f *Func) bool {
 				h.Preds[inIdx] = Edge{mid, 0}
 				d.Succs[outIdx] = Edge{mid, 0}
 				setLoopOf(mid.ID, l.outer)
+				if l.outer != nil {
+					oi := hdrIdx[l.outer.header.ID]
+					loopBlocks[oi] = append(loopBlocks[oi], mid)
+				}
 				d = mid
 			}
 			dest = d
 			return dest
 		}
 
-		// Snapshot original block slice length so newly spliced preheader blocks
-		// are not scanned as part of l.
-		numBlocks := len(f.Blocks)
-		for bi := 0; bi < numBlocks; bi++ {
-			b := f.Blocks[bi]
-			if loopOf(b.ID) != l {
-				continue
-			}
-			anyMoved := false
-			for i, v := range b.Values {
-				if !willHoist[v.ID] {
-					continue
+		var emitHoisted func(*Value)
+		emitHoisted = func(v *Value) {
+			willHoist[v.ID] = false
+			for _, a := range v.Args {
+				if willHoist[a.ID] {
+					emitHoisted(a)
 				}
-				d := ensureDest()
-				b.Values[i] = nil
-				v.Block = d
-				d.Values = append(d.Values, v)
-				anyMoved = true
+			}
+			d := ensureDest()
+			v.Block = d
+			d.Values = append(d.Values, v)
+		}
+
+		for _, b := range blocks {
+			anyMoved := false
+			for _, v := range b.Values {
+				if willHoist[v.ID] {
+					emitHoisted(v)
+				}
+				if v.Block != b {
+					anyMoved = true
+				}
 			}
 			if anyMoved {
 				w := 0
 				for _, v := range b.Values {
-					if v != nil {
+					if v.Block == b {
 						b.Values[w] = v
 						w++
 					}
+				}
+				for i := w; i < len(b.Values); i++ {
+					b.Values[i] = nil
 				}
 				b.Values = b.Values[:w]
 			}

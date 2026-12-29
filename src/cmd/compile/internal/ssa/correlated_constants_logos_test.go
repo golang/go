@@ -12,11 +12,11 @@ import (
 	"testing"
 )
 
-func logosCorrelatedMode(t *testing.T, enabled int) {
-	t.Helper()
+func logosCorrelatedMode(tb testing.TB, enabled int) {
+	tb.Helper()
 	old := base.Debug.LogosOpt
 	base.Debug.LogosOpt = enabled
-	t.Cleanup(func() { base.Debug.LogosOpt = old })
+	tb.Cleanup(func() { base.Debug.LogosOpt = old })
 }
 
 func logosCorrelatedDiamond(t *testing.T, op, constOp Op, argType, resultType *types.Type, xs, ys [2]int64, constantRight bool) fun {
@@ -118,10 +118,14 @@ func TestLogosCorrelatedConstantsConservative(t *testing.T) {
 			logosCorrelatedMode(t, tc.enabled)
 			fn := logosCorrelatedDiamond(t, tc.op, tc.constOp, tc.typ, tc.typ, tc.xs, tc.ys, false)
 			CheckFunc(fn.f)
+			entryValsBefore := len(fn.f.Entry.Values)
 			logosCorrelatedConstants(fn.f)
 			CheckFunc(fn.f)
 			if v := fn.values["result"]; v.Op != tc.op {
 				t.Fatalf("unproved result changed: %s", v.LongString())
+			}
+			if got := len(fn.f.Entry.Values); got != entryValsBefore {
+				t.Fatalf("unfolded speculative evaluation polluted Entry.Values: got %d values, want %d", got, entryValsBefore)
 			}
 		})
 	}
@@ -237,5 +241,158 @@ func TestLogosCorrelatedConstantsPredecessorLimit(t *testing.T) {
 				t.Fatalf("%d predecessors exceed the work bound: %s", n, v.LongString())
 			}
 		})
+	}
+}
+
+func TestLogosCorrelatedConstantsSharedCondSelectDAG(t *testing.T) {
+	logosCorrelatedMode(t, 1)
+	c := testConfig(t)
+	i64 := c.config.Types.Int64
+	bTyp := c.config.Types.Bool
+
+	fn := c.Fun("entry",
+		Bloc("entry",
+			Valu("mem", OpInitMem, types.TypeMem, 0, nil),
+			Valu("idx", OpArg, i64, 0, nil),
+			Valu("addr", OpArg, i64.PtrTo(), 0, nil),
+			Valu("t", OpConstBool, bTyp, 1, nil),
+			Valu("f", OpConstBool, bTyp, 0, nil),
+			ctrl{BlockJumpTable, "idx", []string{"p0", "p1", "p2", "p3"}}),
+		Bloc("p0",
+			Valu("a0", OpConst64, i64, 10, nil),
+			Valu("b0", OpConst64, i64, 32, nil),
+			Goto("join")),
+		Bloc("p1",
+			Valu("a1", OpConst64, i64, 20, nil),
+			Valu("b1", OpConst64, i64, 22, nil),
+			Goto("join")),
+		Bloc("p2",
+			Valu("a2", OpConst64, i64, 99, nil),
+			Valu("b2", OpConst64, i64, 15, nil),
+			Goto("join")),
+		Bloc("p3",
+			Valu("a3", OpConst64, i64, 77, nil),
+			Valu("b3", OpConst64, i64, 15, nil),
+			Goto("join")),
+		Bloc("join",
+			Valu("pa", OpPhi, i64, 0, nil, "a0", "a1", "a2", "a3"),
+			Valu("pb", OpPhi, i64, 0, nil, "b0", "b1", "b2", "b3"),
+			Valu("pc", OpPhi, bTyp, 0, nil, "t", "t", "f", "f"),
+			Valu("c27", OpConst64, i64, 27, nil),
+			Valu("c57", OpConst64, i64, 57, nil),
+			Valu("sumAB", OpAdd64, i64, 0, nil, "pa", "pb"),
+			Valu("altFixed", OpSub64, i64, 0, nil, "c57", "pb"),
+			Valu("sel42", OpCondSelect, i64, 0, nil, "sumAB", "altFixed", "pc"),
+			Valu("step1", OpAdd64, i64, 0, nil, "sel42", "pa"),
+			Valu("step2", OpAdd64, i64, 0, nil, "step1", "c27"),
+			Valu("root69", OpSub64, i64, 0, nil, "step2", "pa"),
+			Valu("store", OpStore, types.TypeMem, 0, i64, "addr", "root69", "mem"),
+			Exit("store")),
+	)
+
+	// Ensure sel42 precedes step1, step2, root69 in join.Values so cascade folding
+	// exercises epoch invalidation when sel42 folds first and brings root69 within
+	// the 4-hop DAG budget ((Const(42) + pa) + 27 - pa = 69).
+	join := fn.blocks["join"]
+	ordered := []*Value{
+		fn.values["pa"], fn.values["pb"], fn.values["pc"],
+		fn.values["c27"], fn.values["c57"],
+		fn.values["sumAB"], fn.values["altFixed"], fn.values["sel42"],
+		fn.values["step1"], fn.values["step2"], fn.values["root69"],
+		fn.values["store"],
+	}
+	copy(join.Values, ordered)
+
+	CheckFunc(fn.f)
+	entryValsBefore := len(fn.f.Entry.Values)
+	logosCorrelatedConstants(fn.f)
+	CheckFunc(fn.f)
+
+	if v := fn.values["sel42"]; !isConst(v) || v.AuxInt != 42 {
+		t.Fatalf("sel42 = %s; want constant 42", v.LongString())
+	}
+	if v := fn.values["root69"]; !isConst(v) || v.AuxInt != 69 {
+		t.Fatalf("root69 = %s; want constant 69", v.LongString())
+	}
+	if got := len(fn.f.Entry.Values); got != entryValsBefore {
+		t.Fatalf("folding mutated Entry.Values unexpectedly: got %d, want %d", got, entryValsBefore)
+	}
+}
+
+func BenchmarkLogosCorrelatedConstantsDiamondDAG(b *testing.B) {
+	logosCorrelatedMode(b, 1)
+	c := testConfig(b)
+	i64 := c.config.Types.Int64
+	bTyp := c.config.Types.Bool
+
+	const nPreds = 8
+	var blocks []bloc
+	var predNames, xs, ys, cs []string
+	for i := range nPreds {
+		p := fmt.Sprintf("pred%d", i)
+		xn := fmt.Sprintf("x%d", i)
+		yn := fmt.Sprintf("y%d", i)
+		cn := fmt.Sprintf("c%d", i)
+		predNames = append(predNames, p)
+		xs = append(xs, xn)
+		ys = append(ys, yn)
+		cs = append(cs, cn)
+		yVal := int64(100 - i)
+		if i == nPreds-1 {
+			yVal = 999
+		}
+		blocks = append(blocks, Bloc(p,
+			Valu(xn, OpConst64, i64, int64(i), nil),
+			Valu(yn, OpConst64, i64, yVal, nil),
+			Valu(cn, OpConstBool, bTyp, int64(i&1), nil),
+			Goto("join"),
+		))
+	}
+
+	joinItems := []any{
+		Valu("px", OpPhi, i64, 0, nil, xs...),
+		Valu("py", OpPhi, i64, 0, nil, ys...),
+		Valu("pc", OpPhi, bTyp, 0, nil, cs...),
+		Valu("l1a", OpAdd64, i64, 0, nil, "px", "py"),
+		Valu("l1b", OpXor64, i64, 0, nil, "px", "py"),
+		Valu("l1c", OpNot, bTyp, 0, nil, "pc"),
+		Valu("l2a", OpCondSelect, i64, 0, nil, "l1a", "l1b", "pc"),
+		Valu("l2b", OpCondSelect, i64, 0, nil, "l1b", "l1a", "l1c"),
+		Valu("l2c", OpAdd64, i64, 0, nil, "l1a", "px"),
+		Valu("l3a", OpCondSelect, i64, 0, nil, "l2a", "l2b", "pc"),
+		Valu("l3b", OpXor64, i64, 0, nil, "l2a", "l2c"),
+		Valu("l3c", OpSub64, i64, 0, nil, "l2c", "px"),
+	}
+	lastRoot := "l3c"
+	for r := range 16 {
+		rn := fmt.Sprintf("root%d", r)
+		if r%2 == 0 {
+			joinItems = append(joinItems, Valu(rn, OpCondSelect, i64, 0, nil, "l3a", "l3c", "pc"))
+		} else {
+			joinItems = append(joinItems, Valu(rn, OpAdd64, i64, 0, nil, "l3c", "l3b"))
+		}
+		lastRoot = rn
+	}
+	joinItems = append(joinItems,
+		Valu("store", OpStore, types.TypeMem, 0, i64, "addr", lastRoot, "mem"),
+		Exit("store"),
+	)
+
+	allBlocks := make([]bloc, 0, nPreds+2)
+	allBlocks = append(allBlocks, Bloc("entry",
+		Valu("mem", OpInitMem, types.TypeMem, 0, nil),
+		Valu("idx", OpArg, i64, 0, nil),
+		Valu("addr", OpArg, i64.PtrTo(), 0, nil),
+		ctrl{BlockJumpTable, "idx", predNames},
+	))
+	allBlocks = append(allBlocks, blocks...)
+	allBlocks = append(allBlocks, Bloc("join", joinItems...))
+	fn := c.Fun("entry", allBlocks...)
+	CheckFunc(fn.f)
+
+	b.ReportAllocs()
+	b.ResetTimer()
+	for b.Loop() {
+		logosCorrelatedConstants(fn.f)
 	}
 }
