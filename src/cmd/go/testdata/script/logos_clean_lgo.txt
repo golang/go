@@ -1,0 +1,45 @@
+# Verify go clean and logos clean remove build and test binaries named after
+# standalone .lgo and _test.lgo files, matching .go and _test.go cleanup.
+
+env GOPROXY=off
+env GOTOOLCHAIN=local
+
+cd pkg
+cp stub.bin helper
+cp stub.bin helper.exe
+cp stub.bin extra.test
+cp stub.bin extra.test.exe
+cp stub.bin keep.txt
+
+logos clean
+! exists helper
+! exists helper.exe
+! exists extra.test
+! exists extra.test.exe
+exists keep.txt
+exists lib.lgo
+exists helper.lgo
+exists extra_test.lgo
+
+-- pkg/go.mod --
+module example.com/cleanlgo
+
+go 1.27
+-- pkg/lib.lgo --
+package cleanlgo
+
+func Value() int { return 7 }
+-- pkg/helper.lgo --
+//go:build ignore
+
+package main
+
+func main() {}
+-- pkg/extra_test.lgo --
+//go:build ignore
+
+package cleanlgo_test
+-- pkg/stub.bin --
+binary
+-- pkg/keep.txt --
+keep

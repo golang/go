@@ -1162,7 +1162,7 @@ func builderTest(ld *modload.Loader, b *work.Builder, ctx context.Context, pkgOp
 			Mode:       "test run",
 			Actor:      new(runTestActor),
 			Deps:       []*work.Action{build},
-			Objdir:     b.NewObjdir(),
+			Objdir:     logosNoTestObjdir(b, p),
 			Package:    p,
 			IgnoreFail: true, // run (prepare output) even if build failed
 		}
@@ -1556,6 +1556,7 @@ func (r *runTestActor) Act(b *work.Builder, ctx context.Context, a *work.Action)
 	}
 
 	if p := a.Package; len(p.TestGoFiles)+len(p.XTestGoFiles) == 0 {
+		defer logosCleanNoTestObjdir(sh, a)
 		reportNoTestFiles := true
 		if cfg.BuildCover && p.Internal.Cover.GenMeta {
 			if err := sh.Mkdir(a.Objdir); err != nil {
@@ -1934,6 +1935,10 @@ func (c *runCache) tryCacheResult(ctx context.Context, store cache.Cache, a *wor
 		}
 		return false
 	}
+	return c.tryCacheResultWithLog(ctx, store, a, testID, data)
+}
+
+func (c *runCache) tryCacheResultWithLog(ctx context.Context, store cache.Cache, a *work.Action, testID cache.ActionID, data []byte) bool {
 	testInputsID, err := computeTestInputsID(ctx, a, data)
 	if err != nil {
 		return false
@@ -2174,20 +2179,7 @@ func (c *runCache) saveOutput(ctx context.Context, a *work.Action) {
 			return
 		}
 	}
-	for _, id := range [...]cache.ActionID{c.id1, c.id2} {
-		if id == (cache.ActionID{}) {
-			continue
-		}
-		resultKey := c.resultKey(id, testInputsID)
-		if cache.DebugTest {
-			fmt.Fprintf(os.Stderr, "testcache: %s: save test ID %x => input ID %x => %x\n", a.Package.ImportPath, id, testInputsID, resultKey)
-		}
-		cache.PutNoVerify(cache.Default(), id, bytes.NewReader(testlog))
-		cache.PutNoVerify(cache.Default(), resultKey, bytes.NewReader(a.TestOutput.Bytes()))
-		if coverProfile != nil {
-			cache.PutNoVerify(cache.Default(), cache.Subkey(resultKey, "coverprofile"), bytes.NewReader(coverProfile))
-		}
-	}
+	logosSaveTestOutputs(c, cache.Default(), a.Package.ImportPath, testInputsID, testlog, a.TestOutput.Bytes(), coverProfile)
 }
 
 // coveragePercentage returns the coverage results (if enabled) for the

@@ -267,8 +267,14 @@ func buildModeInit() {
 		ldBuildmode = "exe"
 		if platform.DefaultPIE(cfg.Goos, cfg.Goarch, cfg.BuildRace) {
 			ldBuildmode = "pie"
-			if cfg.Goos != "windows" && !gccgo {
-				codegenArg = "-shared"
+			if gccgo {
+				codegenArg = "-fPIE"
+			} else {
+				switch cfg.Goos {
+				case "aix", "windows":
+				default:
+					codegenArg = "-shared"
+				}
 			}
 		}
 	case "exe":
@@ -344,8 +350,10 @@ func buildModeInit() {
 			forcedAsmflags = append([]string{codegenArg}, forcedAsmflags...)
 			forcedGcflags = append([]string{codegenArg}, forcedGcflags...)
 		}
-		// Don't alter InstallSuffix when modifying default codegen args.
-		if cfg.BuildBuildmode != "default" || cfg.BuildLinkshared {
+		// Don't alter InstallSuffix when modifying default codegen args,
+		// including when explicit -buildmode=pie matches the target's default.
+		defaultPIE := cfg.BuildBuildmode == "pie" && platform.DefaultPIE(cfg.Goos, cfg.Goarch, cfg.BuildRace)
+		if (cfg.BuildBuildmode != "default" && !defaultPIE) || cfg.BuildLinkshared {
 			if cfg.BuildContext.InstallSuffix != "" {
 				cfg.BuildContext.InstallSuffix += "_"
 			}

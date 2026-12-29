@@ -261,6 +261,7 @@ func (c *DiskCache) FinishReuseSweep() {
 }
 
 func (c *DiskCache) finishReuseSweep() {
+	c.postCleanedOnExit.Store(true)
 	c.cleanPostCompilationJunk()
 	if c.sweep == nil {
 		return

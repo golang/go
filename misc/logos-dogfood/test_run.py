@@ -1483,6 +1483,27 @@ class ReplayCacheTests(unittest.TestCase):
         self.assert_released({cache})
         self.assertTrue((self.root / "prior-evidence" / "sentinel.txt").exists())
 
+    def test_sigterm_releases_implicit_cache_and_reaps_child(self) -> None:
+        out = self.root / "evidence-sigterm"
+        gate = Rendezvous(self.root / "gate-sigterm", 1)
+        process = self.spawn(out, gate.env)
+        self.addCleanup(process.kill)
+        try:
+            pid, cache = gate.await_ready(0)
+            self.assertTrue(cache.is_dir())
+            process.send_signal(signal.SIGTERM)
+            process.communicate(timeout=60)
+        finally:
+            gate.close()
+        self.assertEqual(process.returncode, 128 + int(signal.SIGTERM))
+        with self.assertRaises(ProcessLookupError):
+            os.kill(pid, 0)
+        self.assertFalse((out / "cache").exists())
+        self.assertFalse((out / "work").exists())
+        self.assertTrue((out / "report.json").exists())
+        self.assert_released({cache})
+        self.assertTrue((self.root / "prior-evidence" / "sentinel.txt").exists())
+
     def test_concurrent_replays_use_separate_temporary_caches(self) -> None:
         outs = [self.root / "evidence-1", self.root / "evidence-2"]
         gates = [Rendezvous(self.root / f"gate-{index}", 2) for index in range(2)]

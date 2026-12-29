@@ -97,6 +97,61 @@ cmp stdout logos.id
 go version -m app.exe
 cmp stdout logos.info
 
+# Non-Windows DefaultPIE targets (such as darwin/arm64, which uses -shared
+# codegen) must also share compile InstallSuffix, link action IDs, and binary
+# outputs across omitted, -buildmode=default, and -buildmode=pie for both Go
+# and LoGOs modules.
+env GOOS=darwin
+env GOARCH=arm64
+env GOCACHE=$WORK/cache-darwin-default
+go build -x -buildmode=default -o app-darwin .
+stderr -count=1 'link(\.exe)?"? -o '
+! stderr '-installsuffix'
+cp app-darwin darwin.saved
+go tool buildid app-darwin
+stdout .
+cp stdout darwin.id
+go version -m app-darwin
+stdout '^\tbuild\t-buildmode=pie$'
+stdout '^\tbuild\tGOOS=darwin$'
+cp stdout darwin.info
+rm app-darwin
+
+env GOCACHE=$WORK/cache-darwin-explicit
+go build -x -buildmode=pie -o app-darwin .
+stderr -count=1 'link(\.exe)?"? -o '
+! stderr '-installsuffix'
+cmp -q app-darwin darwin.saved
+go tool buildid app-darwin
+cmp stdout darwin.id
+go version -m app-darwin
+cmp stdout darwin.info
+go build -x -o app-darwin .
+! stderr 'link(\.exe)?"? -o '
+go build -x -buildmode=default -o app-darwin .
+! stderr 'link(\.exe)?"? -o '
+
+cd ../lgo-pie
+env GOCACHE=$WORK/cache-darwin-lgo
+logos build -x -buildmode=default -o lgo-darwin .
+stderr -count=1 'link(\.exe)?"? -o '
+! stderr '-installsuffix'
+cp lgo-darwin lgo-darwin.saved
+go tool buildid lgo-darwin
+stdout .
+cp stdout lgo-darwin.id
+logos build -x -buildmode=pie -o lgo-darwin .
+! stderr 'link(\.exe)?"? -o '
+! stderr 'compile(\.exe)?"? '
+cmp -q lgo-darwin lgo-darwin.saved
+go tool buildid lgo-darwin
+cmp stdout lgo-darwin.id
+logos build -x -o lgo-darwin .
+! stderr 'link(\.exe)?"? -o '
+cd ../pie-target
+env GOOS=windows
+env GOARCH=amd64
+
 # Only native Windows builders with race support reach this point.
 # Unlike the non-race default, -race must resolve to exe, not pie.
 [!race] stop
@@ -130,6 +185,14 @@ module example.com/pietarget
 
 go 1.27
 -- pie-target/main.go --
+package main
+
+func main() {}
+-- lgo-pie/go.mod --
+module example.com/lgopietarget
+
+go 1.27
+-- lgo-pie/main.lgo --
 package main
 
 func main() {}

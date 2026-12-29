@@ -5,6 +5,7 @@
 package cache
 
 import (
+	"bytes"
 	"encoding/hex"
 	"errors"
 	"io/fs"
@@ -40,25 +41,56 @@ func PutLinkOutput(c Cache, id ActionID, data []byte) error {
 // associated main archive write was skipped or failed, preventing orphaned
 // diagnostic entries that cannot be reused.
 func DiscardCompilerOutput(c Cache, actionID ActionID) {
+	RemoveEntry(c, Subkey(actionID, "stdout"))
+}
+
+// RemoveEntry removes an action index entry when it is corrupt, dangling, or
+// superseded so stale metadata does not linger on disk.
+func RemoveEntry(c Cache, id ActionID) {
 	dc, ok := c.(*DiskCache)
-	if !ok || dc == nil || verify {
+	if !ok || dc == nil || verify || id == (ActionID{}) {
 		return
 	}
-	id := Subkey(actionID, "stdout")
 	if err := os.Remove(dc.fileName(id, "a")); err == nil {
 		dc.invalidateBudgetShard(id[0])
 	}
+}
+
+// PutBytesDualNoVerify stores identical bytes under up to two action IDs (such
+// as a link-input test ID and binary-content test ID) while hashing and writing
+// the underlying output payload at most once.
+func PutBytesDualNoVerify(c Cache, id1, id2 ActionID, data []byte) error {
+	if id1 == (ActionID{}) {
+		id1, id2 = id2, ActionID{}
+	}
+	if id1 == (ActionID{}) {
+		return nil
+	}
+	if id2 == id1 {
+		id2 = ActionID{}
+	}
+	out, size, err := PutNoVerify(c, id1, bytes.NewReader(data))
+	if err != nil || id2 == (ActionID{}) {
+		return err
+	}
+	if dc, ok := c.(*DiskCache); ok && dc != nil && !verify {
+		return dc.putIndexEntry(id2, out, size, false)
+	}
+	_, _, err = PutNoVerify(c, id2, bytes.NewReader(data))
+	return err
 }
 
 // cleanPostCompilationJunk reclaims control and staging junk left behind by
 // completed or crashed builds at the end of a compilation command:
 //   - dead-PID sweep leases in logos-active/
 //   - expired dead-PID reservations and settled committed markers in optional-pending/
+//   - stale .logos-tmp-d-* staging files and 0-byte truncated payloads in touched shards
 //   - stale .tmp-* staging files and empty hash directories in logos-lowered/
 func (c *DiskCache) cleanPostCompilationJunk() {
 	if c == nil || c.dir == "" {
 		return
 	}
+	c.cleanPayloadStaging()
 	c.cleanDeadSweepLeases()
 	c.cleanSettledAndDeadPendingMarkers()
 	c.cleanStaleLoweredStaging()
@@ -169,20 +201,53 @@ func (c *DiskCache) cleanStaleLoweredStaging() {
 }
 
 // trimSubdirJunk cleans non-reusable shard files during DiskCache.Trim:
+//   - stale abandoned .logos-tmp-d-* payload staging files
+//   - stale 0-byte truncated <OutputID>-d files whose OutputID != sha256("")
 //   - unlocked abandoned cold-compile claim files (build-<ActionID>-a)
+//   - empty <OutputID>-d executable subdirectories with no payload inside
 //   - dangling <ActionID>-a index files whose referenced <OutputID>-d payload
 //     no longer exists on disk, regardless of index age.
 //
-// It returns true when the entry was handled (either removed or is a build-*
-// claim file that must not undergo normal cache entry age trimming).
+// It returns true when the entry was handled (either removed or is a control/temp
+// file that must not undergo normal cache entry age trimming).
 func (c *DiskCache) trimSubdirJunk(subdir, name string) bool {
+	if isShardPayloadTempFile(name) {
+		path := filepath.Join(subdir, name)
+		if info, err := os.Lstat(path); err == nil && !info.IsDir() && c.now().Sub(info.ModTime()) > stalePayloadTempAge {
+			_ = os.Remove(path)
+		}
+		return true
+	}
 	const claimPrefix = "build-"
 	const actionSuffix = "-a"
+	const payloadSuffix = "-d"
 	if strings.HasPrefix(name, claimPrefix) && strings.HasSuffix(name, actionSuffix) &&
 		len(name) == len(claimPrefix)+hexSize+len(actionSuffix) &&
 		lowerHex(name[len(claimPrefix):len(claimPrefix)+hexSize]) {
 		_ = tryRemoveUnlockedBuildClaim(filepath.Join(subdir, name))
 		return true
+	}
+	if len(name) == hexSize+len(payloadSuffix) && strings.HasSuffix(name, payloadSuffix) && lowerHex(name[:hexSize]) {
+		dirPath := filepath.Join(subdir, name)
+		if info, err := os.Lstat(dirPath); err == nil && c.now().Sub(info.ModTime()) > stalePayloadTempAge {
+			if info.IsDir() {
+				if entries, err := os.ReadDir(dirPath); err == nil && len(entries) == 0 {
+					if os.Remove(dirPath) == nil {
+						if idx, ok := tagShardIndex(name); ok {
+							c.invalidateBudgetShard(byte(idx))
+						}
+						return true
+					}
+				}
+			} else if info.Mode().IsRegular() && isBrokenZeroBytePayload(name, info.Size()) {
+				if os.Remove(dirPath) == nil {
+					if idx, ok := tagShardIndex(name); ok {
+						c.invalidateBudgetShard(byte(idx))
+					}
+					return true
+				}
+			}
+		}
 	}
 	if len(name) == hexSize+len(actionSuffix) && strings.HasSuffix(name, actionSuffix) && lowerHex(name[:hexSize]) {
 		var id ActionID

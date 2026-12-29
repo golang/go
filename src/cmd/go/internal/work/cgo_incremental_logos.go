@@ -61,7 +61,7 @@ func (b *Builder) newCgoCache(a *Action, base cache.ActionID) (*cgoCache, cache.
 		return nil, base
 	}
 	p := a.Package
-	if runtime.GOOS == "windows" || cfg.Goos == "aix" || cfg.BuildN || cfg.BuildToolchainName != "gc" || cfg.BuildBuildmode == "c-archive" || cfg.BuildBuildmode == "c-shared" ||
+	if runtime.GOOS == "windows" || cfg.Goos == "aix" || cfg.BuildN || cfg.BuildToolchainName != "gc" || ldBuildmode == "c-archive" || ldBuildmode == "c-shared" ||
 		p.Error != nil || p.UsesSwig() || p.Internal.Cover.Mode != "" || logosNoCacheReason(a) != "" ||
 		len(p.CgoPkgConfig)+len(p.SFiles)+len(p.MFiles)+len(p.FFiles)+len(p.CXXFiles) != 0 {
 		return nil, base
@@ -111,7 +111,7 @@ func (b *Builder) cgoToolKey(a *Action) (cache.ActionID, bool) {
 	p := a.Package
 	cc := b.ccExe()
 	h := cache.NewHash("cgo tools " + p.ImportPath)
-	fmt.Fprintf(h, "cgo-v1 %q %q %q %q %q %q %t %t %t\n", p.ImportPath, b.toolID("cgo"), cfg.Goos, cfg.Goarch, cfg.CleanGOEXPERIMENT, cfg.BuildBuildmode, cfg.BuildTrimpath, cfg.BuildASan, cfg.BuildMSan)
+	fmt.Fprintf(h, "cgo-v1 %q %q %q %q %q %q %t %t %t\n", p.ImportPath, b.toolID("cgo"), cfg.Goos, cfg.Goarch, cfg.CleanGOEXPERIMENT, ldBuildmode, cfg.BuildTrimpath, cfg.BuildASan, cfg.BuildMSan)
 	key, val, _ := cfg.GetArchEnv()
 	fmt.Fprintf(h, "%s=%q %q %q\n", key, val, cfgChangedEnv, logosCgoToolEnv())
 	for _, name := range []string{"CPATH", "C_INCLUDE_PATH", "GCC_EXEC_PREFIX", "COMPILER_PATH", "SDKROOT", "MACOSX_DEPLOYMENT_TARGET", "SOURCE_DATE_EPOCH", "GO_BUILDER_NAME"} {

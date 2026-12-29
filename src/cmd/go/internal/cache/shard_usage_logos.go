@@ -40,17 +40,21 @@ func shardQuiescentWindow(modTime time.Time) time.Duration {
 }
 
 type cachedExecSubdir struct {
-	path    string
-	dirInfo fs.FileInfo
-	modTime time.Time
+	path string
+	meta shardStatMeta
+}
+
+type cachedPayloadCheck struct {
+	path string
+	size int64
 }
 
 type cachedShardUsage struct {
 	dirPath  string
 	valid    bool
-	dirInfo  fs.FileInfo
-	modTime  time.Time
+	dirMeta  shardStatMeta
 	execDirs []cachedExecSubdir
+	payloads []cachedPayloadCheck
 	files    []managedFile // raw pre-dedup measurements
 }
 
@@ -63,52 +67,50 @@ func (c *DiskCache) invalidateBudgetShard(shard byte) {
 	}
 }
 
-func (b *optionalBudget) canReuseShardLocked(idx int, dirInfo fs.FileInfo, now time.Time, forceRefresh *[256]bool) bool {
+func (b *optionalBudget) canReuseShardLocked(idx int, dirMeta shardStatMeta, now time.Time, forceRefresh *[256]bool) bool {
 	if (forceRefresh != nil && forceRefresh[idx]) || b.dirtyShards[idx].Load() {
 		return false
 	}
 	cached := &b.shards[idx]
-	if !cached.valid || cached.dirInfo == nil {
+	if !cached.valid {
 		return false
 	}
-	modTime := dirInfo.ModTime()
-	if modTime.IsZero() || !modTime.Equal(cached.modTime) || !os.SameFile(cached.dirInfo, dirInfo) {
+	modTime := dirMeta.modTime
+	if modTime.IsZero() || !modTime.Equal(cached.dirMeta.modTime) || !cached.dirMeta.sameFile(dirMeta) {
 		return false
 	}
 	if now.Sub(modTime) <= shardQuiescentWindow(modTime) {
 		return false
 	}
 	for _, ed := range cached.execDirs {
-		einfo, err := os.Lstat(ed.path)
-		if err != nil || !einfo.IsDir() || !einfo.ModTime().Equal(ed.modTime) || !os.SameFile(ed.dirInfo, einfo) || now.Sub(ed.modTime) <= shardQuiescentWindow(ed.modTime) {
+		emeta, err := statShardPath(ed.path)
+		if err != nil || !emeta.isDir() || !emeta.modTime.Equal(ed.meta.modTime) || !ed.meta.sameFile(emeta) || now.Sub(ed.meta.modTime) <= shardQuiescentWindow(ed.meta.modTime) {
 			return false
 		}
 	}
-	for i := range cached.files {
-		f := &cached.files[i]
-		if f.action && f.size.links <= 1 {
-			continue
-		}
-		info, err := os.Lstat(f.path)
-		if err != nil || !info.Mode().IsRegular() || info.Size() != f.size.logical {
+	for i := range cached.payloads {
+		p := &cached.payloads[i]
+		pmeta, err := statShardPath(p.path)
+		if err != nil || !pmeta.isRegular() || pmeta.size != p.size {
 			return false
 		}
 	}
 	return true
 }
 
-func scanRawShardFiles(shardDir, shard string) ([]managedFile, []cachedExecSubdir, error) {
+func scanRawShardFiles(shardDir, shard string) ([]managedFile, []cachedExecSubdir, []cachedPayloadCheck, error) {
 	root, err := os.OpenRoot(shardDir)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	defer root.Close()
 	entries, err := readRootDir(root)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	var files []managedFile
 	var execDirs []cachedExecSubdir
+	var payloads []cachedPayloadCheck
 	for _, e := range entries {
 		f, ok := parseManagedName(shardDir, shard, e.Name())
 		if !ok {
@@ -119,21 +121,27 @@ func scanRawShardFiles(shardDir, shard string) ([]managedFile, []cachedExecSubdi
 			if errors.Is(err, fs.ErrNotExist) {
 				continue
 			}
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 		f.modified = info.ModTime()
 		if info.IsDir() && !f.action {
+			emeta, err := statShardPath(f.entry)
+			if err != nil {
+				if errors.Is(err, fs.ErrNotExist) {
+					continue
+				}
+				return nil, nil, nil, err
+			}
 			execDirs = append(execDirs, cachedExecSubdir{
-				path:    f.entry,
-				dirInfo: info,
-				modTime: info.ModTime(),
+				path: f.entry,
+				meta: emeta,
 			})
 			subRoot, err := root.OpenRoot(e.Name())
 			if err != nil {
 				if errors.Is(err, fs.ErrNotExist) {
 					continue
 				}
-				return nil, nil, err
+				return nil, nil, nil, err
 			}
 			subEntries, subErr := readRootDir(subRoot)
 			if subErr != nil {
@@ -141,7 +149,7 @@ func scanRawShardFiles(shardDir, shard string) ([]managedFile, []cachedExecSubdi
 				if errors.Is(subErr, fs.ErrNotExist) {
 					continue
 				}
-				return nil, nil, subErr
+				return nil, nil, nil, subErr
 			}
 			for _, se := range subEntries {
 				sinfo, err := subRoot.Lstat(se.Name())
@@ -150,7 +158,7 @@ func scanRawShardFiles(shardDir, shard string) ([]managedFile, []cachedExecSubdi
 						continue
 					}
 					subRoot.Close()
-					return nil, nil, err
+					return nil, nil, nil, err
 				}
 				if !sinfo.Mode().IsRegular() {
 					continue
@@ -161,13 +169,14 @@ func scanRawShardFiles(shardDir, shard string) ([]managedFile, []cachedExecSubdi
 						continue
 					}
 					subRoot.Close()
-					return nil, nil, err
+					return nil, nil, nil, err
 				}
 				ef := f
 				ef.path = filepath.Join(f.entry, se.Name())
 				ef.inode = id
 				ef.size = m
 				files = append(files, ef)
+				payloads = append(payloads, cachedPayloadCheck{path: ef.path, size: m.logical})
 			}
 			subRoot.Close()
 			continue
@@ -180,14 +189,17 @@ func scanRawShardFiles(shardDir, shard string) ([]managedFile, []cachedExecSubdi
 			if errors.Is(err, fs.ErrNotExist) {
 				continue
 			}
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 		f.path = f.entry
 		f.inode = id
 		f.size = m
 		files = append(files, f)
+		if !f.action || m.links > 1 {
+			payloads = append(payloads, cachedPayloadCheck{path: f.path, size: m.logical})
+		}
 	}
-	return files, execDirs, nil
+	return files, execDirs, payloads, nil
 }
 
 func tagShardIndex(tag string) (int, bool) {
@@ -211,7 +223,7 @@ func (b *optionalBudget) listManagedCachedLocked(forceRefresh *[256]bool, visit 
 			shardDir = filepath.Join(b.dir, shard)
 			b.shards[i].dirPath = shardDir
 		}
-		dirInfo, err := os.Lstat(shardDir)
+		dirMeta, err := statShardPath(shardDir)
 		if err != nil {
 			if errors.Is(err, fs.ErrNotExist) {
 				b.shards[i] = cachedShardUsage{dirPath: shardDir}
@@ -220,14 +232,14 @@ func (b *optionalBudget) listManagedCachedLocked(forceRefresh *[256]bool, visit 
 			}
 			return err
 		}
-		if !dirInfo.IsDir() {
+		if !dirMeta.isDir() {
 			b.shards[i] = cachedShardUsage{dirPath: shardDir}
 			b.dirtyShards[i].Store(false)
 			continue
 		}
-		if !b.canReuseShardLocked(i, dirInfo, now, forceRefresh) {
+		if !b.canReuseShardLocked(i, dirMeta, now, forceRefresh) {
 			b.dirtyShards[i].Store(false)
-			files, execDirs, err := scanRawShardFiles(shardDir, shard)
+			files, execDirs, payloads, err := scanRawShardFiles(shardDir, shard)
 			if err != nil {
 				if errors.Is(err, fs.ErrNotExist) {
 					b.shards[i] = cachedShardUsage{dirPath: shardDir}
@@ -238,9 +250,9 @@ func (b *optionalBudget) listManagedCachedLocked(forceRefresh *[256]bool, visit 
 			b.shards[i] = cachedShardUsage{
 				dirPath:  shardDir,
 				valid:    true,
-				dirInfo:  dirInfo,
-				modTime:  dirInfo.ModTime(),
+				dirMeta:  dirMeta,
 				execDirs: execDirs,
+				payloads: payloads,
 				files:    files,
 			}
 		}

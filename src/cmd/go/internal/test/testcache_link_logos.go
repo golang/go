@@ -29,18 +29,32 @@ func (c *runCache) tryLinkResult(ctx context.Context, store cache.Cache, a *work
 	if c.disableCache {
 		return false
 	}
-	ref, _, err := cache.GetBytes(store, testResultLinkKey(c.id1))
-	if err != nil || len(ref) != cache.HashSize {
+	linkKey := testResultLinkKey(c.id1)
+	ref, _, err := cache.GetBytes(store, linkKey)
+	if err != nil {
+		return false
+	}
+	if len(ref) != cache.HashSize {
+		cache.RemoveEntry(store, linkKey)
 		return false
 	}
 	target := cache.ActionID(ref)
 	if target == (cache.ActionID{}) || target == c.id1 {
+		cache.RemoveEntry(store, linkKey)
+		return false
+	}
+	// Verify the referenced content test log still exists and is well-formed;
+	// if it was trimmed or belongs to a non-testlog action, remove the dangling
+	// link alias immediately so subsequent runs do not re-read dead metadata.
+	data, _, err := cache.GetBytes(store, target)
+	if err != nil || !bytes.HasPrefix(data, testlogMagic) || data[len(data)-1] != '\n' {
+		cache.RemoveEntry(store, linkKey)
 		return false
 	}
 	if cache.DebugTest {
 		fmt.Fprintf(os.Stderr, "testcache: %s: test ID %x links to content test ID %x\n", a.Package.ImportPath, c.id1, target)
 	}
-	return c.tryCacheResult(ctx, store, a, target)
+	return c.tryCacheResultWithLog(ctx, store, a, target, data)
 }
 
 func (c *runCache) tryContentResult(ctx context.Context, store cache.Cache, a *work.Action, id string) {

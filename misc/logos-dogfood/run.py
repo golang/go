@@ -16,6 +16,8 @@ import subprocess
 import tempfile
 import time
 import tomllib
+from collections.abc import Generator
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import TypeGuard, cast
@@ -349,6 +351,33 @@ class Run:
     stderr_sha256: str
 
 
+class SignalTermination(BaseException):
+    def __init__(self, signum: int) -> None:
+        super().__init__(f"terminated by signal {signum}")
+        self.signum = signum
+
+
+@contextmanager
+def handled_termination_signals() -> Generator[None, None, None]:
+    signals: list[signal.Signals] = []
+    for name in ("SIGTERM", "SIGHUP"):
+        candidate = getattr(signal, name, None)
+        if isinstance(candidate, signal.Signals):
+            signals.append(candidate)
+
+    def _raise_termination(signum: int, _frame: object) -> None:
+        raise SignalTermination(signum)
+
+    previous = [(sig, signal.getsignal(sig)) for sig in signals]
+    try:
+        for sig in signals:
+            signal.signal(sig, _raise_termination)
+        yield
+    finally:
+        for sig, handler in previous:
+            signal.signal(sig, handler)
+
+
 def kill_and_reap(process: subprocess.Popen[bytes]) -> int:
     try:
         if os.name == "posix":
@@ -394,7 +423,7 @@ def execute(
             except subprocess.TimeoutExpired:
                 timed_out = True
                 code = kill_and_reap(process)
-            except KeyboardInterrupt:
+            except (KeyboardInterrupt, SignalTermination):
                 kill_and_reap(process)
                 raise
     return Run(
@@ -976,11 +1005,15 @@ def arguments() -> argparse.Namespace:
 
 
 def main() -> int:
-    args = arguments()
-    if args.cache_root is not None:
-        return replay(args, args.cache_root.resolve())
-    with tempfile.TemporaryDirectory(prefix="logos-dogfood-") as temporary:
-        return replay(args, Path(temporary) / "cache")
+    try:
+        with handled_termination_signals():
+            args = arguments()
+            if args.cache_root is not None:
+                return replay(args, args.cache_root.resolve())
+            with tempfile.TemporaryDirectory(prefix="logos-dogfood-") as temporary:
+                return replay(args, Path(temporary) / "cache")
+    except SignalTermination as term:
+        return 128 + term.signum
 
 
 def replay(args: argparse.Namespace, caches: Path) -> int:
@@ -1245,6 +1278,10 @@ def replay(args: argparse.Namespace, caches: Path) -> int:
         finally:
             if work.exists():
                 shutil.rmtree(work)
+            try:
+                work.parent.rmdir()
+            except OSError:
+                pass
         save_report(report_path, report)
     counts: dict[str, int] = {}
     for row in rows:

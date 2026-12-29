@@ -70,7 +70,7 @@ func initDefaultCache() Cache {
 	// LOGOSCACHEBUDGET off, so a budgeted sweep can protect files they may use.
 	// This is best-effort because the lease only affects the opt-in sweeper.
 	diskCache.ensureSweepLease()
-	base.AtExit(diskCache.releaseSweepLease)
+	base.AtExit(diskCache.releaseAtExit)
 
 	if cfg.GOCACHEPROG != "" {
 		return startCacheProg(cfg.GOCACHEPROG, diskCache)

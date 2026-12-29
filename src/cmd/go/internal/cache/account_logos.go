@@ -226,7 +226,7 @@ func (s *usageScan) classify(child *scanEntry, shard, controlDir string) {
 		}
 		return
 	}
-	if child.info.Mode().IsRegular() && isShardBuildClaimFile(shard, name) {
+	if child.info.Mode().IsRegular() && (isShardBuildClaimFile(shard, name) || isShardPayloadTempFile(name)) {
 		child.bucket = &s.Control
 		return
 	}

@@ -79,13 +79,16 @@ type Cache interface {
 
 // A Cache is a package cache, backed by a file system directory tree.
 type DiskCache struct {
-	dir        string
-	now        func() time.Time
-	freeSpace  freeSpaceGuard
-	usage      usageSnapshots
-	budget     atomic.Pointer[optionalBudget]
-	sweep      *reuseSweeper
-	sweepLease string
+	dir                  string
+	now                  func() time.Time
+	freeSpace            freeSpaceGuard
+	usage                usageSnapshots
+	budget               atomic.Pointer[optionalBudget]
+	sweep                *reuseSweeper
+	sweepLease           string
+	payloadWriterStripes [64]payloadWriterStripe
+	touchedPayloadShards [256]atomic.Bool
+	postCleanedOnExit    atomic.Bool
 }
 
 // Open opens and returns the cache in the given directory.
@@ -812,6 +815,10 @@ func copyFilePrefix(w io.Writer, file io.ReadSeeker, n int64) error {
 // copyFile copies file into the cache, expecting it to have the given
 // output ID and size, if that file is not present already.
 func (c *DiskCache) copyFile(file io.ReadSeeker, executableName string, out OutputID, size int64, perm os.FileMode) error {
+	return c.logosCopyFile(file, executableName, out, size, perm)
+}
+
+func (c *DiskCache) upstreamCopyFile(file io.ReadSeeker, executableName string, out OutputID, size int64, perm os.FileMode) error {
 	name := c.fileName(out, "d") // TODO(matloob): use a different suffix for the executable cache?
 	info, err := os.Stat(name)
 	if executableName != "" {
