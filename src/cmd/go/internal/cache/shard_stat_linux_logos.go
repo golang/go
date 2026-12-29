@@ -51,7 +51,7 @@ func statShardPath(path string) (shardStatMeta, error) {
 		dirfd := atFDCWD
 		for {
 			_, _, errno := syscall.Syscall6(
-				syscall.SYS_NEWFSTATAT,
+				sysNewFstatat,
 				uintptr(dirfd),
 				uintptr(unsafe.Pointer(&buf[0])),
 				uintptr(unsafe.Pointer(&st)),

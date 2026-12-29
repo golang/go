@@ -4,7 +4,10 @@
 
 package ssa
 
-const logosCorrelatedMaxPredecessors = 8
+const (
+	logosCorrelatedMaxPredecessors = 8
+	logosCorrelatedMaxDAGDepth     = 4
+)
 
 // logosCorrelatedConstants folds an integer or Boolean operation when it has
 // the same constant result on every incoming edge. Valid SSA aligns the
@@ -12,8 +15,9 @@ const logosCorrelatedMaxPredecessors = 8
 // by that index. Evaluating their independent sets of possible values would
 // lose this fact.
 //
-// Only scalar constants and one level of same-block phis are inspected. The
-// predecessor cap bounds the work per candidate; loops are never unfolded.
+// Pure non-dividing scalar expressions up to logosCorrelatedMaxDAGDepth hops
+// above same-block phis (including OpCondSelect) are evaluated per incoming
+// edge; loops and cross-block phis are never unfolded.
 func logosCorrelatedConstants(f *Func) {
 	if !logosO3Enabled() {
 		return
@@ -24,46 +28,13 @@ func logosCorrelatedConstants(f *Func) {
 		}
 	values:
 		for _, v := range b.Values {
-			if logosCorrelatedUnaryOp(v.Op) {
-				x := v.Args[0]
-				if x.Op != OpPhi || x.Block != b {
-					continue
-				}
-				var result lattice
-				for i := range b.Preds {
-					xc := logosCorrelatedArg(x, b, i)
-					if xc == nil {
-						continue values
-					}
-					folded := logosEvalConstOp(f, v, xc)
-					if folded.tag != constant || i != 0 && !equals(result, folded) {
-						continue values
-					}
-					result = folded
-				}
-				v.reset(result.val.Op)
-				v.AuxInt = result.val.AuxInt
-				if f.pass.debug > 0 {
-					f.Warnl(v.Pos, "correlated constant %v: %v", v, v.AuxInt)
-				}
-				continue
-			}
-			if !logosCorrelatedOp(v.Op) {
-				continue
-			}
-			x, y := v.Args[0], v.Args[1]
-			if x.Op != OpPhi && y.Op != OpPhi {
+			if !logosCorrelatedCandidateRoot(v) || !logosHasSameBlockPhi(v, b, logosCorrelatedMaxDAGDepth) {
 				continue
 			}
 			var result lattice
 			for i := range b.Preds {
-				xc := logosCorrelatedArg(x, b, i)
-				yc := logosCorrelatedArg(y, b, i)
-				if xc == nil || yc == nil {
-					continue values
-				}
-				folded := logosEvalConstOp(f, v, xc, yc)
-				if folded.tag != constant || i != 0 && !equals(result, folded) {
+				folded := logosCorrelatedEvalEdge(f, v, b, i, logosCorrelatedMaxDAGDepth)
+				if folded.tag != constant || (i != 0 && !equals(result, folded)) {
 					continue values
 				}
 				result = folded
@@ -77,12 +48,35 @@ func logosCorrelatedConstants(f *Func) {
 	}
 }
 
-func logosCorrelatedArg(v *Value, b *Block, predecessor int) *Value {
+func logosCorrelatedCandidateRoot(v *Value) bool {
+	if logosCorrelatedUnaryOp(v.Op) || logosCorrelatedOp(v.Op) {
+		return true
+	}
+	return v.Op == OpCondSelect && (v.Type.IsInteger() || v.Type.IsBoolean())
+}
+
+func logosHasSameBlockPhi(v *Value, b *Block, depth int) bool {
+	for v.Op == OpCopy && depth > 0 {
+		v = v.Args[0]
+		depth--
+	}
 	if v.Op == OpPhi {
-		if v.Block != b {
-			return nil
+		return v.Block == b
+	}
+	if v.Block != b || depth <= 0 || !logosCorrelatedCandidateRoot(v) {
+		return false
+	}
+	for _, a := range v.Args {
+		if logosHasSameBlockPhi(a, b, depth-1) {
+			return true
 		}
-		v = v.Args[predecessor]
+	}
+	return false
+}
+
+func logosCorrelatedConstLeaf(v *Value) *Value {
+	for hops := 0; hops < logosCorrelatedMaxDAGDepth && v.Op == OpCopy; hops++ {
+		v = v.Args[0]
 	}
 	switch v.Op {
 	case OpConst8, OpConst16, OpConst32, OpConst64, OpConstBool:
@@ -90,6 +84,60 @@ func logosCorrelatedArg(v *Value, b *Block, predecessor int) *Value {
 	default:
 		return nil
 	}
+}
+
+func logosCorrelatedEvalEdge(f *Func, v *Value, b *Block, predecessor, depth int) lattice {
+	if c := logosCorrelatedConstLeaf(v); c != nil {
+		return lattice{constant, c}
+	}
+	for v.Op == OpCopy && depth > 0 {
+		v = v.Args[0]
+		depth--
+		if c := logosCorrelatedConstLeaf(v); c != nil {
+			return lattice{constant, c}
+		}
+	}
+	if v.Op == OpPhi {
+		if v.Block != b {
+			return lattice{bottom, nil}
+		}
+		if c := logosCorrelatedConstLeaf(v.Args[predecessor]); c != nil {
+			return lattice{constant, c}
+		}
+		return lattice{bottom, nil}
+	}
+	if v.Block != b || depth <= 0 {
+		return lattice{bottom, nil}
+	}
+	if logosCorrelatedUnaryOp(v.Op) {
+		x := logosCorrelatedEvalEdge(f, v.Args[0], b, predecessor, depth-1)
+		if x.tag != constant {
+			return lattice{bottom, nil}
+		}
+		return logosEvalConstOp(f, v, x.val)
+	}
+	if logosCorrelatedOp(v.Op) {
+		x := logosCorrelatedEvalEdge(f, v.Args[0], b, predecessor, depth-1)
+		if x.tag != constant {
+			return lattice{bottom, nil}
+		}
+		y := logosCorrelatedEvalEdge(f, v.Args[1], b, predecessor, depth-1)
+		if y.tag != constant {
+			return lattice{bottom, nil}
+		}
+		return logosEvalConstOp(f, v, x.val, y.val)
+	}
+	if v.Op == OpCondSelect && (v.Type.IsInteger() || v.Type.IsBoolean()) {
+		cond := logosCorrelatedEvalEdge(f, v.Args[2], b, predecessor, depth-1)
+		if cond.tag != constant || cond.val.Op != OpConstBool {
+			return lattice{bottom, nil}
+		}
+		if cond.val.AuxInt != 0 {
+			return logosCorrelatedEvalEdge(f, v.Args[0], b, predecessor, depth-1)
+		}
+		return logosCorrelatedEvalEdge(f, v.Args[1], b, predecessor, depth-1)
+	}
+	return lattice{bottom, nil}
 }
 
 func logosCorrelatedUnaryOp(op Op) bool {

@@ -146,6 +146,9 @@ func phiopt(f *Func) {
 					continue
 				}
 			}
+			if phioptLogosPass1Bool(f, b, b0, v, reverse, sdom) {
+				continue
+			}
 		}
 	}
 	// strengthen phi optimization.
@@ -191,6 +194,9 @@ func phiopt(f *Func) {
 	//    |  /               \  |            \   /
 	//     b                   b               b
 	//
+	if phioptLogosStrengthen(f, sdom) {
+		return
+	}
 	var lca *lcaRange
 	for _, b := range f.Blocks {
 		if len(b.Preds) != 2 || len(b.Values) == 0 {

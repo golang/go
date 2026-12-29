@@ -486,6 +486,7 @@ var passes = [...]pass{
 	{name: "late fuse", fn: fuseLate},
 	{name: "autovec", fn: autovec},
 	{name: "check bce", fn: checkbce},
+	{name: "logos late loadfwd", fn: lateLoadForwardingLogos},
 	{name: "dse", fn: dse},
 	{name: "memcombine", fn: memcombine},
 	{name: "writebarrier", fn: writebarrier, required: true}, // expand write barrier ops
@@ -601,6 +602,10 @@ var passOrder = [...]constraint{
 	{"regalloc", "loop rotate"},
 	// trim needs regalloc to be done first.
 	{"regalloc", "trim"},
+	// late load forwarding folds post-expandCalls/post-fuse loads so dse can drop overwritten stores.
+	{"late fuse", "logos late loadfwd"},
+	{"logos late loadfwd", "dse"},
+	{"logos late loadfwd", "lower"},
 	// memcombine works better if fuse happens first, to help merge stores.
 	{"late fuse", "memcombine"},
 	// memcombine is a arch-independent pass.

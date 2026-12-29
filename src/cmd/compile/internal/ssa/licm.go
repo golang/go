@@ -34,6 +34,9 @@ package ssa
 // We remove those values from their BBs and move them to preheader.
 
 func licm(f *Func) {
+	if logosLICM(f) {
+		return
+	}
 	// See likelyadjust.go for details about loop info.
 	nest := loopnestfor(f)
 	if len(nest.loops) == 0 || nest.hasIrreducible {
@@ -62,7 +65,7 @@ func licm(f *Func) {
 				if v.Type.IsMemory() || opcodeTable[v.Op].nilCheck || opcodeTable[v.Op].hasSideEffects || v.MemoryArg() != nil {
 					v.Fatalf("op %s has bad earlyOk mark", v.Op)
 				}
-				if !v.Type.IsPtrShaped() {
+				if !v.Type.IsPtrShaped() && !usesSIMD(v) {
 					// Note: can't move pointer arithmetic, as it may be guarded by conditionals
 					// and thus could materialize a bad pointer across a safepoint.
 					// This includes unsafe.Pointer arithmetic. See issue 82865.

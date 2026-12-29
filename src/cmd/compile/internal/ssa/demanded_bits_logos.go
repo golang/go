@@ -81,8 +81,8 @@ func logosRshToUnsigned(op Op) (Op, bool) {
 // logosPropagateDemanded accumulates the bits of each integer argument of u
 // needed to compute mask bits of u.
 //
-// Soundness invariant: for Or/And, we only narrow Args[0]'s demanded mask by
-// Args[1] when Args[1] is a literal integer constant. Constants are never
+// Soundness invariant: for Or/And/Mod*u, we only narrow Args[0]'s demanded mask
+// by Args[1] when Args[1] is a literal integer constant. Constants are never
 // rewritten, preventing symmetric simultaneous relaxation across two non-const
 // operands.
 func logosPropagateDemanded(u *Value, mask uint64, demanded []uint64, accounted []int32) {
@@ -149,6 +149,23 @@ func logosPropagateDemanded(u *Value, mask uint64, demanded []uint64, accounted 
 		addArg(u.Args[1], low)
 	case OpNeg8, OpNeg16, OpNeg32, OpNeg64:
 		addArg(u.Args[0], logosLowPrefixMask(mask))
+	case OpMod8u, OpMod16u, OpMod32u, OpMod64u:
+		tmask := logosIntTypeMask(u.Type)
+		if u.Args[1].isGenericIntConst() {
+			cu := uint64(u.Args[1].AuxInt) & tmask
+			if cu != 0 {
+				if tz := uint(bits.TrailingZeros64(cu)); tz > 0 {
+					lowMask := (uint64(1) << tz) - 1
+					if mask&^lowMask == 0 {
+						addArg(u.Args[0], mask)
+						addArg(u.Args[1], logosIntTypeMask(u.Args[1].Type))
+						return
+					}
+				}
+			}
+		}
+		addArg(u.Args[0], logosIntTypeMask(u.Args[0].Type))
+		addArg(u.Args[1], logosIntTypeMask(u.Args[1].Type))
 	case OpLsh8x8, OpLsh16x8, OpLsh32x8, OpLsh64x8,
 		OpLsh8x16, OpLsh16x16, OpLsh32x16, OpLsh64x16,
 		OpLsh8x32, OpLsh16x32, OpLsh32x32, OpLsh64x32,
@@ -321,6 +338,22 @@ func (kb *knownBitsState) simplifyDemandedBitsLogos(f *Func, blocks []*Block) {
 				low := logosLowPrefixMask(d)
 				if low&^knownZero(y) == 0 {
 					v.copyOf(x)
+				}
+			case OpMod8u, OpMod16u, OpMod32u, OpMod64u:
+				x, y := v.Args[0], v.Args[1]
+				if x.Type == nil || x.Type.Size() != v.Type.Size() || x.Type.IsSigned() != v.Type.IsSigned() {
+					break
+				}
+				// Only eliminate x % y when y is proven non-zero (knownOne(y) != 0)
+				// and all demanded bits lie below ctz(yMax), where x % y == x.
+				if knownOne(y) != 0 {
+					yMax := tmask &^ knownZero(y)
+					if tz := uint(bits.TrailingZeros64(yMax)); tz > 0 {
+						lowMask := (uint64(1) << tz) - 1
+						if d&^lowMask == 0 {
+							v.copyOf(x)
+						}
+					}
 				}
 			}
 		}

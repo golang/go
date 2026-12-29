@@ -33,6 +33,9 @@ func (kb *knownBitsState) foldLogos(v *Value) (value, known int64) {
 		OpLeq8, OpLeq16, OpLeq32, OpLeq64,
 		OpLeq8U, OpLeq16U, OpLeq32U, OpLeq64U:
 		return kb.foldLogosComparison(v)
+	case OpDiv8u, OpDiv16u, OpDiv32u, OpDiv64u,
+		OpMod8u, OpMod16u, OpMod32u, OpMod64u:
+		return kb.foldLogosUnsignedDivMod(v)
 	}
 
 	if !logosO3Enabled() {
@@ -167,6 +170,84 @@ func (kb *knownBitsState) foldLogosComparison(v *Value) (value, known int64) {
 	return 0, -1 << 1
 }
 
+// foldLogosUnsignedDivMod derives known bits for OpDiv{8,16,32,64}u and
+// OpMod{8,16,32,64}u whenever the bit lattice proves the divisor is strictly
+// positive (yMin > 0).
+//
+// For division, every concrete quotient lies in [xMin/yMax, xMax/yMin], so all
+// bits above the highest differing bit of those endpoints are fixed. For
+// remainder, xMax < yMin implies x % y == x identically; otherwise every
+// remainder is bounded by min(xMax, yMax-1) and preserves the low ctz(yMax)
+// known bits of x because every feasible divisor is a multiple of 2^ctz(yMax).
+func (kb *knownBitsState) foldLogosUnsignedDivMod(v *Value) (value, known int64) {
+	var width uint
+	var isMod bool
+	switch v.Op {
+	case OpDiv8u:
+		width = 8
+	case OpDiv16u:
+		width = 16
+	case OpDiv32u:
+		width = 32
+	case OpDiv64u:
+		width = 64
+	case OpMod8u:
+		width, isMod = 8, true
+	case OpMod16u:
+		width, isMod = 16, true
+	case OpMod32u:
+		width, isMod = 32, true
+	case OpMod64u:
+		width, isMod = 64, true
+	default:
+		return 0, 0
+	}
+
+	mask := ^uint64(0) >> (64 - width)
+	x, xk := kb.fold(v.Args[0])
+	y, yk := kb.fold(v.Args[1])
+	xu, xku := uint64(x)&mask, uint64(xk)&mask
+	yu, yku := uint64(y)&mask, uint64(yk)&mask
+	xMin, xMax := xu, xu|(^xku&mask)
+	yMin, yMax := yu, yu|(^yku&mask)
+	if yMin == 0 {
+		return 0, 0
+	}
+
+	if !isMod {
+		qMin := xMin / yMax
+		qMax := xMax / yMin
+		diff := uint(bits.Len64(qMin ^ qMax))
+		if diff == 0 {
+			return int64(qMin), -1
+		}
+		if diff >= width {
+			return 0, 0
+		}
+		knownU := (^uint64(0) << diff) & mask
+		valU := qMin & knownU
+		return int64(valU), int64(knownU)
+	}
+
+	if xMax < yMin {
+		return x, xk
+	}
+	rMax := min(xMax, yMax-1)
+	if rMax == 0 {
+		return 0, -1
+	}
+	var valU, knownU uint64
+	if rLen := uint(bits.Len64(rMax)); rLen < width {
+		knownU |= mask &^ ((uint64(1) << rLen) - 1)
+	}
+	if tzY := uint(bits.TrailingZeros64(yMax)); tzY > 0 {
+		lowMask := (uint64(1) << tzY) - 1
+		knownU |= xku & lowMask
+		valU |= xu & xku & lowMask
+	}
+	return int64(valU), int64(knownU)
+}
+
 func (kb *knownBitsState) foldLogosMul(v *Value) (value, known int64) {
 	width := uint(v.Type.Size() * 8)
 	if width == 0 || width > 64 {
@@ -211,13 +292,13 @@ func (kb *knownBitsState) foldLogosMul(v *Value) (value, known int64) {
 	return int64(valU), int64(knownU)
 }
 
-// simplifyLogos runs demanded-bit simplification, intra-block scalar load
-// forwarding, and a post-rewrite full-width mask/fill projection pass.
+// simplifyLogos runs demanded-bit simplification, scalar load forwarding, and
+// post-rewrite full-width mask/fill and dividend-bounded modulo projections.
 //
 // Because simplifyDemandedBitsLogos can relax non-demanded bits of intermediate
 // values (invalidating pre-rewrite full-width known-bits entries) and
-// simplifyLoadForwardingLogos can allocate new zero constants (growing
-// f.NumValues()), rewriteLogosMaskProjection runs against a fresh
+// simplifyLoadForwardingLogos can allocate new constants or sub-word slices
+// (growing f.NumValues()), post-rewrite projections run against a fresh
 // knownBitsState sized to the post-rewrite f.NumValues().
 func (kb *knownBitsState) simplifyLogos(f *Func, blocks []*Block) {
 	if !logosO2Enabled() {
@@ -240,6 +321,7 @@ func (kb *knownBitsState) simplifyLogos(f *Func, blocks []*Block) {
 	for _, b := range blocks {
 		for _, v := range b.Values {
 			postKB.rewriteLogosMaskProjection(v)
+			postKB.rewriteLogosModProjection(v)
 		}
 	}
 }
@@ -282,6 +364,40 @@ func (kb *knownBitsState) rewriteLogosMaskProjection(v *Value) {
 		} else if (yOne | xZero) == mask {
 			v.copyOf(v.Args[1])
 		}
+	}
+}
+
+// rewriteLogosModProjection replaces unsigned x % y with a copy of x when
+// post-rewrite known bits prove yMin > 0 and xMax < yMin.
+func (kb *knownBitsState) rewriteLogosModProjection(v *Value) {
+	if v.Uses == 0 || !v.Type.IsInteger() {
+		return
+	}
+	var width uint
+	switch v.Op {
+	case OpMod8u:
+		width = 8
+	case OpMod16u:
+		width = 16
+	case OpMod32u:
+		width = 32
+	case OpMod64u:
+		width = 64
+	default:
+		return
+	}
+	xArg := v.Args[0]
+	if xArg.Type == nil || xArg.Type.Size() != v.Type.Size() || xArg.Type.IsSigned() != v.Type.IsSigned() {
+		return
+	}
+	mask := ^uint64(0) >> (64 - width)
+	x, xk := kb.fold(xArg)
+	y, _ := kb.fold(v.Args[1])
+	xu, xku := uint64(x)&mask, uint64(xk)&mask
+	yMin := uint64(y) & mask
+	xMax := xu | (^xku & mask)
+	if yMin > 0 && xMax < yMin {
+		v.copyOf(xArg)
 	}
 }
 
