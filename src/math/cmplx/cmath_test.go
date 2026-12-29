@@ -1593,3 +1593,19 @@ func BenchmarkTanh(b *testing.B) {
 		Tanh(complex(2.5, 3.5))
 	}
 }
+
+func TestAcoshBranchCut(t *testing.T) {
+	negZero := math.Copysign(0, -1)
+	tests := []struct{ in, want complex128 }{
+		{complex(0.5, 0), complex(0, 1.0471975511965979)},
+		{complex(0.5, negZero), complex(0, -1.0471975511965979)},
+		{complex(-0.5, 0), complex(0, 2.0943951023931953)},
+		{complex(-0.5, negZero), complex(0, -2.0943951023931953)},
+		{complex(1e-20, negZero), complex(0, -1.5707963267948966)},
+	}
+	for _, tt := range tests {
+		if got := Acosh(tt.in); !cAlike(tt.want, got) {
+			t.Errorf("Acosh(%g) = %g, want %g", tt.in, got, tt.want)
+		}
+	}
+}

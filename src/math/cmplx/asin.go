@@ -141,7 +141,7 @@ func Acosh(x complex128) complex128 {
 		return complex(0, math.Copysign(math.Pi/2, imag(x)))
 	}
 	w := Acos(x)
-	if imag(w) <= 0 {
+	if imag(w) < 0 || imag(w) == 0 && math.Signbit(imag(w)) {
 		return complex(-imag(w), real(w)) // i * w
 	}
 	return complex(imag(w), -real(w)) // -i * w
