@@ -107,6 +107,10 @@ func parseUint(lit string, bits int) (uint64, bool) {
 	return mag, bits == 64 || mag <= uint64(1)<<bits-1
 }
 
+func isNumberCont(c byte) bool {
+	return isDigit(c) || c == '.' || c == 'e' || c == 'E'
+}
+
 func (s *Scanner) literal() string {
 	return unsafeString(s.data[s.start:s.end])
 }
@@ -124,6 +128,67 @@ func (s *Scanner) readBool() (bool, readStatus) {
 }
 
 func (s *Scanner) readInt(bits int) (int64, readStatus) {
+	if s.err == nil {
+		data := s.data
+		i := skipSpace(data, s.pos)
+		if i < len(data) {
+			c := data[i]
+			if '1' <= c && c <= '9' {
+				mag := uint64(c - '0')
+				j := i + 1
+				maxJ := min(len(data), i+19)
+				for j < maxJ {
+					d := data[j] - '0'
+					if d > 9 {
+						break
+					}
+					mag = mag*10 + uint64(d)
+					j++
+				}
+				if j == len(data) || !isNumberCont(data[j]) {
+					s.start, s.end, s.pos, s.kind = i, j, j, '0'
+					if mag < uint64(1)<<(bits-1) {
+						return int64(mag), readOK
+					}
+					return 0, readRange
+				}
+			} else if c == '0' {
+				j := i + 1
+				if j == len(data) || !isNumberCont(data[j]) {
+					s.start, s.end, s.pos, s.kind = i, j, j, '0'
+					return 0, readOK
+				}
+			} else if c == '-' && i+1 < len(data) {
+				c1 := data[i+1]
+				if '1' <= c1 && c1 <= '9' {
+					mag := uint64(c1 - '0')
+					j := i + 2
+					maxJ := min(len(data), i+20)
+					for j < maxJ {
+						d := data[j] - '0'
+						if d > 9 {
+							break
+						}
+						mag = mag*10 + uint64(d)
+						j++
+					}
+					if j == len(data) || !isNumberCont(data[j]) {
+						s.start, s.end, s.pos, s.kind = i, j, j, '0'
+						if mag <= uint64(1)<<(bits-1) {
+							return int64(-mag), readOK
+						}
+						return 0, readRange
+					}
+				} else if c1 == '0' {
+					j := i + 2
+					if j == len(data) || !isNumberCont(data[j]) {
+						s.start, s.end, s.pos, s.kind = i, j, j, '0'
+						return 0, readOK
+					}
+				}
+			}
+		}
+	}
 	switch s.scalar() {
 	case 0, 'n':
 		return 0, readNone
@@ -137,6 +202,39 @@ func (s *Scanner) readInt(bits int) (int64, readStatus) {
 }
 
 func (s *Scanner) readUint(bits int) (uint64, readStatus) {
+	if s.err == nil {
+		data := s.data
+		i := skipSpace(data, s.pos)
+		if i < len(data) {
+			c := data[i]
+			if '1' <= c && c <= '9' {
+				mag := uint64(c - '0')
+				j := i + 1
+				maxJ := min(len(data), i+19)
+				for j < maxJ {
+					d := data[j] - '0'
+					if d > 9 {
+						break
+					}
+					mag = mag*10 + uint64(d)
+					j++
+				}
+				if j == len(data) || !isNumberCont(data[j]) {
+					s.start, s.end, s.pos, s.kind = i, j, j, '0'
+					if bits == 64 || mag <= uint64(1)<<bits-1 {
+						return mag, readOK
+					}
+					return 0, readRange
+				}
+			} else if c == '0' {
+				j := i + 1
+				if j == len(data) || !isNumberCont(data[j]) {
+					s.start, s.end, s.pos, s.kind = i, j, j, '0'
+					return 0, readOK
+				}
+			}
+		}
+	}
 	switch s.scalar() {
 	case 0, 'n':
 		return 0, readNone

@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"unicode"
 )
 
@@ -18,15 +19,98 @@ type isZeroer interface {
 
 var isZeroerType = reflect.TypeFor[isZeroer]()
 
+type walkMethodMode uint8
+
+const (
+	walkMethodNone walkMethodMode = iota
+	walkMethodValue
+	walkMethodAddr
+)
+
+type walkTypeInfo struct {
+	kind          reflect.Kind
+	isNumber      bool
+	isPtrToNumber bool
+	isByteSlice   bool
+	mapKeyOK      bool
+	nonAddrMethod walkMethodMode
+	addrMethod    walkMethodMode
+	fields        []walkField
+}
+
+func (info *walkTypeInfo) methodMode(canAddr bool) walkMethodMode {
+	if canAddr {
+		return info.addrMethod
+	}
+	return info.nonAddrMethod
+}
+
+var walkTypeCache sync.Map // map[reflect.Type]*walkTypeInfo
+
+func lookupWalkTypeInfo(t reflect.Type) *walkTypeInfo {
+	if v, ok := walkTypeCache.Load(t); ok {
+		return v.(*walkTypeInfo)
+	}
+	return buildWalkTypeGraph(t)
+}
+
+func buildWalkTypeGraph(root reflect.Type) *walkTypeInfo {
+	building := make(map[reflect.Type]*walkTypeInfo, 8)
+	rootInfo := buildWalkTypeInfo(root, building)
+	for t, info := range building {
+		walkTypeCache.LoadOrStore(t, info)
+	}
+	return rootInfo
+}
+
+func buildWalkTypeInfo(t reflect.Type, building map[reflect.Type]*walkTypeInfo) *walkTypeInfo {
+	if v, ok := walkTypeCache.Load(t); ok {
+		return v.(*walkTypeInfo)
+	}
+	if info, ok := building[t]; ok {
+		return info
+	}
+	kind := t.Kind()
+	nonAddr, addr := computeWalkMethodModes(t)
+	info := &walkTypeInfo{
+		kind:          kind,
+		isNumber:      t == numberType,
+		isPtrToNumber: kind == reflect.Pointer && t.Elem() == numberType,
+		isByteSlice:   kind == reflect.Slice && t.Elem().Kind() == reflect.Uint8 && !sliceElemHasJSONMethod(t.Elem()),
+		mapKeyOK:      kind == reflect.Map && walkMapKeySupported(t.Key()),
+		nonAddrMethod: nonAddr,
+		addrMethod:    addr,
+	}
+	building[t] = info
+	if kind == reflect.Struct {
+		fields := finishWalkFields(allWalkFields(t))
+		for i := range fields {
+			if len(fields[i].index) == 1 {
+				fields[i].singleIdx = fields[i].index[0]
+			} else {
+				fields[i].singleIdx = -1
+			}
+			fields[i].info = buildWalkTypeInfo(fields[i].typ, building)
+		}
+		info.fields = fields
+	}
+	return info
+}
+
 type walkField struct {
 	name       string
+	typ        reflect.Type
+	info       *walkTypeInfo
 	tag        bool
 	index      []int
+	singleIdx  int
 	omitEmpty  bool
 	omitZero   bool
+	stdIsZero  bool
 	addrIsZero bool
 	quoted     bool
-	nameHTML   string
+	firstHTML  string
+	commaHTML  string
 	isZero     func(reflect.Value) bool
 }
 
@@ -40,18 +124,6 @@ type walkScan struct {
 	next   []walkType
 	count  map[reflect.Type]int
 	nextC  map[reflect.Type]int
-}
-
-func (s *Walk) walkFieldsOf(t reflect.Type) []walkField {
-	if f, ok := s.fields[t]; ok {
-		return f
-	}
-	if s.fields == nil {
-		s.fields = make(map[reflect.Type][]walkField)
-	}
-	f := finishWalkFields(allWalkFields(t))
-	s.fields[t] = f
-	return f
 }
 
 func (sc *walkScan) scanType(f walkType) {
@@ -89,8 +161,16 @@ func (sc *walkScan) considerField(f walkType, sf reflect.StructField, i int, ft 
 		}
 		return
 	}
-	field := walkField{name: cmp.Or(name, sf.Name), tag: name != "", index: index}
-	field.nameHTML = `"` + string(AppendEscaped(nil, field.name)) + `":`
+	field := walkField{
+		name:      cmp.Or(name, sf.Name),
+		typ:       sf.Type,
+		tag:       name != "",
+		index:     index,
+		singleIdx: -1,
+	}
+	escaped := string(AppendEscaped(nil, field.name))
+	field.firstHTML = `{"` + escaped + `":`
+	field.commaHTML = `,"` + escaped + `":`
 	for opt := range strings.SplitSeq(opts, ",") {
 		switch opt {
 		case "omitempty":
@@ -102,7 +182,7 @@ func (sc *walkScan) considerField(f walkType, sf reflect.StructField, i int, ft 
 		}
 	}
 	if field.omitZero {
-		field.isZero, field.addrIsZero = walkIsZero(sf.Type)
+		field.isZero, field.addrIsZero, field.stdIsZero = walkIsZero(sf.Type)
 	}
 	sc.fields = append(sc.fields, field)
 	if sc.count[f.typ] > 1 {
@@ -122,22 +202,22 @@ func isQuotedWalkKind(k reflect.Kind) bool {
 	return false
 }
 
-func walkIsZero(ft reflect.Type) (func(reflect.Value) bool, bool) {
+func walkIsZero(ft reflect.Type) (isZero func(reflect.Value) bool, addrIsZero, stdIsZero bool) {
 	switch {
 	case !ft.Implements(isZeroerType) && !reflect.PointerTo(ft).Implements(isZeroerType):
-		return reflect.Value.IsZero, false
+		return nil, false, true
 	case ft.Kind() == reflect.Interface && ft.Implements(isZeroerType):
 		return func(v reflect.Value) bool {
 			return v.IsNil() || (v.Elem().Kind() == reflect.Pointer && v.Elem().IsNil()) || v.Interface().(isZeroer).IsZero()
-		}, false
+		}, false, false
 	case ft.Kind() == reflect.Pointer && ft.Implements(isZeroerType):
 		return func(v reflect.Value) bool {
 			return v.IsNil() || v.Interface().(isZeroer).IsZero()
-		}, false
+		}, false, false
 	case ft.Implements(isZeroerType):
 		return func(v reflect.Value) bool {
 			return v.Interface().(isZeroer).IsZero()
-		}, false
+		}, false, false
 	}
 	return func(v reflect.Value) bool {
 		if !v.CanAddr() {
@@ -146,7 +226,7 @@ func walkIsZero(ft reflect.Type) (func(reflect.Value) bool, bool) {
 			v = v2
 		}
 		return v.Addr().Interface().(isZeroer).IsZero()
-	}, true
+	}, true, false
 }
 
 func allWalkFields(t reflect.Type) []walkField {
@@ -210,54 +290,75 @@ func isValidWalkTag(s string) bool {
 	return s != ""
 }
 
-func (s *Walk) appendStruct(buf []byte, rv reflect.Value) ([]byte, error) {
+func (s *Walk) appendStruct(buf []byte, rv reflect.Value, info *walkTypeInfo) ([]byte, error) {
 	if err := s.EnterFrame(int64(len(buf))); err != nil {
 		return buf, err
 	}
 	defer s.LeaveFrame()
-	next := byte('{')
-	fields := s.walkFieldsOf(rv.Type())
+	first := true
+	fields := info.fields
 	for i := range fields {
 		f := &fields[i]
-		fv, ok := fieldByWalkIndex(rv, f.index)
-		if !ok {
-			continue
+		var fv reflect.Value
+		if f.singleIdx >= 0 {
+			fv = rv.Field(f.singleIdx)
+		} else {
+			var ok bool
+			fv, ok = fieldByWalkIndex(rv, f.index)
+			if !ok {
+				continue
+			}
 		}
-		copied := false
-		if JSONV2 && f.omitZero && f.addrIsZero && !fv.CanAddr() {
-			snapshot := reflect.New(fv.Type()).Elem()
-			snapshot.Set(fv)
-			fv = snapshot
-			copied = true
+		if f.omitEmpty || f.omitZero {
+			copied := false
+			if JSONV2 && f.omitZero && f.addrIsZero && !fv.CanAddr() {
+				snapshot := reflect.New(fv.Type()).Elem()
+				snapshot.Set(fv)
+				fv = snapshot
+				copied = true
+			}
+			if f.omitted(fv) {
+				continue
+			}
+			if copied {
+				fv = reflect.ValueOf(fv.Interface())
+			}
 		}
-		if f.omitted(fv) {
-			continue
+		if first {
+			buf = append(buf, f.firstHTML...)
+			first = false
+		} else {
+			buf = append(buf, f.commaHTML...)
 		}
-		if copied {
-			fv = reflect.ValueOf(fv.Interface())
-		}
-		buf = append(append(buf, next), f.nameHTML...)
-		next = ','
 		var err error
 		if buf, err = s.appendFieldValue(buf, f, fv); err != nil {
 			return buf, err
 		}
 	}
-	if next == '{' {
-		buf = append(buf, '{')
+	if first {
+		return append(buf, '{', '}'), nil
 	}
 	return append(buf, '}'), nil
 }
 
 func (f *walkField) omitted(fv reflect.Value) bool {
-	return (f.omitEmpty && isEmptyWalkValue(fv)) || (f.omitZero && f.isZero(fv))
+	if f.omitEmpty && isEmptyWalkValue(fv) {
+		return true
+	}
+	if !f.omitZero {
+		return false
+	}
+	if f.stdIsZero {
+		return fv.IsZero()
+	}
+	return f.isZero(fv)
 }
 
 func (s *Walk) appendFieldValue(buf []byte, f *walkField, fv reflect.Value) ([]byte, error) {
 	if f.quoted {
-		return s.appendStringOptionValue(buf, fv)
+		return s.appendStringOptionValue(buf, fv, f.info)
 	}
-	return s.appendValue(buf, fv)
+	return s.appendValueWithInfo(buf, fv, f.info)
 }
 
 func fieldByWalkIndex(rv reflect.Value, index []int) (reflect.Value, bool) {

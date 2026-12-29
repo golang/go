@@ -70,12 +70,31 @@ func appendEscape(dst, body []byte, i int) ([]byte, int, bool) {
 	return appendUnicodeEscape(dst, body, i)
 }
 
+func validHighRuneLen(b []byte) int {
+	c := b[0]
+	if c >= 0xC2 && c <= 0xDF && len(b) >= 2 && b[1]^0x80 < 0x40 {
+		return 2
+	}
+	if ((c >= 0xE1 && c <= 0xEC) || c == 0xEE || c == 0xEF) && len(b) >= 3 && b[1]^0x80 < 0x40 && b[2]^0x80 < 0x40 {
+		return 3
+	}
+	r, size := utf8.DecodeRune(b)
+	if r == utf8.RuneError && size == 1 {
+		return 0
+	}
+	return size
+}
+
 func appendUnquoted(dst, body []byte) ([]byte, bool) {
-	runStart := 0
-	end, sparse := skipPlainBytes(body, runStart)
-	dst = append(dst, body[:end]...)
-	for i := end; i < len(body); {
-		runLen := i - runStart
+	for i := 0; i < len(body); {
+		n := indexStringSpecialBytes(body[i:])
+		if n > 0 {
+			dst = append(dst, body[i:i+n]...)
+			i += n
+			if i >= len(body) {
+				break
+			}
+		}
 		c := body[i]
 		switch {
 		case c == '\\':
@@ -85,20 +104,24 @@ func appendUnquoted(dst, body []byte) ([]byte, bool) {
 			}
 		case c == '"' || c < ' ':
 			return dst, false
-		case c < utf8.RuneSelf:
-			dst = append(dst, c)
-			i++
-			continue
 		default:
-			r, size := utf8.DecodeRune(body[i:])
-			dst = utf8.AppendRune(dst, r)
-			i += size
-		}
-		runStart = i
-		if sparse || retrySparse && runLen >= sparseSkip {
-			end, sparse = skipPlainBytes(body, i)
-			dst = append(dst, body[i:end]...)
-			i = end
+			start := i
+			for i < len(body) && body[i] >= utf8.RuneSelf {
+				size := validHighRuneLen(body[i:])
+				if size == 0 {
+					if i > start {
+						dst = append(dst, body[start:i]...)
+					}
+					dst = append(dst, "\ufffd"...)
+					i++
+					start = i
+					continue
+				}
+				i += size
+			}
+			if i > start {
+				dst = append(dst, body[start:i]...)
+			}
 		}
 	}
 	return dst, true

@@ -4,49 +4,16 @@
 
 package json
 
-import (
-	"internal/jsonscan"
-	"unicode/utf8"
-)
+import "unicode/utf8"
 
 const maxDepth = 10000
-
-const retrySparse = !instrumented
-
-const (
-	classPlain = iota
-	classQuote
-	classBackslash
-	classControl
-	classHigh
-)
 
 const (
 	strEscaped = 1 << iota
 	strHigh
 )
 
-var (
-	stringClass = buildStringClass()
-	valueStart  = buildValueStart()
-)
-
-func buildStringClass() [256]uint8 {
-	var t [256]uint8
-	for c := range 256 {
-		switch {
-		case c == '"':
-			t[c] = classQuote
-		case c == '\\':
-			t[c] = classBackslash
-		case c < 0x20:
-			t[c] = classControl
-		case c >= utf8.RuneSelf:
-			t[c] = classHigh
-		}
-	}
-	return t
-}
+var valueStart = buildValueStart()
 
 func buildValueStart() [256]byte {
 	var t [256]byte
@@ -137,41 +104,31 @@ func skipEscape(data []byte, j int) int {
 	return -1
 }
 
-func skipPlainBytes(data []byte, i int) (int, bool) {
-	if len(data)-i < sparseSkip {
-		return i, false
-	}
-	end := i + jsonscan.IndexStringSpecial(data[i:])
-	return end, end-i >= sparseSkip
-}
-
 func scanString(data []byte, i int) (end, flags int) {
-	runStart := i + 1
-	j, sparse := skipPlainBytes(data, runStart)
+	j := i + 1
 	for j < len(data) {
-		class := stringClass[data[j]]
-		if class == classPlain {
-			j++
-			continue
+		j += indexStringSpecialBytes(data[j:])
+		if j >= len(data) {
+			return -1, 0
 		}
-		runLen := j - runStart
-		switch class {
-		case classQuote:
+		c := data[j]
+		switch {
+		case c == '"':
 			return j + 1, flags
-		case classBackslash:
+		case c == '\\':
 			flags |= strEscaped
 			if j = skipEscape(data, j); j < 0 {
 				return -1, 0
 			}
-		case classControl:
+			j++
+		case c < 0x20:
 			return -1, 0
-		case classHigh:
+		default:
 			flags |= strHigh
-		}
-		j++
-		runStart = j
-		if sparse || retrySparse && runLen >= sparseSkip {
-			j, sparse = skipPlainBytes(data, j)
+			j++
+			for j < len(data) && data[j] >= utf8.RuneSelf {
+				j++
+			}
 		}
 	}
 	return -1, 0

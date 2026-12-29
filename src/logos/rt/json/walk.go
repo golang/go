@@ -30,7 +30,6 @@ type Walk struct {
 	// receives denotes storage, not a traversal edge, so it adds no
 	// pointer visit of its own.
 	GenAddress func(*Walk, []byte, any) ([]byte, bool, error)
-	fields     map[reflect.Type][]walkField
 	ptrLevel   uint
 	depth      uint
 	seen       map[walkVisit]struct{}
@@ -230,33 +229,40 @@ func (s *Walk) appendValue(buf []byte, rv reflect.Value) ([]byte, error) {
 	if !rv.IsValid() {
 		return append(buf, "null"...), nil
 	}
-	if rv.Type() == numberType {
-		return appendNumber(buf, rv)
-	}
-	if out, ok, err := s.appendGen(buf, rv); ok {
-		return out, err
-	}
-	if hasJSONMethod(rv) {
-		return appendHonored(buf, rv)
-	}
-	return s.appendKind(buf, rv)
+	return s.appendValueWithInfo(buf, rv, lookupWalkTypeInfo(rv.Type()))
 }
 
-func (s *Walk) appendKind(buf []byte, rv reflect.Value) ([]byte, error) {
-	switch rv.Kind() {
+func (s *Walk) appendValueWithInfo(buf []byte, rv reflect.Value, info *walkTypeInfo) ([]byte, error) {
+	if info.isNumber {
+		return appendNumber(buf, rv)
+	}
+	if (s.Gen != nil || s.GenAddress != nil) && (info.kind == reflect.Struct || info.kind == reflect.Pointer) {
+		if out, ok, err := s.appendGen(buf, rv); ok {
+			return out, err
+		}
+	}
+	if mode := info.methodMode(rv.CanAddr()); mode != walkMethodNone {
+		return appendHonoredMode(buf, rv, mode)
+	}
+	return s.appendKind(buf, rv, info)
+}
+
+func (s *Walk) appendKind(buf []byte, rv reflect.Value, info *walkTypeInfo) ([]byte, error) {
+	switch info.kind {
 	case reflect.Interface, reflect.Pointer:
 		return s.appendIndirect(buf, rv)
 	case reflect.Slice:
-		return s.appendSlice(buf, rv)
+		return s.appendSlice(buf, rv, info)
 	case reflect.Array:
 		return s.appendArray(buf, rv)
 	case reflect.Map:
-		return s.appendMapValue(buf, rv)
+		return s.appendMapValue(buf, rv, info)
 	case reflect.Struct:
-		return s.appendStruct(buf, rv)
+		return s.appendStruct(buf, rv, info)
 	}
 	return appendScalar(buf, rv)
 }
+
 func appendScalar(buf []byte, rv reflect.Value) ([]byte, error) {
 	switch rv.Kind() {
 	case reflect.Bool:
@@ -268,18 +274,22 @@ func appendScalar(buf []byte, rv reflect.Value) ([]byte, error) {
 	case reflect.Float32, reflect.Float64:
 		return appendFloatValue(buf, rv)
 	case reflect.String:
-		if err := rejectLoneSurrogate(rv.String()); err != nil {
+		str := rv.String()
+		if err := rejectLoneSurrogate(str); err != nil {
 			return buf, err
 		}
 		buf = append(buf, '"')
-		buf = AppendEscaped(buf, rv.String())
+		buf = AppendEscaped(buf, str)
 		return append(buf, '"'), nil
 	}
 	return buf, &stdjson.UnsupportedTypeError{Type: rv.Type()}
 }
 
 func appendFloatValue(buf []byte, rv reflect.Value) ([]byte, error) {
-	bits := int(rv.Type().Size()) * 8
+	bits := 64
+	if rv.Kind() == reflect.Float32 {
+		bits = 32
+	}
 	f := rv.Float()
 	if f-f != 0 {
 		return buf, FloatErr(rv.Interface(), f, bits)
@@ -302,11 +312,11 @@ func (s *Walk) appendIndirect(buf []byte, rv reflect.Value) ([]byte, error) {
 	return buf, err
 }
 
-func (s *Walk) appendSlice(buf []byte, rv reflect.Value) ([]byte, error) {
+func (s *Walk) appendSlice(buf []byte, rv reflect.Value, info *walkTypeInfo) ([]byte, error) {
 	if rv.IsNil() {
 		return append(buf, "null"...), nil
 	}
-	if rv.Type().Elem().Kind() == reflect.Uint8 && !sliceElemHasJSONMethod(rv.Type().Elem()) {
+	if info.isByteSlice {
 		return AppendBase64(buf, rv.Bytes()), nil
 	}
 	if err := s.EnterElems(int64(len(buf)), rv.Len()); err != nil {
@@ -343,8 +353,8 @@ func (s *Walk) appendElems(buf []byte, rv reflect.Value) ([]byte, error) {
 	return append(buf, ']'), nil
 }
 
-func (s *Walk) appendMapValue(buf []byte, rv reflect.Value) ([]byte, error) {
-	if !walkMapKeySupported(rv.Type().Key()) {
+func (s *Walk) appendMapValue(buf []byte, rv reflect.Value, info *walkTypeInfo) ([]byte, error) {
+	if !info.mapKeyOK {
 		return appendMarshaled(buf, rv.Interface())
 	}
 	if rv.IsNil() {
@@ -458,36 +468,38 @@ func appendQuotedNumber(buf []byte, rv reflect.Value) ([]byte, error) {
 	return append(buf, '"'), nil
 }
 
-func (s *Walk) appendStringOptionValue(buf []byte, rv reflect.Value) ([]byte, error) {
-	if rv.Type() == numberType {
+func (s *Walk) appendStringOptionValue(buf []byte, rv reflect.Value, info *walkTypeInfo) ([]byte, error) {
+	if info.isNumber {
 		return appendQuotedNumber(buf, rv)
 	}
-	if rv.Kind() == reflect.Pointer && !rv.IsNil() && rv.Type().Elem() == numberType {
+	if info.isPtrToNumber && !rv.IsNil() {
 		return appendQuotedNumber(buf, rv.Elem())
 	}
-	if hasJSONMethod(rv) {
-		return appendHonored(buf, rv)
+	if mode := info.methodMode(rv.CanAddr()); mode != walkMethodNone {
+		return appendHonoredMode(buf, rv, mode)
 	}
-	if rv.Kind() == reflect.Pointer {
+	if info.kind == reflect.Pointer {
 		if rv.IsNil() {
 			return append(buf, "null"...), nil
 		}
-		return s.appendStringOptionValue(buf, rv.Elem())
+		elem := rv.Elem()
+		return s.appendStringOptionValue(buf, elem, lookupWalkTypeInfo(elem.Type()))
 	}
-	return s.appendQuotedScalar(buf, rv)
+	return s.appendQuotedScalar(buf, rv, info)
 }
 
-func (s *Walk) appendQuotedScalar(buf []byte, rv reflect.Value) ([]byte, error) {
-	if rv.Kind() == reflect.String {
-		if err := rejectLoneSurrogate(rv.String()); err != nil {
+func (s *Walk) appendQuotedScalar(buf []byte, rv reflect.Value, info *walkTypeInfo) ([]byte, error) {
+	if info.kind == reflect.String {
+		str := rv.String()
+		if err := rejectLoneSurrogate(str); err != nil {
 			return buf, err
 		}
 		buf = append(buf, '"')
-		buf = AppendQuoted(buf, rv.String())
+		buf = AppendQuoted(buf, str)
 		return append(buf, '"'), nil
 	}
-	if !isQuotedWalkKind(rv.Kind()) {
-		return s.appendValue(buf, rv)
+	if !isQuotedWalkKind(info.kind) {
+		return s.appendValueWithInfo(buf, rv, info)
 	}
 	buf, err := appendScalar(append(buf, '"'), rv)
 	if err != nil {
@@ -496,34 +508,31 @@ func (s *Walk) appendQuotedScalar(buf []byte, rv reflect.Value) ([]byte, error) 
 	return append(buf, '"'), nil
 }
 
-func appendHonored(buf []byte, rv reflect.Value) ([]byte, error) {
-	return appendMarshaled(buf, addrWalkInterface(rv))
+func appendHonoredMode(buf []byte, rv reflect.Value, mode walkMethodMode) ([]byte, error) {
+	if mode == walkMethodAddr {
+		return appendMarshaled(buf, rv.Addr().Interface())
+	}
+	return appendMarshaled(buf, rv.Interface())
 }
 
-func walkMethodTarget(rv reflect.Value) (useAddr, ok bool) {
-	t := rv.Type()
+func computeWalkMethodModes(t reflect.Type) (nonAddr, addr walkMethodMode) {
 	for _, iface := range walkMethodTypes {
 		if t.Implements(iface) {
-			return false, true
-		}
-		if t.Kind() != reflect.Pointer && rv.CanAddr() && reflect.PointerTo(t).Implements(iface) {
-			return true, true
+			nonAddr = walkMethodValue
+			break
 		}
 	}
-	return false, false
-}
-
-func addrWalkInterface(rv reflect.Value) any {
-	useAddr, _ := walkMethodTarget(rv)
-	if useAddr {
-		return rv.Addr().Interface()
+	for _, iface := range walkMethodTypes {
+		if t.Implements(iface) {
+			addr = walkMethodValue
+			break
+		}
+		if t.Kind() != reflect.Pointer && reflect.PointerTo(t).Implements(iface) {
+			addr = walkMethodAddr
+			break
+		}
 	}
-	return rv.Interface()
-}
-
-func hasJSONMethod(rv reflect.Value) bool {
-	_, ok := walkMethodTarget(rv)
-	return ok
+	return nonAddr, addr
 }
 
 func sliceElemHasJSONMethod(elem reflect.Type) bool {

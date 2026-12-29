@@ -5,7 +5,7 @@
 package json
 
 import (
-	"internal/jsonscan"
+	"strings"
 	"unicode/utf8"
 )
 
@@ -97,15 +97,28 @@ func separatorUnit(r rune) (escapeUnitBytes, int) {
 // U+FFFD rather than round-tripping them, so silent replacement on
 // encode would not survive a decode.
 func hasLoneSurrogate(s string) bool {
-	for i := 0; i+2 < len(s); i++ {
-		if s[i] == 0xED && s[i+1] >= 0xA0 && s[i+1] <= 0xBF && s[i+2] >= 0x80 && s[i+2] <= 0xBF {
+	for {
+		i := strings.IndexByte(s, 0xED)
+		if i < 0 || i+2 >= len(s) {
+			return false
+		}
+		if s[i+1] >= 0xA0 && s[i+1] <= 0xBF && s[i+2] >= 0x80 && s[i+2] <= 0xBF {
 			return true
 		}
+		s = s[i+1:]
 	}
-	return false
 }
 
 func classifyMulti(s string, i int) (kind int, r rune, size int) {
+	c := s[i]
+	if c >= 0xC2 && c <= 0xDF && i+1 < len(s) && s[i+1]^0x80 < 0x40 {
+		return multiClean, 0, 2
+	}
+	if ((c >= 0xE1 && c <= 0xEC) || c == 0xEE || c == 0xEF) && i+2 < len(s) && s[i+1]^0x80 < 0x40 && s[i+2]^0x80 < 0x40 {
+		if c != 0xE2 || s[i+1] != 0x80 || (s[i+2] != 0xA8 && s[i+2] != 0xA9) {
+			return multiClean, 0, 3
+		}
+	}
 	r, size = utf8.DecodeRuneInString(s[i:])
 	switch {
 	case r == utf8.RuneError && size == 1:
@@ -121,83 +134,57 @@ const (
 	sparseRunSkip = 128
 )
 
-func skipPlain(s string, i int) (int, bool) {
-	if len(s)-i < sparseSkip {
-		return i, false
-	}
-	end := i + jsonscan.IndexEscapeHTML(s[i:])
-	return end, end-i >= sparseSkip
-}
-
-func extraAt(s string, i int, ascii *[utf8.RuneSelf]uint8, multi *[multiKinds]int) (int, int) {
-	if c := s[i]; c < utf8.RuneSelf {
-		return int(ascii[c]), 1
-	}
-	kind, _, size := classifyMulti(s, i)
-	return multi[kind], size
-}
-
-func extraSparse(s string, ascii *[utf8.RuneSelf]uint8, multi *[multiKinds]int) (int, int) {
-	n := 0
-	i, sparse := skipPlain(s, 0)
-	for sparse && i < len(s) {
-		extra, size := extraAt(s, i, ascii, multi)
-		n += extra
-		i, sparse = skipPlain(s, i+size)
-	}
-	return n, i
-}
-
 func extraLen(s string, ascii *[utf8.RuneSelf]uint8, multi *[multiKinds]int) int {
-	n, i := 0, 0
-	if len(s) >= sparseSkip {
-		n, i = extraSparse(s, ascii, multi)
-	}
-	for i < len(s) {
+	n := 0
+	for i := 0; i < len(s); {
+		i += indexEscapeHTMLString(s[i:])
+		if i >= len(s) {
+			break
+		}
 		if c := s[i]; c < utf8.RuneSelf {
 			n += int(ascii[c])
 			i++
+			for i < len(s) {
+				c = s[i]
+				if c >= utf8.RuneSelf || ascii[c] == 0 {
+					break
+				}
+				n += int(ascii[c])
+				i++
+			}
 			continue
 		}
-		kind, _, size := classifyMulti(s, i)
-		n += multi[kind]
-		i += size
+		for i < len(s) && s[i] >= utf8.RuneSelf {
+			kind, _, size := classifyMulti(s, i)
+			n += multi[kind]
+			i += size
+		}
 	}
 	return n
 }
 
-func firstEscapeSparse(s string, i int) int {
-	i, sparse := skipPlain(s, i)
-	for sparse && i < len(s) {
-		extra, size := extraAt(s, i, &escapeExtra, &multiEscapeExtra)
-		if extra != 0 {
+func nextEscape(s string, i int) int {
+	for i < len(s) {
+		i += indexEscapeHTMLString(s[i:])
+		if i >= len(s) {
+			return len(s)
+		}
+		if s[i] < utf8.RuneSelf {
 			return i
 		}
-		i, sparse = skipPlain(s, i+size)
-	}
-	return i
-}
-
-func firstEscape(s string, i, prevRun int) int {
-	if prevRun >= sparseRunSkip {
-		i = firstEscapeSparse(s, i)
-	}
-	for i < len(s) {
-		c := s[i]
-		if c < utf8.RuneSelf {
-			if escapeExtra[c] != 0 {
+		for i < len(s) && s[i] >= utf8.RuneSelf {
+			kind, _, size := classifyMulti(s, i)
+			if kind != multiClean {
 				return i
 			}
-			i++
-			continue
+			i += size
 		}
-		kind, _, size := classifyMulti(s, i)
-		if kind != multiClean {
-			return i
-		}
-		i += size
 	}
-	return i
+	return len(s)
+}
+
+func firstEscape(s string, i, _ int) int {
+	return nextEscape(s, i)
 }
 
 func escapeUnit(s string, i int) (u escapeUnitBytes, n, size int) {
@@ -250,49 +237,29 @@ func appendEscapeASCII(dst []byte, c byte) []byte {
 // invalid UTF-8 byte follows the jsonv2 experiment rule. A string that
 // needs no escape is appended with a single copy.
 func AppendEscaped(dst []byte, s string) []byte {
-	i := firstEscape(s, 0, len(s))
+	i := nextEscape(s, 0)
 	if i == len(s) {
 		return append(dst, s...)
 	}
 	start := 0
 	for i < len(s) {
-		c := s[i]
-		if c < utf8.RuneSelf {
-			if escapeExtra[c] == 0 {
-				i++
-				continue
-			}
-			run := i - start
-			if run > 0 {
-				dst = append(dst, s[start:i]...)
-			}
-			dst = appendEscapeASCII(dst, c)
-			i++
-			start = i
-			if run >= sparseRunSkip {
-				i = firstEscapeSparse(s, i)
-			}
-			continue
-		}
-		kind, r, size := classifyMulti(s, i)
-		if kind == multiClean {
-			i += size
-			continue
-		}
-		run := i - start
-		if run > 0 {
+		if i > start {
 			dst = append(dst, s[start:i]...)
 		}
-		if kind == multiInvalid {
-			dst = append(dst, invalidUTF8Escape...)
+		if c := s[i]; c < utf8.RuneSelf {
+			dst = appendEscapeASCII(dst, c)
+			i++
 		} else {
-			dst = append(dst, '\\', 'u', '2', '0', '2', hexDigits[r&0xf])
+			kind, r, size := classifyMulti(s, i)
+			if kind == multiInvalid {
+				dst = append(dst, invalidUTF8Escape...)
+			} else {
+				dst = append(dst, '\\', 'u', '2', '0', '2', hexDigits[r&0xf])
+			}
+			i += size
 		}
-		i += size
 		start = i
-		if run >= sparseRunSkip {
-			i = firstEscapeSparse(s, i)
-		}
+		i = nextEscape(s, i)
 	}
 	if start < len(s) {
 		dst = append(dst, s[start:]...)
@@ -313,15 +280,14 @@ func EscapedLen(s string) int {
 func AppendQuoted(dst []byte, s string) []byte {
 	dst = append(dst, '\\', '"')
 	start := 0
-	i := firstEscape(s, 0, len(s))
+	i := nextEscape(s, 0)
 	for i < len(s) {
-		run := i - start
 		dst = append(dst, s[start:i]...)
 		u, n, size := escapeUnit(s, i)
 		dst = appendDoubled(dst, u[:n])
 		i += size
 		start = i
-		i = firstEscape(s, i, run)
+		i = nextEscape(s, i)
 	}
 	dst = append(dst, s[start:]...)
 	return append(dst, '\\', '"')
