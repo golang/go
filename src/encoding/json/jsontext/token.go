@@ -414,8 +414,15 @@ func (t Token) float(bits int) (float64, error) {
 			}
 			return f64, nil
 		case 'i':
+			if bits == 32 {
+				// Round directly to float32 to avoid double rounding.
+				return float64(float32(int64(t.num))), nil
+			}
 			return float64(int64(t.num)), nil // NOTE: This may lead to loss of precision.
 		case 'u':
+			if bits == 32 {
+				return float64(float32(t.num)), nil
+			}
 			return float64(uint64(t.num)), nil // NOTE: This may lead to loss of precision.
 		}
 	}

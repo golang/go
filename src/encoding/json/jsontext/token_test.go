@@ -136,6 +136,11 @@ func TestTokenAccessors(t *testing.T) {
 		{rawToken(`18446744073709551615`), token{String: "18446744073709551615", Float32: f32(1 << 64), Float: f64(1 << 64), Int: i64er(maxInt64), Uint: u64(maxUint64), Kind: '0'}},
 		{rawToken(`18446744073709551616`), token{String: "18446744073709551616", Float32: f32(1 << 64), Float: f64(1 << 64), Int: i64er(maxInt64), Uint: u64er(maxUint64), Kind: '0'}},
 
+		// These integers are just past the midpoints between adjacent float32
+		// values. Rounding to float64 first moves them onto the midpoints.
+		{Int(-9007199791611905), token{String: "-9007199791611905", Float32: f32(-9007199791611905), Float: f64(-9007199791611905), Int: i64(-9007199791611905), Uint: u64es(0), Kind: '0'}},
+		{Uint(9223372586610589697), token{String: "9223372586610589697", Float32: f32(9223372586610589697), Float: f64(9223372586610589697), Int: i64er(maxInt64), Uint: u64(9223372586610589697), Kind: '0'}},
+
 		// NOTE: There exist many raw JSON numbers where:
 		//	float32(ParseFloat(s, 32)) != float32(ParseFloat(s, 64))
 		// due to issues with double rounding in opposite directions.
