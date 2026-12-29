@@ -760,8 +760,20 @@ var doctypeBytes = []byte("<!DOCTYPE")
 // escapeText escapes a text template node.
 func (e *escaper) escapeText(c context, n *parse.TextNode) context {
 	s, written, i, b := n.Text, 0, 0, new(bytes.Buffer)
+	// tagEnd is the index in s of the first end tag of tagEndElement at or
+	// after i, or len(s) if there is none. It is kept across iterations because
+	// searching the rest of s for every token takes quadratic time.
+	tagEndElement, tagEnd := elementNone, len(s)
 	for i != len(s) {
-		c1, nread := contextAfterText(c, s[i:])
+		if c.element != tagEndElement || i > tagEnd {
+			tagEndElement, tagEnd = c.element, len(s)
+			if c.element != elementNone {
+				if j := indexTagEnd(s[i:], specialTagEndMarkers[c.element]); j != -1 {
+					tagEnd = i + j
+				}
+			}
+		}
+		c1, nread := contextAfterText(c, s[i:], tagEnd-i)
 		i1 := i + nread
 		if c.state == stateText || c.state == stateRCDATA {
 			end := i1
@@ -835,13 +847,18 @@ func (e *escaper) escapeText(c context, n *parse.TextNode) context {
 
 // contextAfterText starts in context c, consumes some tokens from the front of
 // s, then returns the context after those tokens and the unprocessed suffix.
-func contextAfterText(c context, s []byte) (context, int) {
+// tagEnd is the index in s of the first end tag of c.element, or len(s) if
+// there is none.
+func contextAfterText(c context, s []byte, tagEnd int) (context, int) {
 	if c.delim == delimNone {
-		c1, i := tSpecialTagEnd(c, s)
+		i := tagEnd
+		if ignoresTagEnd(c) {
+			i = len(s)
+		}
 		if i == 0 {
 			// A special end tag (`</script>`) has been seen and
 			// all content preceding it has been consumed.
-			return c1, 0
+			return context{}, 0
 		}
 		// Consider all content up to any end tag.
 		return transitionFunc[c.state](c, s[:i])
