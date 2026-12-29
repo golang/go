@@ -2052,9 +2052,11 @@ func anyValidVerifiedChain(verifiedChains [][]*x509.Certificate, opts x509.Verif
 		// in a CA in opts.Roots. On platforms where we control chain validation
 		// (e.g. not Windows or macOS) this is a simple lookup in the CertPool
 		// internal hash map, which we can simulate by running Verify on the
-		// root. On other platforms, we have to do full verification again,
-		// because EKU handling might differ. We will want to replace this with
-		// CertPool.Contains if/once that is available. See go.dev/issue/77376.
+		// root and ignoring any longer paths, such as through cross-signatures.
+		// On other platforms, we have to do full verification again, because EKU
+		// handling might differ. We will want to replace this with
+		// CertPool.Contains if/once that is available. See go.dev/issue/77376
+		// and go.dev/issue/81287.
 		suffix := chain[len(chain)-1:]
 		if runtime.GOOS == "windows" || runtime.GOOS == "darwin" || runtime.GOOS == "ios" {
 			opts.Intermediates = x509.NewCertPool()
@@ -2067,11 +2069,11 @@ func anyValidVerifiedChain(verifiedChains [][]*x509.Certificate, opts x509.Verif
 		if err != nil {
 			continue
 		}
-		if authPolicy == "all" {
-			return true
-		}
-		// Verify may have found a different path, with certificates not
-		// checked against tlsauth. Only accept the path we checked.
+		// Verify may have found a different path, for example through a
+		// cross-signature of a root that is no longer trusted, with constraints
+		// not applied to the rest of the chain, or with certificates not checked
+		// against tlsauth. Only accept the path we checked.
+		// See go.dev/issue/81287.
 		for _, path := range paths {
 			if slices.EqualFunc(path, suffix, (*x509.Certificate).Equal) {
 				return true
