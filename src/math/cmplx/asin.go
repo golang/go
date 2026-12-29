@@ -208,6 +208,9 @@ func Atan(x complex128) complex128 {
 	if b == 0 {
 		return NaN()
 	}
+	if d := 4 * imag(x) / b; math.Abs(d) < 0.5 {
+		return complex(w, 0.25*math.Log1p(d))
+	}
 	t = imag(x) + 1
 	c := (x2 + t*t) / b
 	return complex(w, 0.25*math.Log(c))

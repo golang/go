@@ -456,6 +456,12 @@ var atanSC = []struct {
 	// Derived from Atan(z) = -i * Atanh(i * z), G.6 #7
 	{complex(0, zero),
 		complex(0, zero)},
+	{complex(1e-20, 1e-20),
+		complex(1e-20, 1e-20)},
+	{complex(1e-20, 1e-5),
+		complex(1.0000000000999998e-20, 1.0000000000333332e-05)},
+	{complex(1e-30, -3e-25),
+		complex(1e-30, -3e-25)},
 	{complex(0, nan),
 		NaN()},
 	{complex(1.0, zero),
@@ -484,6 +490,10 @@ var atanhSC = []struct {
 	// G.6.2.3
 	{complex(zero, zero),
 		complex(zero, zero)},
+	{complex(1e-20, 1e-20),
+		complex(1e-20, 1e-20)},
+	{complex(1e-5, 1e-20),
+		complex(1.0000000000333332e-05, 1.0000000000999998e-20)},
 	{complex(zero, nan),
 		complex(zero, nan)},
 	{complex(1.0, zero),
