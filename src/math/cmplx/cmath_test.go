@@ -474,6 +474,10 @@ var atanSC = []struct {
 		NaN()},
 	{complex(nan, inf),
 		complex(nan, zero)},
+	{complex(zero, 2),
+		complex(math.Pi/2, 0.5493061443340549)},
+	{complex(1e-20, 2),
+		complex(math.Pi/2, 0.5493061443340549)},
 	{NaN(),
 		NaN()},
 }

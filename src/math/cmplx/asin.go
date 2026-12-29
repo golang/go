@@ -200,10 +200,9 @@ func Atan(x complex128) complex128 {
 	if a == 0 {
 		return NaN()
 	}
-	t := 0.5 * math.Atan2(2*real(x), a)
-	w := reducePi(t)
+	w := 0.5 * math.Atan2(2*real(x), a)
 
-	t = imag(x) - 1
+	t := imag(x) - 1
 	b := x2 + t*t
 	if b == 0 {
 		return NaN()
