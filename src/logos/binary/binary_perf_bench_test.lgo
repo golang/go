@@ -6,6 +6,7 @@ package binary
 
 import (
 	"bytes"
+	"io"
 	"testing"
 )
 
@@ -49,5 +50,52 @@ func BenchmarkWriteBuffer(b *testing.B) {
 	}
 	if !bytes.Equal(dst.Bytes(), record[:]) {
 		b.Fatal("encoded record differs from input")
+	}
+}
+
+func BenchmarkWriteDiscardRecord(b *testing.B) {
+	var record [1024]byte
+	for i := range record {
+		record[i] = byte(i)
+	}
+	b.ReportAllocs()
+	b.SetBytes(int64(len(record)))
+	for b.Loop() {
+		if err := Write(io.Discard, LittleEndian, record); err != nil {
+			b.Fatal(err)
+			return
+		}
+	}
+}
+
+type benchWireHeader struct {
+	Magic     uint32
+	Version   uint16
+	Flags     uint16
+	Seq       uint64
+	Timestamp int64
+	SrcID     [16]byte
+	DstID     [16]byte
+	Length    uint32
+	Checksum  uint32
+}
+
+func BenchmarkWriteDiscardStruct(b *testing.B) {
+	hdr := benchWireHeader{
+		Magic:     0x4c4f474f,
+		Version:   1,
+		Flags:     0x0003,
+		Seq:       42,
+		Timestamp: 1700000000,
+		Length:    1024,
+		Checksum:  0xdeadbeef,
+	}
+	b.ReportAllocs()
+	b.SetBytes(int64(Size(hdr)))
+	for b.Loop() {
+		if err := Write(io.Discard, LittleEndian, hdr); err != nil {
+			b.Fatal(err)
+			return
+		}
 	}
 }

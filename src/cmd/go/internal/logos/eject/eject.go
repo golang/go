@@ -311,12 +311,16 @@ const ejectGofmtPasses = 3
 
 func runEjectGofmt(ctx context.Context) {
 	files := ejectGofmtFiles
+	ejectGofmtFiles = nil
+	if len(files) == 0 {
+		return
+	}
 	slices.Sort(files)
 	files = slices.Compact(files)
-	ejectGofmtFiles = nil
-	gofmtFiles(ctx, "-w", files)
+	gofmt := gofmtBinary()
+	gofmtFilesWithBin(ctx, gofmt, "-w", files)
 	for rewrites := 0; ; rewrites++ {
-		dirty := unformattedFiles(ctx, files)
+		dirty := unformattedFilesWithBin(ctx, gofmt, files)
 		if len(dirty) == 0 {
 			return
 		}
@@ -324,13 +328,20 @@ func runEjectGofmt(ctx context.Context) {
 			const maxPaths = 10
 			base.Fatalf("logos eject: gofmt left %d files unformatted: %q", len(dirty), dirty[:min(len(dirty), maxPaths)])
 		}
-		gofmtFiles(ctx, "-w", dirty)
+		gofmtFilesWithBin(ctx, gofmt, "-w", dirty)
 	}
 }
 
 func unformattedFiles(ctx context.Context, files []string) []string {
+	if len(files) == 0 {
+		return nil
+	}
+	return unformattedFilesWithBin(ctx, gofmtBinary(), files)
+}
+
+func unformattedFilesWithBin(ctx context.Context, gofmt string, files []string) []string {
 	var out []string
-	for line := range strings.SplitSeq(string(gofmtFiles(ctx, "-l", files)), "\n") {
+	for line := range strings.SplitSeq(string(gofmtFilesWithBin(ctx, gofmt, "-l", files)), "\n") {
 		if line != "" {
 			out = append(out, line)
 		}
@@ -339,7 +350,16 @@ func unformattedFiles(ctx context.Context, files []string) []string {
 }
 
 func gofmtFiles(ctx context.Context, flag string, files []string) []byte {
-	gofmt := gofmtBinary()
+	if len(files) == 0 {
+		return nil
+	}
+	return gofmtFilesWithBin(ctx, gofmtBinary(), flag, files)
+}
+
+func gofmtFilesWithBin(ctx context.Context, gofmt, flag string, files []string) []byte {
+	if len(files) == 0 {
+		return nil
+	}
 	args := []string{gofmt, flag}
 	argLen := len(gofmt) + 1 + len(flag)
 	base, baseLen := len(args), argLen

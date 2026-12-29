@@ -13,10 +13,18 @@ import (
 	twinslog "logos/slog"
 )
 
+type twinTextAppender []byte
+
+func (a twinTextAppender) AppendText(b []byte) ([]byte, error) {
+	return append(b, a...), nil
+}
+
 // TestTwinJSONStrings drives tricky strings through both handlers and
 // requires byte-equal output. The oracle is the standard handler, which
 // pins the HTML-off escaping, U+2028/29 and invalid-UTF-8 rules. The
-// same strings also run through both text handlers for the quoting rule.
+// same strings also run through both text handlers (including grouped
+// prefixes, byte-slice attributes, and TextAppender values) for the
+// quoting rule.
 func TestTwinJSONStrings(t *testing.T) {
 	var sb strings.Builder
 	for c := 0; c < 0x20; c++ {
@@ -31,7 +39,7 @@ func TestTwinJSONStrings(t *testing.T) {
 		"<escape&>",
 		"\"quote\"",
 		"back\\slash",
-		"line\nbreak\ttab\rcarriage",
+		"line\nbreak\ttab\rcarriage\a\b\f\v",
 		"  ",
 		"θ  ￾",
 		"bad\xf6utf",
@@ -39,6 +47,8 @@ func TestTwinJSONStrings(t *testing.T) {
 		"lone\x80continuation",
 		"µåπ𝄞",
 		"\u007f",
+		"space \u007f del",
+		"\u200b\ufffd\U000e0001",
 		controls,
 		strings.Repeat("x", 3000) + "\u0001" + strings.Repeat("y", 3000),
 		"emoji 🙂 and text",
@@ -53,6 +63,7 @@ func TestTwinJSONStrings(t *testing.T) {
 		a.Key = "K:" + a.Key
 		return a
 	}
+	groups := []string{"g", "group with space", "eq=grp", "bad\xffgrp"}
 	for _, tc := range []struct {
 		name string
 		opts *slog.HandlerOptions
@@ -62,13 +73,26 @@ func TestTwinJSONStrings(t *testing.T) {
 	} {
 		for _, s := range strs {
 			r := slog.NewRecord(twinTestTime, slog.LevelInfo, "msg", 0)
-			r.AddAttrs(slog.String("k", s), slog.String(s, "v"))
+			r.AddAttrs(
+				slog.String("k", s),
+				slog.String(s, "v"),
+				twinslog.Bytes("raw", []byte(s)),
+				slog.Any("ta", twinTextAppender(s)),
+			)
 			compareBoth(t, r,
 				func(w io.Writer) slog.Handler { return twinslog.NewJSONHandler(w, tc.opts) },
 				func(w io.Writer) slog.Handler { return slog.NewJSONHandler(w, tc.opts) })
 			compareBoth(t, r,
 				func(w io.Writer) slog.Handler { return twinslog.NewTextHandler(w, tc.opts) },
 				func(w io.Writer) slog.Handler { return slog.NewTextHandler(w, tc.opts) })
+			for _, g := range groups {
+				compareBoth(t, r,
+					func(w io.Writer) slog.Handler { return twinslog.NewJSONHandler(w, tc.opts).WithGroup(g) },
+					func(w io.Writer) slog.Handler { return slog.NewJSONHandler(w, tc.opts).WithGroup(g) })
+				compareBoth(t, r,
+					func(w io.Writer) slog.Handler { return twinslog.NewTextHandler(w, tc.opts).WithGroup(g) },
+					func(w io.Writer) slog.Handler { return slog.NewTextHandler(w, tc.opts).WithGroup(g) })
+			}
 		}
 	}
 }
