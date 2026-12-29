@@ -2,56 +2,100 @@ env GOPROXY=off
 env GOTOOLCHAIN=local
 
 # Default -O=2 under logos strips DWARF (-w) and synthetic symtab entries (-logos.symstrip)
-# while preserving STEXT symbols for objdump/nm, user package globals (even when named
+# while preserving STEXT symbols (including type:.eq.*), user package globals (even when named
 # arginfo0, wrapnil, stkobj, or opendefer), buildinfo for go version -m, and panic traces.
 cd app
 logos build -x -o $WORK/app_o2$GOEXE .
 stderr 'link.*-w -logos\.symstrip'
+exec $WORK/app_o2$GOEXE
 exec go version -m $WORK/app_o2$GOEXE
 stdout 'example\.com/autostrip'
 go tool objdump -s 'main\.TargetFunc' $WORK/app_o2$GOEXE
 stdout 'main\.TargetFunc'
 go tool nm $WORK/app_o2$GOEXE
 stdout '(?m)\smain\.TargetFunc$'
+stdout '(?m)\s[tT]\stype:\.eq\.'
 stdout '(?m)\smain\.arginfo0$'
 stdout '(?m)\smain\.wrapnil$'
 stdout '(?m)\smain\.stkobj$'
 stdout '(?m)\smain\.opendefer$'
 ! stdout 'main\.TargetFunc\.arginfo'
+! stdout 'type:\*'
+! stdout 'go:itab\.'
+! stdout 'go:func\.'
+! stdout 'go:funcdesc'
+! stdout 'go:string\.'
+! stdout '\$f64\.'
+! stdout '\.\.stmp_'
+! stdout '\.\.dict'
+! stdout '\.\.typeAssert\.'
+! stdout '\.\.interfaceSwitch\.'
+rm $WORK/app_o2$GOEXE
 
 # -O=0 and -O=1 keep full debug and symbol tables by default.
 logos build -x -O=0 -o $WORK/app_o0$GOEXE .
 ! stderr 'link.*-logos\.symstrip'
+rm $WORK/app_o0$GOEXE
 logos build -x -O=1 -o $WORK/app_o1$GOEXE .
 ! stderr 'link.*-logos\.symstrip'
+rm $WORK/app_o1$GOEXE
 
 # -O=s automatically strips the OS symbol table and DWARF (-s).
 logos build -x -O=s -o $WORK/app_os$GOEXE .
 stderr 'link.*-s -logos\.symstrip'
+rm $WORK/app_os$GOEXE
 
 # User -ldflags come after automatic flags and cleanly override them.
 logos build -x -O=s -ldflags=-s=false -o $WORK/app_os_keep$GOEXE .
 go tool objdump -s 'main\.TargetFunc' $WORK/app_os_keep$GOEXE
 stdout 'main\.TargetFunc'
+rm $WORK/app_os_keep$GOEXE
 
 # logos test and plain go build do not auto-strip.
 logos test -x -c -o $WORK/app.test$GOEXE .
 ! stderr 'link.*-logos\.symstrip'
+rm $WORK/app.test$GOEXE
 
 cd ../plain
 go build -x -o $WORK/plain$GOEXE .
 ! stderr 'link.*-logos\.symstrip'
+rm $WORK/plain$GOEXE
 
 # Declarative [build] strip = "none" disables auto-stripping, and wasm data controls forward on wasm.
 cd ../nostrip
 logos build -x -o $WORK/nostrip$GOEXE .
 ! stderr 'link.*-logos\.symstrip'
+rm $WORK/nostrip$GOEXE
 
 cd ../wasmcfg
 env GOOS=js
 env GOARCH=wasm
 logos build -x -o $WORK/cfg.wasm .
 stderr 'link.*-logos\.wasm-pack-data=false -logos\.wasm-seg-overhead=32'
+rm $WORK/cfg.wasm
+
+# Reset GOOS/GOARCH and verify external/cgo builds safely prune synthetic symbols while keeping //export and globals.
+[cgo] env GOOS=
+[cgo] env GOARCH=
+[cgo] env CGO_ENABLED=1
+[cgo] cd ../cgoapp
+[cgo] logos build -x -o $WORK/cgo_o2$GOEXE .
+[cgo] stderr 'link.*-w -logos\.symstrip'
+[cgo] exec $WORK/cgo_o2$GOEXE
+[cgo] stdout '^cgo-ok:64$'
+[cgo] exec go version -m $WORK/cgo_o2$GOEXE
+[cgo] stdout 'example\.com/cgoautostrip'
+[cgo] go tool nm $WORK/cgo_o2$GOEXE
+[cgo] stdout '(?m)\s_?GoCallback$'
+[cgo] stdout '(?m)\smain\.CgoHelper$'
+[cgo] stdout '(?m)\smain\.arginfo0$'
+[cgo] ! stdout '\$f64\.'
+[cgo] ! stdout 'go:func\.\*'
+[cgo] ! stdout '\.\.typeAssert\.'
+[cgo] ! stdout '\.\.interfaceSwitch\.'
+[cgo] ! stdout 'main\.\.stmp_'
+[cgo] ! stdout 'main\.CgoHelper\.arginfo'
+[cgo] rm $WORK/cgo_o2$GOEXE
 
 -- app/go.mod --
 module example.com/autostrip
@@ -61,6 +105,24 @@ go 1.27
 -- app/main.lgo --
 package main
 
+type Labeler interface {
+	Label() string
+	Scale(float64) float64
+}
+
+type KeyPair struct {
+	Tag string
+	Seq [2]string
+}
+
+type Item[T ~int | ~float64] struct {
+	Name string
+	Val  T
+}
+
+func (it Item[T]) Label() string           { return it.Name }
+func (it Item[T]) Scale(f float64) float64 { return f * float64(it.Val) * 3.141592653589793 }
+
 var (
 	arginfo0  = 10
 	wrapnil   = 20
@@ -69,12 +131,38 @@ var (
 )
 
 //go:noinline
-func TargetFunc(x int) int {
-	return x + arginfo0 + wrapnil + stkobj + opendefer - 1
+func GenericAdd[T ~int | ~float64](a, b T) T {
+	return a + b
+}
+
+//go:noinline
+func SameAny(a, b any) bool {
+	return a == b
+}
+
+//go:noinline
+func TargetFunc(x int, v any) int {
+	base := x + arginfo0 + wrapnil + stkobj + opendefer - 1
+	switch t := v.(type) {
+	case Labeler:
+		if t.Scale(GenericAdd(1.25, 2.75)) < 1.0 {
+			return -1
+		}
+	case string:
+		return len(t)
+	}
+	return base
 }
 
 func main() {
-	if TargetFunc(1) != 42 {
+	if !SameAny(KeyPair{Tag: "ok", Seq: [2]string{"a", "b"}}, KeyPair{Tag: "ok", Seq: [2]string{"a", "b"}}) {
+		panic("bad keypair eq")
+	}
+	var l Labeler = Item[float64]{Name: "item", Val: 1.41421356237}
+	if _, ok := l.(Item[float64]); !ok {
+		panic("bad type assert")
+	}
+	if TargetFunc(1, l) != 42 {
 		panic("unexpected result")
 	}
 }
@@ -85,7 +173,8 @@ package main
 import "testing"
 
 func TestTargetFunc(t *testing.T) {
-	if TargetFunc(1) != 42 {
+	var l Labeler = Item[float64]{Name: "item", Val: 1.41421356237}
+	if TargetFunc(1, l) != 42 {
 		t.Fatal("bad")
 	}
 }
@@ -128,3 +217,64 @@ wasm_seg_overhead = 32
 package main
 
 func main() {}
+
+-- cgoapp/go.mod --
+module example.com/cgoautostrip
+
+go 1.27
+
+-- cgoapp/logos.toml --
+[build]
+cgo = "allow"
+
+-- cgoapp/main.lgo --
+package main
+
+/*
+extern int GoCallback(int x);
+static int call_cb(int x) {
+	return GoCallback(x + 5);
+}
+*/
+import "C"
+
+import "fmt"
+
+type Runner interface {
+	Run(float64) float64
+}
+
+type Factor struct {
+	K float64
+}
+
+func (f Factor) Run(x float64) float64 {
+	return x*f.K + 2.718281828459045
+}
+
+var arginfo0 = 34
+
+//export GoCallback
+func GoCallback(x C.int) C.int {
+	return x*2 + C.int(arginfo0)
+}
+
+//go:noinline
+func CgoHelper(v any) float64 {
+	switch r := v.(type) {
+	case Runner:
+		return r.Run(1.61803398875)
+	case float64:
+		return r
+	default:
+		return 0
+	}
+}
+
+func main() {
+	var r Runner = Factor{K: 2.0}
+	if _, ok := r.(Factor); !ok || CgoHelper(r) < 5.0 {
+		panic("bad cgo helper")
+	}
+	fmt.Printf("cgo-ok:%d\n", int(C.call_cb(10)))
+}
