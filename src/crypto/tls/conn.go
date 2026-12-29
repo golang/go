@@ -769,14 +769,14 @@ func (c *Conn) readRecordOrCCS(expectChangeCipherSpec bool) error {
 				// Like TLS 1.2 alertLevelWarning alerts, we drop the record and retry.
 				return c.retryReadRecord(expectChangeCipherSpec)
 			}
-			return c.in.setErrorLocked(&net.OpError{Op: "remote error", Err: alert(data[1])})
+			return c.in.setErrorLocked(&net.OpError{Op: "remote error", Err: AlertError(data[1])})
 		}
 		switch data[0] {
 		case alertLevelWarning:
 			// Drop the record on the floor and retry.
 			return c.retryReadRecord(expectChangeCipherSpec)
 		case alertLevelError:
-			return c.in.setErrorLocked(&net.OpError{Op: "remote error", Err: alert(data[1])})
+			return c.in.setErrorLocked(&net.OpError{Op: "remote error", Err: AlertError(data[1])})
 		default:
 			return c.in.setErrorLocked(c.sendAlert(alertUnexpectedMessage))
 		}
@@ -968,7 +968,7 @@ func (c *Conn) sendAlertLocked(err alert) error {
 		return writeErr
 	}
 
-	return c.out.setErrorLocked(&net.OpError{Op: "local error", Err: err})
+	return c.out.setErrorLocked(&net.OpError{Op: "local error", Err: AlertError(err)})
 }
 
 // sendAlert sends a TLS alert message.

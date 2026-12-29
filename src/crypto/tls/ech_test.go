@@ -648,7 +648,7 @@ func TestECHEmptyExtensionInTLS12ServerHello(t *testing.T) {
 	defer clientConn.Close()
 	c := Client(&discardConn{clientConn}, testConfigClient())
 	c.handBuf().Write(hello)
-	if err := c.Handshake(); err == nil || !errors.Is(c.out.err, alertUnsupportedExtension) {
+	if err := c.Handshake(); err == nil || !errors.Is(c.out.err, AlertError(alertUnsupportedExtension)) {
 		t.Fatalf("Handshake returned %v with alert %v, want unsupported_extension", err, c.out.err)
 	}
 }
@@ -668,7 +668,7 @@ func TestGreaseECHInFinalServerHello(t *testing.T) {
 		cipherSuite:          TLS_AES_128_GCM_SHA256,
 		encryptedClientHello: make([]byte, 8),
 	}}
-	if err := hs.checkServerHelloOrHRR(); err == nil || !errors.Is(c.out.err, alertIllegalParameter) {
+	if err := hs.checkServerHelloOrHRR(); err == nil || !errors.Is(c.out.err, AlertError(alertIllegalParameter)) {
 		t.Fatalf("checkServerHelloOrHRR returned %v with alert %v, want illegal_parameter", err, c.out.err)
 	}
 }
@@ -683,7 +683,7 @@ func TestUnsolicitedECHRetryConfigs(t *testing.T) {
 	// An ECHConfigList with one config of an unknown version.
 	c.handBuf().Write(mustMarshal(t, &encryptedExtensionsMsg{echRetryConfigs: []byte{0, 4, 0xba, 0xdd, 0, 0}}))
 	hs := clientHandshakeStateTLS13{c: c, hello: hello}
-	if err := hs.readServerParameters(); err == nil || !errors.Is(c.out.err, alertUnsupportedExtension) {
+	if err := hs.readServerParameters(); err == nil || !errors.Is(c.out.err, AlertError(alertUnsupportedExtension)) {
 		t.Fatalf("readServerParameters returned %v with alert %v, want unsupported_extension", err, c.out.err)
 	}
 }

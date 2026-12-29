@@ -405,8 +405,8 @@ func TestAlertForwarding(t *testing.T) {
 
 	err := Server(s, testConfigServer()).Handshake()
 	s.Close()
-	if opErr, ok := errors.AsType[*net.OpError](err); !ok || opErr.Err != error(alertUnknownCA) {
-		t.Errorf("Got error: %s; expected: %s", err, error(alertUnknownCA))
+	if opErr, ok := errors.AsType[*net.OpError](err); !ok || opErr.Err != error(AlertError(alertUnknownCA)) {
+		t.Errorf("Got error: %s; expected: %s", err, error(AlertError(alertUnknownCA)))
 	}
 }
 
@@ -2508,4 +2508,30 @@ func testHandshakeChangeRootCAsResumption(t *testing.T, version uint16) {
 
 	testResume(t, serverConfig, clientConfig, false)
 	testResume(t, serverConfig, clientConfig, true)
+}
+
+func TestAlertErrorAs(t *testing.T) {
+	c, s := localPipe(t)
+	localErrCh := make(chan error, 1)
+	go func() {
+		localErrCh <- Client(c, testConfigClient()).sendAlert(alertUnknownCA)
+		c.Close()
+	}()
+
+	err := Server(s, testConfigServer()).Handshake()
+	s.Close()
+	var alertErr AlertError
+	if !errors.As(err, &alertErr) {
+		t.Errorf("remote error %v (%T) does not wrap AlertError", err, err)
+	} else if alertErr != AlertError(alertUnknownCA) {
+		t.Errorf("remote error: got AlertError %v, want %v", alertErr, AlertError(alertUnknownCA))
+	}
+
+	alertErr = 0
+	localErr := <-localErrCh
+	if !errors.As(localErr, &alertErr) {
+		t.Errorf("local error %v (%T) does not wrap AlertError", localErr, localErr)
+	} else if alertErr != AlertError(alertUnknownCA) {
+		t.Errorf("local error: got AlertError %v, want %v", alertErr, AlertError(alertUnknownCA))
+	}
 }

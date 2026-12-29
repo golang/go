@@ -8,7 +8,8 @@ import "strconv"
 
 // An AlertError is a TLS alert.
 //
-// When using a QUIC transport, QUICConn methods will return an error
+// Errors returned by [Conn] methods wrap AlertError when a TLS alert is sent
+// or received. When using a QUIC transport, QUICConn methods return an error
 // which wraps AlertError rather than sending a TLS alert.
 type AlertError uint8
 
