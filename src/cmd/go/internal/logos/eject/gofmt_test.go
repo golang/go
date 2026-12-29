@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"cmd/go/internal/cfg"
+	"cmd/internal/logosowned"
 )
 
 func ejectTestSaveToolEnv(t *testing.T) {
@@ -54,6 +55,85 @@ func TestGofmtBinaryUsesToolExeSuffix(t *testing.T) {
 	}
 	if got != want {
 		t.Fatalf("gofmtBinary() = %q, want %q (resolution ignored the tool executable suffix and fell back to PATH)", got, want)
+	}
+}
+
+func TestRunEjectGofmtEmptyQueueSkipsBinaryLookup(t *testing.T) {
+	ejectTestSaveToolEnv(t)
+	savedFiles := ejectGofmtFiles
+	t.Cleanup(func() { ejectGofmtFiles = savedFiles })
+
+	cfg.GOROOT = t.TempDir()
+	cfg.GOBIN = t.TempDir()
+	t.Setenv("PATH", t.TempDir())
+	ejectGofmtFiles = nil
+
+	// None of these should fail looking up gofmt when no files are queued.
+	runEjectGofmt(t.Context())
+	if out := gofmtFiles(t.Context(), "-w", nil); len(out) != 0 {
+		t.Fatalf("gofmtFiles on empty input returned %q", out)
+	}
+	if dirty := unformattedFiles(t.Context(), nil); len(dirty) != 0 {
+		t.Fatalf("unformattedFiles on empty input returned %v", dirty)
+	}
+}
+
+func TestRunEjectGofmtResolvesBinaryOnceAcrossPasses(t *testing.T) {
+	ejectTestSaveToolEnv(t)
+	savedFiles := ejectGofmtFiles
+	t.Cleanup(func() { ejectGofmtFiles = savedFiles })
+
+	ejectToolExeSuffix = ""
+	cfg.GOROOT = t.TempDir()
+	cfg.GOBIN = t.TempDir()
+	poisonDir := t.TempDir()
+	goodDir := t.TempDir()
+	workDir := t.TempDir()
+
+	target := filepath.Join(workDir, "sample.go")
+	if err := os.WriteFile(target, []byte("package  p\n"), 0666); err != nil {
+		t.Fatal(err)
+	}
+	marker := filepath.Join(workDir, "pass1_done")
+	poisonBin := filepath.Join(poisonDir, "gofmt")
+
+	// On the first -w pass, goodDir/gofmt plants a poison gofmt earlier in
+	// PATH and leaves target unformatted once so runEjectGofmt must run -l
+	// and a second -w pass. Resolving gofmtBinary() once keeps using goodDir.
+	script := fmt.Sprintf(`#!/bin/sh
+set -eu
+if [ "$1" = "-w" ]; then
+	if [ ! -f %q ]; then
+		: > %q
+		printf '#!/bin/sh\nexit 99\n' > %q
+		chmod 755 %q
+		printf 'package   p\n' > "$2"
+		exit 0
+	fi
+	printf 'package p\n' > "$2"
+	exit 0
+fi
+if [ "$1" = "-l" ]; then
+	if grep -q 'package   p' "$2"; then
+		printf '%%s\n' "$2"
+	fi
+	exit 0
+fi
+exit 2
+`, marker, marker, poisonBin, poisonBin)
+	ejectTestWriteScript(t, filepath.Join(goodDir, "gofmt"), script)
+	sep := string(os.PathListSeparator)
+	t.Setenv("PATH", poisonDir+sep+goodDir+sep+os.Getenv("PATH"))
+
+	ejectGofmtFiles = []string{target}
+	runEjectGofmt(t.Context())
+
+	got, err := os.ReadFile(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != "package p\n" {
+		t.Fatalf("converged file = %q, want %q", got, "package p\n")
 	}
 }
 
@@ -125,5 +205,75 @@ func TestRunEjectGofmtBatchesUnderArgLimit(t *testing.T) {
 	}
 	if len(counts) == 3 && !(counts[0] > counts[1] && counts[1] >= counts[2]) {
 		t.Fatalf("batch counts must not grow as the limit loosens: limit-1=%d limit=%d limit+1=%d", counts[0], counts[1], counts[2])
+	}
+}
+
+func BenchmarkRunEjectGofmtEmpty(b *testing.B) {
+	savedFiles := ejectGofmtFiles
+	b.Cleanup(func() { ejectGofmtFiles = savedFiles })
+	ctx := b.Context()
+	b.ReportAllocs()
+	for b.Loop() {
+		ejectGofmtFiles = nil
+		runEjectGofmt(ctx)
+	}
+}
+
+func BenchmarkEmitOwnedHelpers(b *testing.B) {
+	modDir := b.TempDir()
+	out := b.TempDir()
+	owner := ownedTestMainPackage(modDir, "example.com/mod/sub", "sub")
+	owner.GoFiles = []string{"a.go"}
+	if err := os.MkdirAll(owner.Dir, 0777); err != nil {
+		b.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(out, "sub"), 0777); err != nil {
+		b.Fatal(err)
+	}
+	src := []byte("package sub\n\ntype subKey struct{ v int }\n")
+	if err := os.WriteFile(filepath.Join(owner.Dir, "a.go"), src, 0666); err != nil {
+		b.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(out, "sub", "a.go"), src, 0666); err != nil {
+		b.Fatal(err)
+	}
+	var reqs []logosowned.Request
+	for i := range 4 {
+		body := fmt.Sprintf("package sub\n\nimport (\n\t\"io\"\n\t\"logos/rt\"\n)\n\nfunc UseHelper%d() io.Writer { return rt.W }\n", i)
+		req, err := logosowned.NewRequest("example.com/mod/sub", "sub", body, []logosowned.Declaration{{Owner: "example.com/mod/sub", File: "a.go"}})
+		if err != nil {
+			b.Fatal(err)
+		}
+		reqs = append(reqs, req)
+	}
+	encoded, err := logosowned.Encode(reqs)
+	if err != nil {
+		b.Fatal(err)
+	}
+	staging := filepath.Join(b.TempDir(), "staging")
+	if err := os.MkdirAll(filepath.Join(staging, "example.com/mod/sub"), 0777); err != nil {
+		b.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(staging, "example.com/mod/sub", logosowned.FileName), encoded, 0666); err != nil {
+		b.Fatal(err)
+	}
+
+	savedWriter := writeOwnedHelperFile
+	savedFiles := ejectGofmtFiles
+	writeOwnedHelperFile = func(string, []byte, os.FileMode) error { return nil }
+	b.Cleanup(func() {
+		writeOwnedHelperFile = savedWriter
+		ejectGofmtFiles = savedFiles
+	})
+
+	plan := ownedTestPlan(modDir, owner)
+	ctx := b.Context()
+	ejected := map[string]string{}
+	b.ReportAllocs()
+	for b.Loop() {
+		ejectGofmtFiles = nil
+		if _, err := emitOwnedHelpers(ctx, plan, staging, out, ejected); err != nil {
+			b.Fatal(err)
+		}
 	}
 }

@@ -180,11 +180,12 @@ func appendJSONMarshal(buf *buffer, v any) error {
 func appendEscapedJSONString(buf []byte, s string) []byte {
 	start := 0
 	for i := 0; i < len(s); {
-		if b := s[i]; b < utf8.RuneSelf {
-			if safeSet[b] {
-				i++
-				continue
-			}
+		b := s[i]
+		if safeSet[b] {
+			i++
+			continue
+		}
+		if b < utf8.RuneSelf {
 			if start < i {
 				buf = append(buf, s[start:i]...)
 			}
@@ -203,8 +204,53 @@ func appendEscapedJSONString(buf []byte, s string) []byte {
 	return buf
 }
 
+func appendEscapedJSONBytes(buf []byte, s []byte) []byte {
+	start := 0
+	for i := 0; i < len(s); {
+		b := s[i]
+		if safeSet[b] {
+			i++
+			continue
+		}
+		if b < utf8.RuneSelf {
+			if start < i {
+				buf = append(buf, s[start:i]...)
+			}
+			buf = appendEscapedByte(buf, b)
+			i++
+			start = i
+			continue
+		}
+		var next int
+		buf, next, start = appendEscapedRuneBytes(buf, s, i, start)
+		i = next
+	}
+	if start < len(s) {
+		buf = append(buf, s[start:]...)
+	}
+	return buf
+}
+
 func appendEscapedRune(buf []byte, s string, i int, start int) ([]byte, int, int) {
 	c, size := utf8.DecodeRuneInString(s[i:])
+	if c != utf8.RuneError || size != 1 {
+		if c != '\u2028' && c != '\u2029' {
+			return buf, i + size, start
+		}
+		if start < i {
+			buf = append(buf, s[start:i]...)
+		}
+		buf = append(buf, `\u202`...)
+		return append(buf, hexDigits[c&0xF]), i + size, i + size
+	}
+	if start < i {
+		buf = append(buf, s[start:i]...)
+	}
+	return append(buf, invalidUTF8Replacement...), i + size, i + size
+}
+
+func appendEscapedRuneBytes(buf []byte, s []byte, i int, start int) ([]byte, int, int) {
+	c, size := utf8.DecodeRune(s[i:])
 	if c != utf8.RuneError || size != 1 {
 		if c != '\u2028' && c != '\u2029' {
 			return buf, i + size, start

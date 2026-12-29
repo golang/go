@@ -28,19 +28,23 @@ type h3Field struct {
 }
 
 func decodeH3Fields(dst []h3Field, block []byte, maxFieldSectionSize uint64) ([]h3Field, error) {
-	required, block, err := consumeH3QPACKInt(block, 0xff)
-	if err != nil {
-		return dst, err
-	}
-	if required != 0 {
-		return dst, errH3QPACK
-	}
-	if len(block) != 0 && block[0]&0x80 != 0 {
-		return dst, errH3QPACK
-	}
-	_, block, err = consumeH3QPACKInt(block, 0x7f)
-	if err != nil {
-		return dst, err
+	if len(block) >= 2 && block[0] == 0 && block[1] == 0 {
+		block = block[2:]
+	} else {
+		required, rest, err := consumeH3QPACKInt(block, 0xff)
+		if err != nil {
+			return dst, err
+		}
+		if required != 0 {
+			return dst, errH3QPACK
+		}
+		if len(rest) != 0 && rest[0]&0x80 != 0 {
+			return dst, errH3QPACK
+		}
+		_, block, err = consumeH3QPACKInt(rest, 0x7f)
+		if err != nil {
+			return dst, err
+		}
 	}
 
 	start := len(dst)
@@ -167,20 +171,21 @@ func consumeH3QPACKInt(block []byte, mask byte) (uint64, []byte, error) {
 
 func appendH3Fields(dst []byte, fields []h3Field) ([]byte, error) {
 	start := len(dst)
+	if cap(dst)-start < 2+len(fields)*2 {
+		est := 2 + len(fields)*8
+		next := make([]byte, start, start+est)
+		copy(next, dst)
+		dst = next
+	}
 	dst = append(dst, 0, 0)
-fieldsLoop:
 	for _, field := range fields {
 		if uint64(len(field.name)) > h3QPACKMaxInteger || uint64(len(field.value)) > h3QPACKMaxInteger {
 			return dst[:start], errH3FieldSectionTooLarge
 		}
-		static := h3QPACKStaticNames[field.name]
-		if !field.sensitive {
-			for entry := static; entry != 0; entry = h3QPACKStaticNext[entry-1] {
-				if h3QPACKStaticTable[entry-1][1] == field.value {
-					dst = appendH3QPACKInt(dst, 0xc0, 0x3f, uint64(entry-1))
-					continue fieldsLoop
-				}
-			}
+		exact, static := lookupH3QPACKStatic(field.name, field.value, field.sensitive)
+		if exact != 0 {
+			dst = appendH3QPACKInt(dst, 0xc0, 0x3f, uint64(exact-1))
+			continue
 		}
 		dst = appendH3QPACKLiteral(dst, field, static)
 	}

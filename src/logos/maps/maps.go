@@ -38,21 +38,22 @@ package maps
 import "iter"
 
 type entry[K comparable, V any] struct {
+	seq   uint64
 	key   K
 	value V
-	seq   uint64
 }
 
 // Ordered is a map from K to V that remembers first-insertion order.
 // Lookup is by hash table; order is a dense entry array indexed by a
 // per-key position. It is not safe for concurrent use. The insertion
-// identities and the clear generation are 64-bit counters that do not wrap
-// in practice.
+// identities and the clear/delete generations are 64-bit counters that
+// do not wrap in practice.
 type Ordered[K comparable, V any] struct {
 	entries  []entry[K, V]
 	index    map[K]int
 	nextSeq  uint64
 	clearGen uint64
+	delGen   uint64
 }
 
 // Len reports the number of entries.
@@ -77,10 +78,13 @@ func (m *Ordered[K, V]) Set(key K, value V) (int, bool) {
 		return i, false
 	}
 	if m.index == nil {
-		m.index = make(map[K]int)
+		m.index = make(map[K]int, 8)
 	}
 	i := len(m.entries)
-	m.entries = append(m.entries, entry[K, V]{key: key, value: value, seq: m.nextSeq})
+	if cap(m.entries) == 0 {
+		m.entries = make([]entry[K, V], 0, 4)
+	}
+	m.entries = append(m.entries, entry[K, V]{seq: m.nextSeq, key: key, value: value})
 	m.nextSeq++
 	m.index[key] = i
 	return i, true
@@ -94,6 +98,7 @@ func (m *Ordered[K, V]) Delete(key K) bool {
 	if !ok {
 		return false
 	}
+	m.delGen++
 	copy(m.entries[i:], m.entries[i+1:])
 	var zero entry[K, V]
 	m.entries[len(m.entries)-1] = zero
@@ -116,7 +121,7 @@ func (m *Ordered[K, V]) Index(key K) (int, bool) {
 // At returns the key and value at insertion position i. It panics if i
 // is out of range.
 func (m *Ordered[K, V]) At(i int) (K, V) {
-	e := m.entries[i]
+	e := &m.entries[i]
 	return e.key, e.value
 }
 
@@ -131,28 +136,26 @@ func (m *Ordered[K, V]) At(i int) (K, V) {
 // Clear during a visit stops it even if the callback repopulates the map.
 func (m *Ordered[K, V]) All() iter.Seq2[K, V] {
 	return func(yield func(K, V) bool) {
-		m.visit(func(e *entry[K, V]) bool { return yield(e.key, e.value) })
-	}
-}
-
-func (m *Ordered[K, V]) visit(yield func(*entry[K, V]) bool) {
-	gen := m.clearGen
-	var last uint64
-	j := 0
-	for m.clearGen == gen {
-		j = min(j, len(m.entries))
-		// Entries stay sorted by seq, so this finds the first entry
-		// after the last yield in O(1) amortized time.
-		for j > 0 && m.entries[j-1].seq > last {
-			j--
-		}
-		if j == len(m.entries) {
-			return
-		}
-		e := &m.entries[j]
-		last, j = e.seq, j+1
-		if !yield(e) {
-			return
+		gen := m.clearGen
+		dgen := m.delGen
+		var last uint64
+		for j := 0; m.clearGen == gen; {
+			entries := m.entries
+			if dgen != m.delGen {
+				dgen = m.delGen
+				j = min(j, len(entries))
+				for j > 0 && entries[j-1].seq > last {
+					j--
+				}
+			}
+			if j >= len(entries) {
+				return
+			}
+			e := &entries[j]
+			last, j = e.seq, j+1
+			if !yield(e.key, e.value) {
+				return
+			}
 		}
 	}
 }
@@ -163,7 +166,27 @@ func (m *Ordered[K, V]) Keys() iter.Seq[K] {
 		return func(yield func(K) bool) { m.All()(func(k K, _ V) bool { return yield(k) }) }
 	}
 	return func(yield func(K) bool) {
-		m.visit(func(e *entry[K, V]) bool { return yield(e.key) })
+		gen := m.clearGen
+		dgen := m.delGen
+		var last uint64
+		for j := 0; m.clearGen == gen; {
+			entries := m.entries
+			if dgen != m.delGen {
+				dgen = m.delGen
+				j = min(j, len(entries))
+				for j > 0 && entries[j-1].seq > last {
+					j--
+				}
+			}
+			if j >= len(entries) {
+				return
+			}
+			e := &entries[j]
+			last, j = e.seq, j+1
+			if !yield(e.key) {
+				return
+			}
+		}
 	}
 }
 
@@ -173,7 +196,27 @@ func (m *Ordered[K, V]) Values() iter.Seq[V] {
 		return func(yield func(V) bool) { m.All()(func(_ K, v V) bool { return yield(v) }) }
 	}
 	return func(yield func(V) bool) {
-		m.visit(func(e *entry[K, V]) bool { return yield(e.value) })
+		gen := m.clearGen
+		dgen := m.delGen
+		var last uint64
+		for j := 0; m.clearGen == gen; {
+			entries := m.entries
+			if dgen != m.delGen {
+				dgen = m.delGen
+				j = min(j, len(entries))
+				for j > 0 && entries[j-1].seq > last {
+					j--
+				}
+			}
+			if j >= len(entries) {
+				return
+			}
+			e := &entries[j]
+			last, j = e.seq, j+1
+			if !yield(e.value) {
+				return
+			}
+		}
 	}
 }
 

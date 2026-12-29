@@ -364,7 +364,7 @@ func (s *handleState) appendError(err error) {
 func (s *handleState) appendKey(key string) {
 	s.buf.writeString(s.sep)
 	if s.prefix != nil && len(s.prefix.bytes()) > 0 {
-		s.appendTwoStrings(string(s.prefix.bytes()), key)
+		s.appendPrefixedKey(s.prefix.bytes(), key)
 	} else {
 		s.appendString(key)
 	}
@@ -376,21 +376,27 @@ func (s *handleState) appendKey(key string) {
 	s.sep = s.h.attrSep()
 }
 
-func (s *handleState) appendTwoStrings(x string, y string) {
+// appendPrefixedKey appends prefix followed by key without converting prefix
+// to a temporary string, allocating a concatenated string on quoted keys, or
+// copying the already-formatted record buffer onto itself.
+func (s *handleState) appendPrefixedKey(prefix []byte, key string) {
 	buf := s.buf.bytes()
 	switch {
 	case s.h.json:
 		buf = append(buf, '"')
-		buf = appendEscapedJSONString(buf, x)
-		buf = appendEscapedJSONString(buf, y)
+		buf = appendEscapedJSONBytes(buf, prefix)
+		buf = appendEscapedJSONString(buf, key)
 		buf = append(buf, '"')
-	case !needsQuoting(x) && !needsQuoting(y):
-		buf = append(buf, x...)
-		buf = append(buf, y...)
+	case !needsQuotingBytes(prefix) && !needsQuoting(key):
+		buf = append(buf, prefix...)
+		buf = append(buf, key...)
 	default:
-		buf = strconv.AppendQuote(buf, x+y)
+		n := s.prefix.length()
+		s.prefix.writeString(key)
+		buf = appendQuotedBytes(buf, s.prefix.bytes())
+		s.prefix.setLength(n)
 	}
-	*s.buf = append((*s.buf)[:0], buf...)
+	*s.buf = buf
 }
 
 func (s *handleState) appendString(str string) {

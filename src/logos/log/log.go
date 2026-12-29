@@ -77,6 +77,10 @@ func Parse(s string) (Level, error) {
 	}
 }
 
+// maxRetainedBuf caps the per-Logger formatting scratch buffer so an
+// occasional oversized log line does not stay pinned on the Logger.
+const maxRetainedBuf = 4096
+
 // Logger logs under one scope with one threshold level. Build loggers
 // with Scoped. A Logger is safe for concurrent use.
 type Logger struct {
@@ -84,6 +88,7 @@ type Logger struct {
 	out   io.Writer
 	scope string
 	level Level
+	buf   []byte
 }
 
 // Scoped returns a Logger for scope that writes to standard error and
@@ -118,14 +123,36 @@ func (l *Logger) Enabled(m Level) bool {
 	return m <= l.level
 }
 
+func (l *Logger) writeLine(m Level, msg string) {
+	lvl := m.String()
+	need := len(lvl) + len(l.scope) + len(msg) + 8
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	b := l.buf[:0]
+	if cap(b) < need {
+		b = make([]byte, 0, max(need, 128))
+	}
+	b = append(b, '[')
+	b = append(b, lvl...)
+	b = append(b, "] ("...)
+	b = append(b, l.scope...)
+	b = append(b, "): "...)
+	b = append(b, msg...)
+	b = append(b, '\n')
+	if cap(b) <= maxRetainedBuf {
+		l.buf = b[:0]
+	} else {
+		l.buf = nil
+	}
+	_, _ = l.out.Write(b)
+}
+
 // Log writes msg as one line when m passes the threshold.
 func (l *Logger) Log(m Level, msg string) {
 	if !l.Enabled(m) {
 		return
 	}
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	_, _ = fmt.Fprintf(l.out, "[%s] (%s): %s\n", m, l.scope, msg)
+	l.writeLine(m, msg)
 }
 
 // Logf writes the formatted message as one line when m passes. The
@@ -136,9 +163,7 @@ func (l *Logger) Logf(m Level, format string, args ...any) {
 		return
 	}
 	msg := fmt.Sprintf(format, args...)
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	_, _ = fmt.Fprintf(l.out, "[%s] (%s): %s\n", m, l.scope, msg)
+	l.writeLine(m, msg)
 }
 
 // Debug writes msg when Debug passes the threshold.

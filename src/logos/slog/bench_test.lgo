@@ -5,6 +5,7 @@
 package slog_test
 
 import (
+	"context"
 	"io"
 	"log/slog"
 	"testing"
@@ -17,6 +18,13 @@ func twinBenchAttrs6() []slog.Attr { return twinAttrs6() }
 func BenchmarkTwin(b *testing.B) {
 	textLogger := twinslog.New(twinslog.NewTextHandler(io.Discard, new(slog.HandlerOptions)))
 	jsonLogger := twinslog.New(twinslog.NewJSONHandler(io.Discard, new(slog.HandlerOptions)))
+	groupedText := twinslog.NewTextHandler(io.Discard, new(slog.HandlerOptions)).
+		WithAttrs([]slog.Attr{slog.String("service", "edge-gateway"), slog.Int("shard", 7)}).
+		WithGroup("http").
+		WithGroup("request")
+	quotedGroupedText := twinslog.NewTextHandler(io.Discard, new(slog.HandlerOptions)).
+		WithGroup("http.ingress.gateway").
+		WithGroup("request context=meta")
 	attrs6 := twinBenchAttrs6()
 	attrs12 := append(twinBenchAttrs6(), twinBenchAttrs6()...)
 
@@ -54,6 +62,24 @@ func BenchmarkTwin(b *testing.B) {
 		b.ReportAllocs()
 		for i := 0; i < b.N; i++ {
 			jsonLogger.Info("msg", attrs12...)
+		}
+	})
+	b.Run("text/GroupedHandle/12", func(b *testing.B) {
+		r := slog.NewRecord(twinTestTime, slog.LevelInfo, "incoming request processed", 0)
+		r.AddAttrs(attrs12...)
+		ctx := context.Background()
+		b.ReportAllocs()
+		for i := 0; i < b.N; i++ {
+			_ = groupedText.Handle(ctx, r)
+		}
+	})
+	b.Run("text/QuotedGroupHandle/6", func(b *testing.B) {
+		r := slog.NewRecord(twinTestTime, slog.LevelInfo, "incoming request processed", 0)
+		r.AddAttrs(attrs6...)
+		ctx := context.Background()
+		b.ReportAllocs()
+		for i := 0; i < b.N; i++ {
+			_ = quotedGroupedText.Handle(ctx, r)
 		}
 	})
 	b.Run("text/singleFloat", func(b *testing.B) {

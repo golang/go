@@ -106,7 +106,7 @@ func appendTextAnyValue(s *handleState, v slog.Value) error {
 		return nil
 	}
 	if bs, ok := rtjson.ByteSliceOf(v.Any()); ok {
-		*s.buf = strconv.AppendQuote(s.buf.bytes(), string(bs))
+		*s.buf = appendQuotedBytes(s.buf.bytes(), bs)
 		return nil
 	}
 	s.appendString(fmt.Sprintf("%+v", v.Any()))
@@ -138,13 +138,85 @@ func appendTextScalar(dst []byte, v slog.Value) []byte {
 
 // appendBytesAsString appends bytes as a text string value: unquoted when
 // the content needs no quoting, double-quoted otherwise. It matches
-// appendString(string(b)) byte for byte while saving the intermediate
-// string conversion of the payload.
+// appendString(string(b)) byte for byte without allocating a temporary string.
 func (s *handleState) appendBytesAsString(b []byte) {
 	if needsQuotingBytes(b) {
-		*s.buf = strconv.AppendQuote(s.buf.bytes(), string(b))
+		*s.buf = appendQuotedBytes(s.buf.bytes(), b)
 	} else {
 		s.buf.write(b)
+	}
+}
+
+// appendQuotedBytes appends a double-quoted Go string literal representing s,
+// matching strconv.AppendQuote(buf, string(s)) byte for byte without allocating
+// an intermediate string for s.
+func appendQuotedBytes(buf []byte, s []byte) []byte {
+	if cap(buf)-len(buf) < len(s)+2 {
+		next := make([]byte, len(buf), len(buf)+len(s)+2)
+		copy(next, buf)
+		buf = next
+	}
+	buf = append(buf, '"')
+	for len(s) > 0 {
+		b := s[0]
+		if b < utf8.RuneSelf {
+			if b == '"' || b == '\\' {
+				buf = append(buf, '\\', b)
+			} else if b >= ' ' && b < 0x7f {
+				buf = append(buf, b)
+			} else {
+				buf = appendQuotedControlByte(buf, b)
+			}
+			s = s[1:]
+			continue
+		}
+		r, width := utf8.DecodeRune(s)
+		if width == 1 && r == utf8.RuneError {
+			buf = append(buf, '\\', 'x', hexDigits[b>>4], hexDigits[b&0xF])
+		} else if strconv.IsPrint(r) {
+			buf = append(buf, s[:width]...)
+		} else if r < 0x10000 {
+			buf = append(buf, '\\', 'u',
+				hexDigits[(r>>12)&0xF],
+				hexDigits[(r>>8)&0xF],
+				hexDigits[(r>>4)&0xF],
+				hexDigits[r&0xF],
+			)
+		} else {
+			buf = append(buf, '\\', 'U',
+				hexDigits[(r>>28)&0xF],
+				hexDigits[(r>>24)&0xF],
+				hexDigits[(r>>20)&0xF],
+				hexDigits[(r>>16)&0xF],
+				hexDigits[(r>>12)&0xF],
+				hexDigits[(r>>8)&0xF],
+				hexDigits[(r>>4)&0xF],
+				hexDigits[r&0xF],
+			)
+		}
+		s = s[width:]
+	}
+	return append(buf, '"')
+}
+
+func appendQuotedControlByte(buf []byte, b byte) []byte {
+	switch b {
+	case '\a':
+		return append(buf, '\\', 'a')
+	case '\b':
+		return append(buf, '\\', 'b')
+	case '\f':
+		return append(buf, '\\', 'f')
+	case '\n':
+		return append(buf, '\\', 'n')
+	case '\r':
+		return append(buf, '\\', 'r')
+	case '\t':
+		return append(buf, '\\', 't')
+	case '\v':
+		return append(buf, '\\', 'v')
+	default:
+		return append(buf, '\\', 'x', hexDigits[b>>4], hexDigits[b&0xF])
 	}
 }
 
@@ -154,12 +226,12 @@ func needsQuoting(s string) bool {
 	}
 	for i := 0; i < len(s); {
 		b := s[i]
-		if b < utf8.RuneSelf {
-			if b != '\\' && (b == ' ' || b == '=' || !safeSet[b]) {
-				return true
-			}
+		if textSafeSet[b] {
 			i++
 			continue
+		}
+		if b < utf8.RuneSelf {
+			return true
 		}
 		r, size := utf8.DecodeRuneInString(s[i:])
 		if r == utf8.RuneError || unicode.IsSpace(r) || !unicode.IsPrint(r) {
@@ -176,12 +248,12 @@ func needsQuotingBytes(s []byte) bool {
 	}
 	for i := 0; i < len(s); {
 		b := s[i]
-		if b < utf8.RuneSelf {
-			if b != '\\' && (b == ' ' || b == '=' || !safeSet[b]) {
-				return true
-			}
+		if textSafeSet[b] {
 			i++
 			continue
+		}
+		if b < utf8.RuneSelf {
+			return true
 		}
 		r, size := utf8.DecodeRune(s[i:])
 		if r == utf8.RuneError || unicode.IsSpace(r) || !unicode.IsPrint(r) {
@@ -192,11 +264,10 @@ func needsQuotingBytes(s []byte) bool {
 	return false
 }
 
-// safeSet holds the value true if the ASCII character with the given array
-// position can be represented inside a JSON string without any further
-// escaping. Copied from log/slog's JSON handler, which shares the table
-// with the text quoting rule above.
-var safeSet = [utf8.RuneSelf]bool{
+// safeSet holds true when a byte < 0x80 can appear inside a JSON string
+// without escaping. Sized to 256 so byte indexing needs neither an ASCII
+// branch nor a bounds check (bytes >= 0x80 map to false).
+var safeSet = [256]bool{
 	' ':      true,
 	'!':      true,
 	'"':      false,
@@ -258,6 +329,105 @@ var safeSet = [utf8.RuneSelf]bool{
 	'Z':      true,
 	'[':      true,
 	'\\':     false,
+	']':      true,
+	'^':      true,
+	'_':      true,
+	'`':      true,
+	'a':      true,
+	'b':      true,
+	'c':      true,
+	'd':      true,
+	'e':      true,
+	'f':      true,
+	'g':      true,
+	'h':      true,
+	'i':      true,
+	'j':      true,
+	'k':      true,
+	'l':      true,
+	'm':      true,
+	'n':      true,
+	'o':      true,
+	'p':      true,
+	'q':      true,
+	'r':      true,
+	's':      true,
+	't':      true,
+	'u':      true,
+	'v':      true,
+	'w':      true,
+	'x':      true,
+	'y':      true,
+	'z':      true,
+	'{':      true,
+	'|':      true,
+	'}':      true,
+	'~':      true,
+	'\u007f': true,
+}
+
+// textSafeSet holds true when an ASCII byte needs no quoting in TextHandler
+// output: safeSet bytes except ' ' and '=', plus '\\'. Sized to 256 so each
+// ASCII byte takes a single bounds-check-free lookup.
+var textSafeSet = [256]bool{
+	'!':      true,
+	'#':      true,
+	'$':      true,
+	'%':      true,
+	'&':      true,
+	'\'':     true,
+	'(':      true,
+	')':      true,
+	'*':      true,
+	'+':      true,
+	',':      true,
+	'-':      true,
+	'.':      true,
+	'/':      true,
+	'0':      true,
+	'1':      true,
+	'2':      true,
+	'3':      true,
+	'4':      true,
+	'5':      true,
+	'6':      true,
+	'7':      true,
+	'8':      true,
+	'9':      true,
+	':':      true,
+	';':      true,
+	'<':      true,
+	'>':      true,
+	'?':      true,
+	'@':      true,
+	'A':      true,
+	'B':      true,
+	'C':      true,
+	'D':      true,
+	'E':      true,
+	'F':      true,
+	'G':      true,
+	'H':      true,
+	'I':      true,
+	'J':      true,
+	'K':      true,
+	'L':      true,
+	'M':      true,
+	'N':      true,
+	'O':      true,
+	'P':      true,
+	'Q':      true,
+	'R':      true,
+	'S':      true,
+	'T':      true,
+	'U':      true,
+	'V':      true,
+	'W':      true,
+	'X':      true,
+	'Y':      true,
+	'Z':      true,
+	'[':      true,
+	'\\':     true,
 	']':      true,
 	'^':      true,
 	'_':      true,

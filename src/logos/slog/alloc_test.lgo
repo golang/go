@@ -9,6 +9,7 @@ import (
 	"internal/race"
 	"io"
 	"log/slog"
+	"strings"
 	"testing"
 	"time"
 
@@ -127,6 +128,7 @@ func TestTwinAllocs(t *testing.T) {
 		{"uint", slog.Uint64("u", 123456789)},
 		{"bool", slog.Bool("b", true)},
 		{"bytes", twinslog.Bytes("b", []byte("hello"))},
+		{"longBytes", twinslog.Bytes("b", []byte(strings.Repeat("payload ", 12)))},
 	} {
 		t.Run("text single "+tc.name, func(t *testing.T) {
 			l := mkLogger(discardText)
@@ -182,6 +184,21 @@ func TestTwinAllocs(t *testing.T) {
 		})
 		twinWantAllocs(t, 0, func() {
 			_ = jh.Handle(ctx, r)
+		})
+	})
+	t.Run("handler quoted groups", func(t *testing.T) {
+		th := twinslog.NewTextHandler(io.Discard, new(slog.HandlerOptions)).
+			WithGroup("http request context").
+			WithGroup("header=values")
+		r := slog.NewRecord(twinTestTime, slog.LevelInfo, "msg", 0)
+		r.AddAttrs(
+			slog.String("x forwarded for", "203.0.113.7"),
+			slog.String("", "empty-key"),
+			twinslog.Bytes("raw body", []byte(strings.Repeat("chunk=", 10))),
+		)
+		ctx := context.Background()
+		twinWantAllocs(t, 0, func() {
+			_ = th.Handle(ctx, r)
 		})
 	})
 	t.Run("helpers", func(t *testing.T) {

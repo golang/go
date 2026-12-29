@@ -9,7 +9,7 @@ import "math"
 const (
 	h3QPACKHuffmanInternalStates = 256
 	h3QPACKHuffmanEOS            = 256
-	h3QPACKHuffmanScratch        = 128
+	h3QPACKHuffmanScratch        = 256
 )
 
 type h3QPACKHuffmanStep struct {
@@ -70,68 +70,85 @@ func h3QPACKHuffmanNibble(tree *[h3QPACKHuffmanInternalStates][2]uint16, state u
 }
 
 func decodeH3QPACKHuffmanLiterals(field h3Field, name, value []byte, remaining uint64) (h3Field, error) {
-	var nameBuf, valueBuf [h3QPACKHuffmanScratch]byte
-	nameLen, err := scanH3QPACKHuffman(nameBuf[:], name, remaining)
-	if err != nil {
-		return h3Field{}, err
-	}
-	valueLen, err := scanH3QPACKHuffman(valueBuf[:], value, remaining-uint64(nameLen))
-	if err != nil {
-		return h3Field{}, err
-	}
 	if len(name) != 0 {
-		field.name, err = materializeH3QPACKHuffman(nameBuf[:], name, nameLen)
+		decoded, err := decodeH3QPACKHuffman(name, remaining)
 		if err != nil {
 			return h3Field{}, err
 		}
+		field.name = decoded
+		remaining -= uint64(len(decoded))
 	}
 	if len(value) != 0 {
-		field.value, err = materializeH3QPACKHuffman(valueBuf[:], value, valueLen)
+		decoded, err := decodeH3QPACKHuffman(value, remaining)
 		if err != nil {
 			return h3Field{}, err
 		}
+		field.value = decoded
 	}
 	return field, nil
 }
 
-func scanH3QPACKHuffman(dst, wire []byte, remaining uint64) (int, error) {
+func decodeH3QPACKHuffman(wire []byte, remaining uint64) (string, error) {
 	limit := int(min(remaining, uint64(math.MaxInt)))
+	var scratch [h3QPACKHuffmanScratch]byte
+	var heap []byte
 	size := 0
 	var state byte
-	for _, b := range wire {
-		for _, nibble := range [2]byte{b >> 4, b & 0x0f} {
-			step := h3QPACKHuffman.steps[state][nibble]
-			state = step.next
-			if step.symbolPlusOne == 0 {
-				continue
-			}
-			if step.symbolPlusOne == h3QPACKHuffmanEOS+1 {
-				return 0, errH3QPACK
+	for i, b := range wire {
+		step := h3QPACKHuffman.steps[state][b>>4]
+		state = step.next
+		if sym := step.symbolPlusOne; sym != 0 {
+			if sym == h3QPACKHuffmanEOS+1 {
+				return "", errH3QPACK
 			}
 			if size == limit {
-				return 0, errH3FieldSectionTooLarge
+				return "", errH3FieldSectionTooLarge
 			}
-			if size < len(dst) {
-				dst[size] = byte(step.symbolPlusOne - 1)
+			if heap == nil {
+				if size < len(scratch) {
+					scratch[size] = byte(sym - 1)
+				} else {
+					capHint := int(min(uint64(limit), uint64(size)+uint64(len(wire)-i)*2+2))
+					heap = make([]byte, size+1, capHint)
+					copy(heap, scratch[:])
+					heap[size] = byte(sym - 1)
+				}
+			} else {
+				heap = append(heap, byte(sym-1))
+			}
+			size++
+		}
+		step = h3QPACKHuffman.steps[state][b&0x0f]
+		state = step.next
+		if sym := step.symbolPlusOne; sym != 0 {
+			if sym == h3QPACKHuffmanEOS+1 {
+				return "", errH3QPACK
+			}
+			if size == limit {
+				return "", errH3FieldSectionTooLarge
+			}
+			if heap == nil {
+				if size < len(scratch) {
+					scratch[size] = byte(sym - 1)
+				} else {
+					capHint := int(min(uint64(limit), uint64(size)+uint64(len(wire)-i)*2+2))
+					heap = make([]byte, size+1, capHint)
+					copy(heap, scratch[:])
+					heap[size] = byte(sym - 1)
+				}
+			} else {
+				heap = append(heap, byte(sym-1))
 			}
 			size++
 		}
 	}
 	if !h3QPACKHuffman.end[state] {
-		return 0, errH3QPACK
+		return "", errH3QPACK
 	}
-	return size, nil
-}
-
-func materializeH3QPACKHuffman(scratch, wire []byte, size int) (string, error) {
-	if size <= len(scratch) {
-		return string(scratch[:size]), nil
+	if heap != nil {
+		return h3ImmutableString(heap), nil
 	}
-	out := make([]byte, size)
-	if _, err := scanH3QPACKHuffman(out, wire, uint64(size)); err != nil {
-		return "", err
-	}
-	return h3ImmutableString(out), nil
+	return string(scratch[:size]), nil
 }
 
 // RFC 7541 Appendix B, from golang.org/x/net/http2/hpack/tables.go, with EOS appended.

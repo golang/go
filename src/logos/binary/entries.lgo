@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"slices"
 	"sync"
+	"sync/atomic"
 )
 
 const readStageSize = 8 << 10
@@ -19,7 +20,13 @@ type readLease struct {
 	stage *readStage?
 }
 
-var readPool sync.Pool
+var (
+	readPool        sync.Pool
+	emptyStage      [0]byte
+	errNegativeSize = errors.New("binary.StageBytes: negative size")
+)
+
+func noopRelease() {}
 
 func getReadStage() *readStage {
 	if p, ok := readPool.Get().(*readStage); ok {
@@ -35,6 +42,12 @@ func putReadStage(lease readLease) {
 }
 
 func stageRead(r io.Reader, n int) ([]byte, readLease, error) {
+	if n < 0 {
+		return nil, readLease{}, errNegativeSize
+	}
+	if n == 0 {
+		return emptyStage[:], readLease{}, nil
+	}
 	if n > readStageSize {
 		buf := make([]byte, n)
 		if _, err := io.ReadFull(r, buf); err != nil {
@@ -43,7 +56,7 @@ func stageRead(r io.Reader, n int) ([]byte, readLease, error) {
 		return buf, readLease{}, nil
 	}
 	p := getReadStage()
-	buf := (*p)[:n]
+	buf := (*p)[:n:n]
 	if _, err := io.ReadFull(r, buf); err != nil {
 		readPool.Put(p)
 		return nil, readLease{}, err
@@ -57,9 +70,14 @@ func StageBytes(r io.Reader, n int) ([]byte, func(), error) {
 		return nil, nil, err
 	}
 	if lease.stage == nil {
-		return buf, func() {}, nil
+		return buf, noopRelease, nil
 	}
-	return buf, func() { putReadStage(lease) }, nil
+	var done atomic.Bool
+	return buf, func() {
+		if !done.Swap(true) {
+			putReadStage(lease)
+		}
+	}, nil
 }
 
 func Size[T any](v T) int {
@@ -131,16 +149,23 @@ func ReadInto[T any](r io.Reader, order Order, data *T) error {
 	return derr
 }
 
-func writeBuffer(w io.Writer, order Order, n int) []byte {
+func writeBuffer(w io.Writer, order Order, n int) ([]byte, readLease) {
+	if n == 0 {
+		return emptyStage[:], readLease{}
+	}
 	if !instrumented {
 		switch order {
 		case stdbinary.LittleEndian, stdbinary.BigEndian, stdbinary.NativeEndian:
 			if b, ok := w.(*bytes.Buffer); ok && b != nil && b.Available() >= n {
-				return b.AvailableBuffer()[:n:n]
+				return b.AvailableBuffer()[:n:n], readLease{}
+			}
+			if n <= readStageSize {
+				p := getReadStage()
+				return (*p)[:n:n], readLease{stage: p}
 			}
 		}
 	}
-	return make([]byte, n)
+	return make([]byte, n), readLease{}
 }
 
 func Write[T any](w io.Writer, order Order, data T) error {
@@ -149,26 +174,30 @@ func Write[T any](w io.Writer, order Order, data T) error {
 		if n < 0 {
 			return stdbinary.Write(w, order, data)
 		}
-		buf := writeBuffer(w, order, n)
+		buf, lease := writeBuffer(w, order, n)
 		off := 0
 		err := EncStruct[T](buf, &off, order, data)
 		if err != nil {
+			putReadStage(lease)
 			return err
 		}
 		_, err = w.Write(buf)
+		putReadStage(lease)
 		return err
 	}
 	n := FixedSizeOf[T]()
 	if n < 0 {
 		return stdbinary.Write(w, order, data)
 	}
-	buf := writeBuffer(w, order, n)
+	buf, lease := writeBuffer(w, order, n)
 	off := 0
 	err := EncValue[T](buf, &off, order, data)
 	if err != nil {
+		putReadStage(lease)
 		return err
 	}
 	_, err = w.Write(buf)
+	putReadStage(lease)
 	return err
 }
 

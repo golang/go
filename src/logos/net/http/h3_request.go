@@ -40,17 +40,32 @@ type h3RequestFields struct {
 	pseudo [h3PseudoCount]string
 	seen   uint8
 	header stdhttp.Header
+	strs   []string
 }
 
 // decodeH3Request borrows strings from block. The returned strings keep its
 // storage live; callers must not modify or reuse block while any are in use.
 func decodeH3Request(block []byte, maxFieldSectionSize uint64) (*stdhttp.Request, error) {
-	var fieldBuffer [8]h3Field
+	var fieldBuffer [16]h3Field
 	fields, err := decodeH3Fields(fieldBuffer[:0], block, maxFieldSectionSize)
 	if err != nil {
 		return nil, err
 	}
-	request := h3RequestFields{header: make(stdhttp.Header)}
+	regCount := 0
+	for i := range fields {
+		if len(fields[i].name) == 0 || fields[i].name[0] != ':' {
+			regCount++
+		}
+	}
+	var header stdhttp.Header
+	var strs []string
+	if regCount > 0 {
+		header = make(stdhttp.Header, regCount)
+		strs = make([]string, regCount)
+	} else {
+		header = make(stdhttp.Header)
+	}
+	request := h3RequestFields{header: header, strs: strs}
 	for _, field := range fields {
 		if err := validateH3RequestField(field); err != nil {
 			return nil, err
@@ -69,7 +84,11 @@ func decodeH3Trailers(block []byte, maxFieldSectionSize uint64) (stdhttp.Header,
 	if err != nil {
 		return nil, err
 	}
-	trailer := make(stdhttp.Header)
+	trailer := make(stdhttp.Header, len(fields))
+	var strs []string
+	if len(fields) > 0 {
+		strs = make([]string, len(fields))
+	}
 	for _, field := range fields {
 		if err := validateH3RequestField(field); err != nil {
 			return nil, err
@@ -78,23 +97,32 @@ func decodeH3Trailers(block []byte, maxFieldSectionSize uint64) (stdhttp.Header,
 		if err != nil {
 			return nil, err
 		}
-		trailer[name] = append(trailer[name], field.value)
+		if existing := trailer[name]; len(existing) == 0 && len(strs) > 0 {
+			s := strs[:1:1]
+			s[0] = field.value
+			strs = strs[1:]
+			trailer[name] = s
+		} else {
+			trailer[name] = append(existing, field.value)
+		}
 	}
 	return trailer, nil
 }
 
 func validateH3RequestField(field h3Field) error {
-	name := strings.TrimPrefix(field.name, ":")
-	if name == "" {
+	name := field.name
+	if len(name) > 0 && name[0] == ':' {
+		name = name[1:]
+	}
+	if len(name) == 0 {
 		return h3MessageError("invalid field name")
 	}
 	for i := range len(name) {
-		c := name[i]
-		if c >= 'A' && c <= 'Z' || !httpguts.IsTokenRune(rune(c)) {
+		if h3CharClass[name[i]]&h3CharLowerToken == 0 {
 			return h3MessageError("invalid field name")
 		}
 	}
-	if strings.Trim(field.value, " \t") != field.value || !httpguts.ValidHeaderFieldValue(field.value) {
+	if h3HasEdgeOWS(field.value) || !h3ValidFieldValue(field.value) {
 		return h3MessageError("invalid field value")
 	}
 	return nil
@@ -132,24 +160,31 @@ func (f *h3RequestFields) addPseudo(field h3Field) error {
 }
 
 func (f *h3RequestFields) add(field h3Field) error {
-	if strings.HasPrefix(field.name, ":") {
+	if len(field.name) > 0 && field.name[0] == ':' {
 		return f.addPseudo(field)
 	}
-	name := stdhttp.CanonicalHeaderKey(field.name)
+	name := h3CanonicalHeaderKey(field.name)
 	if h3RequestConnectionField(name) {
 		return h3MessageError("connection-specific field")
 	}
 	if name == "Te" && !h3TETrailers(field.value) {
 		return h3MessageError("TE must contain only trailers")
 	}
-	f.header[name] = append(f.header[name], field.value)
+	if existing := f.header[name]; len(existing) == 0 && len(f.strs) > 0 {
+		s := f.strs[:1:1]
+		s[0] = field.value
+		f.strs = f.strs[1:]
+		f.header[name] = s
+	} else {
+		f.header[name] = append(existing, field.value)
+	}
 	return nil
 }
 
 func h3TETrailers(value string) bool {
 	found := false
 	for part := range strings.SplitSeq(value, ",") {
-		token := strings.Trim(part, " \t")
+		token := h3TrimOWS(part)
 		if token == "" {
 			continue
 		}
@@ -171,7 +206,7 @@ func h3RequestConnectionField(canonicalName string) bool {
 
 func (f *h3RequestFields) request() (*stdhttp.Request, error) {
 	method := f.pseudo[h3Method]
-	if !httpguts.ValidHeaderFieldName(method) {
+	if !h3ValidToken(method) {
 		return nil, h3MessageError("invalid :method")
 	}
 	authority, err := f.authority()
@@ -242,9 +277,9 @@ func (f *h3RequestFields) authority() (string, error) {
 }
 
 func h3AuthorityPort(authority string) (string, error) {
-	if !strings.HasPrefix(authority, "[") {
+	if len(authority) == 0 || authority[0] != '[' {
 		host, port, _ := strings.Cut(authority, ":")
-		if host == "" || !validH3URIChars(host, "") {
+		if host == "" || !validH3URIMask(host, h3CharURIHost) {
 			return "", h3MessageError("invalid authority host")
 		}
 		if port != "" && !validH3Port(port) {
@@ -267,8 +302,21 @@ func h3AuthorityPort(authority string) (string, error) {
 }
 
 func validH3Port(port string) bool {
-	_, err := strconv.ParseUint(port, 10, 16)
-	return err == nil
+	if len(port) == 0 {
+		return false
+	}
+	var v uint32
+	for i := range len(port) {
+		d := port[i] - '0'
+		if d > 9 {
+			return false
+		}
+		v = v*10 + uint32(d)
+		if v > 65535 {
+			return false
+		}
+	}
+	return true
 }
 
 func validH3IPLiteral(literal string) bool {
@@ -277,11 +325,17 @@ func validH3IPLiteral(literal string) bool {
 	}
 	if len(literal) != 0 && literal[0]|0x20 == 'v' {
 		version, addr, found := strings.Cut(literal[1:], ".")
-		if !found || version == "" || addr == "" || !validH3URIChars(addr, ":") {
+		if !found || version == "" || addr == "" {
 			return false
 		}
+		for i := range len(addr) {
+			c := addr[i]
+			if h3CharClass[c]&h3CharURIHost == 0 && c != ':' {
+				return false
+			}
+		}
 		for i := range len(version) {
-			if !h3HexDigit(version[i]) {
+			if h3CharClass[version[i]]&h3CharHex == 0 {
 				return false
 			}
 		}
@@ -294,7 +348,7 @@ func validH3IPLiteral(literal string) bool {
 func (f *h3RequestFields) target(authority string) (*url.URL, string, error) {
 	method := f.pseudo[h3Method]
 	if f.has(h3Protocol) {
-		if method != stdhttp.MethodConnect || !httpguts.ValidHeaderFieldName(f.pseudo[h3Protocol]) {
+		if method != stdhttp.MethodConnect || !h3ValidToken(f.pseudo[h3Protocol]) {
 			return nil, "", h3MessageError("invalid :protocol")
 		}
 	} else if method == stdhttp.MethodConnect {
@@ -307,8 +361,24 @@ func (f *h3RequestFields) target(authority string) (*url.URL, string, error) {
 		return nil, "", h3MessageError("invalid :scheme")
 	}
 	path := f.pseudo[h3Path]
-	if !(method == stdhttp.MethodOptions && path == "*") && (!strings.HasPrefix(path, "/") || !validH3URIChars(path, ":@/?")) {
+	if method == stdhttp.MethodOptions && path == "*" {
+		return &url.URL{Path: "*"}, path, nil
+	}
+	if len(path) == 0 || path[0] != '/' {
 		return nil, "", h3MessageError("invalid :path")
+	}
+	needsParse, ok := scanH3URIPath(path)
+	if !ok {
+		return nil, "", h3MessageError("invalid :path")
+	}
+	if !needsParse && (len(path) == 1 || path[1] != '/') {
+		if p, q, hasQuery := strings.Cut(path, "?"); hasQuery {
+			if q == "" {
+				return &url.URL{Path: p, ForceQuery: true}, path, nil
+			}
+			return &url.URL{Path: p, RawQuery: q}, path, nil
+		}
+		return &url.URL{Path: path}, path, nil
 	}
 	target, err := url.ParseRequestURI(path)
 	if err != nil {
@@ -318,25 +388,24 @@ func (f *h3RequestFields) target(authority string) (*url.URL, string, error) {
 }
 
 func validH3Scheme(scheme string) bool {
-	if scheme == "" || !h3ASCIIAlpha(scheme[0]) {
+	if len(scheme) == 0 || h3CharClass[scheme[0]]&h3CharAlpha == 0 {
 		return false
 	}
 	for i := 1; i < len(scheme); i++ {
-		c := scheme[i]
-		if !h3ASCIIAlpha(c) && !(c >= '0' && c <= '9') && c != '+' && c != '-' && c != '.' {
+		if h3CharClass[scheme[i]]&h3CharScheme == 0 {
 			return false
 		}
 	}
 	return true
 }
 
-func validH3URIChars(value, extra string) bool {
+func validH3URIMask(value string, mask uint8) bool {
 	for i := 0; i < len(value); i++ {
 		c := value[i]
-		if h3ASCIIAlpha(c) || c >= '0' && c <= '9' || strings.IndexByte("-._~!$&'()*+,;=", c) >= 0 || strings.IndexByte(extra, c) >= 0 {
+		if h3CharClass[c]&mask != 0 {
 			continue
 		}
-		if c != '%' || len(value)-i < 3 || !h3HexDigit(value[i+1]) || !h3HexDigit(value[i+2]) {
+		if c != '%' || len(value)-i < 3 || h3CharClass[value[i+1]]&h3CharHex == 0 || h3CharClass[value[i+2]]&h3CharHex == 0 {
 			return false
 		}
 		i += 2
@@ -344,14 +413,26 @@ func validH3URIChars(value, extra string) bool {
 	return true
 }
 
-func h3ASCIIAlpha(c byte) bool {
-	lower := c | 0x20
-	return lower >= 'a' && lower <= 'z'
-}
-
-func h3HexDigit(c byte) bool {
-	lower := c | 0x20
-	return c >= '0' && c <= '9' || lower >= 'a' && lower <= 'f'
+func scanH3URIPath(path string) (needsParse, ok bool) {
+	inQuery := false
+	for i := 0; i < len(path); i++ {
+		c := path[i]
+		if h3CharClass[c]&h3CharURIPath != 0 {
+			if c == '?' {
+				inQuery = true
+			} else if !inQuery && (c == '!' || c >= '\'' && c <= '*') {
+				// net/url escapes RFC 2396 mark bytes ! ' ( ) * in setPath and sets RawPath.
+				needsParse = true
+			}
+			continue
+		}
+		if c != '%' || len(path)-i < 3 || h3CharClass[path[i+1]]&h3CharHex == 0 || h3CharClass[path[i+2]]&h3CharHex == 0 {
+			return false, false
+		}
+		needsParse = true
+		i += 2
+	}
+	return needsParse, true
 }
 
 func h3RequestContentLength(header stdhttp.Header) (int64, error) {
@@ -363,7 +444,7 @@ func h3RequestContentLength(header stdhttp.Header) (int64, error) {
 	var first string
 	for _, value := range values {
 		for part := range strings.SplitSeq(value, ",") {
-			digits := strings.Trim(part, " \t")
+			digits := h3TrimOWS(part)
 			n, err := strconv.ParseUint(digits, 10, 63)
 			if err != nil {
 				return 0, h3MessageError("invalid Content-Length")
@@ -382,10 +463,14 @@ func h3RequestContentLength(header stdhttp.Header) (int64, error) {
 }
 
 func h3RequestAnnouncedTrailers(header stdhttp.Header) (stdhttp.Header, error) {
+	values := header["Trailer"]
+	if len(values) == 0 {
+		return nil, nil
+	}
 	var trailer stdhttp.Header
-	for _, value := range header["Trailer"] {
+	for _, value := range values {
 		for part := range strings.SplitSeq(value, ",") {
-			name := strings.Trim(part, " \t")
+			name := h3TrimOWS(part)
 			if name == "" {
 				continue
 			}
@@ -404,10 +489,10 @@ func h3RequestAnnouncedTrailers(header stdhttp.Header) (stdhttp.Header, error) {
 }
 
 func h3RequestTrailerName(name string) (string, error) {
-	if !httpguts.ValidHeaderFieldName(name) {
+	if !h3ValidToken(name) {
 		return "", h3MessageError("invalid trailer name")
 	}
-	canonical := stdhttp.CanonicalHeaderKey(name)
+	canonical := h3CanonicalHeaderKey(name)
 	if h3RequestConnectionField(canonical) || !httpguts.ValidTrailerHeader(canonical) {
 		return "", h3MessageError("prohibited trailer field")
 	}

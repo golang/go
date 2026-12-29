@@ -3,6 +3,7 @@ package binary
 import (
 	"bytes"
 	stdbinary "encoding/binary"
+	"io"
 	"strings"
 	"testing"
 )
@@ -126,5 +127,100 @@ func TestTwinReadIntoInvalidAnyHolderKeepsStream(t *testing.T) {
 	}
 	if word != 0x0201 || r.Len() != 2 {
 		t.Fatalf("valid any holder: got %04x with %d bytes left", word, r.Len())
+	}
+}
+
+func TestStageBytesEdgeCases(t *testing.T) {
+	r := bytes.NewReader([]byte{10, 20, 30, 40})
+	if _, _, err := StageBytes(r, -1); err == nil {
+		t.Fatal("negative size: got nil error")
+		return
+	}
+	if r.Len() != 4 {
+		t.Fatalf("negative size consumed %d bytes", 4-r.Len())
+	}
+
+	buf0, rel0, err := StageBytes(r, 0)
+	if err != nil {
+		t.Fatalf("zero size: %v", err)
+		return
+	}
+	if buf0 == nil || len(buf0) != 0 || cap(buf0) != 0 || rel0 == nil {
+		t.Fatalf("zero size: got len=%d cap=%d rel=%v", len(buf0), cap(buf0), rel0 != nil)
+	}
+	rel0()
+	rel0()
+	if r.Len() != 4 {
+		t.Fatalf("zero size consumed %d bytes", 4-r.Len())
+	}
+
+	buf1, rel1, err := StageBytes(r, 2)
+	if err != nil {
+		t.Fatal(err)
+		return
+	}
+	if len(buf1) != 2 || cap(buf1) != 2 || buf1[0] != 10 || buf1[1] != 20 {
+		t.Fatalf("staged slice: got %v (cap=%d)", buf1, cap(buf1))
+	}
+	// Double release must not put the same stage twice into readPool.
+	rel1()
+	rel1()
+
+	a, relA, err := StageBytes(bytes.NewReader([]byte{1, 2, 3, 4}), 4)
+	if err != nil {
+		t.Fatal(err)
+		return
+	}
+	b, relB, err := StageBytes(bytes.NewReader([]byte{5, 6, 7, 8}), 4)
+	if err != nil {
+		relA()
+		t.Fatal(err)
+		return
+	}
+	a[0] = 99
+	if b[0] != 5 {
+		relA()
+		relB()
+		t.Fatalf("double release aliased two concurrent staged buffers: b=%v", b)
+	}
+	relA()
+	relB()
+}
+
+type copySink struct {
+	out []byte
+}
+
+func (s *copySink) Write(p []byte) (int, error) {
+	s.out = append(s.out[:0], p...)
+	return len(p), nil
+}
+
+func TestWriteNonBufferWriterPooling(t *testing.T) {
+	sink := &copySink{out: make([]byte, 0, 128)}
+	if err := Write(io.Writer(sink), BigEndian, rS); err != nil {
+		t.Fatal(err)
+		return
+	}
+	if !bytes.Equal(sink.out, rBig) {
+		t.Fatalf("non-buffer Write bytes differ:\ngot  %x\nwant %x", sink.out, rBig)
+	}
+	var empty [0]uint32
+	if err := Write(io.Writer(sink), LittleEndian, empty); err != nil {
+		t.Fatal(err)
+		return
+	}
+	if len(sink.out) != 0 {
+		t.Fatalf("zero-width Write left %d bytes", len(sink.out))
+	}
+	if !instrumented {
+		allocs := testing.AllocsPerRun(20, func() {
+			if err := Write(io.Discard, LittleEndian, rS); err != nil {
+				t.Fatal(err)
+			}
+		})
+		if allocs != 0 {
+			t.Fatalf("Write to io.Discard allocated %.1f times, want 0", allocs)
+		}
 	}
 }
