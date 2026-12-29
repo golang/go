@@ -1005,6 +1005,91 @@ func TestMergePAX(t *testing.T) {
 	}
 }
 
+func TestMergePAXRejectsSignedDecimals(t *testing.T) {
+	for _, in := range []map[string]string{
+		{"size": "+512"},
+		{"size": "-512"},
+		{"uid": "+1000"},
+		{"gid": "-1"},
+	} {
+		got := new(Header)
+		if err := mergePAX(got, in); err == nil {
+			t.Errorf("mergePAX(%v): got no error, want %v", in, ErrHeader)
+		}
+	}
+}
+
+func TestReaderSolarisXHeader(t *testing.T) {
+	makeHeader := func(name string, size int64, typeflag byte) []byte {
+		var blk block
+		copy(blk.toV7().name(), name)
+		var f formatter
+		f.formatOctal(blk.toV7().size(), size)
+		blk.toV7().typeFlag()[0] = typeflag
+		blk.setFormat(FormatUSTAR | FormatPAX)
+		return blk[:]
+	}
+	pad := func(data []byte) []byte {
+		out := append([]byte{}, data...)
+		return append(out, zeroBlock[:blockPadding(int64(len(data)))]...)
+	}
+	paxData := func(k, v string) []byte {
+		rec, err := formatPAXRecord(k, v)
+		if err != nil {
+			t.Fatalf("formatPAXRecord(%q, %q): %v", k, v, err)
+		}
+		return []byte(rec)
+	}
+
+	t.Run("X treated like x", func(t *testing.T) {
+		rec := paxData("size", "0")
+		var archive []byte
+		archive = append(archive, makeHeader("xheader", int64(len(rec)), 'X')...)
+		archive = append(archive, pad(rec)...)
+		archive = append(archive, makeHeader("A", 512, TypeReg)...)
+		archive = append(archive, makeHeader("HIDDEN", 0, TypeReg)...)
+		archive = append(archive, makeHeader("after", 0, TypeReg)...)
+		archive = append(archive, zeroBlock[:]...)
+		archive = append(archive, zeroBlock[:]...)
+
+		tr := NewReader(bytes.NewReader(archive))
+		want := []struct {
+			name string
+			size int64
+		}{{"A", 0}, {"HIDDEN", 0}, {"after", 0}}
+		for _, w := range want {
+			hdr, err := tr.Next()
+			if err != nil {
+				t.Fatalf("Next(): %v, want header %q", err, w.name)
+			}
+			if hdr.Name != w.name || hdr.Size != w.size {
+				t.Errorf("Next(): got %q size %d, want %q size %d", hdr.Name, hdr.Size, w.name, w.size)
+			}
+			if _, err := io.Copy(io.Discard, tr); err != nil {
+				t.Fatalf("discard body of %q: %v", w.name, err)
+			}
+		}
+		if _, err := tr.Next(); err != io.EOF {
+			t.Errorf("Next() after last entry: got %v, want EOF", err)
+		}
+	})
+
+	t.Run("signed size rejected", func(t *testing.T) {
+		rec := paxData("size", "+512")
+		var archive []byte
+		archive = append(archive, makeHeader("xheader", int64(len(rec)), TypeXHeader)...)
+		archive = append(archive, pad(rec)...)
+		archive = append(archive, makeHeader("A", 0, TypeReg)...)
+		archive = append(archive, zeroBlock[:]...)
+		archive = append(archive, zeroBlock[:]...)
+
+		tr := NewReader(bytes.NewReader(archive))
+		if hdr, err := tr.Next(); err != ErrHeader {
+			t.Errorf("Next(): got hdr=%v err=%v, want ErrHeader", hdr, err)
+		}
+	})
+}
+
 func TestParsePAX(t *testing.T) {
 	vectors := []struct {
 		in   string

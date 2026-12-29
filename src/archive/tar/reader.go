@@ -99,7 +99,8 @@ func (tr *Reader) next() (*Header, error) {
 
 		// Check for PAX/GNU special headers and files.
 		switch hdr.Typeflag {
-		case TypeXHeader, TypeXGlobalHeader:
+		// Type 'X' is a Solaris extended header; treat it like 'x'.
+		case TypeXHeader, TypeXGlobalHeader, 'X':
 			format.mayOnlyBe(FormatPAX)
 			paxHdrs, err = parsePAX(tr)
 			if err != nil {
@@ -245,7 +246,7 @@ func (tr *Reader) readGNUSparsePAXHeaders(hdr *Header) (sparseDatas, error) {
 		size = hdr.PAXRecords[paxGNUSparseRealSize]
 	}
 	if size != "" {
-		n, err := strconv.ParseInt(size, 10, 64)
+		n, err := parsePAXDecimal(size)
 		if err != nil {
 			return nil, ErrHeader
 		}
@@ -276,13 +277,13 @@ func mergePAX(hdr *Header, paxHdrs map[string]string) (err error) {
 		case paxGname:
 			hdr.Gname = v
 		case paxUid:
-			id64, err = strconv.ParseInt(v, 10, 64)
+			id64, err = parsePAXDecimal(v)
 			if err != nil || id64 > math.MaxInt || id64 < math.MinInt {
 				return ErrHeader
 			}
 			hdr.Uid = int(id64)
 		case paxGid:
-			id64, err = strconv.ParseInt(v, 10, 64)
+			id64, err = parsePAXDecimal(v)
 			if err != nil || id64 > math.MaxInt || id64 < math.MinInt {
 				return ErrHeader
 			}
@@ -294,7 +295,7 @@ func mergePAX(hdr *Header, paxHdrs map[string]string) (err error) {
 		case paxCtime:
 			hdr.ChangeTime, err = parsePAXTime(v)
 		case paxSize:
-			hdr.Size, err = strconv.ParseInt(v, 10, 64)
+			hdr.Size, err = parsePAXDecimal(v)
 		default:
 			if strings.HasPrefix(k, paxSchilyXattr) {
 				if hdr.Xattrs == nil {
@@ -309,6 +310,17 @@ func mergePAX(hdr *Header, paxHdrs map[string]string) (err error) {
 	}
 	hdr.PAXRecords = paxHdrs
 	return nil
+}
+
+// parsePAXDecimal parses a PAX decimal record value, which per the
+// PAX specification is a sequence of decimal digits with no sign.
+func parsePAXDecimal(v string) (int64, error) {
+	for i := 0; i < len(v); i++ {
+		if v[i] < '0' || v[i] > '9' {
+			return 0, ErrHeader
+		}
+	}
+	return strconv.ParseInt(v, 10, 64)
 }
 
 // parsePAX parses PAX headers.
