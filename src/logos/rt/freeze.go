@@ -7,6 +7,7 @@ package rt
 import (
 	"maps"
 	"reflect"
+	"sync"
 	"unsafe"
 )
 
@@ -36,7 +37,159 @@ import (
 // FreezeRoot and a copier generated for T. A Go caller, which no
 // lowering sees, copies through FreezeDynamic.
 func Freeze[T any](p *T) *T {
-	return FreezeRoot(p, FreezeDynamic[T])
+	if p == nil {
+		return nil
+	}
+	switch sp := any(p).(type) {
+	case *[]byte:
+		out := cloneSliceFullCap(*sp)
+		return (*T)(unsafe.Pointer(&out))
+	case *[]int:
+		out := cloneSliceFullCap(*sp)
+		return (*T)(unsafe.Pointer(&out))
+	case *[]string:
+		out := cloneSliceFullCap(*sp)
+		return (*T)(unsafe.Pointer(&out))
+	case *[]uint64:
+		out := cloneSliceFullCap(*sp)
+		return (*T)(unsafe.Pointer(&out))
+	case *[]float64:
+		out := cloneSliceFullCap(*sp)
+		return (*T)(unsafe.Pointer(&out))
+	case *map[int]int:
+		out := maps.Clone(*sp)
+		return (*T)(unsafe.Pointer(&out))
+	case *map[string]string:
+		out := maps.Clone(*sp)
+		return (*T)(unsafe.Pointer(&out))
+	case *map[string]int:
+		out := maps.Clone(*sp)
+		return (*T)(unsafe.Pointer(&out))
+	case *map[int]string:
+		out := maps.Clone(*sp)
+		return (*T)(unsafe.Pointer(&out))
+	case *map[string]bool:
+		out := maps.Clone(*sp)
+		return (*T)(unsafe.Pointer(&out))
+	case *map[int64]int64:
+		out := maps.Clone(*sp)
+		return (*T)(unsafe.Pointer(&out))
+	case *map[uint64]uint64:
+		out := maps.Clone(*sp)
+		return (*T)(unsafe.Pointer(&out))
+	}
+	info := lookupFreezeTypeInfo(reflect.TypeFor[T]())
+	if info.pure {
+		np := new(T)
+		*np = *p
+		return np
+	}
+	return freezeRootWithInfo(p, info)
+}
+
+func cloneSliceFullCap[E any](s []E) []E {
+	if s == nil {
+		return nil
+	}
+	full := s[:cap(s)]
+	ns := make([]E, len(full))
+	copy(ns, full)
+	return ns[:len(s)]
+}
+
+func freezeRootWithInfo[T any](p *T, info *freezeTypeInfo) *T {
+	var fr Freezer
+	np := new(T)
+	fr.remember(freezeKey{typ: (**T)(nil), ptr: unsafe.Pointer(p)}, np)
+	fr.copyWithInfo(reflect.ValueOf(np).Elem(), reflect.ValueOf(p).Elem(), info)
+	return np
+}
+
+type freezeFieldInfo struct {
+	index int
+	info  *freezeTypeInfo
+}
+
+type freezeTypeInfo struct {
+	typ          reflect.Type
+	kind         reflect.Kind
+	ptrToken     any
+	pure         bool
+	elemSizeZero bool
+	pureElem     bool
+	pureMap      bool
+	elemInfo     *freezeTypeInfo
+	keyInfo      *freezeTypeInfo
+	refFields    []freezeFieldInfo
+}
+
+var freezeTypeCache sync.Map // map[reflect.Type]*freezeTypeInfo
+
+func lookupFreezeTypeInfo(t reflect.Type) *freezeTypeInfo {
+	if v, ok := freezeTypeCache.Load(t); ok {
+		return v.(*freezeTypeInfo)
+	}
+	return buildFreezeTypeGraph(t)
+}
+
+func buildFreezeTypeGraph(root reflect.Type) *freezeTypeInfo {
+	building := make(map[reflect.Type]*freezeTypeInfo, 8)
+	rootInfo := buildFreezeTypeInfo(root, building)
+	for t, info := range building {
+		freezeTypeCache.LoadOrStore(t, info)
+	}
+	return rootInfo
+}
+
+func buildFreezeTypeInfo(t reflect.Type, building map[reflect.Type]*freezeTypeInfo) *freezeTypeInfo {
+	if v, ok := freezeTypeCache.Load(t); ok {
+		return v.(*freezeTypeInfo)
+	}
+	if info, ok := building[t]; ok {
+		return info
+	}
+	kind := t.Kind()
+	info := &freezeTypeInfo{
+		typ:      t,
+		kind:     kind,
+		ptrToken: reflect.Zero(reflect.PointerTo(t)).Interface(),
+	}
+	building[t] = info
+
+	switch {
+	case (kind >= reflect.Bool && kind <= reflect.Complex128) || kind == reflect.String:
+		info.pure = true
+	case kind == reflect.Pointer:
+		info.elemInfo = buildFreezeTypeInfo(t.Elem(), building)
+	case kind == reflect.Slice:
+		elem := t.Elem()
+		info.elemSizeZero = elem.Size() == 0
+		info.elemInfo = buildFreezeTypeInfo(elem, building)
+		info.pureElem = info.elemInfo.pure
+	case kind == reflect.Array:
+		if t.Len() == 0 {
+			info.pure = true
+		} else {
+			info.elemInfo = buildFreezeTypeInfo(t.Elem(), building)
+			info.pure = info.elemInfo.pure
+		}
+	case kind == reflect.Map:
+		info.keyInfo = buildFreezeTypeInfo(t.Key(), building)
+		info.elemInfo = buildFreezeTypeInfo(t.Elem(), building)
+		info.pureMap = info.keyInfo.pure && info.elemInfo.pure
+	case kind == reflect.Struct:
+		n := t.NumField()
+		var refs []freezeFieldInfo
+		for i := range n {
+			fi := buildFreezeTypeInfo(t.Field(i).Type, building)
+			if !fi.pure {
+				refs = append(refs, freezeFieldInfo{index: i, info: fi})
+			}
+		}
+		info.refFields = refs
+		info.pure = len(refs) == 0
+	}
+	return info
 }
 
 // Freezer holds the visited state of one Freeze call: each source
@@ -61,7 +214,7 @@ type freezeKey struct {
 
 func (fr *Freezer) remember(key freezeKey, v any) {
 	if fr.visited == nil {
-		fr.visited = make(map[freezeKey]any)
+		fr.visited = make(map[freezeKey]any, 4)
 	}
 	fr.visited[key] = v
 }
@@ -178,39 +331,52 @@ func FreezeReject(kind string) {
 // field, which it reads and writes through unsafe). Freeze uses it for
 // every Go caller.
 func FreezeDynamic[T any](fr *Freezer, dst, src *T) {
-	fr.copy(reflect.ValueOf(dst).Elem(), reflect.ValueOf(src).Elem())
+	info := lookupFreezeTypeInfo(reflect.TypeFor[T]())
+	if info.pure {
+		*dst = *src
+		return
+	}
+	fr.copyWithInfo(reflect.ValueOf(dst).Elem(), reflect.ValueOf(src).Elem(), info)
 }
 
-func (fr *Freezer) copy(dst, src reflect.Value) {
-	switch src.Kind() {
+func (fr *Freezer) copyWithInfo(dst, src reflect.Value, info *freezeTypeInfo) {
+	if info.pure {
+		settable(dst).Set(readable(src))
+		return
+	}
+	switch info.kind {
 	case reflect.Pointer:
-		fr.copyPointer(dst, src)
+		fr.copyPointer(dst, src, info)
 	case reflect.Interface:
 		fr.copyInterface(dst, src)
 	case reflect.Struct:
-		fr.copyFields(dst, src)
+		fr.copyFields(dst, src, info)
 	case reflect.Array:
-		fr.copyElems(dst, src)
+		fr.copyElems(dst, src, info.elemInfo)
 	case reflect.Slice:
-		fr.copySlice(dst, src)
+		fr.copySlice(dst, src, info)
 	case reflect.Map:
-		fr.copyMap(dst, src)
+		fr.copyMap(dst, src, info)
 	case reflect.Func, reflect.Chan, reflect.UnsafePointer:
 		copyLeaf(dst, src)
 	default:
-		dst.Set(readable(src))
+		settable(dst).Set(readable(src))
 	}
 }
 
-func (fr *Freezer) copyFields(dst, src reflect.Value) {
-	for i := range src.NumField() {
-		fr.copy(settable(dst.Field(i)), readable(src.Field(i)))
+func (fr *Freezer) copyFields(dst, src reflect.Value, info *freezeTypeInfo) {
+	if len(info.refFields) < info.typ.NumField() {
+		settable(dst).Set(readable(src))
+	}
+	for i := range info.refFields {
+		f := &info.refFields[i]
+		fr.copyWithInfo(settable(dst.Field(f.index)), readable(src.Field(f.index)), f.info)
 	}
 }
 
-func (fr *Freezer) copyElems(dst, src reflect.Value) {
+func (fr *Freezer) copyElems(dst, src reflect.Value, elemInfo *freezeTypeInfo) {
 	for i := range src.Len() {
-		fr.copy(settable(dst.Index(i)), readable(src.Index(i)))
+		fr.copyWithInfo(settable(dst.Index(i)), readable(src.Index(i)), elemInfo)
 	}
 }
 
@@ -221,25 +387,29 @@ func copyLeaf(dst, src reflect.Value) {
 	dst.SetZero()
 }
 
-func dynamicKey(src reflect.Value, n, c int) freezeKey {
-	return freezeKey{typ: reflect.Zero(reflect.PointerTo(src.Type())).Interface(), ptr: src.UnsafePointer(), n: n, c: c}
-}
-
-func (fr *Freezer) copyPointer(dst, src reflect.Value) {
+func (fr *Freezer) copyPointer(dst, src reflect.Value, info *freezeTypeInfo) {
 	src = readable(src)
 	if src.IsNil() {
 		dst.SetZero()
 		return
 	}
-	key := dynamicKey(src, 0, 0)
+	key := freezeKey{typ: info.ptrToken, ptr: src.UnsafePointer()}
 	if prev, ok := fr.visited[key]; ok {
 		dst.Set(reflect.ValueOf(prev))
 		return
 	}
-	np := reflect.New(src.Type().Elem())
-	fr.remember(key, np.Convert(src.Type()).Interface())
-	fr.copy(np.Elem(), src.Elem())
-	dst.Set(np)
+	np := reflect.New(info.elemInfo.typ)
+	converted := np
+	if np.Type() != info.typ {
+		converted = np.Convert(info.typ)
+	}
+	fr.remember(key, converted.Interface())
+	if info.elemInfo.pure {
+		np.Elem().Set(src.Elem())
+	} else {
+		fr.copyWithInfo(np.Elem(), src.Elem(), info.elemInfo)
+	}
+	dst.Set(converted)
 }
 
 func (fr *Freezer) copyInterface(dst, src reflect.Value) {
@@ -249,64 +419,99 @@ func (fr *Freezer) copyInterface(dst, src reflect.Value) {
 		return
 	}
 	dyn := src.Elem()
-	dst.Set(fr.copyStaged(dyn.Type(), dyn))
+	dynInfo := lookupFreezeTypeInfo(dyn.Type())
+	if dynInfo.pure {
+		dst.Set(dyn)
+		return
+	}
+	dst.Set(fr.copyStaged(dynInfo, dyn))
 }
 
-func (fr *Freezer) copyStaged(t reflect.Type, v reflect.Value) reflect.Value {
-	staged := reflect.New(t).Elem()
+func (fr *Freezer) copyStaged(info *freezeTypeInfo, v reflect.Value) reflect.Value {
+	if info.pure {
+		return v
+	}
+	staged := reflect.New(info.typ).Elem()
 	staged.Set(v)
-	nv := reflect.New(t).Elem()
-	fr.copy(nv, staged)
+	nv := reflect.New(info.typ).Elem()
+	fr.copyWithInfo(nv, staged, info)
 	return nv
 }
 
-func (fr *Freezer) copySlice(dst, src reflect.Value) {
+func (fr *Freezer) copySlice(dst, src reflect.Value, info *freezeTypeInfo) {
 	src = readable(src)
 	if src.IsNil() {
 		dst.SetZero()
 		return
 	}
-	key := dynamicKey(src, src.Len(), src.Cap())
+	n, c := src.Len(), src.Cap()
+	key := freezeKey{typ: info.ptrToken, ptr: src.UnsafePointer(), n: n, c: c}
 	if prev, ok := fr.visited[key]; ok {
 		dst.Set(reflect.ValueOf(prev))
 		return
 	}
-	ns := reflect.MakeSlice(src.Type(), src.Cap(), src.Cap())
-	view := ns.Slice3(0, src.Len(), src.Cap())
+	ns := reflect.MakeSlice(info.typ, c, c)
+	view := ns.Slice3(0, n, c)
 	fr.remember(key, view.Interface())
-	if elem := src.Type().Elem(); elem.Size() != 0 {
-		full := src.Slice(0, src.Cap())
-		if k := elem.Kind(); k >= reflect.Bool && k <= reflect.Complex128 {
+	if !info.elemSizeZero && c > 0 {
+		full := src.Slice(0, c)
+		if info.pureElem {
 			reflect.Copy(ns, full)
 		} else {
-			fr.copyElems(ns, full)
+			fr.copyElems(ns, full, info.elemInfo)
 		}
 	}
 	dst.Set(view)
 }
 
-func freezeScalar(k reflect.Kind) bool {
-	return (k >= reflect.Bool && k <= reflect.Complex128) || k == reflect.String
+func cloneCommonPureMapValue(v any) (any, bool) {
+	switch m := v.(type) {
+	case map[int]int:
+		return maps.Clone(m), true
+	case map[string]string:
+		return maps.Clone(m), true
+	case map[string]int:
+		return maps.Clone(m), true
+	case map[int]string:
+		return maps.Clone(m), true
+	case map[string]bool:
+		return maps.Clone(m), true
+	case map[int64]int64:
+		return maps.Clone(m), true
+	case map[uint64]uint64:
+		return maps.Clone(m), true
+	}
+	return nil, false
 }
 
-func (fr *Freezer) copyMap(dst, src reflect.Value) {
+func (fr *Freezer) copyMap(dst, src reflect.Value, info *freezeTypeInfo) {
 	src = readable(src)
 	if src.IsNil() {
 		dst.SetZero()
 		return
 	}
-	key := dynamicKey(src, 0, 0)
+	key := freezeKey{typ: info.ptrToken, ptr: src.UnsafePointer()}
 	if prev, ok := fr.visited[key]; ok {
 		dst.Set(reflect.ValueOf(prev))
 		return
 	}
+	if info.pureMap {
+		if cloned, ok := cloneCommonPureMapValue(src.Interface()); ok {
+			fr.remember(key, cloned)
+			dst.Set(reflect.ValueOf(cloned))
+			return
+		}
+	}
 	n := src.Len()
-	nm := reflect.MakeMapWithSize(src.Type(), n)
+	nm := reflect.MakeMapWithSize(info.typ, n)
 	fr.remember(key, nm.Interface())
-	kt, et := src.Type().Key(), src.Type().Elem()
+	if n == 0 {
+		dst.Set(nm)
+		return
+	}
 	iter := src.MapRange()
-	if n != 0 && freezeScalar(kt.Kind()) && freezeScalar(et.Kind()) {
-		nk, nv := reflect.New(kt).Elem(), reflect.New(et).Elem()
+	if info.pureMap {
+		nk, nv := reflect.New(info.keyInfo.typ).Elem(), reflect.New(info.elemInfo.typ).Elem()
 		for iter.Next() {
 			nk.SetIterKey(iter)
 			nv.SetIterValue(iter)
@@ -314,8 +519,8 @@ func (fr *Freezer) copyMap(dst, src reflect.Value) {
 		}
 	} else {
 		for iter.Next() {
-			nk := fr.copyStaged(kt, iter.Key())
-			nm.SetMapIndex(nk, fr.copyStaged(et, iter.Value()))
+			nk := fr.copyStaged(info.keyInfo, iter.Key())
+			nm.SetMapIndex(nk, fr.copyStaged(info.elemInfo, iter.Value()))
 		}
 	}
 	dst.Set(nm)

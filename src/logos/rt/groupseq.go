@@ -75,12 +75,14 @@ func GroupSeqUnordered[S, R any, D Discarder[R]](ctx context.Context, limit int,
 
 func GroupChan[S, R any, D Discarder[R]](ctx context.Context, limit int, src <-chan S, f func(context.Context, S) (R, bool, error)) iter.Seq2[R, error] {
 	s := newGroupStage[S, R, D](limit, f)
+	s.chanMode = true
 	return s.ranged(ctx, func() { s.fromChan(src) })
 }
 
 func GroupChanUnordered[S, R any, D Discarder[R]](ctx context.Context, limit int, src <-chan S, f func(context.Context, S) (R, bool, error)) iter.Seq2[R, error] {
 	s := newGroupStage[S, R, D](limit, f)
 	s.completion = true
+	s.chanMode = true
 	return s.ranged(ctx, func() { s.fromChan(src) })
 }
 
@@ -97,17 +99,18 @@ func GroupSeqStageUnordered[S, R any, D Discarder[R]](ctx context.Context, limit
 }
 
 func GroupChanStage[S, R any, D Discarder[R]](ctx context.Context, limit int, src <-chan S, f func(context.Context, S) (R, bool, bool, error)) iter.Seq2[R, error] {
-	s := &groupStage[S, R, D]{limit: limit, f: f}
+	s := &groupStage[S, R, D]{limit: limit, chanMode: true, f: f}
 	return s.ranged(ctx, func() { s.fromChan(src) })
 }
 
 func GroupChanStageUnordered[S, R any, D Discarder[R]](ctx context.Context, limit int, src <-chan S, f func(context.Context, S) (R, bool, bool, error)) iter.Seq2[R, error] {
-	s := &groupStage[S, R, D]{limit: limit, completion: true, f: f}
+	s := &groupStage[S, R, D]{limit: limit, completion: true, chanMode: true, f: f}
 	return s.ranged(ctx, func() { s.fromChan(src) })
 }
 
 type groupItem[R any] struct {
 	idx      int
+	slotKey  int
 	keep     bool
 	owned    bool
 	finished bool
@@ -123,8 +126,13 @@ type groupJob[S any] struct {
 type groupStage[S, R any, D Discarder[R]] struct {
 	limit      int
 	f          func(context.Context, S) (R, bool, bool, error)
+	f3         func(context.Context, S) (R, bool, error)
+	workerFn   func(context.Context) error
 	completion bool
+	chanMode   bool
 	failKnown  atomic.Bool
+	headReady  atomic.Bool
+	endedCache atomic.Bool
 
 	yield   func(R, error) bool
 	gdone   <-chan struct{}
@@ -146,8 +154,11 @@ type groupStage[S, R any, D Discarder[R]] struct {
 	jobs       []groupJob[S]
 	jhead      int
 	idle       int
+	waiting    bool
 	closed     bool
-	buf        map[int]groupItem[R]
+	ring       []groupItem[R]
+	rmask      int
+	buffered   int
 	failureIdx int
 	failureErr error
 	done       int
@@ -157,13 +168,16 @@ type groupStage[S, R any, D Discarder[R]] struct {
 
 func newGroupStage[S, R any, D Discarder[R]](limit int, f func(context.Context, S) (R, bool, error)) *groupStage[S, R, D] {
 	// Only the original three-result API uses ErrNotOwned as a control value.
-	return &groupStage[S, R, D]{limit: limit, f: func(ctx context.Context, v S) (R, bool, bool, error) {
-		r, keep, err := f(ctx, v)
-		if err == ErrNotOwned {
-			return r, keep, false, nil
-		}
-		return r, keep, true, err
-	}}
+	return &groupStage[S, R, D]{limit: limit, f3: f}
+}
+
+func initialStageRingSize(limit int) int {
+	target := min(max(limit, 1), 64)
+	n := 1
+	for n < target {
+		n *= 2
+	}
+	return n
 }
 
 func (s *groupStage[S, R, D]) ranged(ctx context.Context, drive func()) iter.Seq2[R, error] {
@@ -197,18 +211,31 @@ func (s *groupStage[S, R, D]) start(ctx context.Context, yield func(R, error) bo
 	s.sdone = segCtx.Done()
 	s.wake = make(chan struct{}, 1)
 	s.cond.L = &s.mu
-	s.buf = make(map[int]groupItem[R])
+	s.workerFn = s.work
+	initCap := initialStageRingSize(s.limit)
+	s.ring = make([]groupItem[R], initCap)
+	s.rmask = initCap - 1
+	s.jobs = make([]groupJob[S], 0, initCap)
 }
 
-func (s *groupStage[S, R, D]) ended() bool {
+func chanClosed(ch <-chan struct{}) bool {
 	select {
-	case <-s.gdone:
-		return true
-	case <-s.pdone:
+	case <-ch:
 		return true
 	default:
 		return false
 	}
+}
+
+func (s *groupStage[S, R, D]) ended() bool {
+	if s.endedCache.Load() {
+		return true
+	}
+	if chanClosed(s.gdone) || (s.pdone != nil && chanClosed(s.pdone)) {
+		s.endedCache.Store(true)
+		return true
+	}
+	return false
 }
 
 func (s *groupStage[S, R, D]) live() bool {
@@ -220,6 +247,13 @@ func (s *groupStage[S, R, D]) live() bool {
 
 func (s *groupStage[S, R, D]) pulling() bool {
 	return s.live() && !s.failKnown.Load()
+}
+
+func (s *groupStage[S, R, D]) notifyWake() {
+	select {
+	case s.wake <- struct{}{}:
+	default:
+	}
 }
 
 func (s *groupStage[S, R, D]) fromSeq(src iter.Seq[S]) {
@@ -257,6 +291,18 @@ func (s *groupStage[S, R, D]) fromChan(src <-chan S) {
 	}
 }
 
+func (s *groupStage[S, R, D]) shouldWait(stopOnFail bool) bool {
+	s.mu.Lock()
+	ready := s.buffered > 0 && s.ring[s.next&s.rmask].finished
+	if ready || (stopOnFail && s.failKnown.Load()) || !s.live() {
+		s.mu.Unlock()
+		return false
+	}
+	s.waiting = true
+	s.mu.Unlock()
+	return true
+}
+
 func (s *groupStage[S, R, D]) slot() bool {
 	for {
 		s.flush()
@@ -266,7 +312,9 @@ func (s *groupStage[S, R, D]) slot() bool {
 		if s.held < s.limit {
 			return true
 		}
-		s.await()
+		if s.shouldWait(true) {
+			s.await()
+		}
 	}
 }
 
@@ -276,11 +324,20 @@ func (s *groupStage[S, R, D]) drain() {
 		if s.held == 0 || !s.live() {
 			return
 		}
-		s.await()
+		if s.shouldWait(false) {
+			s.await()
+		}
 	}
 }
 
 func (s *groupStage[S, R, D]) await() {
+	if s.pdone == nil {
+		select {
+		case <-s.wake:
+		case <-s.gdone:
+		}
+		return
+	}
 	select {
 	case <-s.wake:
 	case <-s.gdone:
@@ -294,13 +351,12 @@ func (s *groupStage[S, R, D]) spawn(v S) {
 	s.held++
 	if !s.enqueue(groupJob[S]{idx: idx, v: v}) && s.started < s.limit {
 		s.started++
-		s.g.Go(s.work)
+		s.g.Go(s.workerFn)
 	}
 }
 
 func (s *groupStage[S, R, D]) enqueue(j groupJob[S]) bool {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	if len(s.jobs) == cap(s.jobs) && s.jhead > 0 {
 		n := copy(s.jobs, s.jobs[s.jhead:])
 		clear(s.jobs[n:])
@@ -308,63 +364,100 @@ func (s *groupStage[S, R, D]) enqueue(j groupJob[S]) bool {
 	}
 	s.jobs = append(s.jobs, j)
 	if s.idle == 0 {
+		s.mu.Unlock()
 		return false
 	}
 	s.idle--
+	s.mu.Unlock()
 	s.cond.Signal()
 	return true
 }
 
 func (s *groupStage[S, R, D]) work(ctx context.Context) error {
-	for {
-		j, ok := s.take()
-		if !ok {
-			return nil
+	curIdx := 0
+	goexiting := false
+	defer func() {
+		if goexiting {
+			it := groupItem[R]{
+				idx: curIdx,
+				err: errors.New("logos: group stage callback called runtime.Goexit"),
+			}
+			s.publishFailure(&it)
 		}
-		it := s.call(ctx, j)
+	}()
+	j, ok := s.take()
+	for ok {
+		curIdx = j.idx
+		goexiting = true
+		it := s.callWithFlag(ctx, j, &goexiting)
+		goexiting = false
 		if it.err != nil && s.completion {
+			s.failKnown.Store(true)
+			s.notifyWake()
 			return it.err
 		}
 		if !it.finished {
-			s.finish(it)
+			j, ok = s.finishAndTake(it)
+		} else {
+			j, ok = s.take()
 		}
 	}
+	return nil
 }
 
-func (s *groupStage[S, R, D]) call(ctx context.Context, j groupJob[S]) (it groupItem[R]) {
-	it.idx = j.idx
-	returned, recovered, closePanicked := false, false, false
+func (s *groupStage[S, R, D]) invoke(ctx context.Context, v S) (r R, keep, owned bool, err error) {
+	if s.f3 != nil {
+		r, keep, err = s.f3(ctx, v)
+		if err == ErrNotOwned {
+			return r, keep, false, nil
+		}
+		return r, keep, true, err
+	}
+	return s.f(ctx, v)
+}
+
+func (s *groupStage[S, R, D]) call(ctx context.Context, j groupJob[S]) groupItem[R] {
+	goexiting := true
 	defer func() {
-		if returned || recovered || closePanicked || it.finished {
+		if goexiting {
+			it := groupItem[R]{
+				idx: j.idx,
+				err: errors.New("logos: group stage callback called runtime.Goexit"),
+			}
+			s.publishFailure(&it)
+		}
+	}()
+	it := s.callWithFlag(ctx, j, &goexiting)
+	goexiting = false
+	return it
+}
+
+func (s *groupStage[S, R, D]) callWithFlag(ctx context.Context, j groupJob[S], goexiting *bool) (it groupItem[R]) {
+	it.idx = j.idx
+	returned := false
+	defer func() {
+		if returned {
 			return
 		}
-		it.err = errors.New("logos: group stage callback called runtime.Goexit")
-		s.publishFailure(&it)
-	}()
-	func() {
-		defer func() {
-			if returned {
-				return
+		switch p := recover().(type) {
+		case stageClosePanic:
+			*goexiting = false
+			s.mu.Lock()
+			s.closePanic = p.value
+			s.mu.Unlock()
+			it.owned = false
+			s.cancel()
+			s.notifyWake()
+		default:
+			it.err = &PanicError{Value: p, Stack: stackTrace()}
+			if p != nil {
+				*goexiting = false
+				s.publishFailure(&it)
 			}
-			switch p := recover().(type) {
-			case stageClosePanic:
-				s.mu.Lock()
-				s.closePanic = p.value
-				s.mu.Unlock()
-				it.owned = false
-				closePanicked = true
-				s.cancel()
-			default:
-				it.err = &PanicError{Value: p, Stack: stackTrace()}
-				if p != nil {
-					s.publishFailure(&it)
-				}
-			}
-		}()
-		it.r, it.keep, it.owned, it.err = s.f(ctx, j.v)
-		returned = true
+		}
 	}()
-	recovered = !returned
+	it.r, it.keep, it.owned, it.err = s.invoke(ctx, j.v)
+	returned = true
 	return it
 }
 
@@ -373,14 +466,23 @@ func (s *groupStage[S, R, D]) publishFailure(it *groupItem[R]) {
 	if s.completion {
 		s.failKnown.Store(true)
 		s.g.fail(it.err)
+		s.notifyWake()
 	} else {
 		s.finish(*it)
 	}
 }
 
-func (s *groupStage[S, R, D]) take() (groupJob[S], bool) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+func (s *groupStage[S, R, D]) popJobLocked() groupJob[S] {
+	j := s.jobs[s.jhead]
+	s.jobs[s.jhead] = groupJob[S]{}
+	s.jhead++
+	if s.jhead == len(s.jobs) {
+		s.jobs, s.jhead = s.jobs[:0], 0
+	}
+	return j
+}
+
+func (s *groupStage[S, R, D]) takeLocked() (groupJob[S], bool) {
 	for s.jhead == len(s.jobs) && !s.closed {
 		s.idle++
 		s.cond.Wait()
@@ -388,25 +490,41 @@ func (s *groupStage[S, R, D]) take() (groupJob[S], bool) {
 	if s.jhead == len(s.jobs) {
 		return groupJob[S]{}, false
 	}
-	j := s.jobs[s.jhead]
-	s.jobs[s.jhead] = groupJob[S]{}
-	s.jhead++
-	if s.jhead == len(s.jobs) {
-		s.jobs, s.jhead = s.jobs[:0], 0
-	}
-	return j, true
+	return s.popJobLocked(), true
+}
+
+func (s *groupStage[S, R, D]) take() (groupJob[S], bool) {
+	s.mu.Lock()
+	j, ok := s.takeLocked()
+	s.mu.Unlock()
+	return j, ok
 }
 
 func (s *groupStage[S, R, D]) stopWorkers() {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	s.closed = true
+	s.mu.Unlock()
 	s.cond.Broadcast()
 }
 
-func (s *groupStage[S, R, D]) finish(it groupItem[R]) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+func (s *groupStage[S, R, D]) growRingLocked(need int) {
+	n := max(len(s.ring)*2, 1)
+	for n < need {
+		n *= 2
+	}
+	nextRing := make([]groupItem[R], n)
+	mask := n - 1
+	for i := range s.ring {
+		if s.ring[i].finished {
+			k := s.ring[i].slotKey
+			nextRing[k&mask] = s.ring[i]
+		}
+	}
+	s.ring = nextRing
+	s.rmask = mask
+}
+
+func (s *groupStage[S, R, D]) finishLocked(it groupItem[R]) bool {
 	if it.err != nil {
 		if s.failureErr == nil || it.idx < s.failureIdx {
 			if !s.ended() {
@@ -420,29 +538,79 @@ func (s *groupStage[S, R, D]) finish(it groupItem[R]) {
 		key = s.done
 	}
 	s.done++
-	s.buf[key] = it
-	select {
-	case s.wake <- struct{}{}:
-	default:
+	if key-s.next >= len(s.ring) {
+		s.growRingLocked(key - s.next + 1)
 	}
+	it.slotKey = key
+	it.finished = true
+	s.ring[key&s.rmask] = it
+	s.buffered++
+	if key == s.next {
+		s.headReady.Store(true)
+	}
+	if (key == s.next || it.err != nil) && (s.chanMode || s.waiting) {
+		s.waiting = false
+		return true
+	}
+	return false
+}
+
+func (s *groupStage[S, R, D]) finish(it groupItem[R]) {
+	s.mu.Lock()
+	needWake := s.finishLocked(it)
+	s.mu.Unlock()
+	if needWake {
+		s.notifyWake()
+	}
+}
+
+func (s *groupStage[S, R, D]) finishAndTake(it groupItem[R]) (groupJob[S], bool) {
+	s.mu.Lock()
+	needWake := s.finishLocked(it)
+	if s.jhead < len(s.jobs) {
+		j := s.popJobLocked()
+		s.mu.Unlock()
+		if needWake {
+			s.notifyWake()
+		}
+		return j, true
+	}
+	if needWake {
+		s.notifyWake()
+	}
+	j, ok := s.takeLocked()
+	s.mu.Unlock()
+	return j, ok
 }
 
 func (s *groupStage[S, R, D]) pop() (groupItem[R], bool) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	if !s.live() {
+		s.mu.Unlock()
 		return groupItem[R]{}, false
 	}
-	it, ok := s.buf[s.next]
-	if ok {
-		delete(s.buf, s.next)
-		s.next++
+	if s.buffered == 0 {
+		s.headReady.Store(false)
+		s.mu.Unlock()
+		return groupItem[R]{}, false
 	}
-	return it, ok
+	slot := &s.ring[s.next&s.rmask]
+	if !slot.finished {
+		s.headReady.Store(false)
+		s.mu.Unlock()
+		return groupItem[R]{}, false
+	}
+	it := *slot
+	*slot = groupItem[R]{}
+	s.next++
+	s.buffered--
+	s.headReady.Store(s.buffered > 0 && s.ring[s.next&s.rmask].finished)
+	s.mu.Unlock()
+	return it, true
 }
 
 func (s *groupStage[S, R, D]) flush() {
-	for s.held != 0 {
+	for s.held != 0 && s.headReady.Load() {
 		it, ok := s.pop()
 		if !ok {
 			return
@@ -500,12 +668,21 @@ func (s *groupStage[S, R, D]) join() error {
 }
 
 func (s *groupStage[S, R, D]) abandon() {
-	lost := make([]groupItem[R], 0, len(s.buf))
-	for _, it := range s.buf {
-		if it.err == nil && it.owned {
+	if s.buffered == 0 {
+		s.ring = nil
+		s.workerFn = nil
+		return
+	}
+	lost := make([]groupItem[R], 0, s.buffered)
+	for i := range s.ring {
+		it := s.ring[i]
+		if it.finished && it.err == nil && it.owned {
 			lost = append(lost, it)
 		}
 	}
+	s.ring = nil
+	s.workerFn = nil
+	s.buffered = 0
 	slices.SortFunc(lost, func(a, b groupItem[R]) int { return cmp.Compare(b.idx, a.idx) })
 	s.discardAll(lost)
 }

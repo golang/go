@@ -438,8 +438,8 @@ func TestGroupSeqUnorderedPanicReportedWithoutBuffering(t *testing.T) {
 	if !ok || pe.Value != "kapow" {
 		t.Fatalf("call err = %v (%T), want *PanicError holding kapow", it.err, it.err)
 	}
-	if len(s.buf) != 0 {
-		t.Fatalf("unordered panic buffered in %d items, want reported directly to the group", len(s.buf))
+	if s.buffered != 0 {
+		t.Fatalf("unordered panic buffered in %d items, want reported directly to the group", s.buffered)
 	}
 	if err := s.join(); err != pe {
 		t.Fatalf("join err = %v, want the reported panic %v", err, pe)
