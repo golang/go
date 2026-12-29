@@ -131,6 +131,9 @@ func (w *Writer) Close() error {
 			}
 			sb := writeBuf(buf[2:])
 			sb.uint16(size)
+			if len(h.Extra)+4+int(size) > uint16max {
+				return errLongExtra
+			}
 			h.Extra = append(h.Extra, buf[:4+size]...)
 		}
 
@@ -447,6 +450,10 @@ func writeHeader(w io.Writer, h *header) error {
 		b.uint16(16) // size of Zip64 extra field data
 		b.uint64(h.UncompressedSize64)
 		b.uint64(h.CompressedSize64)
+	}
+
+	if len(h.Extra)+len(zip64ExtraInfo) > maxUint16 {
+		return errLongExtra
 	}
 
 	var buf [fileHeaderLen]byte
