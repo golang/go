@@ -713,6 +713,27 @@ func TestNoFixedSize(t *testing.T) {
 	}
 }
 
+func TestNilData(t *testing.T) {
+	for _, enc := range encoders {
+		t.Run(enc.name, func(t *testing.T) {
+			_, err := enc.fn(LittleEndian, nil)
+			want := fmt.Sprintf("binary.%s: some values are not fixed-sized in type <nil>", enc.name)
+			if err == nil || err.Error() != want {
+				t.Fatalf("got %v, want %q", err, want)
+			}
+		})
+	}
+	for _, dec := range decoders {
+		t.Run(dec.name, func(t *testing.T) {
+			err := dec.fn(LittleEndian, nil, make([]byte, 8))
+			want := fmt.Sprintf("binary.%s: invalid type <nil>", dec.name)
+			if err == nil || err.Error() != want {
+				t.Fatalf("got %v, want %q", err, want)
+			}
+		})
+	}
+}
+
 func TestAppendAllocs(t *testing.T) {
 	if asan.Enabled {
 		t.Skip("test allocates more with -asan; see #70079")

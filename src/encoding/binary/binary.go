@@ -279,7 +279,7 @@ func Read(r io.Reader, order ByteOrder, data any) error {
 		size = dataSize(v)
 	}
 	if size < 0 {
-		return errors.New("binary.Read: invalid type " + reflect.TypeOf(data).String())
+		return errors.New("binary.Read: invalid type " + typeString(data))
 	}
 
 	d := &decoder{order: order, buf: make([]byte, size)}
@@ -316,7 +316,7 @@ func Decode(buf []byte, order ByteOrder, data any) (int, error) {
 		size = dataSize(v)
 	}
 	if size < 0 {
-		return 0, errors.New("binary.Decode: invalid type " + reflect.TypeOf(data).String())
+		return 0, errors.New("binary.Decode: invalid type " + typeString(data))
 	}
 
 	if len(buf) < size {
@@ -423,7 +423,7 @@ func Write(w io.Writer, order ByteOrder, data any) error {
 	v := reflect.Indirect(reflect.ValueOf(data))
 	size := dataSize(v)
 	if size < 0 {
-		return errors.New("binary.Write: some values are not fixed-sized in type " + reflect.TypeOf(data).String())
+		return errors.New("binary.Write: some values are not fixed-sized in type " + typeString(data))
 	}
 
 	buf := make([]byte, size)
@@ -452,7 +452,7 @@ func Encode(buf []byte, order ByteOrder, data any) (int, error) {
 	v := reflect.Indirect(reflect.ValueOf(data))
 	size := dataSize(v)
 	if size < 0 {
-		return 0, errors.New("binary.Encode: some values are not fixed-sized in type " + reflect.TypeOf(data).String())
+		return 0, errors.New("binary.Encode: some values are not fixed-sized in type " + typeString(data))
 	}
 
 	if len(buf) < size {
@@ -479,7 +479,7 @@ func Append(buf []byte, order ByteOrder, data any) ([]byte, error) {
 	v := reflect.Indirect(reflect.ValueOf(data))
 	size := dataSize(v)
 	if size < 0 {
-		return nil, errors.New("binary.Append: some values are not fixed-sized in type " + reflect.TypeOf(data).String())
+		return nil, errors.New("binary.Append: some values are not fixed-sized in type " + typeString(data))
 	}
 
 	buf, pos := ensure(buf, size)
@@ -982,6 +982,13 @@ func (e *encoder) skip(v reflect.Value) {
 	n := dataSize(v)
 	clear(e.buf[e.offset : e.offset+n])
 	e.offset += n
+}
+
+func typeString(data any) string {
+	if data == nil {
+		return "<nil>"
+	}
+	return reflect.TypeOf(data).String()
 }
 
 // intDataSize returns the size of the data required to represent the data when encoded,
