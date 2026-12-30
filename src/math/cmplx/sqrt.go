@@ -69,12 +69,15 @@ func Sqrt(x complex128) complex128 {
 		return complex(math.Inf(1.0), imag(x))
 	}
 	if real(x) == 0 {
-		if imag(x) < 0 {
-			r := math.Sqrt(-0.5 * imag(x))
-			return complex(r, -r)
+		// Sqrt(±iy) = sqrt(y/2) ± i·sqrt(y/2) for y > 0.
+		// Rescale small y so that halving a subnormal y is exact.
+		y, scale := math.Abs(imag(x)), 1.0
+		if y < 1 {
+			y *= 1.8014398509481984e16      // 2**54
+			scale = 7.450580596923828125e-9 // 2**-27
 		}
-		r := math.Sqrt(0.5 * imag(x))
-		return complex(r, r)
+		r := scale * math.Sqrt(0.5*y)
+		return complex(r, math.Copysign(r, imag(x)))
 	}
 	a := real(x)
 	b := imag(x)

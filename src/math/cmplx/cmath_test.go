@@ -1418,6 +1418,27 @@ func TestSqrt(t *testing.T) {
 		}
 	}
 }
+
+func TestSqrtSubnormalImag(t *testing.T) {
+	// Sqrt(±iy) = sqrt(y/2) ± i·sqrt(y/2) for y > 0. Halving a
+	// subnormal y must not round away its low bit.
+	for _, tt := range []struct {
+		y, want float64 // want = sqrt(y/2), correctly rounded
+	}{
+		{0x1p-1074, 1.5717277847026288e-162}, // smallest subnormal
+		{0x3p-1074, 2.7223123787726303e-162},
+		{0x5p-1074, 3.514490168720232e-162},
+		{0x0.fffffffffffffp-1022, 1.0547686614862998e-154}, // largest subnormal
+	} {
+		for _, y := range []float64{tt.y, -tt.y} {
+			x := complex(0, y)
+			if got, want := Sqrt(x), complex(tt.want, math.Copysign(tt.want, y)); got != want {
+				t.Errorf("Sqrt(%g) = %g, want %g", x, got, want)
+			}
+		}
+	}
+}
+
 func TestTan(t *testing.T) {
 	for i := 0; i < len(vc); i++ {
 		if f := Tan(vc[i]); !cSoclose(tan[i], f, 3e-15) {
