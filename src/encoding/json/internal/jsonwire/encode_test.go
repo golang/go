@@ -25,6 +25,16 @@ import (
 	"encoding/json/internal/jsonflags"
 )
 
+func TestIsSimpleASCII(t *testing.T) {
+	for i := range 256 {
+		c := byte(i)
+		want := c >= ' ' && c < 0x80 && !strings.ContainsRune(`"\<>&`, rune(c))
+		if got := isSimpleASCII(c); got != want {
+			t.Errorf("isSimpleASCII(%#02x) = %t, want %t", c, got, want)
+		}
+	}
+}
+
 func TestAppendQuote(t *testing.T) {
 	tests := []struct {
 		in          string
