@@ -248,6 +248,31 @@ func TestEscape(t *testing.T) {
 			"<script type=\"\">\"\\u003cHello\\u003e\"</script>",
 		},
 		{
+			"scriptTypeEntity",
+			"<script type=\"text&#47;javascript\">{{.H}}</script>",
+			"<script type=\"text&#47;javascript\">\"\\u003cHello\\u003e\"</script>",
+		},
+		{
+			"scriptTypeActionPrefix",
+			"<script type=\"{{\"text/java\"}}script\">{{.H}}</script>",
+			"<script type=\"text/javascript\">\"\\u003cHello\\u003e\"</script>",
+		},
+		{
+			"scriptTypeBranchPrefix",
+			"<script type=\"{{if .T}}text/{{end}}javascript\">{{.H}}</script>",
+			"<script type=\"text/javascript\">\"\\u003cHello\\u003e\"</script>",
+		},
+		{
+			"scriptTypeBranchMiddle",
+			"<script type=\"text/{{if .T}}java{{end}}script\">{{.H}}</script>",
+			"<script type=\"text/javascript\">\"\\u003cHello\\u003e\"</script>",
+		},
+		{
+			"scriptTypeActionNotJS",
+			"<script type=\"text/{{\"x\"}}-template\">{{.H}}</script>",
+			"<script type=\"text/x-template\">&lt;Hello&gt;</script>",
+		},
+		{
 			"jsObjValueNotOverEscaped",
 			"<button onclick='alert({{.A | html}})'>",
 			`<button onclick='alert([&#34;\u003ca\u003e&#34;,&#34;\u003cb\u003e&#34;])'>`,
