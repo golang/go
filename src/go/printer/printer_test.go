@@ -1085,3 +1085,32 @@ func _() (T, *T) {
 		t.Fatalf("got:\n%s\nwant:\n%s\n", got, want)
 	}
 }
+
+// TestPosFor checks that posFor returns the same position as the file
+// set, no matter which position it looked up before.
+func TestPosFor(t *testing.T) {
+	fset := token.NewFileSet()
+	list := []token.Pos{token.NoPos}
+	for _, lines := range [][]int{{0, 2, 5, 6}, {0}, {}, {2, 4}} {
+		f := fset.AddFile("a.go", -1, 8)
+		if !f.SetLines(lines) {
+			t.Fatalf("SetLines(%v) failed", lines)
+		}
+		f.AddLineInfo(3, "b.go", 10) // must be ignored
+		for pos := f.Pos(0); pos <= f.End(); pos++ {
+			list = append(list, pos)
+		}
+	}
+	list = append(list, list[len(list)-1]+1) // not in any file
+
+	p := newPrinter(new(Config), fset, nil)
+	for _, prev := range list {
+		for _, pos := range list {
+			want := fset.PositionFor(pos, false)
+			p.posFor(prev)
+			if got := p.posFor(pos); got != want {
+				t.Errorf("after %d: posFor(%d) = %#v, want %#v", prev, pos, got, want)
+			}
+		}
+	}
+}

@@ -92,9 +92,10 @@ type printer struct {
 	// Cache of already computed node sizes.
 	nodeSizes map[ast.Node]int
 
-	// Cache of most recently computed line position.
-	cachedPos  token.Pos
-	cachedLine int // line corresponding to cachedPos
+	// Cache of the line of the most recently computed position.
+	// Most lookups are for the same line as the lookup before.
+	lineBeg, lineEnd token.Pos      // the line is the range [lineBeg, lineEnd)
+	linePos          token.Position // position of lineBeg
 }
 
 func (p *printer) internalError(msg ...any) {
@@ -182,17 +183,34 @@ func (p *printer) linesFrom(line int) int {
 	return p.out.Line - line
 }
 
+// posFor returns the absolute position for pos.
 func (p *printer) posFor(pos token.Pos) token.Position {
-	// not used frequently enough to cache entire token.Position
-	return p.fset.PositionFor(pos, false /* absolute position */)
+	if pos < p.lineBeg || p.lineEnd <= pos {
+		f := p.fset.File(pos)
+		if f == nil {
+			return token.Position{}
+		}
+		posn := f.PositionFor(pos, false /* absolute position */)
+		if posn.Line < 1 {
+			return posn // pos is before the first line in f's line table
+		}
+		p.lineBeg = pos - token.Pos(posn.Column-1)
+		p.lineEnd = f.End() + 1 // f.End() is on the last line
+		if lines := f.Lines(); posn.Line < len(lines) {
+			p.lineEnd = f.Pos(lines[posn.Line])
+		}
+		p.linePos = posn
+		p.linePos.Offset -= posn.Column - 1
+	}
+	posn := p.linePos
+	posn.Offset += int(pos - p.lineBeg)
+	posn.Column = int(pos-p.lineBeg) + 1
+	return posn
 }
 
+// lineFor returns the absolute line for pos.
 func (p *printer) lineFor(pos token.Pos) int {
-	if pos != p.cachedPos {
-		p.cachedPos = pos
-		p.cachedLine = p.fset.PositionFor(pos, false /* absolute position */).Line
-	}
-	return p.cachedLine
+	return p.posFor(pos).Line
 }
 
 // writeLineDirective writes a //line directive if necessary.
@@ -1344,7 +1362,6 @@ func newPrinter(cfg *Config, fset *token.FileSet, nodeSizes map[ast.Node]int) *p
 		out:       token.Position{Line: 1, Column: 1},
 		wsbuf:     p.wsbuf[:0],
 		nodeSizes: nodeSizes,
-		cachedPos: -1,
 		output:    p.output[:0],
 	}
 	return p
