@@ -43,7 +43,7 @@ const (
 )
 
 func dumpexport() {
-	if base.Flag.LinkObj == "" {
+	if base.Flag.LinkObj == "" && !base.Flag.ExportOnly {
 		return
 	}
 	dumpobj1(base.Flag.LowerO, modeCompilerObj)

@@ -101,6 +101,7 @@ type CmdFlags struct {
 	Dynlink            *bool        "help:\"support references to Go symbols defined in other shared libraries\"" // &Ctxt.Flag_dynlink, set below
 	EmbedCfg           func(string) "help:\"read go:embed configuration from `file`\""
 	Env                func(string) "help:\"add `definition` of the form key=value to environment\""
+	ExportOnly         bool         "help:\"write only the compiler-specific object to the -o file and exit\""
 	ExportPipe         string       "help:\"write a byte to named `pipe` once the export data has been written\""
 	GenDwarfInl        int          "help:\"generate DWARF inline info records\"" // 0=disabled, 1=funcs, 2=funcs+formals/locals
 	GoVersion          string       "help:\"required version of the runtime\""
@@ -362,6 +363,9 @@ func ParseFlags() {
 
 	if Flag.LowerC < 1 {
 		log.Fatalf("-c must be at least 1, got %d", Flag.LowerC)
+	}
+	if Flag.ExportOnly && (Flag.LinkObj != "" || Flag.AsmHdr != "" || Flag.ExportPipe != "") {
+		log.Fatalf("-exportonly cannot be combined with -linkobj, -asmhdr or -exportpipe")
 	}
 	if Flag.ExportPipe != "" && Flag.LinkObj == "" {
 		log.Fatalf("-exportpipe requires -linkobj")

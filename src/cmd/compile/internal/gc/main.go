@@ -318,6 +318,10 @@ func Main(archInit func(*ssagen.ArchInfo)) {
 
 	base.Timer.Start("fe", "dumpexport")
 	dumpexport()
+	if base.Flag.ExportOnly {
+		finish()
+		return
+	}
 
 	reflectdata.WriteBasicTypes()
 
@@ -409,6 +413,11 @@ func Main(archInit func(*ssagen.ArchInfo)) {
 		base.Fatalf("%d uncompiled functions", len(compilequeue))
 	}
 
+	finish()
+}
+
+// finish reports errors and writes the remaining diagnostic outputs.
+func finish() {
 	logopt.FlushLoggedOpts(base.Ctxt, base.Ctxt.Pkgpath)
 	base.ExitIfErrors()
 
