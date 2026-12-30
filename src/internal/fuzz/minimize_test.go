@@ -179,3 +179,28 @@ func TestMinimizeFlaky(t *testing.T) {
 		t.Errorf("count: got %d, want 1", count)
 	}
 }
+
+// TestMinimizeSharedMem checks that shared memory holds the candidate that
+// is being run. If the worker dies while minimizing, the coordinator reads
+// the failing input back from there.
+func TestMinimizeSharedMem(t *testing.T) {
+	const orig = "A000000000000000000000000000000Z"
+	mem := &sharedMem{region: make([]byte, 1024)}
+	mem.setValue(marshalCorpusFile(orig))
+
+	ws := &workerServer{
+		fuzzFn: func(e CorpusEntry) (time.Duration, error) {
+			s := e.Values[0].(string)
+			if s == orig {
+				// Only the original input fails, so no candidate is
+				// accepted and minimizeBytes goes through all its phases.
+				return 0, errors.New("bad")
+			}
+			if got := string(mem.valueCopy()); got != s {
+				t.Fatalf("running %q, shared memory holds %q", s, got)
+			}
+			return 0, nil
+		},
+	}
+	ws.minimizeInput(context.Background(), []any{orig}, mem, minimizeArgs{})
+}

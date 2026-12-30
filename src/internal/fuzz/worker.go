@@ -888,8 +888,8 @@ func (ws *workerServer) minimizeInput(ctx context.Context, vals []any, mem *shar
 		default:
 			panic("impossible")
 		}
-		copy(*bPtr, candidate)
 		*bPtr = (*bPtr)[:len(candidate)]
+		copy(*bPtr, candidate)
 		mem.setValueLen(len(candidate))
 		*count++
 		_, err := ws.fuzzFn(CorpusEntry{Values: vals})
