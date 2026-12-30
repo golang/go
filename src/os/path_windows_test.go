@@ -220,6 +220,41 @@ func TestMkdirAllVolumeNameAtRoot(t *testing.T) {
 	testMkdirAllAtRoot(t, volName)
 }
 
+func TestRemoveAllVolumeNameAtRoot(t *testing.T) {
+	if testenv.Builder() == "" {
+		t.Skipf("skipping non-hermetic test outside of Go builders")
+	}
+
+	vol, err := syscall.UTF16PtrFromString(filepath.VolumeName(t.TempDir()) + `\`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const maxVolNameLen = 50
+	var buf [maxVolNameLen]uint16
+	err = windows.GetVolumeNameForVolumeMountPoint(vol, &buf[0], maxVolNameLen)
+	if err != nil {
+		t.Fatal(err)
+	}
+	volName := syscall.UTF16ToString(buf[:])
+
+	// RemoveAll must remove a non-empty directory directly under
+	// a \\?\Volume{...}\ root.
+	path := filepath.Join(volName, fmt.Sprintf("%s-%d", t.Name(), os.Getpid()))
+	if err := os.MkdirAll(filepath.Join(path, "sub"), 0777); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(path) })
+	if err := os.WriteFile(filepath.Join(path, "sub", "file"), nil, 0666); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(path); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(path); !os.IsNotExist(err) {
+		t.Fatalf("Lstat(%q) after RemoveAll = %v, want IsNotExist", path, err)
+	}
+}
+
 func TestRemoveAllLongPathRelative(t *testing.T) {
 	// Test that RemoveAll doesn't hang with long relative paths.
 	// See go.dev/issue/36375.
