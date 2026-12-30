@@ -563,8 +563,16 @@ func (r *importReader) obj(pkg *types.Package, name string) {
 		if tag == genericAliasTag {
 			tparams = r.tparamList()
 		}
+		rhs := r.typ()
+		// Decoding rhs may have declared this alias already, through a
+		// reference back to it, for example from a method of the aliased
+		// type (go.dev/issue/84178). That alias owns the type parameters,
+		// so keep it.
+		if pkg.Scope().Lookup(name) != nil {
+			return
+		}
 		obj := types.NewTypeName(pos, pkg, name, nil)
-		types.NewAlias(obj, r.typ()).SetTypeParams(tparams)
+		types.NewAlias(obj, rhs).SetTypeParams(tparams)
 		markBlack(obj) // workaround for golang/go#69912
 		r.declare(obj)
 
