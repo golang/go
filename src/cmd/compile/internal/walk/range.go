@@ -136,7 +136,9 @@ func (w *walkState) walkRange(nrange *ir.RangeStmt) ir.Node {
 		}
 
 		// for v1, v2 := range ha { body }
-		if cheapComputableIndex(elem.Size()) {
+		// For a nil p of type *[0]T, the slice p[:] below would panic
+		// even though the loop never accesses an element.
+		if cheapComputableIndex(elem.Size()) || (t.IsPtr() && t.Elem().NumElem() == 0) {
 			// v1, v2 = hv1, ha[hv1]
 			tmp := ir.NewIndexExpr(base.Pos, ha, hv1)
 			tmp.SetBounded(true)
