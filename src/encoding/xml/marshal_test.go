@@ -2381,6 +2381,33 @@ func TestProcInstEncodeToken(t *testing.T) {
 	}
 }
 
+func TestProcInstEncodeTokenAfterFlush(t *testing.T) {
+	var buf bytes.Buffer
+	enc := NewEncoder(&buf)
+	if err := enc.EncodeToken(CharData("hi")); err != nil {
+		t.Fatalf("EncodeToken CharData: %v", err)
+	}
+	if err := enc.Flush(); err != nil {
+		t.Fatalf("Flush: %v", err)
+	}
+	if err := enc.EncodeToken(ProcInst{"xml", []byte(`version="1.0"`)}); err == nil {
+		t.Fatal("EncodeToken xml target after Flush succeeded, want error")
+	}
+
+	// Encode flushes, so the declaration is also not the first token.
+	type encoded struct {
+		A string
+	}
+	var buf2 bytes.Buffer
+	enc2 := NewEncoder(&buf2)
+	if err := enc2.Encode(encoded{A: "x"}); err != nil {
+		t.Fatalf("Encode: %v", err)
+	}
+	if err := enc2.EncodeToken(ProcInst{"xml", []byte(`version="1.0"`)}); err == nil {
+		t.Fatal("EncodeToken xml target after Encode succeeded, want error")
+	}
+}
+
 func TestDecodeEncode(t *testing.T) {
 	var in, out bytes.Buffer
 	in.WriteString(`<?xml version="1.0" encoding="UTF-8"?>
