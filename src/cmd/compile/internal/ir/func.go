@@ -617,6 +617,16 @@ func IsFuncPCIntrinsic(n *CallExpr) bool {
 		fn.Pkg.Path == "internal/abi"
 }
 
+// IsDeferRangeFunc reports whether n is a call to runtime.deferrangefunc,
+// which attaches defers from a range-over-func body to the current frame.
+func IsDeferRangeFunc(n *CallExpr) bool {
+	if n.Op() != OCALLFUNC {
+		return false
+	}
+	fn := StaticCalleeName(StaticValue(n.Fun))
+	return fn != nil && fn.Sym().Pkg == Pkgs.Runtime && fn.Sym().Name == "deferrangefunc"
+}
+
 // IsIfaceOfFunc inspects whether n is an interface conversion from a direct
 // reference of a func. If so, it returns referenced Func; otherwise nil.
 //

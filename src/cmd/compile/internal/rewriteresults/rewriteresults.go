@@ -40,6 +40,10 @@ func rewrite(fn *ir.Func) {
 			if n.Op() == ir.ODEFER {
 				hasDefer = true
 			}
+		case *ir.CallExpr:
+			if ir.IsDeferRangeFunc(n) {
+				hasDefer = true
+			}
 		}
 	})
 	if hasDefer || len(returns) == 0 {

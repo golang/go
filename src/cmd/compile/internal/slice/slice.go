@@ -390,6 +390,11 @@ func analyze(fn *ir.Func) {
 			}
 		case ir.OCALLFUNC:
 			n := n.(*ir.CallExpr)
+			if ir.IsDeferRangeFunc(n) {
+				for _, x := range namedRets {
+					x.Opt = nil
+				}
+			}
 			for idx, arg := range n.Args {
 				if i := tracking(arg); i != nil {
 					if !argLeak(n, idx) {
