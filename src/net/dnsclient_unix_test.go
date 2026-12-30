@@ -701,6 +701,59 @@ func TestGoLookupIPOrderFallbackToFile(t *testing.T) {
 	}
 }
 
+// Issue 20327.
+func TestGoLookupIPFilesFamily(t *testing.T) {
+	defer dnsWaitGroup.Wait()
+
+	// DNS only has an IPv6 address for thor.
+	fake := fakeDNSServer{rh: func(_, _ string, q dnsmessage.Message, _ time.Time) (dnsmessage.Message, error) {
+		r := dnsmessage.Message{
+			Header:    dnsmessage.Header{ID: q.ID, Response: true},
+			Questions: q.Questions,
+		}
+		if q.Questions[0].Type == dnsmessage.TypeAAAA && q.Questions[0].Name.String() == "thor." {
+			r.Answers = []dnsmessage.Resource{{
+				Header: dnsmessage.ResourceHeader{
+					Name:  q.Questions[0].Name,
+					Type:  dnsmessage.TypeAAAA,
+					Class: dnsmessage.ClassINET,
+				},
+				Body: &dnsmessage.AAAAResource{AAAA: [16]byte{0x20, 0x01, 0x0d, 0xb8, 15: 1}},
+			}}
+		}
+		return r, nil
+	}}
+	r := Resolver{PreferGo: true, Dial: fake.DialContext}
+
+	defer func(orig string) { hostsFilePath = orig }(hostsFilePath)
+	hostsFilePath = "testdata/hosts"
+
+	tests := []struct {
+		name    string
+		network string
+		order   hostLookupOrder
+		want    string // empty if the lookup should fail
+	}{
+		{"thor", "ip", hostLookupFilesDNS, "127.1.1.1"},
+		{"thor", "tcp6", hostLookupFilesDNS, "2001:db8::1"},
+		{"odin", "ip6", hostLookupFilesDNS, "::2"},            // in the file with both families
+		{"localhost", "ip4", hostLookupFilesDNS, "127.0.0.1"}, // in the file with fe80::1%lo0
+		{"ullr", "ip6", hostLookupDNSFiles, ""},
+	}
+	for _, tt := range tests {
+		addrs, _, err := r.goLookupIPCNAMEOrder(context.Background(), tt.network, tt.name, tt.order, nil)
+		if tt.want == "" {
+			if err == nil {
+				t.Errorf("order %v: lookup of %q (%v) = %v; want error", tt.order, tt.name, tt.network, addrs)
+			}
+			continue
+		}
+		if err != nil || len(addrs) != 1 || addrs[0].String() != tt.want {
+			t.Errorf("order %v: lookup of %q (%v) = %v, %v; want %v", tt.order, tt.name, tt.network, addrs, err, tt.want)
+		}
+	}
+}
+
 func TestIsLocalhostName(t *testing.T) {
 	tests := []struct {
 		name      string

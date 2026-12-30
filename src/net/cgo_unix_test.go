@@ -9,6 +9,7 @@ package net
 import (
 	"context"
 	"internal/testenv"
+	"runtime"
 	"testing"
 )
 
@@ -28,6 +29,25 @@ func TestCgoLookupIPWithCancel(t *testing.T) {
 	_, err := cgoLookupIP(ctx, "ip", "localhost")
 	if err != nil {
 		t.Error(err)
+	}
+}
+
+func TestCgoLookupIPv6Only(t *testing.T) {
+	if runtime.GOOS == "solaris" || runtime.GOOS == "illumos" {
+		t.Skipf("getaddrinfo is asked for IPv4-mapped addresses on %s", runtime.GOOS)
+	}
+	if addrs, _ := goLookupIPFiles("ip6", "localhost"); len(addrs) == 0 {
+		t.Skip("no IPv6 address for localhost in the hosts file")
+	}
+	defer dnsWaitGroup.Wait()
+	addrs, err := cgoLookupIP(t.Context(), "ip6", "localhost")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, addr := range addrs {
+		if !ipv6only(addr) {
+			t.Errorf("got %v; want only IPv6 addresses", addr)
+		}
 	}
 }
 

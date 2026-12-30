@@ -17,4 +17,4 @@ import "C"
 // and similarly for IPv6), but in practice setting it causes
 // getaddrinfo to return the wrong canonical name on Linux.
 // So definitely leave it out.
-const cgoAddrInfoFlags = C.AI_CANONNAME | C.AI_V4MAPPED | C.AI_ALL
+const cgoAddrInfoFlags = C.AI_CANONNAME
