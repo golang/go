@@ -78,6 +78,12 @@ var (
 
 func MkEnv() []cfg.EnvVar {
 	envFile, envFileChanged, _ := cfg.EnvFile()
+	// As a special case, report GOENV=off as is: the go command passes
+	// these values on to the commands it runs, and an empty GOENV
+	// would make them read the default env file.
+	if os.Getenv("GOENV") == "off" {
+		envFile, envFileChanged = "off", true
+	}
 	env := []cfg.EnvVar{
 		// NOTE: Keep this list (and in general, all lists in source code) sorted by name.
 		{Name: "GO111MODULE", Value: cfg.Getenv("GO111MODULE")},
