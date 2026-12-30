@@ -581,6 +581,12 @@ const (
 // modified. A Config may be reused; the tls package will also not
 // modify it.
 type Config struct {
+	// Profile selects a predefined set of TLS settings. If Profile is empty,
+	// the default settings and any explicitly configured settings are used.
+	// If Profile is not empty, it is an error to set any of CipherSuites,
+	// MinVersion, MaxVersion, CurvePreferences, and Renegotiation.
+	Profile Profile
+
 	// Rand provides the source of entropy for the connection.
 	// If Rand is nil, TLS uses the cryptographic random reader in package
 	// crypto/rand. The Reader must be safe for use by multiple goroutines.
@@ -1046,6 +1052,7 @@ func (c *Config) Clone() *Config {
 	c.mutex.RLock()
 	defer c.mutex.RUnlock()
 	return &Config{
+		Profile:                             c.Profile,
 		Rand:                                c.Rand,
 		Time:                                c.Time,
 		Certificates:                        c.Certificates,
@@ -1280,7 +1287,7 @@ func (c *Config) supportedVersions(isClient, isQUIC bool) []uint16 {
 		if fips140Restrictions(c != nil && c.noFIPS140Restrictions) && !slices.Contains(allowedSupportedVersionsFIPS, v) {
 			continue
 		}
-		if (kexPolicy == "pq" || authPolicy == "pq") && v < VersionTLS13 {
+		if (kexPolicy == "pq" || authPolicy == "pq" || c != nil && c.Profile == ProfileModern) && v < VersionTLS13 {
 			// Post-quantum algorithms are only available in TLS 1.3.
 			continue
 		}
@@ -1338,7 +1345,13 @@ func (c *Config) supportsCurve(version uint16, x CurveID) bool {
 
 // curveEnabled checks the configured curves without applying tlskex.
 func (c *Config) curveEnabled(version uint16, x CurveID) bool {
-	if c != nil && len(c.CurvePreferences) != 0 {
+	if c != nil && c.Profile == ProfileModern {
+		switch x {
+		case X25519MLKEM768, SecP256r1MLKEM768, SecP384r1MLKEM1024:
+		default:
+			return false
+		}
+	} else if c != nil && len(c.CurvePreferences) != 0 {
 		if !slices.Contains(c.CurvePreferences, x) {
 			return false
 		}

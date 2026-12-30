@@ -371,6 +371,9 @@ func (hs *serverHandshakeStateTLS13) checkForResumption() error {
 		// them over in the session ticket. Ensure the presence of client certs
 		// in the ticket is consistent with the configured requirements.
 		sessionHasClientCerts := len(sessionState.peerCertificates) != 0
+		if sessionHasClientCerts && c.config.Profile == ProfileModern && c.config.UnwrapSession == nil {
+			continue
+		}
 		needClientCerts := requiresClientCert(c.config.ClientAuth)
 		if needClientCerts && !sessionHasClientCerts {
 			continue
@@ -994,6 +997,9 @@ func (hs *serverHandshakeStateTLS13) sendSessionTickets() error {
 }
 
 func (c *Conn) sendSessionTicket(earlyData bool, extra [][]byte) error {
+	if len(c.peerCertificates) != 0 && c.config.Profile == ProfileModern && c.config.WrapSession == nil {
+		return nil
+	}
 	suite := cipherSuiteTLS13ByID(c.cipherSuite)
 	if suite == nil {
 		return errors.New("tls: internal error: unknown cipher suite")

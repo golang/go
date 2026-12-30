@@ -1670,7 +1670,10 @@ func (c *Conn) handshakeContext(ctx context.Context) (ret error) {
 	c.in.Lock()
 	defer c.in.Unlock()
 
-	c.handshakeErr = c.handshakeFn(handshakeCtx)
+	c.handshakeErr = c.config.validateProfile()
+	if c.handshakeErr == nil {
+		c.handshakeErr = c.handshakeFn(handshakeCtx)
+	}
 	if c.handshakeErr == nil {
 		c.handshakes++
 	} else {

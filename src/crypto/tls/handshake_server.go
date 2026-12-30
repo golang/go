@@ -170,6 +170,10 @@ func (c *Conn) readClientHello(ctx context.Context) (*clientHelloMsg, *echServer
 			c.sendAlert(alertInternalError)
 			return nil, nil, err
 		} else if configForClient != nil {
+			if err := configForClient.validateProfile(); err != nil {
+				c.sendAlert(alertInternalError)
+				return nil, nil, err
+			}
 			c.config = configForClient
 		}
 	}

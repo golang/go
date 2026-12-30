@@ -1,0 +1,4 @@
+pkg crypto/tls, const ProfileModern = "Modern" #79043
+pkg crypto/tls, const ProfileModern Profile #79043
+pkg crypto/tls, type Config struct, Profile Profile #79043
+pkg crypto/tls, type Profile string #79043

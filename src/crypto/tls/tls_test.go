@@ -981,6 +981,8 @@ func TestCloneNonFuncFields(t *testing.T) {
 		// testing/quick can't handle functions or interfaces and so
 		// isn't used here.
 		switch fn := typ.Field(i).Name; fn {
+		case "Profile":
+			f.Set(reflect.ValueOf(ProfileModern))
 		case "Rand":
 			f.Set(reflect.ValueOf(io.Reader(os.Stdin)))
 		case "Time", "GetCertificate", "GetConfigForClient", "VerifyPeerCertificate", "VerifyConnection", "GetClientCertificate", "WrapSession", "UnwrapSession", "EncryptedClientHelloRejectionVerify", "GetEncryptedClientHelloKeys":
