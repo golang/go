@@ -522,7 +522,10 @@ func parseSANExtension(der cryptobyte.String) (dnsNames, emailAddresses []string
 			if err := isIA5String(name); err != nil {
 				return errors.New("x509: SAN dNSName is malformed")
 			}
-			dnsNames = append(dnsNames, string(name))
+			if bytes.IndexByte(data, 0) != -1 {
+				return errors.New("x509: SAN dNSName is malformed")
+			}
+			dnsNames = append(dnsNames, name)
 		case nameTypeURI:
 			uriStr := string(data)
 			if len(uriStr) == 0 {
