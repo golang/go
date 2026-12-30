@@ -1,0 +1,51 @@
+# A GOCACHEPROG get response with a short OutputID is a cache miss.
+[short] skip 'builds and runs a GOCACHEPROG program'
+
+go build -o cacheprog$GOEXE cacheprog.go
+env GOCACHEPROG=$GOPATH/src/cacheprog$GOEXE
+env FAKE_PATH=$GOPATH/src/fake.out
+cd app
+go build
+
+-- app/go.mod --
+module example.com/app
+
+go 1.28
+-- app/main.go --
+package main
+
+func main() {}
+-- fake.out --
+bogus
+-- cacheprog.go --
+// This is a GOCACHEPROG program that answers every get with a 4-byte OutputID.
+package main
+
+import (
+	"encoding/json"
+	"os"
+)
+
+func main() {
+	file := os.Getenv("FAKE_PATH")
+	fi, err := os.Stat(file)
+	if err != nil {
+		panic(err)
+	}
+	enc := json.NewEncoder(os.Stdout)
+	enc.Encode(map[string]any{"KnownCommands": []string{"get", "close"}})
+	dec := json.NewDecoder(os.Stdin)
+	for {
+		var req struct {
+			ID      int64
+			Command string
+		}
+		if dec.Decode(&req) != nil {
+			return
+		}
+		enc.Encode(map[string]any{"ID": req.ID, "OutputID": []byte{1, 2, 3, 4}, "Size": fi.Size(), "DiskPath": file})
+		if req.Command == "close" {
+			return
+		}
+	}
+}
