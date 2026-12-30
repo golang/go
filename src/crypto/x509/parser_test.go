@@ -315,6 +315,92 @@ func TestParseNameConstraintsExtensionEmptySubtrees(t *testing.T) {
 	}
 }
 
+func TestParseCRLDistributionPoints(t *testing.T) {
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	directoryNameDER, err := asn1.Marshal(pkix.Name{CommonName: "CRL issuer"}.ToRDNSequence())
+	if err != nil {
+		t.Fatal(err)
+	}
+	const firstURL = "http://example.com/first.crl"
+	const secondURL = "http://example.com/second.crl"
+	firstURI := asn1.RawValue{Class: 2, Tag: 6, Bytes: []byte(firstURL)}
+	secondURI := asn1.RawValue{Class: 2, Tag: 6, Bytes: []byte(secondURL)}
+	dnsName := asn1.RawValue{Class: 2, Tag: 2, Bytes: []byte("example.com")}
+	directoryName := asn1.RawValue{Class: 2, Tag: 4, IsCompound: true, Bytes: directoryNameDER}
+	tests := []struct {
+		name     string
+		fullName []asn1.RawValue
+		want     []string
+		wantErr  bool
+	}{
+		{
+			name:     "DNS before URI",
+			fullName: []asn1.RawValue{dnsName, firstURI},
+			want:     []string{firstURL},
+		},
+		{
+			name:     "directory name before URI",
+			fullName: []asn1.RawValue{directoryName, firstURI},
+			want:     []string{firstURL},
+		},
+		{
+			name:     "DNS between URIs",
+			fullName: []asn1.RawValue{firstURI, dnsName, secondURI},
+			want:     []string{firstURL, secondURL},
+		},
+		{
+			name:     "DNS after URI",
+			fullName: []asn1.RawValue{firstURI, dnsName},
+			want:     []string{firstURL},
+		},
+		{
+			name:     "no URIs",
+			fullName: []asn1.RawValue{dnsName, directoryName},
+		},
+		{
+			name:     "truncated non-URI",
+			fullName: []asn1.RawValue{{FullBytes: []byte{0x82}}},
+			wantErr:  true,
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			value, err := asn1.Marshal([]distributionPoint{{
+				DistributionPoint: distributionPointName{FullName: test.fullName},
+			}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			template := &Certificate{
+				ExtraExtensions: []pkix.Extension{{
+					Id:    oidExtensionCRLDistributionPoints,
+					Value: value,
+				}},
+			}
+			der, err := CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
+			if err != nil {
+				t.Fatal(err)
+			}
+			cert, err := ParseCertificate(der)
+			if test.wantErr {
+				if err == nil || err.Error() != "x509: invalid CRL distribution point" {
+					t.Fatalf("ParseCertificate() error = %v, want invalid CRL distribution point", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(cert.CRLDistributionPoints, test.want) {
+				t.Errorf("CRLDistributionPoints = %v, want %v", cert.CRLDistributionPoints, test.want)
+			}
+		})
+	}
+}
+
 func TestParseExtensionTrailingData(t *testing.T) {
 	// extnValue is the DER encoding of a single value (RFC 5280, Section
 	// 4.1), so bytes after the top-level value are rejected. Unknown

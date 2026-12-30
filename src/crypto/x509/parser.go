@@ -875,14 +875,14 @@ func processExtensions(out *Certificate) error {
 						return errors.New("x509: invalid CRL distribution point")
 					}
 					for !dpNameDER.Empty() {
-						if !dpNameDER.PeekASN1Tag(cryptobyte_asn1.Tag(6).ContextSpecific()) {
-							break
-						}
-						var uri cryptobyte.String
-						if !dpNameDER.ReadASN1(&uri, cryptobyte_asn1.Tag(6).ContextSpecific()) {
+						var name cryptobyte.String
+						var tag cryptobyte_asn1.Tag
+						if !dpNameDER.ReadAnyASN1(&name, &tag) {
 							return errors.New("x509: invalid CRL distribution point")
 						}
-						out.CRLDistributionPoints = append(out.CRLDistributionPoints, string(uri))
+						if tag == cryptobyte_asn1.Tag(6).ContextSpecific() {
+							out.CRLDistributionPoints = append(out.CRLDistributionPoints, string(name))
+						}
 					}
 				}
 
