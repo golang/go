@@ -895,6 +895,12 @@ func preprocess(ctxt *obj.Link, cursym *obj.LSym, newprog obj.ProgAlloc) {
 			}
 
 			p.As = obj.ARET
+			if retReg != REGLINK && !ctxt.IsAsm {
+				// This is a tail call, not a return. Use BR, as the CPU
+				// would predict RET as a return to the caller.
+				// Assembly may use RET (Rn) on purpose; see runtime.asyncPreempt.
+				p.As = AB
+			}
 			p.To.Type = obj.TYPE_MEM
 			p.To.Offset = 0
 			p.To.Reg = retReg
