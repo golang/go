@@ -81,7 +81,7 @@ func TestDNSTransportFallback(t *testing.T) {
 	for _, tt := range dnsTransportFallbackTests {
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
-		_, h, err := r.exchange(ctx, tt.server, tt.question, time.Second, useUDPOrTCP, false)
+		_, h, _, err := r.exchange(ctx, tt.server, tt.question, time.Second, useUDPOrTCP, false)
 		if err != nil {
 			t.Error(err)
 			continue
@@ -127,7 +127,7 @@ func TestDNSTransportNoFallbackOnTCP(t *testing.T) {
 	for _, tt := range dnsTransportFallbackTests {
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
-		p, h, err := r.exchange(ctx, tt.server, tt.question, time.Second, useUDPOrTCP, false)
+		p, h, _, err := r.exchange(ctx, tt.server, tt.question, time.Second, useUDPOrTCP, false)
 		if err != nil {
 			t.Error(err)
 			continue
@@ -192,7 +192,7 @@ func TestSpecialDomainName(t *testing.T) {
 	for _, tt := range specialDomainNameTests {
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
-		_, h, err := r.exchange(ctx, server, tt.question, 3*time.Second, useUDPOrTCP, false)
+		_, h, _, err := r.exchange(ctx, server, tt.question, 3*time.Second, useUDPOrTCP, false)
 		if err != nil {
 			t.Error(err)
 			continue
@@ -1009,6 +1009,50 @@ func BenchmarkGoLookupIPWithBrokenNameServer(b *testing.B) {
 	}
 }
 
+// Issue 43703: a custom Dial may ignore the configured DNS server.
+func TestDNSErrorCustomServer(t *testing.T) {
+	const configured = "192.0.2.1:53"
+	const udp = "192.0.2.2:5353"
+	const tcp = "192.0.2.3:5353"
+	cfg := &dnsConfig{servers: []string{configured}, attempts: 1, timeout: time.Second}
+	for _, tt := range []struct {
+		name                 string
+		truncated, dialError bool
+		want                 string
+	}{
+		{"UDP", false, false, udp},
+		{"TCPFallback", true, false, tcp},
+		{"DialFailure", false, true, ""},
+		{"TCPDialFailure", true, true, ""},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			fake := fakeDNSServer{rh: func(network, _ string, q dnsmessage.Message, _ time.Time) (dnsmessage.Message, error) {
+				q.Response = true
+				q.Truncated = tt.truncated && network == "udp"
+				q.RCode = dnsmessage.RCodeNameError
+				return q, nil
+			}}
+			r := Resolver{Dial: func(ctx context.Context, network, address string) (Conn, error) {
+				if address != configured {
+					t.Fatalf("Dial(%q, %q), want address %q", network, address, configured)
+				}
+				if tt.dialError && (!tt.truncated || network == "tcp") {
+					return nil, os.ErrDeadlineExceeded
+				}
+				if network == "tcp" {
+					return fake.DialContext(ctx, network, tcp)
+				}
+				return fake.DialContext(ctx, network, udp)
+			}}
+			_, _, err := r.tryOneName(t.Context(), cfg, "example.org.", dnsmessage.TypeA)
+			de, ok := err.(*DNSError)
+			if !ok || de.Server != tt.want || de.IsTimeout != tt.dialError || de.IsNotFound == tt.dialError {
+				t.Fatalf("got %#v, want DNSError with server %q and timeout %v", err, tt.want, tt.dialError)
+			}
+		})
+	}
+}
+
 type fakeDNSServer struct {
 	rh        func(n, s string, q dnsmessage.Message, t time.Time) (dnsmessage.Message, error)
 	alwaysTCP bool
@@ -1030,6 +1074,17 @@ type fakeDNSConn struct {
 	q      dnsmessage.Message
 	t      time.Time
 	buf    []byte
+}
+
+type fakeDNSAddr struct {
+	network, address string
+}
+
+func (a fakeDNSAddr) Network() string { return a.network }
+func (a fakeDNSAddr) String() string  { return a.address }
+
+func (f *fakeDNSConn) RemoteAddr() Addr {
+	return fakeDNSAddr{f.n, f.s}
 }
 
 func (f *fakeDNSConn) Close() error {
@@ -1815,7 +1870,7 @@ func TestDNSDialTCP(t *testing.T) {
 	}
 	r := Resolver{PreferGo: true, Dial: fake.DialContext}
 	ctx := context.Background()
-	_, _, err := r.exchange(ctx, "0.0.0.0", mustQuestion("com.", dnsmessage.TypeALL, dnsmessage.ClassINET), time.Second, useUDPOrTCP, false)
+	_, _, _, err := r.exchange(ctx, "0.0.0.0", mustQuestion("com.", dnsmessage.TypeALL, dnsmessage.ClassINET), time.Second, useUDPOrTCP, false)
 	if err != nil {
 		t.Fatal("exchange failed:", err)
 	}
@@ -1968,7 +2023,7 @@ func TestDNSUseTCP(t *testing.T) {
 	r := Resolver{PreferGo: true, Dial: fake.DialContext}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	_, _, err := r.exchange(ctx, "0.0.0.0", mustQuestion("com.", dnsmessage.TypeALL, dnsmessage.ClassINET), time.Second, useTCPOnly, false)
+	_, _, _, err := r.exchange(ctx, "0.0.0.0", mustQuestion("com.", dnsmessage.TypeALL, dnsmessage.ClassINET), time.Second, useTCPOnly, false)
 	if err != nil {
 		t.Fatal("exchange failed:", err)
 	}
@@ -2008,7 +2063,7 @@ func TestDNSUseTCPTruncated(t *testing.T) {
 	r := Resolver{PreferGo: true, Dial: fake.DialContext}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	p, _, err := r.exchange(ctx, "0.0.0.0", mustQuestion("com.", dnsmessage.TypeALL, dnsmessage.ClassINET), time.Second, useTCPOnly, false)
+	p, _, _, err := r.exchange(ctx, "0.0.0.0", mustQuestion("com.", dnsmessage.TypeALL, dnsmessage.ClassINET), time.Second, useTCPOnly, false)
 	if err != nil {
 		t.Fatal("exchange failed:", err)
 	}
