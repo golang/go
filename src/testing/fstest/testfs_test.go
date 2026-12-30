@@ -82,6 +82,39 @@ func TestShuffledFS(t *testing.T) {
 	}
 }
 
+type emptyReadDirFS struct{ MapFS }
+
+func (m emptyReadDirFS) Open(name string) (fs.File, error) {
+	f, err := m.MapFS.Open(name)
+	if d, ok := f.(fs.ReadDirFile); ok {
+		return &emptyReadDir{ReadDirFile: d}, nil
+	}
+	return f, err
+}
+
+type emptyReadDir struct {
+	fs.ReadDirFile
+	started bool
+}
+
+func (d *emptyReadDir) ReadDir(n int) ([]fs.DirEntry, error) {
+	if !d.started {
+		d.started = true
+		if n > 0 {
+			return nil, nil
+		}
+	}
+	return d.ReadDirFile.ReadDir(n)
+}
+
+func TestTestFSEmptyReadDir(t *testing.T) {
+	fsys := emptyReadDirFS{MapFS{"file": {}}}
+	err := TestFS(fsys, "file")
+	if err == nil || !strings.Contains(err.Error(), "0 entries but nil error") {
+		t.Errorf("TestFS returned %v, want error about empty ReadDir result", err)
+	}
+}
+
 // failPermFS is a filesystem that always fails with fs.ErrPermission.
 type failPermFS struct{}
 
