@@ -1242,40 +1242,30 @@ func (o *orderState) expr1(walkstate *walkState, n, lhs ir.Node) ir.Node {
 		return n
 
 	// Addition of strings turns into a function call.
-	// Allocate a temporary to hold the strings.
-	// Fewer than 5 strings use direct runtime helpers.
+	// Allocate a temporary to hold the strings,
+	// except when walkAddString uses one of the direct runtime helpers.
 	case ir.OADDSTR:
 		n := n.(*ir.AddStringExpr)
 		o.exprList(walkstate, n.List)
 
-		if len(n.List) > 5 {
+		// Mark string(byteSlice) arguments to reuse byteSlice backing
+		// buffer during conversion. String concatenation does not
+		// memorize the strings for later use, so it is safe.
+		// If all the other arguments are empty strings, concatstrings
+		// returns its only non-empty argument without copying it.
+		// That can't happen if there is a non-empty string literal.
+		// Otherwise walkAddString calls concatstringstmp, which
+		// makes a copy in that case.
+		for i, n1 := range n.List {
+			if i < maxBytes2strTmp && n1.Op() == ir.OBYTES2STR {
+				n1.(*ir.ConvExpr).SetOp(ir.OBYTES2STRTMP)
+			}
+		}
+		if len(n.List) > 5 || bytes2strMask(n) != 0 {
 			t := types.NewArray(types.Types[types.TSTRING], int64(len(n.List)))
 			n.Prealloc = o.newTemp(walkstate, t, false)
 		}
 
-		// Mark string(byteSlice) arguments to reuse byteSlice backing
-		// buffer during conversion. String concatenation does not
-		// memorize the strings for later use, so it is safe.
-		// However, we can do it only if there is at least one non-empty string literal.
-		// Otherwise if all other arguments are empty strings,
-		// concatstrings will return the reference to the temp string
-		// to the caller.
-		hasbyte := false
-
-		haslit := false
-		for _, n1 := range n.List {
-			hasbyte = hasbyte || n1.Op() == ir.OBYTES2STR
-			haslit = haslit || n1.Op() == ir.OLITERAL && len(ir.StringVal(n1)) != 0
-		}
-
-		if haslit && hasbyte {
-			for _, n2 := range n.List {
-				if n2.Op() == ir.OBYTES2STR {
-					n2 := n2.(*ir.ConvExpr)
-					n2.SetOp(ir.OBYTES2STRTMP)
-				}
-			}
-		}
 		return n
 
 	case ir.OINDEXMAP:

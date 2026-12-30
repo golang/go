@@ -478,6 +478,28 @@ func (w *walkState) copyExpr(n ir.Node, t *types.Type, init *ir.Nodes) ir.Node {
 	return l
 }
 
+// maxBytes2strTmp is the number of operands of a string concatenation
+// that the tmp argument of runtime.concatstringstmp can describe.
+const maxBytes2strTmp = 32
+
+// bytes2strMask returns the tmp argument to use in a call to
+// runtime.concatstringstmp for x: bit i is set if operand i is a string that
+// shares its memory with a byte slice.
+// It returns 0 if the other concatstring functions are safe for x.
+func bytes2strMask(x *ir.AddStringExpr) uint32 {
+	mask := uint32(0)
+	for i, n := range x.List {
+		switch {
+		case n.Op() == ir.OLITERAL && len(ir.StringVal(n)) != 0:
+			// The result can't be one of the other operands.
+			return 0
+		case n.Op() == ir.OBYTES2STRTMP:
+			mask |= 1 << i
+		}
+	}
+	return mask
+}
+
 // walkAddString walks a string concatenation expression x.
 // If conv is non nil, x is the conv.X field.
 func (w *walkState) walkAddString(x *ir.AddStringExpr, init *ir.Nodes, conv *ir.ConvExpr) ir.Node {
@@ -495,6 +517,7 @@ func (w *walkState) walkAddString(x *ir.AddStringExpr, init *ir.Nodes, conv *ir.
 	var args []ir.Node
 
 	var fn, fnsmall, fnbig string
+	var tmp uint32 // if not 0, the last argument of fnbig
 
 	buf := typecheck.NodNil()
 	switch {
@@ -518,6 +541,9 @@ func (w *walkState) walkAddString(x *ir.AddStringExpr, init *ir.Nodes, conv *ir.
 
 		args = []ir.Node{buf}
 		fnsmall, fnbig = "concatstring%d", "concatstrings"
+		if tmp = bytes2strMask(x); tmp != 0 {
+			fnbig = "concatstringstmp"
+		}
 	case typ.IsSlice() && typ.Elem().IsKind(types.TUINT8): // Optimize []byte(str1+str2+...)
 		if conv != nil && conv.Esc() == ir.EscNone {
 			buf = w.stackBufAddr(tmpstringbufsize, types.Types[types.TUINT8])
@@ -526,7 +552,7 @@ func (w *walkState) walkAddString(x *ir.AddStringExpr, init *ir.Nodes, conv *ir.
 		fnsmall, fnbig = "concatbyte%d", "concatbytes"
 	}
 
-	if c <= 5 {
+	if c <= 5 && tmp == 0 {
 		// small numbers of strings use direct runtime helpers.
 		// note: order.expr knows this cutoff too.
 		fn = fmt.Sprintf(fnsmall, c)
@@ -547,6 +573,9 @@ func (w *walkState) walkAddString(x *ir.AddStringExpr, init *ir.Nodes, conv *ir.
 		slice.Prealloc = x.Prealloc
 		args = append(args, slice)
 		slice.SetEsc(ir.EscNone)
+		if tmp != 0 {
+			args = append(args, ir.NewInt(base.Pos, int64(tmp)))
+		}
 	}
 
 	cat := typecheck.LookupRuntime(fn)
