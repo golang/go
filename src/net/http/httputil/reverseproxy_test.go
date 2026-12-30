@@ -2484,3 +2484,100 @@ func TestReverseProxyURLSanitization(t *testing.T) {
 		}
 	}
 }
+
+type trailerSetterFunc func()
+
+func (f trailerSetterFunc) Read(p []byte) (int, error) {
+	f()
+	return 0, io.EOF
+}
+
+func TestReverseProxyRequestTrailers(t *testing.T) {
+	for _, h2 := range []bool{false, true} {
+		name := "HTTP1"
+		if h2 {
+			name = "HTTP2"
+		}
+		t.Run(name, func(t *testing.T) {
+			backend := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				body, err := io.ReadAll(r.Body)
+				if err != nil {
+					http.Error(w, err.Error(), http.StatusInternalServerError)
+					return
+				}
+				w.Header().Set("X-Got-Body", string(body))
+				w.Header().Set("X-Got-Proto", r.Proto)
+				w.Header().Set("X-Got-Checksum", r.Trailer.Get("X-Checksum"))
+				w.Header().Set("X-Got-Override", r.Trailer.Get("X-Override"))
+				w.Header().Set("X-Got-Removed", r.Trailer.Get("X-Removed"))
+			}))
+			if h2 {
+				backend.EnableHTTP2 = true
+				backend.StartTLS()
+			} else {
+				backend.Start()
+			}
+			defer backend.Close()
+			backendURL, err := url.Parse(backend.URL)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			proxy := httptest.NewUnstartedServer(&ReverseProxy{
+				Transport: backend.Client().Transport,
+				Rewrite: func(pr *ProxyRequest) {
+					pr.SetURL(backendURL)
+					pr.Out.Trailer.Set("X-Override", "from-rewrite")
+					pr.Out.Trailer.Del("X-Removed")
+				},
+			})
+			if h2 {
+				proxy.EnableHTTP2 = true
+				proxy.StartTLS()
+			} else {
+				proxy.Start()
+			}
+			defer proxy.Close()
+
+			var req *http.Request
+			req, err = http.NewRequest("POST", proxy.URL, io.MultiReader(
+				strings.NewReader("hello"),
+				trailerSetterFunc(func() {
+					req.Trailer.Set("X-Checksum", "crc32=3610a686")
+					req.Trailer.Set("X-Override", "from-client")
+					req.Trailer.Set("X-Removed", "should-be-dropped")
+				}),
+			))
+			if err != nil {
+				t.Fatal(err)
+			}
+			req.Trailer = http.Header{
+				"X-Checksum": nil,
+				"X-Override": nil,
+				"X-Removed":  nil,
+			}
+			req.ContentLength = -1
+			resp, err := proxy.Client().Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer resp.Body.Close()
+			if _, err := io.ReadAll(resp.Body); err != nil {
+				t.Fatal(err)
+			}
+			for key, want := range map[string]string{
+				"X-Got-Body":     "hello",
+				"X-Got-Checksum": "crc32=3610a686",
+				"X-Got-Override": "from-rewrite",
+				"X-Got-Removed":  "",
+			} {
+				if got := resp.Header.Get(key); got != want {
+					t.Errorf("%s = %q, want %q", key, got, want)
+				}
+			}
+			if h2 && resp.Header.Get("X-Got-Proto") != "HTTP/2.0" {
+				t.Errorf("backend proto = %q, want HTTP/2.0", resp.Header.Get("X-Got-Proto"))
+			}
+		})
+	}
+}
