@@ -785,6 +785,10 @@ func (rp *IndexPackage) ScanDir(tags map[string]bool) (sortedImports []string, s
 			continue
 		}
 
+		if sf.parseError() == "" && sf.pkgName() == "documentation" {
+			continue
+		}
+
 		// The following section exists for backwards compatibility reasons:
 		// scanDir ignores files with import "C" when collecting the list
 		// of imports unless the "cgo" tag is provided (or "cgobindings" is

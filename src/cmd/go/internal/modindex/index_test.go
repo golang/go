@@ -7,13 +7,16 @@ package modindex
 import (
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"internal/diff"
+	"os"
 	"path/filepath"
 	"reflect"
 	"runtime"
 	"testing"
 
 	"cmd/go/internal/build"
+	"cmd/go/internal/imports"
 )
 
 func init() {
@@ -102,4 +105,55 @@ func TestImportRaw_IgnoreNonGo(t *testing.T) {
 		t.Errorf("names of files in importRaw(testdata/ignore_non_source): got %v; want %v",
 			gotFiles, wantFiles)
 	}
+}
+
+func TestScanDirDocumentation(t *testing.T) {
+	indexDir := func(t *testing.T, files map[string]string) *IndexPackage {
+		t.Helper()
+		dir := t.TempDir()
+		for name, content := range files {
+			if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		raw := importRaw(dir, ".")
+		data := encodeModuleBytes([]*rawPackage{raw})
+		m, err := fromBytes(dir, data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return m.Package(".")
+	}
+
+	t.Run("only_documentation", func(t *testing.T) {
+		p := indexDir(t, map[string]string{
+			"doc.go": "package documentation\n",
+		})
+		if _, _, err := p.ScanDir(imports.Tags()); !errors.Is(err, imports.ErrNoGo) {
+			t.Fatalf("IndexPackage.ScanDir(only documentation) err = %v, want %v", err, imports.ErrNoGo)
+		}
+	})
+
+	t.Run("mixed_with_package", func(t *testing.T) {
+		p := indexDir(t, map[string]string{
+			"doc.go": "package documentation\nimport \"net/http\"\n",
+			"a.go":   "package p\nimport \"fmt\"\n",
+		})
+		imps, _, err := p.ScanDir(imports.Tags())
+		if err != nil {
+			t.Fatalf("IndexPackage.ScanDir(mixed) err = %v", err)
+		}
+		if !reflect.DeepEqual(imps, []string{"fmt"}) {
+			t.Errorf("IndexPackage.ScanDir(mixed) imports = %v, want [fmt]", imps)
+		}
+	})
+
+	t.Run("syntax_error", func(t *testing.T) {
+		p := indexDir(t, map[string]string{
+			"doc.go": "package documentation\nimport (\n",
+		})
+		if _, _, err := p.ScanDir(imports.Tags()); err != nil {
+			t.Fatalf("IndexPackage.ScanDir(syntax error) err = %v, want nil", err)
+		}
+	})
 }

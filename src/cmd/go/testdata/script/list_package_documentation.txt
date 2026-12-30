@@ -1,0 +1,45 @@
+# Regression test for https://go.dev/issue/38678:
+# Wildcard patterns should ignore packages whose files are all skipped
+# due to 'package documentation'.
+
+go list example.com/docerror/...
+! stdout .
+stderr '^go: warning: "example.com/docerror/..." matched no packages$'
+
+go list ./...
+! stdout .
+stderr '^go: warning: "\./\.\.\." matched no packages$'
+
+! go list example.com/docerror
+stderr 'build constraints exclude all Go files'
+
+# With a subpackage, wildcards should match only the subpackage.
+mkdir sub
+cp sub.go.txt sub/sub.go
+
+go list example.com/docerror/...
+stdout '^example\.com/docerror/sub$'
+! stderr .
+
+go list ./...
+stdout '^example\.com/docerror/sub$'
+! stderr .
+
+# A real package file alongside 'package documentation' should still match.
+cp p.go.txt p.go
+
+go list example.com/docerror/...
+stdout '^example\.com/docerror$'
+stdout '^example\.com/docerror/sub$'
+! stderr .
+
+-- go.mod --
+module example.com/docerror
+
+go 1.26
+-- doc.go --
+package documentation
+-- sub.go.txt --
+package sub
+-- p.go.txt --
+package p
