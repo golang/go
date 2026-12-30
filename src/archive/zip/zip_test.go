@@ -9,9 +9,11 @@ package zip
 import (
 	"bytes"
 	"cmp"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"hash"
+	"hash/crc32"
 	"internal/race"
 	"internal/testenv"
 	"io"
@@ -838,4 +840,146 @@ type zeros struct{}
 func (zeros) Read(p []byte) (int, error) {
 	clear(p)
 	return len(p), nil
+}
+
+func TestWriterExtraZip64Overflow(t *testing.T) {
+	t.Run("CloseOverflow", func(t *testing.T) {
+		var buf bytes.Buffer
+		zw := NewWriter(&buf)
+		zw.SetOffset(1 << 32)
+		w, err := zw.CreateHeader(&FileHeader{
+			Name:   "a.txt",
+			Method: Store,
+			Extra:  bytes.Repeat([]byte("A"), uint16max-11), // +12B ZIP64 offset = 65536
+		})
+		if err != nil {
+			t.Fatalf("CreateHeader: %v", err)
+		}
+		if _, err := w.Write([]byte("hello")); err != nil {
+			t.Fatalf("Write: %v", err)
+		}
+		if err := zw.Close(); err != errLongExtra {
+			t.Fatalf("Close() = %v, want %v", err, errLongExtra)
+		}
+	})
+
+	t.Run("CloseBoundary", func(t *testing.T) {
+		var buf bytes.Buffer
+		zw := NewWriter(&buf)
+		zw.SetOffset(1 << 32)
+		// Extra + 12B ZIP64 offset field == uint16max.
+		w, err := zw.CreateHeader(&FileHeader{
+			Name:   "a.txt",
+			Method: Store,
+			Extra:  bytes.Repeat([]byte("A"), uint16max-12), // +12B ZIP64 offset = 65535
+		})
+		if err != nil {
+			t.Fatalf("CreateHeader: %v", err)
+		}
+		if _, err := w.Write([]byte("hello")); err != nil {
+			t.Fatalf("Write: %v", err)
+		}
+		if err := zw.Close(); err != nil {
+			t.Fatalf("Close() = %v, want nil", err)
+		}
+	})
+
+	t.Run("CopyOverflow", func(t *testing.T) {
+		var srcBuf bytes.Buffer
+		srcW := NewWriter(&srcBuf)
+		sw, err := srcW.CreateHeader(&FileHeader{
+			Name:   "in.txt",
+			Method: Store,
+			Extra:  bytes.Repeat([]byte("Z"), uint16max-11),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := sw.Write([]byte("hello")); err != nil {
+			t.Fatal(err)
+		}
+		if err := srcW.Close(); err != nil {
+			t.Fatal(err)
+		}
+
+		srcBytes := srcBuf.Bytes()
+		cdIdx := bytes.Index(srcBytes, []byte{'P', 'K', 1, 2})
+		binary.LittleEndian.PutUint32(srcBytes[cdIdx+24:cdIdx+28], uint32max)
+
+		srcR, err := NewReader(bytes.NewReader(srcBytes), int64(len(srcBytes)))
+		if err != nil {
+			t.Fatalf("NewReader: %v", err)
+		}
+
+		var dstBuf bytes.Buffer
+		dstW := NewWriter(&dstBuf)
+		if err := dstW.Copy(srcR.File[0]); err != nil {
+			t.Fatalf("Copy: %v", err)
+		}
+		w2, err := dstW.Create("second.txt")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w2.Write([]byte("second")); err != nil {
+			t.Fatal(err)
+		}
+		if err := dstW.Close(); err != errLongExtra {
+			t.Fatalf("Close() = %v, want %v", err, errLongExtra)
+		}
+	})
+
+	t.Run("CreateRawLocalOverflow", func(t *testing.T) {
+		var buf bytes.Buffer
+		zw := NewWriter(&buf)
+		payload := []byte("actual-file-body")
+		_, err := zw.CreateRaw(&FileHeader{
+			Name:               "doc.txt",
+			Method:             Store,
+			CRC32:              crc32.ChecksumIEEE(payload),
+			CompressedSize64:   uint64(len(payload)),
+			UncompressedSize64: 1 << 32,
+			Extra:              bytes.Repeat([]byte("X"), uint16max-19), // +20B local ZIP64 = 65536
+		})
+		if err != errLongExtra {
+			t.Fatalf("CreateRaw() = %v, want %v", err, errLongExtra)
+		}
+	})
+
+	t.Run("CreateRawLocalBoundary", func(t *testing.T) {
+		var buf bytes.Buffer
+		zw := NewWriter(&buf)
+		payload := []byte("actual-file-body")
+		w, err := zw.CreateRaw(&FileHeader{
+			Name:               "doc.txt",
+			Method:             Store,
+			CRC32:              crc32.ChecksumIEEE(payload),
+			CompressedSize64:   uint64(len(payload)),
+			UncompressedSize64: 1 << 32,
+			Extra:              bytes.Repeat([]byte("X"), uint16max-20), // +20B local ZIP64 = 65535
+		})
+		if err != nil {
+			t.Fatalf("CreateRaw: %v", err)
+		}
+		if _, err := w.Write(payload); err != nil {
+			t.Fatalf("Write: %v", err)
+		}
+		if err := zw.Close(); err != nil {
+			t.Fatalf("Close: %v", err)
+		}
+		zr, err := NewReader(bytes.NewReader(buf.Bytes()), int64(buf.Len()))
+		if err != nil {
+			t.Fatalf("NewReader: %v", err)
+		}
+		rc, err := zr.File[0].OpenRaw()
+		if err != nil {
+			t.Fatalf("OpenRaw: %v", err)
+		}
+		got, err := io.ReadAll(rc)
+		if err != nil {
+			t.Fatalf("ReadAll: %v", err)
+		}
+		if !bytes.Equal(got, payload) {
+			t.Fatalf("OpenRaw() = %q, want %q", got, payload)
+		}
+	})
 }
