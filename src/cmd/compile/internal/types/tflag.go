@@ -55,7 +55,7 @@ func computeTFlag(t *Type) abi.TFlag {
 	if t.Sym() != nil && t.Sym().Name != "" {
 		tflag |= abi.TFlagNamed
 	}
-	if t.alg == AMEM {
+	if AlgType(t) == AMEM {
 		tflag |= abi.TFlagRegularMemory
 	}
 	if PtrDataSize(t)/int64(PtrSize) > abi.MaxPtrmaskBytes*8 {
