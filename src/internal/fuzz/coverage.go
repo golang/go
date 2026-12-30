@@ -5,6 +5,7 @@
 package fuzz
 
 import (
+	"encoding/binary"
 	"fmt"
 	"math/bits"
 )
@@ -21,9 +22,29 @@ func ResetCoverage() {
 // counter down to the nearest power of two. This lets the coordinator store
 // multiple values for each counter by OR'ing them together.
 func SnapshotCoverage() {
-	cov := coverage()
-	for i, b := range cov {
-		coverageSnapshot[i] = pow2Table[b]
+	snapshotCoverageBytes(coverageSnapshot, coverage())
+}
+
+// snapshotCoverageBytes rounds each counter down to a power of two,
+// writing zero for a zero counter.
+func snapshotCoverageBytes(dst, src []byte) {
+	for len(src) >= 8 {
+		word := binary.LittleEndian.Uint64(src)
+		if word != 0 {
+			// Set every bit below the top bit of each byte. The masks
+			// discard bits shifted in from neighboring bytes.
+			word |= (word >> 1) & 0x7f7f7f7f7f7f7f7f
+			word |= (word >> 2) & 0x3f3f3f3f3f3f3f3f
+			word |= (word >> 4) & 0x0f0f0f0f0f0f0f0f
+			// Remove the lower bits. No byte borrows from another because
+			// the subtrahend in each byte is at most that byte's value.
+			word -= (word >> 1) & 0x7f7f7f7f7f7f7f7f
+		}
+		binary.LittleEndian.PutUint64(dst, word)
+		src, dst = src[8:], dst[8:]
+	}
+	for i, b := range src {
+		dst[i] = pow2Table[b]
 	}
 }
 
