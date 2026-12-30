@@ -481,9 +481,12 @@ type workType struct {
 		// new weak->strong conversions from executing by blocking the
 		// goroutine and enqueuing it onto q.
 		//
-		// Mutated only by one goroutine at a time in gcMarkDone,
-		// with globally-synchronizing events like forEachP and
-		// stopTheWorld.
+		// Mutated only by one goroutine at a time in gcMarkDone.
+		// It is set before the ragged barrier, which ensures that
+		// every P observes it, and cleared with lock held, by
+		// gcWakeAllStrongFromWeak, when an attempt at mark
+		// termination completes or is abandoned. A goroutine must
+		// check it again with lock held before it enqueues itself.
 		block bool
 
 		// q is a queue of goroutines that attempted to perform a
@@ -970,6 +973,16 @@ var gcDebugMarkDone struct {
 	//
 	// Protected by worldsema.
 	restartedDueTo27993 bool
+
+	// abandonAttemptUntil, if non-zero, forces gcMarkDone to abandon
+	// its next mark termination attempt after the ragged barrier, as if
+	// the barrier had found more work. gcMarkDone resets it to zero and
+	// then waits until nanotime reaches its old value or stopAbandonSpin
+	// is set, as if the rest of the mark phase took that long. It yields
+	// while it waits: runtime code can't be preempted asynchronously,
+	// and the goroutines it has just woken may be queued on its P.
+	abandonAttemptUntil atomic.Int64
+	stopAbandonSpin     atomic.Bool
 }
 
 // gcMarkDone transitions the GC from mark to mark termination if all
@@ -1040,13 +1053,28 @@ top:
 		}
 	})
 
-	if gcMarkDoneFlushed != 0 {
+	// For debugging/testing.
+	var abandonUntil int64
+	if gcDebugMarkDone.abandonAttemptUntil.Load() != 0 {
+		abandonUntil = gcDebugMarkDone.abandonAttemptUntil.Swap(0)
+	}
+
+	if gcMarkDoneFlushed != 0 || abandonUntil != 0 {
 		// More grey objects were discovered since the
 		// previous termination check, so there may be more
 		// work to do. Keep going. It's possible the
 		// transition condition became true again during the
 		// ragged barrier, so re-check it.
+		//
+		// This attempt is over, so let weak->strong conversions
+		// go ahead again.
+		gcWakeAllStrongFromWeak()
 		semrelease(&worldsema)
+
+		// For debugging/testing.
+		for abandonUntil != 0 && nanotime() < abandonUntil && !gcDebugMarkDone.stopAbandonSpin.Load() {
+			Gosched()
+		}
 		goto top
 	}
 
@@ -1106,6 +1134,10 @@ top:
 			work.goroutineLeak.done = findGoroutineLeaks()
 		}
 
+		// Marking goes on, so let weak->strong conversions go
+		// ahead again once the world starts.
+		gcWakeAllStrongFromWeak()
+
 		getg().m.preemptoff = ""
 		systemstack(func() {
 			// Accumulate the time we were stopped before we had to start again.
@@ -1132,9 +1164,8 @@ top:
 	// start the world again.
 	gcWakeAllAssists()
 
-	// Wake all blocked weak->strong conversions. These will run
-	// when we start the world again.
-	work.strongFromWeak.block = false
+	// Unblock weak->strong conversions, and wake all blocked ones.
+	// These will run when we start the world again.
 	gcWakeAllStrongFromWeak()
 
 	// Likewise, release the transition lock. Blocked
