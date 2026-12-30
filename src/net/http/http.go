@@ -276,7 +276,13 @@ type HTTP2Config struct {
 
 	// SendPingTimeout is the timeout after which a health check using a ping
 	// frame will be carried out if no frame is received on a connection.
-	// If zero, no health check is performed.
+	// The connection is closed if the health check fails.
+	//
+	// If zero, no health check is performed on idle connections.
+	// A client that has requests in flight and receives no frame for a while
+	// may still send a ping frame, and will not use the connection for new
+	// requests if there is no response. Requests in flight are not interrupted.
+	// Setting GODEBUG=http2inflightping=0 disables this.
 	SendPingTimeout time.Duration
 
 	// PingTimeout is the timeout after which a connection will be closed

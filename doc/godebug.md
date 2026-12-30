@@ -189,6 +189,14 @@ Setting `httpservecontentmaxranges=0` disables the limit.
 To avoid denial of service attacks, this setting and default
 was backported to Go 1.27.2 and Go 1.26.9.
 
+Go 1.28 added a new `http2inflightping` setting that controls whether an
+HTTP/2 client in [`net/http`](/pkg/net/http) sends a PING frame when it has requests
+in flight and has received nothing on the connection for 30 seconds.
+If the PING is not answered, the connection is not used for new requests.
+The default is `http2inflightping=1`. Setting `http2inflightping=0` disables this.
+The setting has no effect if
+[`net/http.HTTP2Config.SendPingTimeout`](/pkg/net/http#HTTP2Config.SendPingTimeout) is set.
+
 Go 1.28 added a new `netmarshal` setting that controls whether
 the text marshaling of the types `net.IPMask`, `net.IPNet`, and
 `net.HardwareAddr` is readable. The value `netmarshal=0` will

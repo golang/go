@@ -311,6 +311,11 @@ Below is the full list of supported metrics, ordered lexicographically.
 		The number of non-default behaviors executed by the net/http
 		package due to a non-default GODEBUG=http2client=... setting.
 
+	/godebug/non-default-behavior/http2inflightping:events
+		The number of non-default behaviors executed by the net/http
+		package due to a non-default GODEBUG=http2inflightping=...
+		setting.
+
 	/godebug/non-default-behavior/http2server:events
 		The number of non-default behaviors executed by the net/http
 		package due to a non-default GODEBUG=http2server=... setting.

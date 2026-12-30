@@ -14,6 +14,7 @@ import (
 	"crypto/tls"
 	"errors"
 	"fmt"
+	"internal/godebug"
 	"io"
 	"log"
 	"math"
@@ -27,6 +28,7 @@ import (
 	"slices"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/net/http/httpguts"
@@ -110,6 +112,12 @@ type ClientConn struct {
 	readerDone chan struct{} // closed on error
 	readerErr  error         // set before readerDone is closed
 
+	// lastActive is when we last read a frame or, if later, when the
+	// connection last went from having no streams to having one.
+	// It is a time.Duration since created.
+	created    time.Time
+	lastActive atomic.Int64
+
 	mu               sync.Mutex  // guards following
 	cond             *sync.Cond  // hold mu; broadcast on flow/closed changes
 	flow             connOutflow // our conn-level flow control quota (cs.outflow is per stream)
@@ -155,6 +163,18 @@ type ClientConn struct {
 	// a PING response. This limits the number of requests we'll try to send to a
 	// completely unresponsive connection.
 	pendingResets int
+
+	// inFlightTimer runs inFlightCheck. It is unused if SendPingTimeout is set.
+	// To avoid the cost of resetting the timer for every request and frame,
+	// we leave it running and have inFlightCheck look at lastActive.
+	inFlightTimer        *time.Timer
+	inFlightTimerRunning bool // timer is set, or inFlightCheck is in progress
+
+	// inFlightPingSent is set when inFlightCheck sends a PING, and cleared after
+	// receiving a HEADERS or DATA frame. Like rstStreamPingsBlocked, it limits
+	// the PINGs we send to gRPC servers. The two are separate so that a PING from
+	// inFlightCheck doesn't stop us from tracking pendingResets.
+	inFlightPingSent bool
 
 	// readBeforeStreamID is the smallest stream ID that has not been followed by
 	// a frame read from the peer. We use this to determine when a request may
@@ -377,6 +397,7 @@ func (t *Transport) newClientConn(c net.Conn, internalStateHook func() error) (*
 		t:                           t,
 		tconn:                       c,
 		readerDone:                  make(chan struct{}),
+		created:                     time.Now(),
 		nextStreamID:                1,
 		maxFrameSize:                16 << 10, // spec default
 		initialStreamRecvWindowSize: int32(conf.MaxReceiveBufferPerStream),
@@ -455,6 +476,80 @@ func (t *Transport) newClientConn(c net.Conn, internalStateHook func() error) (*
 
 	go cc.readLoop()
 	return cc, nil
+}
+
+// inFlightPingDelay is how long a connection with requests in flight can go
+// without reading a frame before we check that the peer is still responding.
+const inFlightPingDelay = 30 * time.Second
+
+// http2inflightping controls whether we send a PING frame on a silent
+// connection with requests in flight when SendPingTimeout is not set.
+var http2inflightping = godebug.New("http2inflightping")
+
+// markActive records that the connection is not silent.
+func (cc *ClientConn) markActive() {
+	cc.lastActive.Store(int64(time.Since(cc.created)))
+}
+
+// inFlightCheck sends a PING if there are requests in flight and we have not read
+// a frame for inFlightPingDelay. If the PING is not answered within PingTimeout,
+// the connection takes no new requests and is closed once idle.
+//
+// We don't interrupt the requests in flight: The PING can be queued behind a
+// request body, so on a slow link it can time out on a healthy connection.
+//
+// We send at most one PING here between HEADERS or DATA frames from the peer.
+// See the comment on ClientConn.rstStreamPingsBlocked for why.
+func (cc *ClientConn) inFlightCheck() {
+	cc.mu.Lock()
+	if cc.closed || cc.draining || len(cc.streams) == 0 {
+		cc.inFlightTimerRunning = false
+		cc.mu.Unlock()
+		return
+	}
+	silent := time.Since(cc.created) - time.Duration(cc.lastActive.Load())
+	if silent < inFlightPingDelay {
+		cc.inFlightTimer.Reset(inFlightPingDelay - silent)
+		cc.mu.Unlock()
+		return
+	}
+	if cc.inFlightPingSent {
+		cc.inFlightTimer.Reset(inFlightPingDelay)
+		cc.mu.Unlock()
+		return
+	}
+	if http2inflightping.Value() == "0" {
+		cc.inFlightTimerRunning = false
+		cc.mu.Unlock()
+		http2inflightping.IncNonDefault()
+		return
+	}
+	cc.inFlightPingSent = true
+	cc.mu.Unlock()
+
+	ctx, cancel := context.WithTimeout(context.Background(), cc.pingTimeout)
+	defer cancel()
+	err := cc.Ping(ctx)
+
+	cc.mu.Lock()
+	if cc.closed {
+		cc.mu.Unlock()
+		return
+	}
+	if err == nil {
+		cc.inFlightTimer.Reset(inFlightPingDelay)
+		cc.mu.Unlock()
+		return
+	}
+	cc.setDrainingLocked()
+	closeConn := cc.checkIdleLocked()
+	cc.mu.Unlock()
+	cc.vlogf("http2: Transport not reusing conn %p: no response to PING: %v", cc, err)
+	if closeConn {
+		cc.closeConn() // also calls the state hook
+	} else {
+		cc.maybeCallStateHook()
+	}
 }
 
 func (cc *ClientConn) healthCheck() {
@@ -1691,6 +1786,17 @@ func (cc *ClientConn) addStreamLocked(cs *clientStream) {
 	if cc.nextStreamID >= math.MaxInt32 {
 		cc.setDrainingLocked()
 	}
+	if len(cc.streams) == 1 && cc.readIdleTimeout == 0 {
+		cc.markActive()
+		if !cc.inFlightTimerRunning {
+			cc.inFlightTimerRunning = true
+			if cc.inFlightTimer == nil {
+				cc.inFlightTimer = time.AfterFunc(inFlightPingDelay, cc.inFlightCheck)
+			} else {
+				cc.inFlightTimer.Reset(inFlightPingDelay)
+			}
+		}
+	}
 }
 
 func (cc *ClientConn) forgetStreamIDLocked(id uint32) {
@@ -1774,6 +1880,9 @@ func (rl *clientConnReadLoop) cleanup() {
 		err = io.ErrUnexpectedEOF
 	}
 	cc.closed = true
+	if cc.inFlightTimer != nil {
+		cc.inFlightTimer.Stop()
+	}
 
 	for _, cs := range cc.streams {
 		select {
@@ -1837,6 +1946,8 @@ func (rl *clientConnReadLoop) run() error {
 		f, err := cc.fr.ReadFrame()
 		if t != nil {
 			t.Reset(readIdleTimeout)
+		} else if err == nil {
+			cc.markActive()
 		}
 		if err != nil {
 			cc.vlogf("http2: Transport readFrame error on conn %p: (%T) %v", cc, err, err)
@@ -2426,6 +2537,7 @@ func (rl *clientConnReadLoop) streamByIDLocked(id uint32, headerOrData bool) *cl
 		// Work around an unfortunate gRPC behavior.
 		// See comment on ClientConn.rstStreamPingsBlocked for details.
 		rl.cc.rstStreamPingsBlocked = false
+		rl.cc.inFlightPingSent = false
 	}
 	rl.cc.readBeforeStreamID = rl.cc.nextStreamID
 	cs := rl.cc.streams[id]
