@@ -278,6 +278,48 @@ func TestWriteRGBA(t *testing.T) {
 	}
 }
 
+// Test that images whose color model has 8 bits per channel but is not RGB,
+// such as decoded JPEGs, are encoded with 8 bits per channel.
+func TestWrite8BitModels(t *testing.T) {
+	r := image.Rect(-3, 2, 30, 19)
+	ycbcr := image.NewYCbCr(r, image.YCbCrSubsampleRatio420)
+	for i := range ycbcr.Y {
+		ycbcr.Y[i] = uint8(i * 5)
+	}
+	for i := range ycbcr.Cb {
+		ycbcr.Cb[i] = uint8(i * 7)
+		ycbcr.Cr[i] = uint8(i * 11)
+	}
+	cmyk := image.NewCMYK(r)
+	for i := range cmyk.Pix {
+		cmyk.Pix[i] = uint8(i * 3)
+	}
+	for _, m := range []image.Image{
+		ycbcr,
+		ycbcr.SubImage(image.Rect(1, 5, 12, 10)),
+		cmyk,
+	} {
+		b := m.Bounds()
+		want := image.NewRGBA(b)
+		draw.Draw(want, b, m, b.Min, draw.Src)
+
+		var buf bytes.Buffer
+		if err := Encode(&buf, m); err != nil {
+			t.Fatal(err)
+		}
+		got, err := Decode(&buf)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := got.(*image.RGBA); !ok {
+			t.Errorf("%T %v: decoded to %T, want *image.RGBA", m, b, got)
+		}
+		if err := diff(want, got); err != nil {
+			t.Errorf("%T %v: %v", m, b, err)
+		}
+	}
+}
+
 func BenchmarkEncodeGray(b *testing.B) {
 	img := image.NewGray(image.Rect(0, 0, 640, 480))
 	b.SetBytes(640 * 480 * 1)
@@ -402,6 +444,23 @@ func BenchmarkEncodeRGBA(b *testing.B) {
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
+		Encode(io.Discard, img)
+	}
+}
+
+func BenchmarkEncodeYCbCr(b *testing.B) {
+	const width, height = 640, 480
+	img := image.NewYCbCr(image.Rect(0, 0, width, height), image.YCbCrSubsampleRatio420)
+	for y := range height {
+		for x := range width {
+			img.Y[img.YOffset(x, y)] = uint8(x + y)
+			img.Cb[img.COffset(x, y)] = uint8(x / 4)
+			img.Cr[img.COffset(x, y)] = uint8(y / 4)
+		}
+	}
+	b.SetBytes(width * height * 3)
+	b.ReportAllocs()
+	for b.Loop() {
 		Encode(io.Discard, img)
 	}
 }

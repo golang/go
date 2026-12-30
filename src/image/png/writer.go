@@ -642,7 +642,10 @@ func (enc *Encoder) Encode(w io.Writer, m image.Image) error {
 			e.cb = cbG8
 		case color.Gray16Model:
 			e.cb = cbG16
-		case color.RGBAModel, color.NRGBAModel, color.AlphaModel:
+		case color.RGBAModel, color.NRGBAModel, color.AlphaModel,
+			color.YCbCrModel, color.CMYKModel:
+			// These models have 8 bits per channel. In particular, YCbCr is
+			// what image/jpeg decodes to.
 			if opaque(m) {
 				e.cb = cbTC8
 			} else {
