@@ -305,6 +305,13 @@ func (d *decodeBuffer) previousOffsetEnd() int64   { return d.baseOffset + int64
 func (d *decodeBuffer) previousBuffer() []byte     { return d.buf[d.prevStart:d.prevEnd] }
 func (d *decodeBuffer) unreadBuffer() []byte       { return d.buf[d.prevEnd:len(d.buf)] }
 
+// bufferAt returns the n bytes at offset, which must not precede
+// previousOffsetStart. Unlike a slice of d.buf, it remains valid across a
+// fetch, which moves or replaces d.buf.
+func (d *decodeBuffer) bufferAt(offset int64, n int) []byte {
+	return d.buf[offset-d.baseOffset:][:n]
+}
+
 // PreviousTokenOrValue returns the previously read token or value
 // unless it has been invalidated by a call to PeekKind.
 // If a token is just a delimiter, then this returns a 1-byte buffer.
@@ -1067,17 +1074,18 @@ func (d *decoderState) consumeObject(flags *jsonwire.ValueFlags, pos, depth int)
 		if !d.Flags.Get(jsonflags.AllowDuplicateNames) && !names.insertQuoted(quotedName, flags2.IsVerbatim()) {
 			return pos - n, wrapWithObjectName(ErrDuplicateName, quotedName)
 		}
+		nameOffset, nameLen := d.offsetAt(pos-n), n
 
 		// Handle after name.
 		pos += jsonwire.ConsumeWhitespace(d.buf[pos:])
 		if d.needMore(pos) {
 			if pos, err = d.consumeWhitespace(pos); err != nil {
-				return pos, wrapWithObjectName(err, quotedName)
+				return pos, wrapWithObjectName(err, d.bufferAt(nameOffset, nameLen))
 			}
 		}
 		if d.buf[pos] != ':' {
 			err := jsonwire.NewInvalidCharacterError(d.buf[pos:], "after object name (expecting ':')")
-			return pos, wrapWithObjectName(err, quotedName)
+			return pos, wrapWithObjectName(err, d.bufferAt(nameOffset, nameLen))
 		}
 		pos++
 
@@ -1085,12 +1093,12 @@ func (d *decoderState) consumeObject(flags *jsonwire.ValueFlags, pos, depth int)
 		pos += jsonwire.ConsumeWhitespace(d.buf[pos:])
 		if d.needMore(pos) {
 			if pos, err = d.consumeWhitespace(pos); err != nil {
-				return pos, wrapWithObjectName(err, quotedName)
+				return pos, wrapWithObjectName(err, d.bufferAt(nameOffset, nameLen))
 			}
 		}
 		pos, err = d.consumeValue(flags, pos, depth)
 		if err != nil {
-			return pos, wrapWithObjectName(err, quotedName)
+			return pos, wrapWithObjectName(err, d.bufferAt(nameOffset, nameLen))
 		}
 
 		// Handle after value.

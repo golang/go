@@ -1438,3 +1438,18 @@ func TestDecoderReset(t *testing.T) {
 		// TODO: Calling methods on zero Decoder should also panic.
 	})
 }
+
+// An error in an object member's value reports the member's name even when
+// the decoder moved the buffer holding the name while reading the value.
+func TestDecoderErrorNameAfterFetch(t *testing.T) {
+	in := `{} {"name":[` + strings.Repeat(" ", 100) + `x]}`
+	d := NewDecoder(struct{ io.Reader }{strings.NewReader(in)})
+	if _, err := d.ReadValue(); err != nil {
+		t.Fatalf("ReadValue: %v", err)
+	}
+	_, err := d.ReadValue()
+	var serr *SyntacticError
+	if !errors.As(err, &serr) || serr.JSONPointer != "/name/0" {
+		t.Fatalf("ReadValue error = %v, want a syntactic error at /name/0", err)
+	}
+}
