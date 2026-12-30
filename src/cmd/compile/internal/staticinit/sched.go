@@ -1207,7 +1207,6 @@ func GenerateVarInitFunc() *ir.Func {
 
 	fn := ir.NewFunc(pos, pos, sym, types.NewSignature(nil, nil, nil))
 	fn.SetInlinabilityChecked(true) // suppress inlining; otherwise, we end up with giant init eventually.
-	fn.SetWrapper(true)             // less disruptive on backtraces.
 
 	return fn
 }
