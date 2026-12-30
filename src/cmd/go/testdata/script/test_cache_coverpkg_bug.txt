@@ -9,6 +9,9 @@
 # We're testing cache behavior, so start with a clean GOCACHE.
 env GOCACHE=$WORK/cache
 
+# Test results are not cached when GOCOVERDIR is set.
+env GOCOVERDIR=
+
 # Create a project structure with multiple packages
 # proj/
 #   some_func.go

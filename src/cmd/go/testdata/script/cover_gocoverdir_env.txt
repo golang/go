@@ -1,0 +1,164 @@
+# Testcase for #66225. With "go test -cover", the go command copies into
+# the directory in GOCOVERDIR the coverage data files of the test binaries
+# and of the programs they run, and the meta-data files of the packages
+# without tests. Package breakdown:
+#
+# Package         Tests?          Covered by
+# a               yes             its tests
+# b               yes             its tests
+# c               no              a copy of the test binary of a which a test of a runs
+# d               no              nothing
+# prog            no              a "go build -cover" binary which a test of a runs
+
+[short] skip
+
+go build -cover -o $WORK${/}prog$GOEXE ./prog
+env PROG=$WORK${/}prog$GOEXE
+
+env GOCOVERDIR=
+go test -count=1 -cover ./...
+stdout '^ok\s+M/a\s+\S+\s+coverage: 66.7% of statements'
+stdout '^ok\s+M/b\s+\S+\s+coverage: 25.0% of statements'
+stdout '^\s*M/c\s+coverage: 0.0% of statements'
+stdout '^\s*M/d\s+coverage: 0.0% of statements'
+stdout '^\s*M/prog\s+coverage: 0.0% of statements'
+
+# The reported coverage is the same with GOCOVERDIR set. A relative
+# GOCOVERDIR is relative to the directory of the go command, not to the
+# directories of the packages in which the test binaries run.
+mkdir cov
+env GOCOVERDIR=cov
+go test -count=1 -cover ./...
+stdout '^ok\s+M/a\s+\S+\s+coverage: 66.7% of statements'
+stdout '^ok\s+M/b\s+\S+\s+coverage: 25.0% of statements'
+stdout '^\s*M/c\s+coverage: 0.0% of statements'
+stdout '^\s*M/d\s+coverage: 0.0% of statements'
+stdout '^\s*M/prog\s+coverage: 0.0% of statements'
+! exists a/cov
+
+go tool covdata percent -i=cov
+stdout '^\s*M/a\s+coverage: 66.7% of statements'
+stdout '^\s*M/b\s+coverage: 25.0% of statements'
+stdout '^\s*M/c\s+coverage: 66.7% of statements'
+stdout '^\s*M/d\s+coverage: 0.0% of statements'
+stdout '^\s*M/prog\s+coverage: 75.0% of statements'
+
+# Test results are not cached, so the tests write coverage data again.
+# The reported coverage does not include the data already in GOCOVERDIR.
+go test -cover ./b
+! stdout '\(cached\)'
+stdout '^ok\s+M/b\s+\S+\s+coverage: 25.0% of statements'
+
+# With -coverpkg, the reported coverage is the same with GOCOVERDIR set,
+# also when GOCOVERDIR is an absolute path.
+env GOCOVERDIR=
+go test -count=1 -coverpkg=./... ./...
+stdout '^ok\s+M/a\s+\S+\s+coverage: 40.0% of statements in ./...'
+stdout '^ok\s+M/b\s+\S+\s+coverage: 6.7% of statements in ./...'
+mkdir cov2
+env GOCOVERDIR=$WORK${/}gopath${/}src${/}cov2
+go test -count=1 -coverpkg=./... ./...
+stdout '^ok\s+M/a\s+\S+\s+coverage: 40.0% of statements in ./...'
+stdout '^ok\s+M/b\s+\S+\s+coverage: 6.7% of statements in ./...'
+go tool covdata percent -i=cov2
+stdout '^\s*M/a\s+coverage: 66.7% of statements'
+stdout '^\s*M/b\s+coverage: 75.0% of statements'
+stdout '^\s*M/c\s+coverage: 66.7% of statements'
+stdout '^\s*M/d\s+coverage: 0.0% of statements'
+stdout '^\s*M/prog\s+coverage: 75.0% of statements'
+
+# GOCOVERDIR must be a directory which exists.
+env GOCOVERDIR=missing
+! go test -count=1 -cover ./b
+stderr '^GOCOVERDIR: .*missing'
+
+-- go.mod --
+module M
+
+go 1.22
+-- a/a.go --
+package a
+
+import "M/b"
+
+func F(x int) int {
+	if x > 0 {
+		return b.G(x)
+	}
+	return 0
+}
+-- a/a_test.go --
+package a
+
+import (
+	"os"
+	"os/exec"
+	"testing"
+
+	"M/c"
+)
+
+func TestMain(m *testing.M) {
+	if os.Getenv("HELPER") == "1" {
+		c.K(1)
+		os.Exit(0)
+	}
+	os.Exit(m.Run())
+}
+
+func TestF(t *testing.T) { F(1) }
+
+func TestHelper(t *testing.T) {
+	cmd := exec.Command(os.Args[0])
+	cmd.Env = append(os.Environ(), "HELPER=1")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+}
+
+func TestProg(t *testing.T) {
+	if out, err := exec.Command(os.Getenv("PROG")).CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+}
+-- b/b.go --
+package b
+
+func G(x int) int {
+	if x > 10 {
+		return 10
+	}
+	return x
+}
+
+func H() int { return 1 }
+-- b/b_test.go --
+package b
+
+import "testing"
+
+func TestH(t *testing.T) { H() }
+-- c/c.go --
+package c
+
+func K(x int) int {
+	if x > 0 {
+		return 1
+	}
+	return 2
+}
+-- d/d.go --
+package d
+
+func D() int { return 1 }
+-- prog/main.go --
+package main
+
+func P(x int) int {
+	if x > 0 {
+		return 1
+	}
+	return 2
+}
+
+func main() { P(1) }
