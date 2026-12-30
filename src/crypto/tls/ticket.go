@@ -93,9 +93,11 @@ type SessionState struct {
 	verifiedChains   [][]*x509.Certificate
 	alpnProtocol     string // only set if EarlyData is true
 
+	// TLS 1.3-only fields.
+	ageAdd uint32 // ticket_age_add, sent to the client with the ticket
+
 	// Client-side TLS 1.3-only fields.
 	useBy  uint64 // seconds since UNIX epoch
-	ageAdd uint32
 	ticket []byte
 
 	// TLS 1.0–1.2 only fields.
@@ -167,8 +169,8 @@ func (s *SessionState) Bytes() ([]byte, error) {
 	if s.version >= VersionTLS13 {
 		if s.isClient {
 			addUint64(&b, s.useBy)
-			b.AddUint32(s.ageAdd)
 		}
+		b.AddUint32(s.ageAdd)
 	} else {
 		b.AddUint16(uint16(s.curveID))
 	}
@@ -281,9 +283,12 @@ func ParseSessionState(data []byte) (*SessionState, error) {
 	}
 	if ss.version >= VersionTLS13 {
 		if ss.isClient {
-			if !s.ReadUint64(&ss.useBy) || !s.ReadUint32(&ss.ageAdd) {
+			if !s.ReadUint64(&ss.useBy) {
 				return nil, errors.New("tls: invalid session encoding")
 			}
+		}
+		if !s.ReadUint32(&ss.ageAdd) {
+			return nil, errors.New("tls: invalid session encoding")
 		}
 	} else {
 		if !s.ReadUint16((*uint16)(&ss.curveID)) {
