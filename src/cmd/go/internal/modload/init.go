@@ -1942,9 +1942,16 @@ func UpdateGoModFromReqs(ld *Loader, ctx context.Context, opts WriteOpts) (befor
 		// command-line-arguments has no .mod file to write.
 		return nil, nil, nil, errNoChange
 	}
-	before, err = modFile.Format()
-	if err != nil {
-		return nil, nil, nil, err
+	// Report the original go.mod bytes as "before" so that callers comparing
+	// before and after (such as 'go mod tidy -diff') see formatting changes
+	// that updating go.mod would make.
+	if index := ld.MainModules.GetSingleIndexOrNil(ld); index != nil && index.data != nil {
+		before = index.data
+	} else {
+		before, err = modFile.Format()
+		if err != nil {
+			return nil, nil, nil, err
+		}
 	}
 
 	var list []*modfile.Require
