@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"internal/testenv"
+	"io"
 	"os"
 	"strings"
 	"testing"
@@ -2535,5 +2536,26 @@ func TestEscapeErrorMemoization(t *testing.T) {
 	var buf strings.Builder
 	if err := tmpl.ExecuteTemplate(&buf, "t0", nil); err == nil {
 		t.Fatal("ExecuteTemplate succeeded, want error")
+	}
+}
+
+func BenchmarkEscapeManyTemplates(b *testing.B) {
+	// Executing each template of a large set escapes it on first use.
+	// The cost of escaping one template should not depend on how many
+	// templates of the set were escaped before it.
+	const n = 500
+	var src strings.Builder
+	src.WriteString(`{{define "item"}}<li><a href="/items/{{.}}">{{.}}</a></li>{{end}}`)
+	for i := range n {
+		fmt.Fprintf(&src, `{{define "page%d"}}<ul title="{{.}}">{{range .}}{{template "item" .}}{{end}}</ul>{{end}}`, i)
+	}
+	data := []string{"a", "b"}
+	for b.Loop() {
+		tmpl := Must(New("root").Parse(src.String()))
+		for i := range n {
+			if err := tmpl.ExecuteTemplate(io.Discard, fmt.Sprintf("page%d", i), data); err != nil {
+				b.Fatal(err)
+			}
+		}
 	}
 }
