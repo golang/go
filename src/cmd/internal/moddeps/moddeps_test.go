@@ -20,6 +20,7 @@ import (
 	"testing"
 
 	"golang.org/x/mod/module"
+	"golang.org/x/mod/semver"
 )
 
 // TestAllDependencies ensures dependencies of all
@@ -349,10 +350,6 @@ func (r runner) run(t *testing.T, args ...string) {
 // (such as "std") is fixed in all other modules (such as "cmd") as well.
 func TestDependencyVersionsConsistent(t *testing.T) {
 	// Collect the dependencies of all modules in GOROOT, indexed by module path.
-	type requirement struct {
-		Required    module.Version
-		Replacement module.Version
-	}
 	seen := map[string]map[requirement][]gorootModule{} // module path → requirement → set of modules with that requirement
 	for _, m := range findGorootModules(t) {
 		if !m.hasVendor {
@@ -375,30 +372,19 @@ func TestDependencyVersionsConsistent(t *testing.T) {
 		}
 
 		for _, line := range strings.Split(strings.TrimSpace(string(vendor)), "\n") {
-			parts := strings.Fields(line)
-			if len(parts) < 3 || parts[0] != "#" {
+			r, ok := parseVendorRequirement(line)
+			if !ok {
 				continue
 			}
 
-			// This line is of the form "# module version [=> replacement [version]]".
-			var r requirement
-			r.Required.Path = parts[1]
-			r.Required.Version = parts[2]
-			if len(parts) >= 5 && parts[3] == "=>" {
-				r.Replacement.Path = parts[4]
-				if module.CheckPath(r.Replacement.Path) != nil {
-					// If the replacement is a filesystem path (rather than a module path),
-					// we don't know whether the filesystem contents have changed since
-					// the module was last vendored.
-					//
-					// Fortunately, we do not currently use filesystem-local replacements
-					// in GOROOT modules.
-					t.Errorf("cannot check consistency for filesystem-local replacement in module %s (%s):\n%s", m.Path, m.Dir, line)
-				}
-
-				if len(parts) >= 6 {
-					r.Replacement.Version = parts[5]
-				}
+			if r.Replacement.Path != "" && module.CheckPath(r.Replacement.Path) != nil {
+				// If the replacement is a filesystem path (rather than a module path),
+				// we don't know whether the filesystem contents have changed since
+				// the module was last vendored.
+				//
+				// Fortunately, we do not currently use filesystem-local replacements
+				// in GOROOT modules.
+				t.Errorf("cannot check consistency for filesystem-local replacement in module %s (%s):\n%s", m.Path, m.Dir, line)
 			}
 
 			if seen[r.Required.Path] == nil {
@@ -426,6 +412,52 @@ func TestDependencyVersionsConsistent(t *testing.T) {
 					t.Logf("%s\trequires %v", m.Path, desc)
 				}
 			}
+		}
+	}
+}
+
+type requirement struct {
+	Required    module.Version
+	Replacement module.Version
+}
+
+func parseVendorRequirement(line string) (requirement, bool) {
+	// A requirement has the form "# module version [=> replacement [version]]".
+	// A wildcard replacement has no version and does not record a requirement.
+	parts := strings.Fields(line)
+	if len(parts) < 3 || parts[0] != "#" || !semver.IsValid(parts[2]) {
+		return requirement{}, false
+	}
+
+	r := requirement{Required: module.Version{Path: parts[1], Version: parts[2]}}
+	if len(parts) >= 5 && parts[3] == "=>" {
+		r.Replacement.Path = parts[4]
+		if len(parts) >= 6 {
+			r.Replacement.Version = parts[5]
+		}
+	}
+	return r, true
+}
+
+func TestParseVendorRequirement(t *testing.T) {
+	for _, tt := range []struct {
+		line string
+		want requirement
+	}{
+		{"# example.org/mod v1.2.3", requirement{Required: module.Version{Path: "example.org/mod", Version: "v1.2.3"}}},
+		{"# example.org/mod v1.2.3 => ../mod", requirement{
+			Required:    module.Version{Path: "example.org/mod", Version: "v1.2.3"},
+			Replacement: module.Version{Path: "../mod"},
+		}},
+		{"# example.org/mod v1.2.3 => example.net/mod v1.2.4", requirement{
+			Required:    module.Version{Path: "example.org/mod", Version: "v1.2.3"},
+			Replacement: module.Version{Path: "example.net/mod", Version: "v1.2.4"},
+		}},
+		{"# example.org/mod => ../mod", requirement{}},
+		{"# example.org/mod => example.net/mod v1.2.4", requirement{}},
+	} {
+		if got, ok := parseVendorRequirement(tt.line); got != tt.want || ok != (tt.want != (requirement{})) {
+			t.Errorf("parseVendorRequirement(%q) = %v, %t; want %v, %t", tt.line, got, ok, tt.want, tt.want != (requirement{}))
 		}
 	}
 }
