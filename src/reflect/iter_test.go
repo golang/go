@@ -440,3 +440,18 @@ func TestSeqRetNamedBool(t *testing.T) {
 	}
 	shouldPanic("func(func(int, int) reflect_test.bool) cannot produce iter.Seq2[Value, Value]", func() { v2.Seq2() })
 }
+
+func TestMethodsNilInterface(t *testing.T) {
+	var empty any
+	var nonEmpty interface{ M() }
+	for _, v := range []Value{ValueOf(&empty).Elem(), ValueOf(&nonEmpty).Elem()} {
+		t.Run(v.Type().String(), func(t *testing.T) {
+			defer func() {
+				if got := recover(); got != "reflect: Methods on nil interface value" {
+					t.Errorf("Methods() panic = %v, want panic for nil interface value", got)
+				}
+			}()
+			v.Methods()
+		})
+	}
+}
