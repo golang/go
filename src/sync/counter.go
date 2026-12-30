@@ -46,6 +46,9 @@ type Counter[T ~float64 | ~int64 | ~uint64] struct {
 // [the Go memory model]: https://go.dev/ref/mem
 // [integer overflow]: https://go.dev/ref/spec#Integer_overflow
 func (c *Counter[T]) Add(delta T) {
+	if c == nil {
+		panic("nil Counter")
+	}
 	// Pinning to a P ensures no other goroutine writes to the
 	// returned shard until we unpin, so the load need not be atomic.
 	pID := runtime_procPin()

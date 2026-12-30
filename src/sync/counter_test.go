@@ -322,3 +322,23 @@ func TestCounterValueConcurrentWithAdd(t *testing.T) {
 		t.Errorf("final Value() = %d, want %d", got, 2*phase)
 	}
 }
+
+func TestNilCounter(t *testing.T) {
+	catch := func() {
+		if recover() == nil {
+			t.Error("expected panic")
+		}
+	}
+
+	var c *sync.Counter[int64]
+	t.Run("Add", func(t *testing.T) {
+		defer catch()
+		c.Add(1)
+		t.Error("should have panicked already")
+	})
+	t.Run("Value", func(t *testing.T) {
+		defer catch()
+		_ = c.Value()
+		t.Error("should have panicked already")
+	})
+}
