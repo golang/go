@@ -260,6 +260,17 @@ func TestStreams(t *testing.T) {
 	}
 }
 
+func TestMissingEndOfBlock(t *testing.T) {
+	data, err := hex.DecodeString("05c081000000000010feaf0d")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = io.ReadAll(NewReader(bytes.NewReader(data)))
+	if _, ok := err.(CorruptInputError); !ok {
+		t.Errorf("got %v, want CorruptInputError", err)
+	}
+}
+
 func TestTruncatedStreams(t *testing.T) {
 	const data = "\x00\f\x00\xf3\xffhello, world\x01\x00\x00\xff\xff"
 
