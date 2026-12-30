@@ -31,7 +31,6 @@ var allowedUnexpectedVerifications = map[string]string{
 	"rfc5280::nc::not-allowed-in-ee-noncritical":      "TODO(#79742)",
 	"rfc5280::nc::not-allowed-in-ee-critical":         "TODO(#79742)",
 	"rfc5280::eku::ee-eku-empty":                      "TODO(#79743)",
-	"rfc5280::ca-empty-subject":                       "TODO(#79744)",
 
 	// Underscores and other invalid characters are presently allowed after
 	// tightening up the validation caused issues with real world certificates.

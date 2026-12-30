@@ -501,6 +501,12 @@ func (c *Certificate) isValid(certType int, currentChain []*Certificate, opts *V
 	// keyUsage, and a keyUsage containing a flag indicating that the RSA
 	// encryption key could only be used for Diffie-Hellman key agreement.
 
+	// RFC 5280, 4.1.2.6: "If the subject is a CA [...], then the subject field
+	// MUST be populated with a non-empty distinguished name".
+	if certType != leafCertificate && bytes.Equal(c.RawSubject, emptyASN1Subject) {
+		return errors.New("x509: CA certificate has an empty subject")
+	}
+
 	if certType == intermediateCertificate && (!c.BasicConstraintsValid || !c.IsCA) {
 		return CertificateInvalidError{c, NotAuthorizedToSign, ""}
 	}

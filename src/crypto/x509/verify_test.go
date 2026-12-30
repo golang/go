@@ -2635,6 +2635,51 @@ func TestVerifyEKURootAsLeaf(t *testing.T) {
 
 }
 
+func TestVerifyCAEmptySubject(t *testing.T) {
+	k, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	emptySubject := func(c *Certificate) { c.Subject = pkix.Name{} }
+	root := genCertEdge(t, "root", k, nil, rootCertificate, nil, nil)
+	emptyRoot := genCertEdge(t, "", k, emptySubject, rootCertificate, nil, nil)
+	inter := genCertEdge(t, "inter", k, nil, intermediateCertificate, root, k)
+	emptyInter := genCertEdge(t, "", k, emptySubject, intermediateCertificate, root, k)
+
+	for _, tc := range []struct {
+		name  string
+		root  *Certificate
+		inter *Certificate
+		ok    bool
+	}{
+		{"intermediate with subject", root, inter, true},
+		{"intermediate with empty subject", root, emptyInter, false},
+		{"root with empty subject", emptyRoot, nil, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			opts := VerifyOptions{Roots: NewCertPool(), Intermediates: NewCertPool()}
+			opts.Roots.AddCert(tc.root)
+			issuer := tc.root
+			if tc.inter != nil {
+				opts.Intermediates.AddCert(tc.inter)
+				issuer = tc.inter
+			}
+			leaf := genCertEdge(t, "leaf", k, nil, leafCertificate, issuer, k)
+			_, err := leaf.Verify(opts)
+			if tc.ok {
+				if err != nil {
+					t.Errorf("Verify() = %v, want nil", err)
+				}
+				return
+			}
+			want := "x509: CA certificate has an empty subject"
+			if err == nil || !strings.Contains(err.Error(), want) {
+				t.Errorf("Verify() = %v, want error containing %q", err, want)
+			}
+		})
+	}
+}
+
 func TestVerifyNilPubKey(t *testing.T) {
 	c := &Certificate{
 		RawIssuer:      []byte{1, 2, 3},
