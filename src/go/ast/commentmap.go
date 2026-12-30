@@ -120,6 +120,10 @@ func (s *nodeStack) pop(pos token.Pos) (top Node) {
 //   - g starts before n and is not associated to the node before n
 //     via the previous rules
 //
+// In the last case, if the next node is outside the declaration, spec,
+// field, or statement enclosing g, the comment stays with the enclosing
+// node. This also applies when there is no next node.
+//
 // NewCommentMap tries to associate a comment group to the "largest"
 // node possible: For instance, if the comment is a line comment
 // trailing an assignment, the comment is associated with the entire
@@ -188,10 +192,23 @@ func NewCommentMap(fset *token.FileSet, node Node, comments []*CommentGroup) Com
 				assoc = pg
 			case p != nil &&
 				(pend.Line == r.pos.Line ||
-					pend.Line+1 == r.pos.Line && r.end.Line+1 < qpos.Line ||
-					q == nil):
-				// same rules apply as above for p rather than pg,
-				// but also associate with p if we are at the end (q == nil)
+					pend.Line+1 == r.pos.Line && r.end.Line+1 < qpos.Line):
+				// same rules apply as above for p rather than pg
+				assoc = p
+			case len(stack) > 0 && (q == nil || q.Pos() >= stack[len(stack)-1].End()):
+				// The comment precedes a closing delimiter. Prefer the
+				// largest node ending there (e.g. a function declaration
+				// over its body), excluding the file itself.
+				i := len(stack) - 1
+				for i > 0 && stack[i-1].End() == stack[i].End() {
+					if _, ok := stack[i-1].(*File); ok {
+						break
+					}
+					i--
+				}
+				assoc = stack[i]
+			case q == nil && p != nil:
+				// comment after the last node
 				assoc = p
 			default:
 				// otherwise, associate comment with current node

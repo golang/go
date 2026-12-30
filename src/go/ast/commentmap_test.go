@@ -139,6 +139,63 @@ func TestCommentMap(t *testing.T) {
 	}
 }
 
+// A trailing comment in a declaration must survive filtering out the
+// following declaration, and vice versa (go.dev/issue/22371).
+func TestCommentMapTrailing(t *testing.T) {
+	const src = `package p
+func f() {
+	x := 1
+	_ = x
+
+	// inside f
+}
+
+// g is next.
+func g() {
+	// inside g
+}
+
+type T struct {
+	x int
+
+	// inside T
+}
+
+var (
+	y int
+
+	// inside var
+)
+
+func last() {
+	f()
+
+	// inside last
+}
+`
+	fset := token.NewFileSet()
+	f, err := parser.ParseFile(fset, "", src, parser.ParseComments|parser.SkipObjectResolution)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmap := NewCommentMap(fset, f, f.Comments)
+	for i, want := range []string{
+		"inside f\n",
+		"g is next.\ninside g\n",
+		"inside T\n",
+		"inside var\n",
+		"inside last\n",
+	} {
+		decl := f.Decls[i]
+		if got := ctext(cmap[decl]); got != want {
+			t.Errorf("%v: got %q, want %q", fset.Position(decl.Pos()), got, want)
+		}
+	}
+	if got := ctext(cmap.Filter(f.Decls[0]).Comments()); got != "inside f\n" {
+		t.Errorf("filtering for f retained %q, want only the comment inside f", got)
+	}
+}
+
 func TestFilter(t *testing.T) {
 	fset := token.NewFileSet()
 	f, err := parser.ParseFile(fset, "", src, parser.ParseComments|parser.SkipObjectResolution)
