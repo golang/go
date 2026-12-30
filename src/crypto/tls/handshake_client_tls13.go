@@ -892,7 +892,7 @@ func (c *Conn) handleNewSessionTicket(msg *newSessionTicketMsgTLS13) error {
 	}
 
 	// RFC 9001, Section 4.6.1
-	if c.quic != nil && msg.maxEarlyData != 0 && msg.maxEarlyData != 0xffffffff {
+	if c.quic != nil && msg.earlyData && msg.maxEarlyData != 0xffffffff {
 		c.sendAlert(alertIllegalParameter)
 		return errors.New("tls: invalid early data for QUIC connection")
 	}
