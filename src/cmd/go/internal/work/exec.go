@@ -617,6 +617,15 @@ func (b *Builder) runCover(ctx context.Context, a *Action) error {
 	return nil
 }
 
+// cgoSourcesDirDependent reports whether the generated Go files of p name p.Dir
+// although the build action ID does not include it. With -trimpath the compiler
+// hides the directory, but cmd/cgo still writes it into //line directives
+// (see go.dev/issue/36072), so the srcfiles list cached under the build action ID
+// may name the directory of an earlier build.
+func cgoSourcesDirDependent(p *load.Package) bool {
+	return cfg.BuildTrimpath && p.UsesCgo()
+}
+
 // buildExport is the action for building the export data of a single package.
 // Note that any new influence on this logic must be reported in b.buildActionID above as well.
 func (b *Builder) buildExport(ctx context.Context, a *Action) (err error) {
@@ -650,7 +659,7 @@ func (b *Builder) buildExport(ctx context.Context, a *Action) (err error) {
 			p.Export = a.built
 			p.BuildID = a.buildID
 		}
-		if need&needCompiledGoFiles != 0 {
+		if need&needCompiledGoFiles != 0 && !cgoSourcesDirDependent(p) {
 			if err := b.loadCachedCompiledGoFiles(a); err == nil {
 				need &^= needCompiledGoFiles
 			}
@@ -659,7 +668,7 @@ func (b *Builder) buildExport(ctx context.Context, a *Action) (err error) {
 
 	// Source files might be cached, even if the full action is not
 	// (e.g., go list -compiled -find).
-	if !cachedBuild && need&needCompiledGoFiles != 0 {
+	if !cachedBuild && need&needCompiledGoFiles != 0 && !cgoSourcesDirDependent(p) {
 		if err := b.loadCachedCompiledGoFiles(a); err == nil {
 			need &^= needCompiledGoFiles
 		}
