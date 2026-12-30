@@ -119,13 +119,12 @@ func sizeofLongDouble(t *testing.T) int {
 }
 
 func TestReportsTypeErrors(t *testing.T) {
-	testenv.MustHaveGoBuild(t)
-	testenv.MustHaveCGO(t)
-
 	for _, file := range []string{
 		"err1.go",
 		"err2.go",
 		"err5.go",
+		"issue11097a.go",
+		"issue11097b.go",
 		"issue18452.go",
 		"issue18889.go",
 		"issue28721.go",
@@ -136,12 +135,6 @@ func TestReportsTypeErrors(t *testing.T) {
 		"issue69176.go",
 	} {
 		check(t, file)
-	}
-
-	// MSVC permits forward-declared enums with an implicit int underlying type.
-	if !cgotest.IsMSVC(t, cCompilerCmd(t)) {
-		check(t, "issue11097a.go")
-		check(t, "issue11097b.go")
 	}
 
 	if sizeofLongDouble(t) > 8 {
