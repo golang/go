@@ -2,7 +2,9 @@
 # Goroutines for completed parallel subtests should exit immediately,
 # not block until earlier subtests have finished.
 
-! go test .
+# Use -parallel=2 so the test has enough parallel slots to make progress
+# even when GOMAXPROCS is 1 (TestScript caps GOMAXPROCS in subprocesses).
+! go test -parallel=2 .
 stdout 'panic: slow failure'
 ! stdout '\[chan send'
 
