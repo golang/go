@@ -628,6 +628,12 @@ func checkMergedShifts64(a [256]uint32, b [256]uint64, c [256]byte, v uint64) {
 	b[6] = (b[6] << 0) & 0xFF00000F
 	// ppc64x: "RLWNM [$]4, R[0-9]+, [$]28, [$]31,"
 	b[7] = (b[7] >> 28) & 0xF
+	// ppc64x: "RLWNM [$]28, R[0-9]+, [$]28, [$]31,"
+	b[8] = uint64(uint32(v)>>4) & 0x8000000F
+	// ppc64x: "RLWNM [$]16, R[0-9]+, [$]24, [$]31,"
+	b[9] = uint64(uint32(v)>>16) & 0x123400FF
+	// ppc64x: "RLWNM [$]16, R[0-9]+, [$]24, [$]31,"
+	b[10] = uint64((uint32(v) & 0x00FF00FF) >> 16)
 	// ppc64x: "RLWNM [$]11, R[0-9]+, [$]10, [$]15"
 	c[0] = c[((v>>5)&0x3F)<<16]
 	// ppc64x: "ANDCC [$]8064,"

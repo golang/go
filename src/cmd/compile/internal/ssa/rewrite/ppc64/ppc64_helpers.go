@@ -14,16 +14,6 @@ func getPPC64ShiftMaskLength(v int64) int64 {
 	return int64(bits.Len64(uint64(v)))
 }
 
-// Test if this mask is a valid, contiguous bitmask which can be
-// represented by a RLWNM mask and also clears the upper 32 bits
-// of the register.
-func isPPC64WordRotateMaskNonWrapping(v64 int64) bool {
-	// Isolate rightmost 1 (if none 0) and add.
-	v := uint32(v64)
-	vp := (v & -v) + v
-	return (v&vp == 0) && v != 0 && uint64(uint32(v64)) == uint64(v64)
-}
-
 // isU16Bit reports whether n can be represented as an unsigned 16 bit integer.
 func isU16Bit(n int64) bool {
 	return n == int64(uint16(n))
@@ -51,7 +41,7 @@ func mergePPC64AndSldi(m, s int64) int64 {
 	if rv&uint64(mask) != 0 {
 		return 0
 	}
-	if !isPPC64WordRotateMaskNonWrapping(mask) {
+	if !ssa.IsPPC64WordRotateMaskNonWrapping(mask) {
 		return 0
 	}
 	return ssa.EncodePPC64RotateMask(s&31, mask, 32)
@@ -66,7 +56,7 @@ func mergePPC64AndSrdi(m, s int64) int64 {
 	if rv&uint64(mask) != 0 {
 		return 0
 	}
-	if !isPPC64WordRotateMaskNonWrapping(mask) {
+	if !ssa.IsPPC64WordRotateMaskNonWrapping(mask) {
 		return 0
 	}
 	return ssa.EncodePPC64RotateMask((32-s)&31, mask, 32)
@@ -107,9 +97,10 @@ func mergePPC64MovwzregRlwinm(rlw int64) int64 {
 	return rlw
 }
 
-// Test if AND feeding into an ANDconst can be merged. Return the encoded RLWINM constant,
-// or 0 if they cannot be merged.
-func mergePPC64RlwinmAnd(rlw int64, mask uint32) int64 {
+// Test if AND feeding into RLWINM can be merged. Return the encoded RLWINM constant,
+// or 0 if they cannot be merged. Wrapping masks leave the upper 32 bits non-zero, so
+// allowWrap must only be true when the result is not expected to be zero-extended.
+func mergePPC64RlwinmAnd(rlw int64, mask uint32, allowWrap bool) int64 {
 	r, _, _, mask_rlw := ssa.DecodePPC64RotateMask(rlw)
 
 	// Rotate the input mask, combine with the rlwnm mask, and test if it is still a valid rlwinm mask.
@@ -118,7 +109,11 @@ func mergePPC64RlwinmAnd(rlw int64, mask uint32) int64 {
 	mask_out := (mask_rlw & uint64(r_mask))
 
 	// Verify the result is still a valid bitmask of <= 32 bits.
-	if !ssa.IsPPC64WordRotateMask(int64(mask_out)) {
+	if allowWrap {
+		if !ssa.IsPPC64WordRotateMask(int64(mask_out)) {
+			return 0
+		}
+	} else if !ssa.IsPPC64WordRotateMaskNonWrapping(int64(mask_out)) {
 		return 0
 	}
 	return ssa.EncodePPC64RotateMask(r, int64(mask_out), 32)
