@@ -6383,6 +6383,73 @@ func TestTransportIgnores408(t *testing.T) {
 	})
 }
 
+// Test that data which a server sends after the end of a response is never used
+// as the response to the next request.
+func TestTransportDataAfterResponse(t *testing.T) {
+	for _, test := range []struct {
+		name          string
+		method        string
+		contentLength string
+		body          string
+	}{
+		{"body", "GET", "2", "ok"},
+		{"empty body", "GET", "0", ""},
+		{"HEAD", "HEAD", "2", ""},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				// Not parallel. Relies on mutating the log package's global Output.
+				defer log.SetOutput(log.Writer())
+				var logout strings.Builder
+				log.SetOutput(&logout)
+
+				// Stop readLoop after the first response, before it looks for
+				// more data from the server.
+				unblock := make(chan struct{})
+				SetReadLoopBeforeNextReadHook(func() { <-unblock })
+				defer SetReadLoopBeforeNextReadHook(nil)
+
+				tt := newHTTP1TransportTest(t)
+
+				req1, _ := NewRequest(test.method, "http://example.tld/1", nil)
+				rt1 := tt.roundTrip(req1)
+				conn1 := tt.wantDial("tcp", "example.tld:80").connect()
+				_ = conn1.readRequest()
+				conn1.writeMessage(
+					"HTTP/1.1 200 OK",
+					"Content-Length: "+test.contentLength,
+					"",
+					test.body+"HTTP/1.1 200 OK",
+					"Content-Length: 5",
+					"",
+					"extra",
+				)
+				rt1.wantStatus(200)
+				rt1.wantBody([]byte(test.body))
+
+				req2, _ := NewRequest("GET", "http://example.tld/2", nil)
+				rt2 := tt.roundTrip(req2)
+				close(unblock)
+				conn2 := tt.wantDial("tcp", "example.tld:80").connect()
+				_ = conn2.readRequest()
+				conn2.writeMessage(
+					"HTTP/1.1 200 OK",
+					"Content-Length: 6",
+					"",
+					"second",
+				)
+				rt2.wantStatus(200)
+				rt2.wantBody([]byte("second"))
+				conn1.wantClosed()
+
+				if got, want := logout.String(), "Unsolicited response"; !strings.Contains(got, want) {
+					t.Errorf("log output = %q, want %q", got, want)
+				}
+			})
+		})
+	}
+}
+
 func TestInvalidHeaderResponse(t *testing.T) {
 	runSynctest(t, testInvalidHeaderResponse, []testMode{http1Mode})
 }

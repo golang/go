@@ -1122,6 +1122,14 @@ func (pc *persistConn) roundTripDone(trace *httptrace.ClientTrace) error {
 		if pc.closed != nil {
 			return errConnBroken
 		}
+		if pc.br.Buffered() > 0 {
+			// The server has sent data after the end of the response.
+			// Once pc is available, readLoop could take this data
+			// for the response to the next request.
+			// See RFC 9112, section 9.2.
+			pc.readLoopPeekFailLocked(nil)
+			return errConnBroken
+		}
 		if !pc.inFlight {
 			panic("pconn is not in flight")
 		}
