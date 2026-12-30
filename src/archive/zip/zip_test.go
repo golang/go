@@ -839,3 +839,44 @@ func (zeros) Read(p []byte) (int, error) {
 	clear(p)
 	return len(p), nil
 }
+
+func TestWriterZip64ExtraLengthOverflow(t *testing.T) {
+	const extraLen = uint16max - 11 // leaves room for 12 bytes of Zip64 extra, not 20
+
+	t.Run("CreateRaw", func(t *testing.T) {
+		var buf bytes.Buffer
+		w := NewWriter(&buf)
+		_, err := w.CreateRaw(&FileHeader{
+			Name:               "file.txt",
+			Method:             Store,
+			CompressedSize64:   1 << 32,
+			UncompressedSize64: 1 << 32,
+			Extra:              bytes.Repeat([]byte("Z"), extraLen),
+		})
+		if err != errLongExtra {
+			t.Fatalf("CreateRaw error = %v, want %v", err, errLongExtra)
+		}
+	})
+
+	t.Run("Close", func(t *testing.T) {
+		var buf bytes.Buffer
+		w := NewWriter(&buf)
+		fw, err := w.CreateRaw(&FileHeader{
+			Name:               "file.txt",
+			Method:             Store,
+			Flags:              0x8, // data descriptor: no Zip64 extra in the local header
+			CompressedSize64:   1,
+			UncompressedSize64: 1 << 32,
+			Extra:              bytes.Repeat([]byte("Z"), extraLen),
+		})
+		if err != nil {
+			t.Fatalf("CreateRaw error = %v, want nil", err)
+		}
+		if _, err := fw.Write([]byte("x")); err != nil {
+			t.Fatalf("Write error = %v", err)
+		}
+		if err := w.Close(); err != errLongExtra {
+			t.Fatalf("Close error = %v, want %v", err, errLongExtra)
+		}
+	})
+}
