@@ -69,10 +69,13 @@ func (fd *FD) Read(fn func([]byte) (int, error), b []byte) (int, error) {
 		fd.rmu.Unlock()
 		return 0, ErrDeadlineExceeded
 	}
-	fd.raio = newAsyncIO(fn, b)
+	aio := newAsyncIO(fn, b)
+	fd.raio = aio
 	fd.rmu.Unlock()
-	n, err := fd.raio.Wait()
+	n, err := aio.Wait()
+	fd.rmu.Lock()
 	fd.raio = nil
+	fd.rmu.Unlock()
 	if isHangup(err) {
 		err = io.EOF
 	}
@@ -96,10 +99,13 @@ func (fd *FD) Write(fn func([]byte) (int, error), b []byte) (int, error) {
 		fd.wmu.Unlock()
 		return 0, ErrDeadlineExceeded
 	}
-	fd.waio = newAsyncIO(fn, b)
+	aio := newAsyncIO(fn, b)
+	fd.waio = aio
 	fd.wmu.Unlock()
-	n, err := fd.waio.Wait()
+	n, err := aio.Wait()
+	fd.wmu.Lock()
 	fd.waio = nil
+	fd.wmu.Unlock()
 	if isInterrupted(err) {
 		err = ErrDeadlineExceeded
 	}
