@@ -553,6 +553,7 @@ type sumState struct {
 	status    map[modSum]modSumStatus                // state of sums in m
 	overwrite bool                                   // if true, overwrite go.sum without incorporating its contents
 	enabled   bool                                   // whether to use go.sum at all
+	malformed bool                                   // whether go.sum has malformed lines for go mod tidy to remove
 }
 
 type modSumStatus struct {
@@ -610,7 +611,7 @@ func (f *Fetcher) ReloadWorkspaceGoSumFiles() error {
 	w := make(map[string]map[module.Version][]string, len(f.workspaceGoSumFiles))
 	for _, file := range f.workspaceGoSumFiles {
 		w[file] = make(map[module.Version][]string)
-		if _, err := readGoSumFile(w[file], file); err != nil {
+		if _, _, err := readGoSumFile(w[file], file); err != nil {
 			return err
 		}
 	}
@@ -678,22 +679,20 @@ func (f *Fetcher) initGoSum() (bool, error) {
 
 	for _, fn := range f.workspaceGoSumFiles {
 		f.sumState.w[fn] = make(map[module.Version][]string)
-		_, err := readGoSumFile(f.sumState.w[fn], fn)
+		_, _, err := readGoSumFile(f.sumState.w[fn], fn)
 		if err != nil {
 			return false, err
 		}
 	}
 
-	enabled, err := readGoSumFile(f.sumState.m, f.goSumFile)
+	enabled, malformed, err := readGoSumFile(f.sumState.m, f.goSumFile)
 	f.sumState.enabled = enabled
+	f.sumState.malformed = malformed
 	return enabled, err
 }
 
-func readGoSumFile(dst map[module.Version][]string, file string) (bool, error) {
-	var (
-		data []byte
-		err  error
-	)
+func readGoSumFile(dst map[module.Version][]string, file string) (enabled, malformed bool, err error) {
+	var data []byte
 	if fsys.Replaced(file) {
 		// Don't lock go.sum if it's part of the overlay.
 		// On Plan 9, locking requires chmod, and we don't want to modify any file
@@ -703,11 +702,11 @@ func readGoSumFile(dst map[module.Version][]string, file string) (bool, error) {
 		data, err = lockedfile.Read(file)
 	}
 	if err != nil && !os.IsNotExist(err) {
-		return false, err
+		return false, false, err
 	}
-	readGoSum(dst, file, data)
+	malformed = readGoSum(dst, file, data)
 
-	return true, nil
+	return true, malformed, nil
 }
 
 // emptyGoModHash is the hash of a 1-file tree containing a 0-length go.mod.
@@ -717,7 +716,8 @@ const emptyGoModHash = "h1:G7mAYYxgmS0lVkHyy2hEOLQCFB0DlQFTMLWggykrydY="
 
 // readGoSum parses data, which is the content of file,
 // and adds it to goSum.m. The goSum lock must be held.
-func readGoSum(dst map[module.Version][]string, file string, data []byte) {
+// It reports whether it ignored a malformed line.
+func readGoSum(dst map[module.Version][]string, file string, data []byte) (malformed bool) {
 	lineno := 0
 	for len(data) > 0 {
 		var line []byte
@@ -736,6 +736,7 @@ func readGoSum(dst map[module.Version][]string, file string, data []byte) {
 		if len(f) != 3 {
 			if cfg.CmdName == "mod tidy" {
 				// ignore malformed line so that go mod tidy can fix go.sum
+				malformed = true
 				continue
 			} else {
 				base.Fatalf("malformed go.sum:\n%s:%d: wrong number of fields %v\n", file, lineno, len(f))
@@ -748,6 +749,7 @@ func readGoSum(dst map[module.Version][]string, file string, data []byte) {
 		mod := module.Version{Path: f[0], Version: f[1]}
 		dst[mod] = append(dst[mod], f[2])
 	}
+	return malformed
 }
 
 // HaveSum returns true if the go.sum file contains an entry for mod.
@@ -1057,21 +1059,8 @@ func (f *Fetcher) WriteGoSum(ctx context.Context, keep map[module.Version]bool, 
 		return nil
 	}
 
-	// Check whether we need to add sums for which keep[m] is true or remove
-	// unused sums marked with TrimGoSum. If there are no changes to make,
-	// just return without opening go.sum.
-	dirty := false
-Outer:
-	for m, hs := range f.sumState.m {
-		for _, h := range hs {
-			st := f.sumState.status[modSum{m, h}]
-			if st.dirty && (!st.used || keep[m]) {
-				dirty = true
-				break Outer
-			}
-		}
-	}
-	if !dirty {
+	// If there are no changes to make, just return without opening go.sum.
+	if !goSumDirtyLocked(f, keep) {
 		return nil
 	}
 	if readonly {
@@ -1097,10 +1086,31 @@ Outer:
 
 	f.sumState.status = make(map[modSum]modSumStatus)
 	f.sumState.overwrite = false
+	f.sumState.malformed = false
 	return nil
 }
 
-// TidyGoSum returns a tidy version of the go.sum file.
+// goSumDirtyLocked reports whether go.sum needs to be updated: to add sums
+// for which keep[m] is true, to remove unused sums marked with TrimGoSum,
+// or to remove malformed lines.
+// The goSum lock must be held.
+func goSumDirtyLocked(f *Fetcher, keep map[module.Version]bool) bool {
+	if f.sumState.malformed {
+		return true
+	}
+	for m, hs := range f.sumState.m {
+		for _, h := range hs {
+			st := f.sumState.status[modSum{m, h}]
+			if st.dirty && (!st.used || keep[m]) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// TidyGoSum returns the go.sum file and the version of it
+// that WriteGoSum would write.
 // A missing go.sum file is treated as if empty.
 func (f *Fetcher) TidyGoSum(keep map[module.Version]bool) (before, after []byte) {
 	f.mu.Lock()
@@ -1108,6 +1118,10 @@ func (f *Fetcher) TidyGoSum(keep map[module.Version]bool) (before, after []byte)
 	before, err := lockedfile.Read(f.goSumFile)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		base.Fatalf("reading go.sum: %v", err)
+	}
+	if !goSumDirtyLocked(f, keep) {
+		// WriteGoSum would leave the file alone.
+		return before, before
 	}
 	after = tidyGoSum(f, before, keep)
 	return before, after
