@@ -146,22 +146,28 @@ func (p *YCbCr) Opaque() bool {
 
 func yCbCrSize(r Rectangle, subsampleRatio YCbCrSubsampleRatio) (w, h, cw, ch int) {
 	w, h = r.Dx(), r.Dy()
+	if r.Empty() {
+		return w, h, 0, 0
+	}
+	// The chroma size is one more than the offset of the last pixel's chroma
+	// sample, using the same truncated division as COffset. Rounding r.Max up
+	// instead gives too small a size if r.Min is negative and r.Max is near zero.
 	switch subsampleRatio {
 	case YCbCrSubsampleRatio422:
-		cw = (r.Max.X+1)/2 - r.Min.X/2
+		cw = (r.Max.X-1)/2 - r.Min.X/2 + 1
 		ch = h
 	case YCbCrSubsampleRatio420:
-		cw = (r.Max.X+1)/2 - r.Min.X/2
-		ch = (r.Max.Y+1)/2 - r.Min.Y/2
+		cw = (r.Max.X-1)/2 - r.Min.X/2 + 1
+		ch = (r.Max.Y-1)/2 - r.Min.Y/2 + 1
 	case YCbCrSubsampleRatio440:
 		cw = w
-		ch = (r.Max.Y+1)/2 - r.Min.Y/2
+		ch = (r.Max.Y-1)/2 - r.Min.Y/2 + 1
 	case YCbCrSubsampleRatio411:
-		cw = (r.Max.X+3)/4 - r.Min.X/4
+		cw = (r.Max.X-1)/4 - r.Min.X/4 + 1
 		ch = h
 	case YCbCrSubsampleRatio410:
-		cw = (r.Max.X+3)/4 - r.Min.X/4
-		ch = (r.Max.Y+1)/2 - r.Min.Y/2
+		cw = (r.Max.X-1)/4 - r.Min.X/4 + 1
+		ch = (r.Max.Y-1)/2 - r.Min.Y/2 + 1
 	default:
 		// Default to 4:4:4 subsampling.
 		cw = w

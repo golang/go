@@ -131,3 +131,28 @@ func TestYCbCrSlicesDontOverlap(t *testing.T) {
 		}
 	}
 }
+
+// TestYCbCrChromaSize tests that every pixel has a chroma sample, and that no
+// samples are wasted, for bounds on either side of the origin.
+func TestYCbCrChromaSize(t *testing.T) {
+	const n = 6
+	for ratio := YCbCrSubsampleRatio444; ratio <= YCbCrSubsampleRatio410; ratio++ {
+		for x0 := -n; x0 < n; x0++ {
+			for x1 := x0 + 1; x1 <= n; x1++ {
+				// Use the same range on both axes, and a fixed range on one of them.
+				for _, r := range []Rectangle{
+					Rect(x0, x0, x1, x1),
+					Rect(x0, 1, x1, 4),
+					Rect(1, x0, 4, x1),
+				} {
+					m := NewNYCbCrA(r, ratio)
+					last := m.COffset(r.Max.X-1, r.Max.Y-1)
+					if len(m.Cb) != last+1 || len(m.Cr) != last+1 {
+						t.Errorf("%v, %v: len(Cb), len(Cr) = %d, %d, want %d",
+							r, ratio, len(m.Cb), len(m.Cr), last+1)
+					}
+				}
+			}
+		}
+	}
+}
