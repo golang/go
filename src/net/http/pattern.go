@@ -112,7 +112,9 @@ func parsePattern(s string) (_ *pattern, err error) {
 	if i < 0 {
 		return nil, errors.New("host/path missing /")
 	}
-	p.host = rest[:i]
+	// Hostnames are case-insensitive (RFC 3986, Section 3.2.2), so normalize
+	// the pattern host to lowercase for matching.
+	p.host = lowerHost(rest[:i])
 	rest = rest[i:]
 	if j := strings.IndexByte(p.host, '{'); j >= 0 {
 		off += j

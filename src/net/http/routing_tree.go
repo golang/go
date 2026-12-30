@@ -115,6 +115,7 @@ func (n *routingNode) findChild(key string) *routingNode {
 // For example, if the request path is "/a/b/c" and the pattern is "/{x}/b/{y}",
 // then the second return value will be []string{"a", "c"}.
 func (root *routingNode) match(host, method, path string) (*routingNode, []string) {
+	host = lowerHost(host)
 	if host != "" {
 		// There is a host. If there is a pattern that specifies that host and it
 		// matches, we are done. If the pattern doesn't match, fall through to
@@ -217,6 +218,7 @@ func firstSegment(path string) (seg, rest string) {
 // matchingMethods adds to methodSet all the methods that would result in a
 // match if passed to routingNode.match with the given host and path.
 func (root *routingNode) matchingMethods(host, path string, methodSet map[string]bool) {
+	host = lowerHost(host)
 	if host != "" {
 		root.findChild(host).matchingMethodsPath(path, methodSet)
 	}
@@ -239,4 +241,22 @@ func (n *routingNode) matchingMethodsPath(path string, set map[string]bool) {
 	// Don't look at the empty child. If there were an empty
 	// child, it would match on any method, but we only
 	// call this when we fail to match on a method.
+}
+
+// lowerHost returns the lowercase form of s, folding only ASCII letters.
+// Hostnames are case-insensitive (RFC 3986, Section 3.2.2), and HTTP is
+// ASCII-based so Unicode case folding must be avoided.
+func lowerHost(s string) string {
+	for i := 0; i < len(s); i++ {
+		if 'A' <= s[i] && s[i] <= 'Z' {
+			b := []byte(s)
+			for ; i < len(b); i++ {
+				if 'A' <= b[i] && b[i] <= 'Z' {
+					b[i] += 'a' - 'A'
+				}
+			}
+			return string(b)
+		}
+	}
+	return s
 }

@@ -9026,3 +9026,42 @@ func TestServerRequestQueryLimits(t *testing.T) {
 		})
 	}
 }
+
+// Issue 78977: hostnames are case-insensitive, so ServeMux patterns with a
+// host should match regardless of the case of the request's Host header.
+func TestServeMuxHostCaseInsensitive(t *testing.T) {
+	t.Parallel()
+	mux := NewServeMux()
+	mux.HandleFunc("GO.DEV/", func(w ResponseWriter, r *Request) {
+		io.WriteString(w, "go.dev/")
+	})
+	mux.HandleFunc("/", func(w ResponseWriter, r *Request) {
+		io.WriteString(w, "/")
+	})
+
+	for _, host := range []string{"go.dev", "GO.DEV", "Go.Dev", "go.dev:8080", "GO.DEV:8080"} {
+		r := httptest.NewRequest("GET", "https://"+host+"/", nil)
+		rr := httptest.NewRecorder()
+		mux.ServeHTTP(rr, r)
+		if got := rr.Body.String(); got != "go.dev/" {
+			t.Errorf("host %q: got %q, want %q", host, got, "go.dev/")
+		}
+	}
+
+	// Method-not-allowed detection also uses the host.
+	methodMux := NewServeMux()
+	methodMux.HandleFunc("POST GO.DEV/only-post", func(w ResponseWriter, r *Request) {
+		io.WriteString(w, "only-post")
+	})
+	for _, host := range []string{"go.dev", "GO.DEV"} {
+		r := httptest.NewRequest("GET", "https://"+host+"/only-post", nil)
+		rr := httptest.NewRecorder()
+		methodMux.ServeHTTP(rr, r)
+		if got := rr.Code; got != StatusMethodNotAllowed {
+			t.Errorf("GET host %q /only-post: got %d, want %d", host, got, StatusMethodNotAllowed)
+		}
+		if got := rr.Header().Get("Allow"); got != "POST" {
+			t.Errorf("GET host %q /only-post: Allow = %q, want %q", host, got, "POST")
+		}
+	}
+}
