@@ -1872,6 +1872,19 @@ func freegc(ptr unsafe.Pointer, size uintptr, noscan bool) bool {
 		// until we finish integrating.
 		return false
 	}
+	if goexperiment.RuntimeSecret && getg().secret > 0 {
+		// Objects allocated in secret mode have a secret special
+		// that records how many bytes to zero when the object is
+		// freed. Reusing the object would leave that special in
+		// place for the next object in the slot, which may then be
+		// only partially zeroed. Leave these objects to the GC.
+		//
+		// The compiler inserts freegc calls only in the function
+		// that allocated the object, so an object allocated in
+		// secret mode is also freed in secret mode. addSecret
+		// throws if a reused slot still has a secret special.
+		return false
+	}
 
 	if ptr == nil {
 		throw("freegc nil")
