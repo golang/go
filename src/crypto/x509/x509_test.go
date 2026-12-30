@@ -2915,6 +2915,80 @@ func TestCreateRevocationList(t *testing.T) {
 			},
 		},
 		{
+			name: "duplicate extension",
+			key:  ec256Priv,
+			issuer: &Certificate{
+				KeyUsage: KeyUsageCRLSign,
+				Subject: pkix.Name{
+					CommonName: "testing",
+				},
+				SubjectKeyId: []byte{1, 2, 3},
+			},
+			template: &RevocationList{
+				ExtraExtensions: []pkix.Extension{
+					{Id: oidExtensionAuthorityKeyId, Value: []byte{0x30, 0x00}},
+				},
+				Number:     big.NewInt(5),
+				ThisUpdate: time.Time{}.Add(time.Hour * 24),
+				NextUpdate: time.Time{}.Add(time.Hour * 48),
+			},
+			expectedError: `x509: template contains duplicate extension with OID "2.5.29.35"`,
+		},
+		{
+			name: "duplicate entry extension",
+			key:  ec256Priv,
+			issuer: &Certificate{
+				KeyUsage: KeyUsageCRLSign,
+				Subject: pkix.Name{
+					CommonName: "testing",
+				},
+				SubjectKeyId: []byte{1, 2, 3},
+			},
+			template: &RevocationList{
+				RevokedCertificateEntries: []RevocationListEntry{
+					{
+						SerialNumber:   big.NewInt(2),
+						RevocationTime: time.Time{}.Add(time.Hour),
+						ExtraExtensions: []pkix.Extension{
+							{Id: []int{2, 5, 29, 99}, Value: []byte{5, 0}},
+							{Id: []int{2, 5, 29, 99}, Value: []byte{5, 0}},
+						},
+					},
+				},
+				Number:     big.NewInt(5),
+				ThisUpdate: time.Time{}.Add(time.Hour * 24),
+				NextUpdate: time.Time{}.Add(time.Hour * 48),
+			},
+			expectedError: `x509: template contains entry with duplicate extension with OID "2.5.29.99"`,
+		},
+		{
+			name: "duplicate reasonCode in deprecated entry field",
+			key:  ec256Priv,
+			issuer: &Certificate{
+				KeyUsage: KeyUsageCRLSign,
+				Subject: pkix.Name{
+					CommonName: "testing",
+				},
+				SubjectKeyId: []byte{1, 2, 3},
+			},
+			template: &RevocationList{
+				RevokedCertificates: []pkix.RevokedCertificate{
+					{
+						SerialNumber:   big.NewInt(2),
+						RevocationTime: time.Time{}.Add(time.Hour),
+						Extensions: []pkix.Extension{
+							{Id: oidExtensionReasonCode, Value: []byte{0x0a, 0x01, 0x01}},
+							{Id: oidExtensionReasonCode, Value: []byte{0x0a, 0x01, 0x04}},
+						},
+					},
+				},
+				Number:     big.NewInt(5),
+				ThisUpdate: time.Time{}.Add(time.Hour * 24),
+				NextUpdate: time.Time{}.Add(time.Hour * 48),
+			},
+			expectedError: `x509: template contains entry with duplicate extension with OID "2.5.29.21"`,
+		},
+		{
 			name: "valid, empty list",
 			key:  ec256Priv,
 			issuer: &Certificate{
@@ -4407,6 +4481,61 @@ func TestDuplicateExtensionsCert(t *testing.T) {
 	_, err := ParseCertificate(b.Bytes)
 	if err == nil {
 		t.Fatal("ParseCertificate should fail when parsing certificate with duplicate extensions")
+	}
+}
+
+func TestDuplicateExtensionsCRL(t *testing.T) {
+	k, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	issuer := &Certificate{
+		KeyUsage:     KeyUsageCRLSign,
+		Subject:      pkix.Name{CommonName: "testing"},
+		SubjectKeyId: []byte{1, 2, 3},
+	}
+	exts := []pkix.Extension{
+		{Id: asn1.ObjectIdentifier{2, 5, 29, 98}, Value: []byte{5, 0}},
+		{Id: asn1.ObjectIdentifier{2, 5, 29, 99}, Value: []byte{5, 0}},
+	}
+	for _, tc := range []struct {
+		name     string
+		template RevocationList
+		want     string
+	}{
+		{
+			name:     "CRL",
+			template: RevocationList{ExtraExtensions: exts},
+			want:     `x509: CRL contains duplicate extension with OID "2.5.29.99"`,
+		},
+		{
+			name: "entry",
+			template: RevocationList{RevokedCertificateEntries: []RevocationListEntry{{
+				SerialNumber:    big.NewInt(2),
+				RevocationTime:  time.Unix(1000, 0),
+				ExtraExtensions: exts,
+			}}},
+			want: `x509: CRL entry contains duplicate extension with OID "2.5.29.99"`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.template.Number = big.NewInt(1)
+			tc.template.ThisUpdate = time.Unix(1000, 0)
+			tc.template.NextUpdate = time.Unix(2000, 0)
+			der, err := CreateRevocationList(rand.Reader, &tc.template, issuer, k)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := ParseRevocationList(der); err != nil {
+				t.Fatalf("ParseRevocationList() = %v, want nil", err)
+			}
+			// CreateRevocationList rejects duplicates, so change the OID of the
+			// first extension to that of the second in the encoded CRL.
+			der = bytes.Replace(der, []byte{0x06, 0x03, 0x55, 0x1d, 98}, []byte{0x06, 0x03, 0x55, 0x1d, 99}, 1)
+			if _, err := ParseRevocationList(der); err == nil || err.Error() != tc.want {
+				t.Errorf("ParseRevocationList() = %v, want %q", err, tc.want)
+			}
+		})
 	}
 }
 

@@ -308,6 +308,23 @@ func parseExtension(der cryptobyte.String) (pkix.Extension, error) {
 	return ext, nil
 }
 
+// duplicateExtension returns the OID of an extension that is in exts more than
+// once, or nil if there is none.
+func duplicateExtension(exts []pkix.Extension) asn1.ObjectIdentifier {
+	if len(exts) < 2 {
+		return nil
+	}
+	seen := make(map[string]bool, len(exts))
+	for _, ext := range exts {
+		oidStr := ext.Id.String()
+		if seen[oidStr] {
+			return ext.Id
+		}
+		seen[oidStr] = true
+	}
+	return nil
+}
+
 func parsePublicKey(keyData *publicKeyInfo) (any, error) {
 	oid := keyData.Algorithm.Algorithm
 	params := keyData.Algorithm.Parameters
@@ -1376,6 +1393,9 @@ func ParseRevocationList(der []byte) (*RevocationList, error) {
 					}
 					rce.Extensions = append(rce.Extensions, ext)
 				}
+				if oid := duplicateExtension(rce.Extensions); oid != nil {
+					return nil, fmt.Errorf("x509: CRL entry contains duplicate extension with OID %q", oid)
+				}
 			}
 
 			rl.RevokedCertificateEntries = append(rl.RevokedCertificateEntries, rce)
@@ -1419,6 +1439,9 @@ func ParseRevocationList(der []byte) (*RevocationList, error) {
 				}
 			}
 			rl.Extensions = append(rl.Extensions, ext)
+		}
+		if oid := duplicateExtension(rl.Extensions); oid != nil {
+			return nil, fmt.Errorf("x509: CRL contains duplicate extension with OID %q", oid)
 		}
 	}
 
