@@ -383,11 +383,10 @@ func (hs *clientHandshakeStateTLS13) processHelloRetryRequest() error {
 	}
 
 	if isInnerHello {
-		// Any extensions which have changed in hello, but are mirrored in the
-		// outer hello and compressed, need to be copied to the outer hello, so
-		// they can be properly decompressed by the server. For now, the only
-		// extension which may have changed is keyShares.
+		// Compressed extensions that this HelloRetryRequest changed have to be
+		// copied onto the outer hello. The inner hello only names them.
 		hs.hello.keyShares = hello.keyShares
+		hs.hello.cookie = hello.cookie
 		hs.echContext.innerHello = hello
 		if err := transcriptMsg(hs.echContext.innerHello, hs.echContext.innerTranscript); err != nil {
 			return err
