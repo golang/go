@@ -16,6 +16,12 @@
 // captured for most events. The generated trace can be interpreted
 // using `go tool trace`.
 //
+// On Linux, except on 32-bit ARM and 32-bit MIPS, the trace can capture the stack
+// of a running goroutine when an asynchronous preemption request fails.
+// Only the first such failure on each OS thread between scheduler entries
+// is recorded. If the trace shows the goroutine subsequently yielding on the
+// same thread and processor, `go tool trace` shows the time until that yield.
+//
 // Support for tracing tests and benchmarks built with the standard
 // testing package is built into `go test`. For example, the following
 // command runs the test in the current directory and writes the trace
