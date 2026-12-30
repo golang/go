@@ -50,7 +50,7 @@ func checkPathEscapesInternal(r *Root, name string, lstat bool) error {
 			}
 			count := end - i
 			if count > i {
-				return errPathEscapes
+				return ErrPathEscapes
 			}
 			parts = slices.Delete(parts, i-count, end)
 			i -= count
@@ -79,7 +79,7 @@ func checkPathEscapesInternal(r *Root, name string, lstat bool) error {
 		if fi.Mode()&ModeSymlink != 0 {
 			link, err := Readlink(next)
 			if err != nil {
-				return errPathEscapes
+				return ErrPathEscapes
 			}
 			symlinks++
 			if symlinks > rootMaxSymlinks {

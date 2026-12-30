@@ -63,7 +63,7 @@ func rootCleanPath(s string, prefix, suffix []string) (string, error) {
 
 	s, ok := stringslite.CutPrefix(s, fixedPrefix)
 	if !ok {
-		return "", errPathEscapes
+		return "", ErrPathEscapes
 	}
 	s = stringslite.TrimPrefix(s, `\`)
 	if s == "" {
@@ -71,7 +71,7 @@ func rootCleanPath(s string, prefix, suffix []string) (string, error) {
 	}
 
 	if !filepathlite.IsLocal(s) {
-		return "", errPathEscapes
+		return "", ErrPathEscapes
 	}
 
 	return s, nil
