@@ -725,6 +725,9 @@ func (c *Client) do(req *Request) (retres *Response, reterr error) {
 				// and an error if the CheckRedirect function failed.
 				// See https://golang.org/issue/3795
 				// The resp.Body has already been closed.
+				if u, _ := url.Parse(loc); u != nil && u.User != nil {
+					loc = stripPassword(u)
+				}
 				ue := uerr(err)
 				ue.(*url.Error).URL = loc
 				return resp, ue
