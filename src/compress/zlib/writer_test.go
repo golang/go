@@ -222,3 +222,80 @@ func TestWriterDictIsUsed(t *testing.T) {
 		t.Errorf("result too large (got %d, want <= %d bytes). Is the dictionary being used?", len(output), expectedMaxSize)
 	}
 }
+
+func TestWriterDoubleClose(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		data string
+		dict []byte
+	}{
+		{"empty", "", nil},
+		{"data", "hello, world", nil},
+		{"with dictionary", "Lorem ipsum dolor sit amet, Lorem ipsum", []byte("Lorem ipsum dolor sit amet")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var buf bytes.Buffer
+			w, err := NewWriterLevelDict(&buf, DefaultCompression, tc.dict)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.data != "" {
+				if _, err := w.Write([]byte(tc.data)); err != nil {
+					t.Fatalf("Write: %v", err)
+				}
+			}
+			if err := w.Close(); err != nil {
+				t.Fatalf("first Close: %v", err)
+			}
+			n := buf.Len()
+			if err := w.Close(); err != nil {
+				t.Errorf("second Close: got %v, want nil", err)
+			}
+			if err := w.Close(); err != nil {
+				t.Errorf("third Close: got %v, want nil", err)
+			}
+			if buf.Len() != n {
+				t.Errorf("subsequent Close calls wrote %d extra bytes", buf.Len()-n)
+			}
+
+			var r io.ReadCloser
+			if tc.dict != nil {
+				r, err = NewReaderDict(&buf, tc.dict)
+			} else {
+				r, err = NewReader(&buf)
+			}
+			if err != nil {
+				t.Fatalf("NewReader: %v", err)
+			}
+			got, err := io.ReadAll(r)
+			r.Close()
+			if err != nil || string(got) != tc.data {
+				t.Fatalf("round trip after double Close: got %q, %v; want %q", got, err, tc.data)
+			}
+
+			// The Writer can be reused after Reset and its closed state is cleared.
+			var buf2 bytes.Buffer
+			w.Reset(&buf2)
+			if _, err := w.Write([]byte("after reset")); err != nil {
+				t.Fatalf("Write after Reset: %v", err)
+			}
+			if err := w.Close(); err != nil {
+				t.Fatalf("Close after Reset: %v", err)
+			}
+			var r2 io.ReadCloser
+			if tc.dict != nil {
+				r2, err = NewReaderDict(&buf2, tc.dict)
+			} else {
+				r2, err = NewReader(&buf2)
+			}
+			if err != nil {
+				t.Fatalf("NewReader after Reset: %v", err)
+			}
+			got2, err := io.ReadAll(r2)
+			r2.Close()
+			if err != nil || string(got2) != "after reset" {
+				t.Fatalf("round trip after Reset: got %q, %v; want %q", got2, err, "after reset")
+			}
+		})
+	}
+}

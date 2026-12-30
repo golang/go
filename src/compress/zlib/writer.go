@@ -34,6 +34,7 @@ type Writer struct {
 	err         error
 	scratch     [4]byte
 	wroteHeader bool
+	closed      bool
 }
 
 // NewWriter creates a new [Writer].
@@ -99,6 +100,7 @@ func (z *Writer) Reset(w io.Writer) {
 	z.err = nil
 	z.scratch = [4]byte{}
 	z.wroteHeader = false
+	z.closed = false
 }
 
 // writeHeader writes the ZLIB header.
@@ -186,7 +188,16 @@ func (z *Writer) Flush() error {
 
 // Close closes the Writer, flushing any unwritten data to the underlying
 // [io.Writer], but does not close the underlying io.Writer.
+// After a first successful Close, subsequent calls return nil and write no
+// additional data; if Close failed, subsequent calls return that error.
 func (z *Writer) Close() error {
+	if z.err != nil {
+		return z.err
+	}
+	if z.closed {
+		return nil
+	}
+	z.closed = true
 	if !z.wroteHeader {
 		z.err = z.writeHeader()
 	}
