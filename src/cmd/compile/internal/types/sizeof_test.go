@@ -23,7 +23,7 @@ func TestSizeof(t *testing.T) {
 		_wasm32 uintptr // size with 32-bit pointers and 64-bit alignment
 	}{
 		{Sym{}, 32, 64, 32},
-		{Type{}, 60, 96, 64},
+		{Type{}, 64, 104, 64},
 		{Map{}, 12, 24, 12},
 		{Forward{}, 20, 32, 20},
 		{Func{}, 32, 56, 32},

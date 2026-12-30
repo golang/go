@@ -872,6 +872,19 @@ func (pr *pkgReader) objIdxMayFail(idx index, implicits, explicits []*types.Type
 			typ.SetMethods(methods)
 		}
 
+		// Generic methods are not part of the method set, but they do
+		// shadow promoted methods of the same name, so record their
+		// names for CalcMethods.
+		if r.Version().Has(pkgbits.GenericMethods) {
+			syms := make([]*types.Sym, r.Len())
+			for i := range syms {
+				syms[i] = r.genericMethodName()
+			}
+			if len(syms) != 0 {
+				typ.SetGenericMethods(syms)
+			}
+		}
+
 		if !r.dict.shaped {
 			r.needWrapper(typ)
 		}
@@ -1163,6 +1176,21 @@ func (r *reader) method(rext *reader) *types.Field {
 	meth.SetNointerface(name.Func.Pragma&ir.Nointerface != 0)
 
 	return meth
+}
+
+// genericMethodName reads a reloc to a generic method of the current
+// type and returns its name.
+//
+// Generic methods are not part of the method set (they cannot be called
+// without instantiation, and they cannot satisfy interfaces), so the
+// compiler never needs their full signature. But they do shadow
+// promoted methods of the same name, so CalcMethods needs their names.
+func (r *reader) genericMethodName() *types.Sym {
+	idx := r.Reloc(pkgbits.SectionObj)
+	gr := r.p.newReader(pkgbits.SectionObj, idx, pkgbits.SyncObject1)
+	gr.pos()
+	assert(gr.Bool()) // generic method
+	return gr.selector()
 }
 
 func (r *reader) qualifiedIdent() (pkg *types.Pkg, sym *types.Sym) {

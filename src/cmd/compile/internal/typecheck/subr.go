@@ -124,7 +124,9 @@ func CalcMethods(t *types.Type) {
 		}
 
 		// dotpath may have dug out arbitrary fields, we only want methods.
-		if !f.IsMethod() {
+		// A nil f means the name is bound by a generic method, which is
+		// not part of the method set.
+		if f == nil || !f.IsMethod() {
 			continue
 		}
 
@@ -638,7 +640,9 @@ func ifacelookdot(s *types.Sym, t *types.Type, ignorecase bool) *types.Field {
 		return nil
 	}
 
-	if !m.IsMethod() {
+	// A nil m means the name is bound by a generic method, which cannot
+	// satisfy an interface method.
+	if m == nil || !m.IsMethod() {
 		return nil
 	}
 
@@ -813,6 +817,14 @@ func lookdot0(s *types.Sym, t *types.Type, save **types.Field, ignorecase bool) 
 				if save != nil {
 					*save = f
 				}
+				c++
+			}
+		}
+		// Generic methods are not in the method set, but they do shadow
+		// promoted methods of the same name. Count them, but don't set
+		// *save: callers distinguish them by finding a nil field.
+		for _, sym := range u.GenericMethods() {
+			if sym == s || (ignorecase && strings.EqualFold(sym.Name, s.Name)) {
 				c++
 			}
 		}

@@ -183,6 +183,12 @@ type Type struct {
 	methods fields
 	// list of all methods (including embedding)
 	allMethods fields
+	// list of the names of generic methods declared on this named type.
+	// Generic methods are not part of the method set, but they shadow
+	// promoted methods of the same name (see typecheck.CalcMethods).
+	// It is a pointer to a slice to keep Type small; most types have no
+	// generic methods.
+	genericMethods *[]*Sym
 
 	// canonical OTYPE node for a named type (should be an ir.Name node with same sym)
 	obj Object
@@ -948,6 +954,26 @@ func (t *Type) AllMethods() []*Field {
 // including promoted methods from embedded types).
 func (t *Type) SetMethods(fs []*Field) {
 	t.methods.Set(fs)
+}
+
+// GenericMethods returns the names of the generic methods declared on
+// the named type t. Generic methods are not part of the method set,
+// but they shadow promoted methods of the same name.
+func (t *Type) GenericMethods() []*Sym {
+	if t.genericMethods == nil {
+		return nil
+	}
+	return *t.genericMethods
+}
+
+// SetGenericMethods sets the names of the generic methods declared on
+// the named type t.
+func (t *Type) SetGenericMethods(syms []*Sym) {
+	if len(syms) == 0 {
+		t.genericMethods = nil
+		return
+	}
+	t.genericMethods = &syms
 }
 
 // SetAllMethods sets the set of all methods for type t (i.e.,
