@@ -272,9 +272,9 @@ func tAttr(c context, s []byte) (context, int) {
 func tURL(c context, s []byte) (context, int) {
 	if bytes.ContainsAny(s, "#?") {
 		c.urlPart = urlPartQueryOrFrag
-	} else if len(s) != eatWhiteSpace(s, 0) && c.urlPart == urlPartNone {
-		// HTML5 uses "Valid URL potentially surrounded by spaces" for
-		// attrs: https://www.w3.org/TR/html5/index.html#attributes-1
+	} else if c.urlPart == urlPartNone && bytes.ContainsFunc(s, func(r rune) bool { return r > ' ' }) {
+		// Browsers skip leading control characters and spaces:
+		// https://url.spec.whatwg.org/#concept-basic-url-parser
 		c.urlPart = urlPartPreQuery
 	}
 	return c, len(s)
