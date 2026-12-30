@@ -810,7 +810,11 @@ func (p *addrParser) consume(c byte) bool {
 
 // skipSpace skips the leading space and tab characters.
 func (p *addrParser) skipSpace() {
-	p.s = strings.TrimLeft(p.s, " \t")
+	i := 0
+	for i < len(p.s) && (p.s[i] == ' ' || p.s[i] == '\t') {
+		i++
+	}
+	p.s = p.s[i:]
 }
 
 func (p *addrParser) peek() byte {
