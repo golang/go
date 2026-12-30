@@ -505,6 +505,12 @@ func (c *Certificate) isValid(certType int, currentChain []*Certificate, opts *V
 		return CertificateInvalidError{c, NotAuthorizedToSign, ""}
 	}
 
+	// RFC 5280, 4.2.1.10: the name constraints extension "MUST be used only in
+	// a CA certificate". Verify also accepts a CA certificate as the leaf.
+	if certType == leafCertificate && (!c.BasicConstraintsValid || !c.IsCA) && c.hasNameConstraints() {
+		return errors.New("x509: certificate has name constraints but is not a CA certificate")
+	}
+
 	if c.BasicConstraintsValid && c.MaxPathLen >= 0 {
 		numIntermediates := len(currentChain) - 1
 		if numIntermediates > c.MaxPathLen {

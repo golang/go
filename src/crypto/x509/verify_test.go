@@ -2635,6 +2635,38 @@ func TestVerifyEKURootAsLeaf(t *testing.T) {
 
 }
 
+func TestVerifyLeafNameConstraints(t *testing.T) {
+	k, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := genCertEdge(t, "root", k, nil, rootCertificate, nil, nil)
+	roots := NewCertPool()
+	roots.AddCert(root)
+
+	addConstraint := func(c *Certificate) { c.PermittedDNSDomains = []string{"localhost"} }
+	for _, tc := range []struct {
+		name     string
+		certType int
+		mutate   func(*Certificate)
+		wantErr  string
+	}{
+		{"end entity", leafCertificate, nil, ""},
+		{"end entity with constraints", leafCertificate, addConstraint, "x509: certificate has name constraints but is not a CA certificate"},
+		{"CA with constraints", intermediateCertificate, addConstraint, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := genCertEdge(t, "leaf", k, tc.mutate, tc.certType, root, k)
+			_, err := c.Verify(VerifyOptions{Roots: roots})
+			if tc.wantErr == "" && err != nil {
+				t.Errorf("Verify() = %v, want nil", err)
+			} else if tc.wantErr != "" && (err == nil || err.Error() != tc.wantErr) {
+				t.Errorf("Verify() = %v, want %q", err, tc.wantErr)
+			}
+		})
+	}
+}
+
 func TestVerifyNilPubKey(t *testing.T) {
 	c := &Certificate{
 		RawIssuer:      []byte{1, 2, 3},

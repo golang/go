@@ -28,8 +28,6 @@ var allowedUnexpectedVerifications = map[string]string{
 	// These are instances where we should consider updating the implementation.
 	"rfc5280::san::noncritical-with-empty-subject":    "TODO(#79741)",
 	"webpki::san::san-critical-with-nonempty-subject": "TODO(#79741)",
-	"rfc5280::nc::not-allowed-in-ee-noncritical":      "TODO(#79742)",
-	"rfc5280::nc::not-allowed-in-ee-critical":         "TODO(#79742)",
 	"rfc5280::eku::ee-eku-empty":                      "TODO(#79743)",
 	"rfc5280::ca-empty-subject":                       "TODO(#79744)",
 
