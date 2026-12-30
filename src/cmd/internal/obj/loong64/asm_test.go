@@ -194,3 +194,24 @@ func genLargeCall(buf *bytes.Buffer) {
 	fmt.Fprintln(buf, "ADDV $0, R0, R0")
 	fmt.Fprintln(buf, "RET")
 }
+
+func TestNoFrameNonLeaf(t *testing.T) {
+	testenv.MustHaveGoBuild(t)
+
+	dir := t.TempDir()
+	tmpfile := filepath.Join(dir, "noframe.s")
+	src := "TEXT foo(SB), 512, $0-0\n\tCALL bar(SB)\n\tRET\n"
+	if err := os.WriteFile(tmpfile, []byte(src), 0644); err != nil {
+		t.Fatalf("Failed to write file: %v", err)
+	}
+
+	cmd := testenv.Command(t, testenv.GoToolPath(t), "tool", "asm", "-S", "-o", filepath.Join(dir, "noframe.o"), tmpfile)
+	cmd.Env = append(os.Environ(), "GOARCH=loong64", "GOOS=linux")
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("asm failed: %v\n%s", err, out)
+	}
+	if !bytes.Contains(out, []byte("CALL")) || !bytes.Contains(out, []byte("JMP\t(R1)")) {
+		t.Errorf("unexpected disassembly:\n%s", out)
+	}
+}
