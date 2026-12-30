@@ -347,14 +347,22 @@ const (
 // initNilPointers, it initializes and dereferences pointers as necessary.
 // When passed dontInitNilPointers and a nil pointer is reached, the function
 // returns a zero reflect.Value.
-func (finfo *fieldInfo) value(v reflect.Value, shouldInitNilPointers bool) reflect.Value {
+// It returns an error when initNilPointers must allocate an embedded pointer
+// that cannot be set, such as a nil pointer to an unexported struct.
+func (finfo *fieldInfo) value(v reflect.Value, shouldInitNilPointers bool) (reflect.Value, error) {
 	for i, x := range finfo.idx {
 		if i > 0 {
 			t := v.Type()
 			if t.Kind() == reflect.Pointer && t.Elem().Kind() == reflect.Struct {
 				if v.IsNil() {
 					if !shouldInitNilPointers {
-						return reflect.Value{}
+						return reflect.Value{}, nil
+					}
+					// A nil pointer to an unexported struct cannot be allocated
+					// here. encoding/json returns an error in this case.
+					// See issue 21357.
+					if !v.CanSet() {
+						return reflect.Value{}, fmt.Errorf("xml: cannot set embedded pointer to unexported struct: %v", v.Type().Elem())
 					}
 					v.Set(reflect.New(v.Type().Elem()))
 				}
@@ -363,5 +371,5 @@ func (finfo *fieldInfo) value(v reflect.Value, shouldInitNilPointers bool) refle
 		}
 		v = v.Field(x)
 	}
-	return v
+	return v, nil
 }

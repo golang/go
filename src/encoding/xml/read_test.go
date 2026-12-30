@@ -1280,3 +1280,49 @@ func TestUnmarshalXMLRawToken(t *testing.T) {
 		t.Fatalf("UnmarshalXML calling RawToken: got error %v, want %v", err, errRawToken)
 	}
 }
+
+func TestUnmarshalNilUnexportedEmbeddedPointer(t *testing.T) {
+	type inner struct {
+		Name string `xml:"name"`
+	}
+	type outer struct {
+		*inner
+		Extra string `xml:"extra"`
+	}
+
+	// A promoted field behind a nil unexported embedded pointer cannot
+	// be allocated. Unmarshal must return an error instead of panicking.
+	var o outer
+	err := Unmarshal([]byte(`<outer><name>x</name><extra>y</extra></outer>`), &o)
+	if err == nil || !strings.Contains(err.Error(), "cannot set embedded pointer to unexported struct") {
+		t.Fatalf("Unmarshal err = %v, want cannot set embedded pointer", err)
+	}
+
+	// A sibling field that does not use the embedded pointer still decodes.
+	var o2 outer
+	if err := Unmarshal([]byte(`<outer><extra>y</extra></outer>`), &o2); err != nil {
+		t.Fatalf("Unmarshal extra: %v", err)
+	}
+	if o2.Extra != "y" || o2.inner != nil {
+		t.Fatalf("after extra-only unmarshal, got Extra=%q inner=%v", o2.Extra, o2.inner)
+	}
+
+	// An already allocated pointer can be filled.
+	o3 := outer{inner: new(inner)}
+	if err := Unmarshal([]byte(`<outer><name>x</name></outer>`), &o3); err != nil {
+		t.Fatalf("Unmarshal allocated: %v", err)
+	}
+	if o3.Name != "x" {
+		t.Fatalf("Name = %q, want x", o3.Name)
+	}
+
+	// An unexported embed by value does not need allocation.
+	type byVal struct{ inner }
+	var b byVal
+	if err := Unmarshal([]byte(`<byVal><name>x</name></byVal>`), &b); err != nil {
+		t.Fatalf("Unmarshal by value: %v", err)
+	}
+	if b.Name != "x" {
+		t.Fatalf("by value Name = %q, want x", b.Name)
+	}
+}
