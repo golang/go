@@ -88,7 +88,7 @@ var sha1TestVectors = []testVector{
 }
 
 // Test vectors from
-// http://stackoverflow.com/questions/5130513/pbkdf2-hmac-sha2-test-vectors
+// https://stackoverflow.com/questions/5130513/pbkdf2-hmac-sha2-test-vectors
 var sha256TestVectors = []testVector{
 	{
 		"password",
