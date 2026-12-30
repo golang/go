@@ -1027,7 +1027,8 @@ func skip(value, prefix string) (string, error) {
 // A zone abbreviation may also be numeric, such as "+03" or "-0930", as used
 // in the IANA Time Zone database for zones without a common abbreviation.
 // If such an abbreviation is unknown, Parse uses the offset it denotes
-// rather than a zero offset.
+// rather than a zero offset. The same applies to an unknown abbreviation
+// consisting of GMT followed by a signed hour offset, such as "GMT+2".
 func Parse(layout, value string) (Time, error) {
 	// Optimize for RFC3339 as it accounts for over half of all representations.
 	if layout == RFC3339 || layout == RFC3339Nano {
@@ -1436,8 +1437,8 @@ func parse(layout, value string, defaultLocation, local *Location) (Time, error)
 			} else {
 				offset *= 3600
 			}
-			t.addSec(-int64(offset))
 		}
+		t.addSec(-int64(offset))
 		zoneNameCopy := stringslite.Clone(zoneName) // avoid leaking the input value
 		t.setLoc(FixedZone(zoneNameCopy, offset))
 		return t, nil
