@@ -445,3 +445,34 @@ func ExampleRegexp_FindAllIndex() {
 	// [[1 3]]
 	// [[1 3] [4 6]]
 }
+
+func Example_flags() {
+	// (?i) makes the rest of the pattern case-insensitive.
+	re := regexp.MustCompile(`(?i)go`)
+	fmt.Println(re.FindAllString("Go GO go gO", -1))
+
+	// A flag set in the middle applies from there to the end of
+	// the enclosing group, so only "b" ignores case here.
+	re = regexp.MustCompile(`a(?i)b`)
+	fmt.Println(re.MatchString("aB"), re.MatchString("AB"))
+
+	// (?i:re) limits the flag to re. Flag groups do not capture,
+	// so (y) is still group 1.
+	re = regexp.MustCompile(`(?i:x)(y)`)
+	fmt.Println(re.NumSubexp(), re.FindStringSubmatch("Xy"))
+
+	// (?s) lets . match a newline.
+	fmt.Println(regexp.MustCompile(`a.b`).MatchString("a\nb"))
+	fmt.Println(regexp.MustCompile(`(?s)a.b`).MatchString("a\nb"))
+
+	// (?m) makes ^ and $ match at the start and end of each line.
+	re = regexp.MustCompile(`(?m)^\w+$`)
+	fmt.Println(re.FindAllString("one\ntwo\nthree", -1))
+	// Output:
+	// [Go GO go gO]
+	// true false
+	// 1 [Xy y]
+	// false
+	// true
+	// [one two three]
+}
