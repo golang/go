@@ -9,6 +9,7 @@ import (
 	"io"
 	"strings"
 	"testing"
+	"testing/iotest"
 )
 
 type testpair struct {
@@ -146,22 +147,35 @@ func TestDecoderBuffering(t *testing.T) {
 
 func TestDecodeCorrupt(t *testing.T) {
 	type corrupt struct {
-		e string
-		p int
+		e    string
+		p    int
+		nsrc int    // input consumed before the error
+		dec  string // output decoded before the error
 	}
 	examples := []corrupt{
-		{"v", 0},
-		{"!z!!!!!!!!!", 1},
+		{"v", 0, 0, ""},
+		{"!z!!!!!!!!!", 1, 0, ""},
+		{"9jqo^~", 5, 5, "Man "},
+		{"9jqo^ z!", 8, 7, "Man \x00\x00\x00\x00"},
 	}
 
 	for _, e := range examples {
 		dbuf := make([]byte, 4*len(e.e))
-		_, _, err := Decode(dbuf, []byte(e.e), true)
+		ndst, nsrc, err := Decode(dbuf, []byte(e.e), true)
 		switch err := err.(type) {
 		case CorruptInputError:
 			testEqual(t, "Corruption in %q at offset %v, want %v", e.e, int(err), e.p)
 		default:
 			t.Error("Decoder failed to detect corruption in", e)
+		}
+		testEqual(t, "Decode(%q) = nsrc %v, want %v", e.e, nsrc, e.nsrc)
+		testEqual(t, "Decode(%q) = %q, want %q", e.e, string(dbuf[:ndst]), e.dec)
+
+		// Read one byte at a time, so that decoded output is still
+		// buffered when the decoder sees the error.
+		got, err := io.ReadAll(iotest.OneByteReader(NewDecoder(strings.NewReader(e.e))))
+		if _, ok := err.(CorruptInputError); !ok || string(got) != e.dec {
+			t.Errorf("NewDecoder(%q) read %q, %v; want %q, CorruptInputError", e.e, got, err, e.dec)
 		}
 	}
 }

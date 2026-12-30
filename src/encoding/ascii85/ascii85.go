@@ -200,7 +200,7 @@ func Decode(dst, src []byte, flush bool) (ndst, nsrc int, err error) {
 			v = v*85 + uint32(b-'!')
 			nb++
 		default:
-			return 0, 0, CorruptInputError(i)
+			return ndst, nsrc, CorruptInputError(i)
 		}
 		if nb == 5 {
 			nsrc = i + 1
@@ -214,14 +214,13 @@ func Decode(dst, src []byte, flush bool) (ndst, nsrc int, err error) {
 		}
 	}
 	if flush {
-		nsrc = len(src)
 		if nb > 0 {
 			// The number of output bytes in the last fragment
 			// is the number of leftover input bytes - 1:
 			// the extra byte provides enough bits to cover
 			// the inefficiency of the encoding for the block.
 			if nb == 1 {
-				return 0, 0, CorruptInputError(len(src))
+				return ndst, nsrc, CorruptInputError(len(src))
 			}
 			for i := nb; i < 5; i++ {
 				// The short encoding truncated the output value.
@@ -235,6 +234,7 @@ func Decode(dst, src []byte, flush bool) (ndst, nsrc int, err error) {
 				ndst++
 			}
 		}
+		nsrc = len(src)
 	}
 	return
 }
@@ -256,7 +256,8 @@ func (d *decoder) Read(p []byte) (n int, err error) {
 	if len(p) == 0 {
 		return 0, nil
 	}
-	if d.err != nil {
+	// Return the output decoded before an error first.
+	if d.err != nil && len(d.out) == 0 {
 		return 0, d.err
 	}
 
