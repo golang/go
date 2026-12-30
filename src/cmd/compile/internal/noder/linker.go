@@ -195,14 +195,24 @@ func (l *linker) relocObj(pr *pkgReader, idx index) index {
 	// methods.
 	if obj != nil {
 		if obj.Op() == ir.ONAME && obj.Class == ir.PFUNC {
-			l.exportBody(obj, local)
+			l.exportBody(obj)
 		}
 
 		if obj.Op() == ir.OTYPE && !obj.Alias() {
 			if typ := obj.Type(); !typ.IsInterface() {
 				for _, method := range typ.Methods() {
-					l.exportBody(method.Nname.(*ir.Name), local)
+					l.exportBody(method.Nname.(*ir.Name))
 				}
+			}
+		}
+	} else if !local && tag == pkgbits.ObjFunc {
+		// Re-export inlinable bodies of imported functions referenced
+		// by exported generic or inlinable bodies so transitive
+		// importers make the same inlining and escape-analysis
+		// decisions for DUPOK generic instantiations.
+		if pri, ok := importBodyReader[sym]; ok {
+			if _, ok := l.bodies[sym]; !ok {
+				l.bodies[sym] = l.relocIdx(pri.pr, pkgbits.SectionBody, pri.idx)
 			}
 		}
 	}
@@ -210,12 +220,9 @@ func (l *linker) relocObj(pr *pkgReader, idx index) index {
 	return w.Idx
 }
 
-// exportBody exports the given function or method's body, if
-// appropriate. local indicates whether it's a local function or
-// method available on a locally declared type. (Due to cross-package
-// type aliases, a method may be imported, but still available on a
-// locally declared type.)
-func (l *linker) exportBody(obj *ir.Name, local bool) {
+// exportBody exports the given function or method's body, if it is
+// inlinable and its body is available.
+func (l *linker) exportBody(obj *ir.Name) {
 	assert(obj.Op() == ir.ONAME && obj.Class == ir.PFUNC)
 
 	fn := obj.Func
@@ -223,29 +230,16 @@ func (l *linker) exportBody(obj *ir.Name, local bool) {
 		return // not inlinable anyway
 	}
 
-	// As a simple heuristic, if the function was declared in this
-	// package or we inlined it somewhere in this package, then we'll
-	// (re)export the function body. This isn't perfect, but seems
-	// reasonable in practice. In particular, it has the nice property
-	// that in the worst case, adding a blank import ensures the
-	// function body is available for inlining.
-	//
-	// TODO(mdempsky): Reimplement the reachable method crawling logic
-	// from typecheck/crawler.go.
-	exportBody := local || fn.Inl.HaveDcl
-	if !exportBody {
+	pri, ok := bodyReaderFor(fn)
+	if !ok {
 		return
 	}
 
 	sym := obj.Sym()
 	if _, ok := l.bodies[sym]; ok {
-		// Due to type aliases, we might visit methods multiple times.
-		base.AssertfAt(obj.Type().Recv() != nil, obj.Pos(), "expected method: %v", obj)
 		return
 	}
 
-	pri, ok := bodyReaderFor(fn)
-	assert(ok)
 	l.bodies[sym] = l.relocIdx(pri.pr, pkgbits.SectionBody, pri.idx)
 }
 
