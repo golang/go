@@ -28,6 +28,7 @@ import (
 	"net/textproto"
 	"net/url"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -1228,6 +1229,16 @@ func (pconn *persistConn) addTLS(ctx context.Context, addr string, onlyH1 bool, 
 	}
 	if pconn.cacheKey.onlyH1 || onlyH1 {
 		cfg.NextProtos = nil
+	} else if p := pconn.t.protocols(); !p.HTTP2() || !p.HTTP1() {
+		// Remove ALPN protocols disabled by Transport.Protocols, since
+		// TLSClientConfig may have been inherited from another Transport
+		// (for example, via Clone) or set with its own NextProtos. Clone the
+		// slice before modifying it so the caller's config is not changed.
+		// See issue 82546.
+		cfg.NextProtos = slices.Clone(cfg.NextProtos)
+		cfg.NextProtos = slices.DeleteFunc(cfg.NextProtos, func(s string) bool {
+			return s == "h2" && !p.HTTP2() || s == "http/1.1" && !p.HTTP1()
+		})
 	}
 	plainConn := pconn.conn
 	tlsConn := tls.Client(plainConn, cfg)

@@ -7320,6 +7320,55 @@ func testValidateClientRequestTrailers(t *testing.T, mode testMode) {
 	}
 }
 
+func TestTransportCloneProtocolsNextProtos(t *testing.T) {
+	CondSkipHTTP2(t)
+
+	cert, err := tls.X509KeyPair(testcert.LocalhostCert, testcert.LocalhostKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	leafCert, err := x509.ParseCertificate(cert.Certificate[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	certpool := x509.NewCertPool()
+	certpool.AddCert(leafCert)
+
+	srvProtocols := new(Protocols)
+	srvProtocols.SetHTTP1(true)
+	srvProtocols.SetHTTP2(true)
+	srv := &Server{
+		Protocols: srvProtocols,
+		TLSConfig: &tls.Config{Certificates: []tls.Certificate{cert}},
+		Handler:   HandlerFunc(func(w ResponseWriter, r *Request) {}),
+	}
+	listener := newLocalListener(t)
+	defer listener.Close()
+	go srv.ServeTLS(listener, "", "")
+	defer srv.Close()
+
+	// Clone triggers onceSetNextProtoDefaults on DefaultTransport, populating
+	// its TLSClientConfig.NextProtos with "h2".
+	tr := DefaultTransport.(*Transport).Clone()
+	defer tr.CloseIdleConnections()
+	tr.Protocols = new(Protocols)
+	tr.Protocols.SetHTTP1(true)
+	tr.TLSClientConfig.RootCAs = certpool
+	wantNextProtos := slices.Clone(tr.TLSClientConfig.NextProtos)
+
+	resp, err := (&Client{Transport: tr}).Get("https://" + listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.Proto != "HTTP/1.1" {
+		t.Errorf("got protocol %q, want HTTP/1.1", resp.Proto)
+	}
+	if !slices.Equal(tr.TLSClientConfig.NextProtos, wantNextProtos) {
+		t.Errorf("Transport.TLSClientConfig.NextProtos modified: got %q, want %q", tr.TLSClientConfig.NextProtos, wantNextProtos)
+	}
+}
+
 func TestTransportServerProtocols(t *testing.T) {
 	CondSkipHTTP2(t)
 	DefaultTransport.(*Transport).CloseIdleConnections()
@@ -7371,6 +7420,18 @@ func TestTransportServerProtocols(t *testing.T) {
 			// Explicitly enable only HTTP/1.
 			tr.Protocols = &Protocols{}
 			tr.Protocols.SetHTTP1(true)
+		},
+		want: "HTTP/1.1",
+	}, {
+		name:   "https transport protocols only include HTTP1 with h2 NextProtos",
+		scheme: "https",
+		transport: func(tr *Transport) {
+			// A Transport cloned from DefaultTransport may carry a TLSClientConfig
+			// whose NextProtos still includes "h2" even after Protocols is changed.
+			// https://go.dev/issue/82546
+			tr.Protocols = &Protocols{}
+			tr.Protocols.SetHTTP1(true)
+			tr.TLSClientConfig.NextProtos = []string{"h2", "http/1.1"}
 		},
 		want: "HTTP/1.1",
 	}, {
