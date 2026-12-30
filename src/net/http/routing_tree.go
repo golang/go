@@ -179,8 +179,9 @@ func (n *routingNode) matchPath(path string, matches []string) (*routingNode, []
 	// Again, by construction, patterns with a single wildcard must be more specific than
 	// those with a multi wildcard.
 	// We skip this step if the segment is a trailing slash, because single wildcards
-	// don't match trailing slashes.
-	if seg != "/" {
+	// don't match trailing slashes. Check that a single-wildcard child exists before
+	// calling append(matches, seg), whose result would be discarded by the nil receiver.
+	if seg != "/" && n.emptyChild != nil {
 		if n, m := n.emptyChild.matchPath(rest, append(matches, seg)); n != nil {
 			return n, m
 		}
