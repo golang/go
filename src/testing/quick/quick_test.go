@@ -274,6 +274,11 @@ func TestRecursive(t *testing.T) {
 
 	f := func(r R) bool { return true }
 	Check(f, nil)
+
+	type M map[int]M
+	type A [2]*A
+	Check(func(M) bool { return true }, nil)
+	Check(func(A) bool { return true }, nil)
 }
 
 func TestEmptyStruct(t *testing.T) {

@@ -104,10 +104,11 @@ func sizedValue(t reflect.Type, rand *rand.Rand, size int) (value reflect.Value,
 		v.SetUint(uint64(randInt64(rand)))
 	case reflect.Map:
 		numElems := rand.Intn(size)
+		sizeLeft := size - numElems
 		v.Set(reflect.MakeMap(concrete))
 		for i := 0; i < numElems; i++ {
-			key, ok1 := sizedValue(concrete.Key(), rand, size)
-			value, ok2 := sizedValue(concrete.Elem(), rand, size)
+			key, ok1 := sizedValue(concrete.Key(), rand, sizeLeft)
+			value, ok2 := sizedValue(concrete.Elem(), rand, sizeLeft)
 			if !ok1 || !ok2 {
 				return reflect.Value{}, false
 			}
@@ -136,8 +137,14 @@ func sizedValue(t reflect.Type, rand *rand.Rand, size int) (value reflect.Value,
 			v.Index(i).Set(elem)
 		}
 	case reflect.Array:
+		sizeLeft := size
+		if n := v.Len(); n > sizeLeft {
+			sizeLeft = 1
+		} else if n > 0 {
+			sizeLeft /= n
+		}
 		for i := 0; i < v.Len(); i++ {
-			elem, ok := sizedValue(concrete.Elem(), rand, size)
+			elem, ok := sizedValue(concrete.Elem(), rand, sizeLeft)
 			if !ok {
 				return reflect.Value{}, false
 			}
