@@ -26,9 +26,9 @@ var (
 	// parallel; each worker gets a process.
 	workers = flag.Int("workers", runtime.GOMAXPROCS(0), "number of worker processes")
 
-	// (Optional) Sets the timeout for a worker to make progress before the
-	// driver assumes it to be hanging.
-	timeout = flag.Duration("timeout", 100*time.Millisecond, "worker progress timeout")
+	// (Optional) Sets the CPU time a worker may consume without making
+	// progress before the driver assumes it to be hanging.
+	timeout = flag.Duration("timeout", 100*time.Millisecond, "worker CPU time progress timeout")
 
 	// ============================= Shared Flags =============================
 

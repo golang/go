@@ -7,9 +7,11 @@
 package contraire
 
 import (
+	"encoding/json"
 	"fmt"
 	"internal/testenv"
 	"maps"
+	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -17,13 +19,81 @@ import (
 	"time"
 )
 
+func TestIdleShard(t *testing.T) {
+	s := newTestShard(t, "/bin/sleep", "60")
+	const timeout = 100 * time.Millisecond
+	for range 2 {
+		state, _, err := s.poll(timeout)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if state != shardRunning {
+			t.Fatalf("idle worker state = %v, want running", state)
+		}
+		time.Sleep(timeout)
+	}
+}
+
+func TestBusyShard(t *testing.T) {
+	s := newTestShard(t, "/usr/bin/yes")
+	const timeout = 100 * time.Millisecond
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		state, _, err := s.poll(timeout)
+		if err != nil {
+			t.Fatal(err)
+		}
+		switch state {
+		case shardHanging:
+			return
+		case shardRunning:
+			time.Sleep(10 * time.Millisecond)
+		default:
+			t.Fatalf("busy worker state = %v, want running or hanging", state)
+		}
+	}
+	t.Fatal("busy worker was not classified as hanging")
+}
+
+func newTestShard(t *testing.T, exe string, args ...string) *shard {
+	t.Helper()
+	testenv.MustHaveExecPath(t, exe)
+	w := newWorker(0, t.TempDir(), exe)
+	if err := w.initDir(); err != nil {
+		t.Fatal(err)
+	}
+	// Simulate a worker that has started its first trial.
+	data, err := json.Marshal(&Output{Next: &ScoredProg{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(w.outPath, data, 0644); err != nil {
+		t.Fatal(err)
+	}
+	cmd := testenv.Command(t, exe, args...)
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	waited := make(chan struct{})
+	go func() {
+		done <- cmd.Wait()
+		close(waited)
+	}()
+	t.Cleanup(func() {
+		cmd.Process.Kill()
+		<-waited
+	})
+	return &shard{worker: w, size: 1, proc: cmd.Process, done: done, trialsDone: -1}
+}
+
 // Open issue links (e.g., "https://go.dev/issue/12345") for known failure modes.
 // When non-empty, failures in that mode are logged instead of failing the test.
 const (
 	parseErrorIssue = ""
 	panicIssue      = ""
 	crashIssue      = "https://go.dev/issue/82831"
-	hangIssue       = "https://go.dev/issue/83845"
+	hangIssue       = ""
 	invariantIssue  = ""
 )
 
