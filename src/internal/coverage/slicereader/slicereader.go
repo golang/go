@@ -30,6 +30,9 @@ func NewReader(b []byte, readonly bool) *Reader {
 }
 
 func (r *Reader) Read(b []byte) (int, error) {
+	if r.off >= int64(len(r.b)) {
+		return 0, io.EOF
+	}
 	amt := len(b)
 	toread := r.b[r.off:]
 	if len(toread) < amt {
