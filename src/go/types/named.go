@@ -474,14 +474,15 @@ func (t *Named) Method(i int) *Func {
 
 	// Expand without holding t.mu; expandMethod might call methods which acquire t.mu.
 	// Avoid deadlocking in that case.
-	expanded := t.expandMethod(i)
+	expanded, complete := t.expandMethod(i)
 
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	// We might have raced; only the winner writes so we preserve canonical *Func
 	// identity, don't double-count expandedMethods, and don't race with lock-free
-	// reads once hasMethods is set.
-	if t.methods[i] == nil {
+	// reads once hasMethods is set. Don't record an incomplete method: it must be
+	// expanded again once the original method is set up.
+	if t.methods[i] == nil && complete {
 		t.methods[i] = expanded
 		t.inst.expandedMethods++
 		if int(t.inst.expandedMethods) == len(orig.methods) {
@@ -493,13 +494,20 @@ func (t *Named) Method(i int) *Func {
 	if t.inst.expanding == 0 && t.stateHas(hasMethods) {
 		t.inst.ctxt = nil
 	}
-	return t.methods[i]
+	if m := t.methods[i]; m != nil {
+		return m
+	}
+	return expanded
 }
 
 // expandMethod substitutes type arguments in the i'th method for an
 // instantiated receiver. A returned Func's Signature never has
 // receiver type parameters.
-func (t *Named) expandMethod(i int) *Func {
+//
+// The result is complete unless the signature of the original method is
+// still being type-checked, in which case the returned Func's Signature
+// only has a receiver.
+func (t *Named) expandMethod(i int) (_ *Func, complete bool) {
 	// t.orig.methods is not lazy. orig is the declared function on t, which
 	// must have receiver type parameters (since t is generic).
 	orig := t.inst.orig.Method(i)
@@ -511,7 +519,25 @@ func (t *Named) expandMethod(i int) *Func {
 		check.objDecl(orig)
 	}
 
+	var rtyp Type
+	if orig.hasPtrRecv() {
+		rtyp = NewPointer(t)
+	} else {
+		rtyp = t
+	}
+
 	oldSig := orig.typ.(*Signature)
+	if oldSig.recv == nil {
+		// The signature of orig refers to the method we are expanding, as in
+		//
+		// 	func (T[P]) m([unsafe.Sizeof(T[int]{}.m)]int) {}
+		//
+		// and orig still has the empty signature set by Checker.funcDecl.
+		// If the cycle is invalid, check.objDecl has reported an error.
+		recv := newVar(RecvVar, orig.pos, orig.pkg, "", rtyp)
+		return cloneFunc(orig, &Signature{recv: recv}), false
+	}
+
 	rtpars := oldSig.rparams.list()
 	rtargs := t.inst.targs.list()
 
@@ -545,17 +571,10 @@ func (t *Named) expandMethod(i int) *Func {
 		newSig = &copy
 	}
 
-	var rtyp Type
-	if orig.hasPtrRecv() {
-		rtyp = NewPointer(t)
-	} else {
-		rtyp = t
-	}
-
 	newSig.recv = cloneVar(oldSig.recv, rtyp)
 	newSig.rparams = nil
 
-	return cloneFunc(orig, newSig)
+	return cloneFunc(orig, newSig), true
 }
 
 // SetUnderlying sets the underlying type and marks t as complete.
