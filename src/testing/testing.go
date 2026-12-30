@@ -94,12 +94,16 @@
 //
 // The output
 //
-//	BenchmarkSprintf-8   	54145555	        21.62 ns/op	       2 B/op	       1 allocs/op
+//	BenchmarkSprintf-8   	54145555	        21.62 ns/op	       2 B/op	       1 allocs/op	   5.1e-07 GC/op
 //
-// has two more columns. B/op is the average number of bytes allocated on the heap
+// has three more columns. B/op is the average number of bytes allocated on the heap
 // per iteration, and allocs/op is the average number of heap allocations per
 // iteration. Both are rounded down to an integer. In this example, each iteration
-// allocated 2 bytes in 1 allocation, on average.
+// allocated 2 bytes in 1 allocation, on average. GC/op is the average number of
+// garbage collection cycles that completed per iteration. It is not rounded,
+// and is often much less than 1. A benchmark whose GC/op is zero or very
+// small ran with few or no collections, so its other results may vary more
+// than usual from run to run.
 //
 // Only the body of the loop is timed, so benchmarks may do expensive
 // setup before calling b.Loop, which will not be counted toward the

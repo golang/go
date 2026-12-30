@@ -13,8 +13,11 @@ import (
 	"internal/msan"
 	"internal/race"
 	"internal/testenv"
+	"os"
+	"regexp"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -72,6 +75,101 @@ func TestResultString(t *testing.T) {
 	r.T = 0
 	if want, got := "     100", r.String(); want != got {
 		t.Errorf("String: expected %q, actual %q", want, got)
+	}
+}
+
+func TestMemStringGCs(t *testing.T) {
+	r := testing.BenchmarkResult{N: 100, T: time.Millisecond}
+	if got, want := r.MemString(), "       0 B/op\t       0 allocs/op\t         0 GC/op"; got != want {
+		t.Errorf("MemString: got %q, want %q", got, want)
+	}
+
+	// An override from ReportMetric is already printed by String
+	// and must not appear a second time.
+	r.Extra = map[string]float64{"GC/op": 0.5}
+	if got, want := r.MemString(), "       0 B/op\t       0 allocs/op"; got != want {
+		t.Errorf("MemString with Extra: got %q, want %q", got, want)
+	}
+}
+
+func TestBenchmarkGCsPerOp(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping in short mode")
+	}
+	// Benchmark leaves the GC pacing alone, so only forced collections
+	// are guaranteed to be counted.
+	res := testing.Benchmark(func(b *testing.B) {
+		b.ReportAllocs()
+		for b.Loop() {
+			runtime.GC()
+		}
+	})
+	if res.N == 0 {
+		t.Fatal("benchmark did not run")
+	}
+	got := gcsPerOp(t, res.MemString())
+	// A background collection may add a little to the forced ones.
+	if got < 1 || got >= 1.5 {
+		t.Errorf("GC/op = %v, want at least 1 and below 1.5; MemString: %q", got, res.MemString())
+	}
+}
+
+func gcsPerOp(t *testing.T, memString string) float64 {
+	t.Helper()
+	m := regexp.MustCompile(`(\S+) GC/op`).FindStringSubmatch(memString)
+	if m == nil {
+		t.Fatalf("no GC/op in %q", memString)
+	}
+	v, err := strconv.ParseFloat(m[1], 64)
+	if err != nil {
+		t.Fatalf("parsing GC/op in %q: %v", memString, err)
+	}
+	return v
+}
+
+func BenchmarkGCOutput(b *testing.B) {
+	if os.Getenv("GO_WANT_HELPER_PROCESS") != "1" {
+		b.Skip("only run by TestBenchmarkGCOutput")
+	}
+	b.Run("allocs", func(b *testing.B) {
+		b.ReportAllocs()
+		for b.Loop() {
+			runtime.GC()
+		}
+	})
+	b.Run("plain", func(b *testing.B) {
+		for b.Loop() {
+			runtime.GC()
+		}
+	})
+}
+
+func TestBenchmarkGCOutput(t *testing.T) {
+	testenv.MustHaveExec(t)
+	cmd := testenv.Command(t, testenv.Executable(t),
+		"-test.run=^$", "-test.bench=^BenchmarkGCOutput$", "-test.benchtime=3x")
+	cmd.Env = append(cmd.Environ(), "GO_WANT_HELPER_PROCESS=1")
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	var sawAllocs, sawPlain bool
+	for _, line := range strings.Split(string(out), "\n") {
+		switch {
+		case strings.HasPrefix(line, "BenchmarkGCOutput/allocs"):
+			sawAllocs = true
+			if !strings.Contains(line, " allocs/op") || !strings.HasSuffix(line, " GC/op") {
+				t.Errorf("want allocs/op followed by GC/op in %q", line)
+			}
+		case strings.HasPrefix(line, "BenchmarkGCOutput/plain"):
+			sawPlain = true
+			if strings.Contains(line, "GC/op") {
+				t.Errorf("unexpected GC/op without ReportAllocs in %q", line)
+			}
+		}
+	}
+	if !sawAllocs || !sawPlain {
+		t.Errorf("missing benchmark lines in output:\n%s", out)
 	}
 }
 
