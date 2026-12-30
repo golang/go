@@ -568,7 +568,6 @@ func parseResponseContentLength(method string, statusCode int, h http.Header) (i
 func (rt *roundTripState) handleHeaders() (statusCode int, h http.Header, err error) {
 	maxHeaderBytes := rt.cc.tr.maxResponseHeaderBytes()
 	haveStatus := false
-	cookie := ""
 	// The QPACK decoder will happily allocate an unbounded buffer, so check
 	// the stream read limit prior to decoding.
 	if rt.st.lim > maxHeaderBytes-rt.headerSize {
@@ -605,16 +604,6 @@ func (rt *roundTripState) handleHeaders() (statusCode int, h http.Header, err er
 			// pseudo-header fields as malformed."
 			// https://www.rfc-editor.org/rfc/rfc9114.html#section-4.3-3
 			return &streamError{errH3MessageError, "undefined pseudo-header"}
-		case name == "cookie":
-			// "If a decompressed field section contains multiple cookie field lines,
-			// these MUST be concatenated into a single byte string [...]"
-			// using the two-byte delimiter of "; "''
-			// https://www.rfc-editor.org/rfc/rfc9114.html#section-4.2.1-2
-			if cookie == "" {
-				cookie = value
-			} else {
-				cookie += "; " + value
-			}
 		default:
 			if !validWireHeaderFieldName(name) {
 				return &streamError{errH3MessageError, "invalid field name"}
@@ -644,11 +633,12 @@ func (rt *roundTripState) handleHeaders() (statusCode int, h http.Header, err er
 		// https://www.rfc-editor.org/rfc/rfc9114.html#section-4.3.2-1
 		return 0, nil, errH3MessageError
 	}
-	if cookie != "" {
-		if h == nil {
-			h = make(http.Header)
-		}
-		h["Cookie"] = []string{cookie}
+	// "If a decompressed field section contains multiple cookie field lines,
+	// these MUST be concatenated into a single byte string [...]"
+	// using the two-byte delimiter of "; "''
+	// https://www.rfc-editor.org/rfc/rfc9114.html#section-4.2.1-2
+	if cookies := h["Cookie"]; len(cookies) > 1 {
+		h["Cookie"] = []string{strings.Join(cookies, "; ")}
 	}
 	if err := rt.st.endFrame(); err != nil {
 		return 0, nil, err
