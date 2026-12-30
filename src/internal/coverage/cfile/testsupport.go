@@ -5,6 +5,7 @@
 package cfile
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"internal/coverage"
@@ -19,6 +20,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"unsafe"
 )
@@ -76,18 +78,20 @@ func ProcessCoverTestDir(dir string, cfile string, cm string, cpkg string, w io.
 
 	// Read/process the pods.
 	ts := &tstate{
-		cm:    &cmerge.Merger{},
-		cf:    cformat.NewFormatter(cmode),
-		cmode: cmode,
+		cm:       &cmerge.Merger{},
+		cf:       cformat.NewFormatter(cmode),
+		cmode:    cmode,
+		payloads: make(map[string]bool),
 	}
 	// Generate the expected hash string based on the final meta-data
-	// hash for this test, then look only for pods that refer to that
-	// hash (just in case there are multiple instrumented executables
-	// in play). See issue #57924 for more on this.
+	// hash for this test, and process first the pods that refer to that
+	// hash. Pods with other hashes are of other programs (see below).
 	hashstring := fmt.Sprintf("%x", finalHash)
 	importpaths := make(map[string]struct{})
+	var others []pods.Pod
 	for _, p := range podlist {
 		if !strings.Contains(p.MetaFile, hashstring) {
+			others = append(others, p)
 			continue
 		}
 		if err := ts.processPod(p, importpaths); err != nil {
@@ -99,6 +103,17 @@ func ProcessCoverTestDir(dir string, cfile string, cm string, cpkg string, w io.
 	if _, err := os.Stat(metafilespath); err == nil {
 		if err := ts.readAuxMetaFiles(metafilespath, importpaths); err != nil {
 			return err
+		}
+	}
+
+	// Programs which the tests run inherit GOCOVERDIR, so if dir is that
+	// directory, it also has their coverage data.
+	if isGoCoverDirAtStart(dir) {
+		for _, p := range others {
+			// Coverage data of another program never makes the report
+			// fail, because the program can be unrelated to the tests,
+			// like an instrumented Go toolchain (see issue #57924).
+			_ = ts.processOtherPod(p)
 		}
 	}
 
@@ -126,6 +141,9 @@ type tstate struct {
 	cm    *cmerge.Merger
 	cf    *cformat.Formatter
 	cmode coverage.CounterMode
+	cgran coverage.CounterGranularity
+	// payloads has the encoded meta-data of each package in the report.
+	payloads map[string]bool
 }
 
 // processPod reads coverage counter data for a specific pod.
@@ -151,19 +169,127 @@ func (ts *tstate) processPod(p pods.Pod, importpaths map[string]struct{}) error 
 	if err := ts.cm.SetModeAndGranularity(p.MetaFile, cmode, newgran); err != nil {
 		return err
 	}
+	ts.cgran = newgran
 
+	// Read counter data files.
+	pmm, err := ts.readCounterFiles(ts.cm, p.CounterDataFiles, nil)
+	if err != nil {
+		return err
+	}
+
+	// Visit meta-data file.
+	np := uint32(mfr.NumPackages())
+	payload := []byte{}
+	for pkIdx := uint32(0); pkIdx < np; pkIdx++ {
+		var pd *decodemeta.CoverageMetaDataDecoder
+		pd, payload, err = mfr.GetPackageDecoder(pkIdx, payload)
+		if err != nil {
+			return fmt.Errorf("reading pkg %d from meta-file %s: %s", pkIdx, p.MetaFile, err)
+		}
+		importpaths[pd.PackagePath()] = struct{}{}
+		ts.payloads[string(payload)] = true
+		if err := ts.addPackageUnits(p.MetaFile, pd, pkIdx, pmm); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// processOtherPod adds to the report the coverage data in pod p of a
+// program other than this test binary, which a test ran. It uses only
+// the counter data files which the program wrote during the test, and
+// only for packages which the report already includes with identical
+// meta-data, so the report has the same statements as without the
+// program, and only more of them can be covered.
+func (ts *tstate) processOtherPod(p pods.Pod) error {
+	var cdfs []string
+	for _, cdf := range p.CounterDataFiles {
+		if !goCoverDirAtStart.counterFiles[filepath.Base(cdf)] {
+			cdfs = append(cdfs, cdf)
+		}
+	}
+	if len(cdfs) == 0 {
+		return nil
+	}
+	f, err := os.Open(p.MetaFile)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	mfr, err := decodemeta.NewCoverageMetaFileReader(f, nil)
+	if err != nil {
+		return err
+	}
+	if mfr.CounterGranularity() != ts.cgran {
+		return nil
+	}
+
+	// Identical meta-data means that the program was built from the same
+	// source of the package, so its counters belong to the same units.
+	type pkg struct {
+		idx uint32
+		pd  *decodemeta.CoverageMetaDataDecoder
+	}
+	var pkgs []pkg
+	np := uint32(mfr.NumPackages())
+	for pkIdx := uint32(0); pkIdx < np; pkIdx++ {
+		payload, err := mfr.GetPackagePayload(pkIdx, nil)
+		if err != nil {
+			return err
+		}
+		if !ts.payloads[string(payload)] {
+			continue
+		}
+		pd, err := decodemeta.NewCoverageMetaDataDecoder(payload, false)
+		if err != nil {
+			return err
+		}
+		pkgs = append(pkgs, pkg{pkIdx, pd})
+	}
+	if len(pkgs) == 0 {
+		return nil
+	}
+
+	// The program can use another counter mode than the test binary.
+	// Counters of a program are merged in its own mode, and the report
+	// then records only whether a unit ran if it is in set mode.
+	cm := &cmerge.Merger{}
+	cm.SetModeMergePolicy(cmerge.ModeMergeRelaxed)
+	if err := cm.SetModeAndGranularity(p.MetaFile, mfr.CounterMode(), mfr.CounterGranularity()); err != nil {
+		return err
+	}
+	pmm, err := ts.readCounterFiles(cm, cdfs, func(pkIdx uint32) bool {
+		return slices.ContainsFunc(pkgs, func(pk pkg) bool { return pk.idx == pkIdx })
+	})
+	if err != nil {
+		return err
+	}
+	for _, pk := range pkgs {
+		if err := ts.addPackageUnits(p.MetaFile, pk.pd, pk.idx, pmm); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// readCounterFiles reads the counter data files cdfs and returns their
+// counters indexed by package and function, merging counters of the
+// same function with cm. If keep is not nil, it returns only counters of
+// the packages for which keep reports true.
+func (ts *tstate) readCounterFiles(cm *cmerge.Merger, cdfs []string, keep func(pkIdx uint32) bool) (map[pkfunc][]uint32, error) {
 	// A map to store counter data, indexed by pkgid/fnid tuple.
 	pmm := make(map[pkfunc][]uint32)
 
 	// Helper to read a single counter data file.
 	readcdf := func(cdf string) error {
-		cf, err := os.Open(cdf)
+		// The reader reads the file in many small pieces, so it reads
+		// from memory.
+		content, err := os.ReadFile(cdf)
 		if err != nil {
 			return fmt.Errorf("opening counter data file %s: %s", cdf, err)
 		}
-		defer cf.Close()
 		var cdr *decodecounter.CounterDataReader
-		cdr, err = decodecounter.NewCounterDataReader(cdf, cf)
+		cdr, err = decodecounter.NewCounterDataReader(cdf, bytes.NewReader(content))
 		if err != nil {
 			return fmt.Errorf("reading counter data file %s: %s", cdf, err)
 		}
@@ -176,12 +302,15 @@ func (ts *tstate) processPod(p pods.Pod, importpaths map[string]struct{}) error 
 			if !ok {
 				break
 			}
+			if keep != nil && !keep(data.PkgIdx) {
+				continue
+			}
 
 			// NB: sanity check on pkg and func IDs?
 			key := pkfunc{pk: data.PkgIdx, fcn: data.FuncIdx}
 			if prev, found := pmm[key]; found {
 				// Note: no overflow reporting here.
-				if err, _ := ts.cm.MergeCounters(data.Counters, prev); err != nil {
+				if err, _ := cm.MergeCounters(data.Counters, prev); err != nil {
 					return fmt.Errorf("processing counter data file %s: %v", cdf, err)
 				}
 			}
@@ -192,46 +321,42 @@ func (ts *tstate) processPod(p pods.Pod, importpaths map[string]struct{}) error 
 		return nil
 	}
 
-	// Read counter data files.
-	for _, cdf := range p.CounterDataFiles {
+	for _, cdf := range cdfs {
 		if err := readcdf(cdf); err != nil {
-			return err
+			return nil, err
 		}
 	}
+	return pmm, nil
+}
 
-	// Visit meta-data file.
-	np := uint32(mfr.NumPackages())
-	payload := []byte{}
-	for pkIdx := uint32(0); pkIdx < np; pkIdx++ {
-		var pd *decodemeta.CoverageMetaDataDecoder
-		pd, payload, err = mfr.GetPackageDecoder(pkIdx, payload)
-		if err != nil {
-			return fmt.Errorf("reading pkg %d from meta-file %s: %s", pkIdx, p.MetaFile, err)
+// addPackageUnits adds to the report the coverable units of the package
+// which pd decodes, with index pkIdx in meta-data file mf, and their
+// counters from pmm.
+func (ts *tstate) addPackageUnits(mf string, pd *decodemeta.CoverageMetaDataDecoder, pkIdx uint32, pmm map[pkfunc][]uint32) error {
+	ts.cf.SetPackage(pd.PackagePath())
+	var fd coverage.FuncDesc
+	nf := pd.NumFuncs()
+	for fnIdx := uint32(0); fnIdx < nf; fnIdx++ {
+		if err := pd.ReadFunc(fnIdx, &fd); err != nil {
+			return fmt.Errorf("reading meta-data file %s: %v",
+				mf, err)
 		}
-		ts.cf.SetPackage(pd.PackagePath())
-		importpaths[pd.PackagePath()] = struct{}{}
-		var fd coverage.FuncDesc
-		nf := pd.NumFuncs()
-		for fnIdx := uint32(0); fnIdx < nf; fnIdx++ {
-			if err := pd.ReadFunc(fnIdx, &fd); err != nil {
-				return fmt.Errorf("reading meta-data file %s: %v",
-					p.MetaFile, err)
+		key := pkfunc{pk: pkIdx, fcn: fnIdx}
+		counters, haveCounters := pmm[key]
+		for i := 0; i < len(fd.Units); i++ {
+			u := fd.Units[i]
+			// Skip units with non-zero parent (no way to represent
+			// these in the existing format).
+			if u.Parent != 0 {
+				continue
 			}
-			key := pkfunc{pk: pkIdx, fcn: fnIdx}
-			counters, haveCounters := pmm[key]
-			for i := 0; i < len(fd.Units); i++ {
-				u := fd.Units[i]
-				// Skip units with non-zero parent (no way to represent
-				// these in the existing format).
-				if u.Parent != 0 {
-					continue
-				}
-				count := uint32(0)
-				if haveCounters {
-					count = counters[i]
-				}
-				ts.cf.AddUnit(fd.Srcfile, fd.Funcname, fd.Lit, u, count)
+			count := uint32(0)
+			// Counter data of another program can be inconsistent with
+			// the meta-data.
+			if haveCounters && i < len(counters) {
+				count = counters[i]
 			}
+			ts.cf.AddUnit(fd.Srcfile, fd.Funcname, fd.Lit, u, count)
 		}
 	}
 	return nil
@@ -315,4 +440,46 @@ func Snapshot() float64 {
 		return 0.0
 	}
 	return float64(totExec) / float64(tot)
+}
+
+// goCoverDirAtStart is the directory in GOCOVERDIR when the test binary
+// started, with the names of the counter data files which it had then.
+var goCoverDirAtStart struct {
+	info         os.FileInfo // nil if GOCOVERDIR was not a directory
+	counterFiles map[string]bool
+}
+
+// recordGoCoverDir sets goCoverDirAtStart. It is called when a test
+// binary starts.
+func recordGoCoverDir() {
+	dir := os.Getenv("GOCOVERDIR")
+	if dir == "" {
+		return
+	}
+	fi, err := os.Stat(dir)
+	if err != nil || !fi.IsDir() {
+		return
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	files := make(map[string]bool)
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), coverage.CounterFilePref+".") {
+			files[e.Name()] = true
+		}
+	}
+	goCoverDirAtStart.info = fi
+	goCoverDirAtStart.counterFiles = files
+}
+
+// isGoCoverDirAtStart reports whether dir is the directory in
+// goCoverDirAtStart.
+func isGoCoverDirAtStart(dir string) bool {
+	if goCoverDirAtStart.info == nil {
+		return false
+	}
+	fi, err := os.Stat(dir)
+	return err == nil && os.SameFile(fi, goCoverDirAtStart.info)
 }
