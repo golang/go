@@ -447,21 +447,7 @@ func moveAllValues(dest, src *ssa.Block) {
 // the outer block through if-conversion. It removes the specified successor
 // edge and updates phi nodes in the target block to remove the corresponding argument.
 func elimNestedBlock(b *ssa.Block, index int) {
-	removedEdge := b.Succs[index^1]
-
-	notBothMetBlock := removedEdge.Block()
-	i := removedEdge.Index()
-
-	b.RemoveSucc(index ^ 1)
-	notBothMetBlock.RemovePred(i)
-	for _, v := range notBothMetBlock.Values {
-		if v.Op != ssaop.OpPhi {
-			continue
-		}
-		notBothMetBlock.RemovePhiArg(v, i)
-	}
-
-	b.Func.InvalidateCFG()
+	b.RemoveEdge(index ^ 1)
 	b.Reset(blockpkg.BlockPlain)
 	b.Likely = ssa.BranchUnknown
 }
