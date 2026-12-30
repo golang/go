@@ -941,6 +941,71 @@ func testStopResetResult(t *testing.T, testStop bool) {
 	wg.Wait()
 }
 
+// Test that resetting a timer to an earlier time takes effect
+// even if another P adjusts its timer heap at the same time.
+// Issue #84559.
+func TestResetEarlierDuringAdjust(t *testing.T) {
+	if runtime.GOMAXPROCS(0) < 2 {
+		t.Skip("skipping; need GOMAXPROCS >= 2")
+	}
+
+	var fired atomic.Bool
+	timer1 := AfterFunc(Hour, func() { fired.Store(true) })
+	defer timer1.Stop()
+	timer2 := AfterFunc(Hour, func() {})
+	defer timer2.Stop()
+
+	var wg sync.WaitGroup
+	defer wg.Wait()
+	var stop atomic.Bool
+	defer stop.Store(true)
+
+	// Number of rounds that have started and finished.
+	var started, finished atomic.Int64
+	wg.Go(func() {
+		for !stop.Load() {
+			// Put both timers in the heap of this P.
+			timer1.Stop()
+			timer2.Stop()
+			runtime.Gosched()
+			timer1.Reset(Hour)
+			timer2.Reset(Hour)
+			n := started.Add(1)
+
+			// Keep this P checking its timers.
+			for finished.Load() < n && !stop.Load() {
+				runtime.Gosched()
+			}
+		}
+	})
+
+	duration := 1 * Second
+	if testing.Short() {
+		duration = 100 * Millisecond
+	}
+	for n, end := int64(1), Now().Add(duration); Now().Before(end); n++ {
+		for started.Load() < n {
+			runtime.Gosched()
+		}
+		fired.Store(false)
+
+		// When timer2 expires, the other P adjusts its heap.
+		// Reset timer1 at about the same time.
+		start := Now()
+		timer2.Reset(500 * Nanosecond)
+		for Since(start) < Duration(500+n%32*8) {
+		}
+		timer1.Reset(1 * Nanosecond)
+
+		for !fired.Load() {
+			if Since(start) > 10*Second {
+				t.Fatal("timer did not fire within 10s of Reset(1ns)")
+			}
+		}
+		finished.Store(n)
+	}
+}
+
 // Test having a large number of goroutines wake up a ticker simultaneously.
 // This used to trigger a crash when run under x/tools/cmd/stress.
 func TestMultiWakeupTicker(t *testing.T) {

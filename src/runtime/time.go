@@ -583,11 +583,12 @@ func (t *timer) modify(when, period int64, f func(arg any, seq uintptr, delay in
 		}
 		// The corresponding heap[i].when is updated later.
 		// See comment in type timer above and in timers.adjust below.
+		//
+		// Force timerModified bit out to t.astate before loading t.minWhenModified,
+		// to synchronize with t.ts.adjust. See comment in adjust.
+		t.astate.Store(t.state)
 		if min := t.ts.minWhenModified.Load(); min == 0 || when < min {
 			wake = true
-			// Force timerModified bit out to t.astate before updating t.minWhenModified,
-			// to synchronize with t.ts.adjust. See comment in adjust.
-			t.astate.Store(t.state)
 			t.ts.updateMinWhenModified(when)
 		}
 	}
@@ -898,9 +899,9 @@ func (ts *timers) adjust(now int64, force bool) {
 	// All that locking was too expensive, so now we do an atomic load of t.astate to
 	// decide whether we need to do a full lock. To make sure that we still observe any
 	// timer update already in progress during Steps 1+2, t.modify sets timerModified
-	// in t.astate *before* calling t.updateMinWhenModified. That ensures that the
-	// overwrite in Step 2 cannot lose an update: if it does overwrite an update, Step 3
-	// will see the timerModified and do a full lock.
+	// in t.astate *before* loading t.minWhenModified. That ensures that the
+	// overwrite in Step 2 cannot lose an update: if t.modify loaded the value from before
+	// the overwrite, Step 3 will see the timerModified and do a full lock.
 	ts.minWhenHeap.Store(ts.wakeTime())
 	ts.minWhenModified.Store(0)
 
