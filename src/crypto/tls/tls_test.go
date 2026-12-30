@@ -1544,7 +1544,7 @@ func TestClientHelloInfo_SupportsCertificate(t *testing.T) {
 			SupportedPoints:   []uint8{pointFormatUncompressed},
 			SignatureSchemes:  nil,
 			SupportedVersions: []uint16{VersionTLS12},
-		}, ""}, // TLS 1.2 comes with default signature schemes.
+		}, "missing signature_algorithms"}, // TLS 1.2 requires signature_algorithms without tlssha1=1.
 		{testECDSAP256Cert, &ClientHelloInfo{
 			CipherSuites:      []uint16{TLS_RSA_WITH_AES_128_GCM_SHA256},
 			SupportedCurves:   []CurveID{CurveP384, CurveP256},
@@ -1639,7 +1639,7 @@ func TestClientHelloInfo_SupportsCertificate(t *testing.T) {
 			SupportedCurves:   []CurveID{CurveP384, CurveP256},
 			SupportedPoints:   []uint8{pointFormatUncompressed},
 			SupportedVersions: []uint16{VersionTLS12},
-		}, "doesn't support ML-DSA"},
+		}, "ML-DSA certificates require TLS 1.3"},
 	}
 	for i, tt := range tests {
 		err := tt.chi.SupportsCertificate(&tt.c)
@@ -1651,6 +1651,49 @@ func TestClientHelloInfo_SupportsCertificate(t *testing.T) {
 		case tt.wantErr != "" && !strings.Contains(err.Error(), tt.wantErr):
 			t.Errorf("%d: got error %q, expected %q", i, err, tt.wantErr)
 		}
+	}
+}
+
+func TestClientHelloInfoSupportsCertificateTLSSHA1(t *testing.T) {
+	skipFIPS(t)
+	t.Setenv("GODEBUG", "tlssha1=1")
+
+	// With tlssha1=1, a TLS 1.2 client that omits signature_algorithms is
+	// assumed to support SHA-1, matching selectSignatureScheme.
+	chi := &ClientHelloInfo{
+		CipherSuites:      []uint16{TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256},
+		SupportedCurves:   []CurveID{CurveP384, CurveP256},
+		SupportedPoints:   []uint8{pointFormatUncompressed},
+		SupportedVersions: []uint16{VersionTLS12},
+	}
+	if err := chi.SupportsCertificate(&testECDSAP256Cert); err != nil {
+		t.Errorf("SupportsCertificate: unexpected error: %v", err)
+	}
+}
+
+func TestCertificateRequestInfoFromMsgSignatureSchemes(t *testing.T) {
+	certReq := &certificateRequestMsg{
+		certificateTypes: []byte{byte(certTypeECDSASign)},
+	}
+
+	// TLS 1.2 requires signature_algorithms (RFC 9155). If the server omits it,
+	// SupportsCertificate must apply the same tlssha1 policy as the handshake.
+	cri := certificateRequestInfoFromMsg(context.Background(), VersionTLS12, certReq, false)
+	if len(cri.SignatureSchemes) != 0 {
+		t.Errorf("TLS 1.2 CertificateRequestInfo.SignatureSchemes = %v, want none", cri.SignatureSchemes)
+	}
+	if err := cri.SupportsCertificate(&testECDSAP256Cert); err == nil || !strings.Contains(err.Error(), "missing signature_algorithms") {
+		t.Errorf("TLS 1.2 SupportsCertificate = %v, want missing signature_algorithms error", err)
+	}
+
+	// Prior to TLS 1.2, signature schemes did not exist, so they are synthesized
+	// from the certificate types.
+	cri = certificateRequestInfoFromMsg(context.Background(), VersionTLS11, certReq, false)
+	if len(cri.SignatureSchemes) == 0 {
+		t.Error("TLS 1.1 CertificateRequestInfo.SignatureSchemes is empty")
+	}
+	if err := cri.SupportsCertificate(&testECDSAP256Cert); err != nil {
+		t.Errorf("TLS 1.1 SupportsCertificate: unexpected error: %v", err)
 	}
 }
 

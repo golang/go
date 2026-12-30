@@ -1502,9 +1502,11 @@ func (chi *ClientHelloInfo) SupportsCertificate(c *Certificate) error {
 		return nil
 	}
 
-	// If the client sent the signature_algorithms extension, ensure it supports
-	// schemes we can use with this certificate and TLS version.
-	if len(chi.SignatureSchemes) > 0 {
+	// If the client sent the signature_algorithms extension, or if this is
+	// TLS 1.2 (where selectSignatureScheme applies the tlssha1 policy to a
+	// missing extension), ensure it supports schemes we can use with this
+	// certificate and TLS version.
+	if len(chi.SignatureSchemes) > 0 || vers == VersionTLS12 {
 		if _, err := selectSignatureScheme(vers, c, chi.SignatureSchemes, fips140Restrictions(config.noFIPS140Restrictions)); err != nil {
 			return supportsRSAFallback(err)
 		}
@@ -1528,9 +1530,9 @@ func (chi *ClientHelloInfo) SupportsCertificate(c *Certificate) error {
 
 	var ecdsaCipherSuite bool
 	if priv, ok := c.PrivateKey.(crypto.Signer); ok {
-		// Clients that don't send signature_algorithms, like before TLS 1.2,
-		// skip selectSignatureScheme above, so apply the tlsauth GODEBUG
-		// setting here.
+		// Clients before TLS 1.2 don't send signature_algorithms and skip
+		// selectSignatureScheme above, so apply the tlsauth GODEBUG setting
+		// here.
 		if !authPolicyAllowsPublicKey(priv.Public()) {
 			return &policyError{setting: "tlsauth", value: authPolicy, msg: "tls: certificate"}
 		}

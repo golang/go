@@ -167,12 +167,13 @@ func TestDontSelectECDSAWithRSAKey(t *testing.T) {
 	// Test that, even when both sides support an ECDSA cipher suite, it
 	// won't be selected if the server's private key doesn't support it.
 	clientHello := &clientHelloMsg{
-		vers:               VersionTLS12,
-		random:             make([]byte, 32),
-		cipherSuites:       []uint16{TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384},
-		compressionMethods: []uint8{compressionNone},
-		supportedCurves:    []CurveID{CurveP384, CurveP256},
-		supportedPoints:    []uint8{pointFormatUncompressed},
+		vers:                         VersionTLS12,
+		random:                       make([]byte, 32),
+		cipherSuites:                 []uint16{TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384},
+		compressionMethods:           []uint8{compressionNone},
+		supportedCurves:              []CurveID{CurveP384, CurveP256},
+		supportedPoints:              []uint8{pointFormatUncompressed},
+		supportedSignatureAlgorithms: []SignatureScheme{PSSWithSHA256, PKCS1WithSHA256, ECDSAWithP256AndSHA256},
 	}
 	serverConfig := testConfigServer()
 	serverConfig.CipherSuites = clientHello.cipherSuites
@@ -192,12 +193,13 @@ func TestDontSelectRSAWithECDSAKey(t *testing.T) {
 	// Test that, even when both sides support an RSA cipher suite, it
 	// won't be selected if the server's private key doesn't support it.
 	clientHello := &clientHelloMsg{
-		vers:               VersionTLS12,
-		random:             make([]byte, 32),
-		cipherSuites:       []uint16{TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256},
-		compressionMethods: []uint8{compressionNone},
-		supportedCurves:    []CurveID{CurveP384, CurveP256},
-		supportedPoints:    []uint8{pointFormatUncompressed},
+		vers:                         VersionTLS12,
+		random:                       make([]byte, 32),
+		cipherSuites:                 []uint16{TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256},
+		compressionMethods:           []uint8{compressionNone},
+		supportedCurves:              []CurveID{CurveP384, CurveP256},
+		supportedPoints:              []uint8{pointFormatUncompressed},
+		supportedSignatureAlgorithms: []SignatureScheme{PSSWithSHA256, PKCS1WithSHA256, ECDSAWithP256AndSHA256},
 	}
 	serverConfig := testConfigServer()
 	serverConfig.CipherSuites = clientHello.cipherSuites
@@ -221,6 +223,7 @@ func TestRenegotiationExtension(t *testing.T) {
 		cipherSuites:                 []uint16{TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256},
 		supportedCurves:              []CurveID{CurveP384},
 		supportedPoints:              []uint8{pointFormatUncompressed},
+		supportedSignatureAlgorithms: []SignatureScheme{PSSWithSHA256, PKCS1WithSHA256, ECDSAWithP256AndSHA256},
 	}
 
 	bufChan := make(chan []byte, 1)

@@ -1312,6 +1312,13 @@ func certificateRequestInfoFromMsg(ctx context.Context, vers uint16, certReq *ce
 	}
 
 	if !certReq.hasSignatureAlgorithm {
+		if vers >= VersionTLS12 {
+			// RFC 9155 requires signature_algorithms in TLS 1.2, and TLS 1.3
+			// requires it as well. Leave SignatureSchemes empty so that
+			// SupportsCertificate applies the same tlssha1 policy as the
+			// handshake.
+			return cri
+		}
 		// Prior to TLS 1.2, signature schemes did not exist. In this case we
 		// make up a list based on the acceptable certificate types, to help
 		// GetClientCertificate and SupportsCertificate select the right certificate.
