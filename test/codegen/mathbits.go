@@ -95,6 +95,16 @@ func LeadingZeros8(n uint8) int {
 	return bits.LeadingZeros8(n)
 }
 
+func LeadingOnes64(n uint64) int {
+	// loong64:"CLOV" -"NOR" -"CLZV"
+	return bits.LeadingZeros64(^n)
+}
+
+func LeadingOnes32(n uint32) int {
+	// loong64:"CLOW" -"NOR" -"CLZW"
+	return bits.LeadingZeros32(^n)
+}
+
 // --------------- //
 //    bits.Len*    //
 // --------------- //
@@ -556,6 +566,16 @@ func TrailingZeros64(n uint64) int {
 	// s390x:"FLOGR"
 	// wasm:"I64Ctz"
 	return bits.TrailingZeros64(n)
+}
+
+func TrailingOnes64(n uint64) int {
+	// loong64:"CTOV" -"NOR" -"CTZV"
+	return bits.TrailingZeros64(^n)
+}
+
+func TrailingOnes32(n uint32) int {
+	// loong64:"CTOW" -"NOR" -"CTZW"
+	return bits.TrailingZeros32(^n)
 }
 
 func TrailingZeros64Subtract(n uint64) int {

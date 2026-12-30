@@ -177,6 +177,10 @@ func init() {
 		{name: "CLZV", argLength: 1, reg: gp11, asm: "CLZV", earlyOk: true, zeroUpperBits: 56}, // Count leading (high order) zeroes (returns 0-64)
 		{name: "CTZW", argLength: 1, reg: gp11, asm: "CTZW", earlyOk: true, zeroUpperBits: 56}, // Count trailing (low order) zeroes (returns 0-32)
 		{name: "CTZV", argLength: 1, reg: gp11, asm: "CTZV", earlyOk: true, zeroUpperBits: 56}, // Count trailing (low order) zeroes (returns 0-64)
+		{name: "CLOW", argLength: 1, reg: gp11, asm: "CLOW", earlyOk: true, zeroUpperBits: 56}, // Count leading (high order) ones (returns 0-32)
+		{name: "CLOV", argLength: 1, reg: gp11, asm: "CLOV", earlyOk: true, zeroUpperBits: 56}, // Count leading (high order) ones (returns 0-64)
+		{name: "CTOW", argLength: 1, reg: gp11, asm: "CTOW", earlyOk: true, zeroUpperBits: 56}, // Count trailing (low order) ones (returns 0-32)
+		{name: "CTOV", argLength: 1, reg: gp11, asm: "CTOV", earlyOk: true, zeroUpperBits: 56}, // Count trailing (low order) ones (returns 0-64)
 
 		{name: "REVB2H", argLength: 1, reg: gp11, asm: "REVB2H", earlyOk: true}, // Swap bytes: 0x11223344 -> 0x22114433 (sign extends to 64 bits)
 		{name: "REVB2W", argLength: 1, reg: gp11, asm: "REVB2W", earlyOk: true}, // Swap bytes: 0x1122334455667788 -> 0x4433221188776655

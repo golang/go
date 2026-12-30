@@ -5621,6 +5621,10 @@ const (
 	OpLOONG64CLZV
 	OpLOONG64CTZW
 	OpLOONG64CTZV
+	OpLOONG64CLOW
+	OpLOONG64CLOV
+	OpLOONG64CTOW
+	OpLOONG64CTOV
 	OpLOONG64REVB2H
 	OpLOONG64REVB2W
 	OpLOONG64REVB4H
@@ -98497,6 +98501,66 @@ var OpcodeTable = [...]OpInfo{
 		ArgLen:        1,
 		EarlyOk:       true,
 		asm:           loong64.ACTZV,
+		ZeroUpperBits: 56,
+		Reg: RegInfo{
+			Inputs: []InputInfo{
+				{0, RegMask{V1: 1073741816, V2: 0}}, // R4 R5 R6 R7 R8 R9 R10 R11 R12 R13 R14 R15 R16 R17 R18 R19 R20 R21 g R23 R24 R25 R26 R27 R28 R29 R31
+			},
+			Outputs: []OutputInfo{
+				{0, RegMask{V1: 1071644664, V2: 0}}, // R4 R5 R6 R7 R8 R9 R10 R11 R12 R13 R14 R15 R16 R17 R18 R19 R20 R21 R23 R24 R25 R26 R27 R28 R29 R31
+			},
+		},
+	},
+	{
+		Name:          "CLOW",
+		ArgLen:        1,
+		EarlyOk:       true,
+		asm:           loong64.ACLOW,
+		ZeroUpperBits: 56,
+		Reg: RegInfo{
+			Inputs: []InputInfo{
+				{0, RegMask{V1: 1073741816, V2: 0}}, // R4 R5 R6 R7 R8 R9 R10 R11 R12 R13 R14 R15 R16 R17 R18 R19 R20 R21 g R23 R24 R25 R26 R27 R28 R29 R31
+			},
+			Outputs: []OutputInfo{
+				{0, RegMask{V1: 1071644664, V2: 0}}, // R4 R5 R6 R7 R8 R9 R10 R11 R12 R13 R14 R15 R16 R17 R18 R19 R20 R21 R23 R24 R25 R26 R27 R28 R29 R31
+			},
+		},
+	},
+	{
+		Name:          "CLOV",
+		ArgLen:        1,
+		EarlyOk:       true,
+		asm:           loong64.ACLOV,
+		ZeroUpperBits: 56,
+		Reg: RegInfo{
+			Inputs: []InputInfo{
+				{0, RegMask{V1: 1073741816, V2: 0}}, // R4 R5 R6 R7 R8 R9 R10 R11 R12 R13 R14 R15 R16 R17 R18 R19 R20 R21 g R23 R24 R25 R26 R27 R28 R29 R31
+			},
+			Outputs: []OutputInfo{
+				{0, RegMask{V1: 1071644664, V2: 0}}, // R4 R5 R6 R7 R8 R9 R10 R11 R12 R13 R14 R15 R16 R17 R18 R19 R20 R21 R23 R24 R25 R26 R27 R28 R29 R31
+			},
+		},
+	},
+	{
+		Name:          "CTOW",
+		ArgLen:        1,
+		EarlyOk:       true,
+		asm:           loong64.ACTOW,
+		ZeroUpperBits: 56,
+		Reg: RegInfo{
+			Inputs: []InputInfo{
+				{0, RegMask{V1: 1073741816, V2: 0}}, // R4 R5 R6 R7 R8 R9 R10 R11 R12 R13 R14 R15 R16 R17 R18 R19 R20 R21 g R23 R24 R25 R26 R27 R28 R29 R31
+			},
+			Outputs: []OutputInfo{
+				{0, RegMask{V1: 1071644664, V2: 0}}, // R4 R5 R6 R7 R8 R9 R10 R11 R12 R13 R14 R15 R16 R17 R18 R19 R20 R21 R23 R24 R25 R26 R27 R28 R29 R31
+			},
+		},
+	},
+	{
+		Name:          "CTOV",
+		ArgLen:        1,
+		EarlyOk:       true,
+		asm:           loong64.ACTOV,
 		ZeroUpperBits: 56,
 		Reg: RegInfo{
 			Inputs: []InputInfo{
