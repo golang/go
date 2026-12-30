@@ -117,8 +117,9 @@ func runDownload(ctx context.Context, cmd *base.Command, args []string) {
 	modload.ExplicitWriteGoMod = true
 	haveExplicitArgs := len(args) > 0
 
-	if moduleLoader.HasModRoot() || modload.WorkFilePath(moduleLoader) != "" {
-		modload.LoadModFile(moduleLoader, ctx) // to fill MainModules
+	haveModRoot := moduleLoader.HasModRoot()
+	if haveModRoot || modload.WorkFilePath(moduleLoader) != "" {
+		modload.LoadModFileForQuery(moduleLoader, ctx, args, false)
 
 		if haveExplicitArgs {
 			for _, mainModule := range moduleLoader.MainModules.Versions() {
@@ -178,7 +179,7 @@ func runDownload(ctx context.Context, cmd *base.Command, args []string) {
 		base.Exit()
 	}
 
-	if *downloadReuse != "" && moduleLoader.HasModRoot() {
+	if *downloadReuse != "" && (haveModRoot || moduleLoader.HasModRoot()) {
 		base.Fatalf("go mod download -reuse cannot be used inside a module")
 	}
 

@@ -24,6 +24,7 @@ import (
 	"cmd/internal/par"
 	"cmd/internal/pkgpattern"
 
+	"golang.org/x/mod/modfile"
 	"golang.org/x/mod/module"
 )
 
@@ -36,6 +37,41 @@ const (
 	ListVersions
 	ListRetractedVersions
 )
+
+// LoadModFileForQuery loads the main module for go list -m or go mod download.
+// If its go.mod is malformed and all arguments can be resolved without a main
+// module, handle them as we would outside a module.
+func LoadModFileForQuery(ld *Loader, ctx context.Context, args []string, listVersions bool) {
+	_, err := loadModFile(ld, ctx, nil)
+	if err == nil {
+		return
+	}
+	_, parseError := errors.AsType[modfile.ErrorList](err)
+	if !parseError || ld.MainModules != nil || ld.inWorkspaceMode() {
+		base.Fatal(err)
+	}
+	if cfg.ModFile != "" || cfg.BuildMod == "vendor" || len(args) == 0 {
+		base.Fatal(err)
+	}
+	for _, arg := range args {
+		path, version, found, pathErr := ParsePathVersion(arg)
+		if pathErr != nil || path == "all" || strings.Contains(path, "...") || search.IsRelativePath(path) {
+			base.Fatal(err)
+		}
+		if found {
+			if version == "" || !IsRevisionQuery(path, version) {
+				base.Fatal(err)
+			}
+		} else if !listVersions {
+			base.Fatal(err)
+		}
+	}
+
+	// Keep the fetcher's go.sum file so that downloads are still verified.
+	// With no main module, commitRequirements will leave both files alone.
+	ld.modRoots = nil
+	LoadModFile(ld, ctx)
+}
 
 // ListModules returns a description of the modules matching args, if known,
 // along with any error preventing additional matches from being identified.
