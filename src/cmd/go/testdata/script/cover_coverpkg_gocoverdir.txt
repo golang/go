@@ -1,0 +1,76 @@
+# Testcase for #66464. A test binary run by "go test -coverpkg" which
+# writes its coverage data into a directory of the user's, given with
+# -test.gocoverdir, must report the same coverage as without it. It must
+# also write into that directory the meta-data of the packages selected
+# with -coverpkg which it does not include, so that "go tool covdata"
+# reports them too. Package breakdown:
+#
+# Package         Tests?          Stmts           Imports
+# a               yes             3               b
+# b               yes             4               ---
+# c               no              3               ---
+
+[short] skip
+
+go test -count=1 -coverpkg=./... ./...
+stdout '^ok\s+M/a\s+\S+\s+coverage: 40.0% of statements in ./...'
+stdout '^ok\s+M/b\s+\S+\s+coverage: 10.0% of statements in ./...'
+stdout '^\s*M/c\s+coverage: 0.0% of statements'
+
+mkdir $WORK/covdata
+go test -count=1 -coverpkg=./... ./... -args -test.gocoverdir=$WORK/covdata
+stdout '^ok\s+M/a\s+\S+\s+coverage: 40.0% of statements in ./...'
+stdout '^ok\s+M/b\s+\S+\s+coverage: 10.0% of statements in ./...'
+
+go tool covdata percent -i=$WORK/covdata
+stdout '^\s*M/a\s+coverage: 66.7% of statements'
+stdout '^\s*M/b\s+coverage: 75.0% of statements'
+stdout '^\s*M/c\s+coverage: 0.0% of statements'
+
+-- go.mod --
+module M
+
+go 1.22
+-- a/a.go --
+package a
+
+import "M/b"
+
+func F(x int) int {
+	if x > 0 {
+		return b.G(x)
+	}
+	return 0
+}
+-- a/a_test.go --
+package a
+
+import "testing"
+
+func TestF(t *testing.T) { F(1) }
+-- b/b.go --
+package b
+
+func G(x int) int {
+	if x > 10 {
+		return 10
+	}
+	return x
+}
+
+func H() int { return 1 }
+-- b/b_test.go --
+package b
+
+import "testing"
+
+func TestH(t *testing.T) { H() }
+-- c/c.go --
+package c
+
+func K(x int) int {
+	if x > 0 {
+		return 1
+	}
+	return 2
+}

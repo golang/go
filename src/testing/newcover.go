@@ -16,14 +16,14 @@ import (
 // tear-down function to be called at the end of the testing run.
 var cover struct {
 	mode        string
-	tearDown    func(coverprofile string, gocoverdir string) (string, error)
+	tearDown    func(coverprofile string, gocoverdir string, gocovermetafiles string) (string, error)
 	snapshotcov func() float64
 }
 
 // registerCover is invoked during "go test -cover" runs.
 // It is used to record a 'tear down' function
 // (to be called when the test is complete) and the coverage mode.
-func registerCover(mode string, tearDown func(coverprofile string, gocoverdir string) (string, error), snapcov func() float64) {
+func registerCover(mode string, tearDown func(coverprofile string, gocoverdir string, gocovermetafiles string) (string, error), snapcov func() float64) {
 	if mode == "" {
 		return
 	}
@@ -38,7 +38,7 @@ func registerCover(mode string, tearDown func(coverprofile string, gocoverdir st
 // emit coverage data at the point where test execution is complete,
 // for "go test -cover" runs.
 func coverReport() {
-	if errmsg, err := cover.tearDown(*coverProfile, *gocoverdir); err != nil {
+	if errmsg, err := cover.tearDown(*coverProfile, *gocoverdir, *gocovermetafiles); err != nil {
 		fmt.Fprintf(os.Stderr, "%s: %v\n", errmsg, err)
 		os.Exit(2)
 	}
