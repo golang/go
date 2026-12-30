@@ -1394,6 +1394,12 @@ func (c *Conn) handleRenegotiation() error {
 			return c.sendAlert(alertNoRenegotiation)
 		}
 	case RenegotiateFreelyAsClient:
+		if c.handshakes < 1 {
+			// A non-positive handshake count indicates integer overflow or an
+			// invalid internal state.
+			c.sendAlert(alertNoRenegotiation)
+			return errors.New("tls: too many renegotiations")
+		}
 		// Ok.
 	default:
 		c.sendAlert(alertInternalError)
