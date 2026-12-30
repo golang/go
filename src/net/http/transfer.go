@@ -384,6 +384,14 @@ func (t *transferWriter) writeBody(w io.Writer) (err error) {
 			var nextra int64
 			nextra, err = t.doBodyCopy(io.Discard, body)
 			ncopy += nextra
+			if err == ErrBodyReadAfterClose && nextra == 0 {
+				// The body was closed after all ContentLength bytes
+				// were read, so it has no extra data. This happens when
+				// the body is a server's request body that the handler
+				// closed by writing its response (see issue 83619).
+				t.bodyReadError = nil
+				err = nil
+			}
 		}
 		if err != nil {
 			return err
