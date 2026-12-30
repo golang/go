@@ -442,7 +442,7 @@ func trampoline(ctxt *ld.Link, ldr *loader.Loader, ri int, rs, s loader.Sym) {
 					gentramppic(ctxt.Arch, trampb, rs, int64(offset))
 					ctxt.AddDwarfDirectTrampoline(tramp, rs, int64(offset), ldr.SymUnit(s))
 				} else {
-					gentramp(ctxt.Arch, ctxt.LinkMode, ldr, trampb, rs, int64(offset))
+					gentramp(ctxt.Arch, trampb, rs, int64(offset))
 					ctxt.AddDwarfDirectTrampoline(tramp, rs, int64(offset), ldr.SymUnit(s))
 				}
 			}
@@ -459,25 +459,26 @@ func trampoline(ctxt *ld.Link, ldr *loader.Loader, ri int, rs, s loader.Sym) {
 }
 
 // generate a trampoline to target+offset.
-func gentramp(arch *sys.Arch, linkmode ld.LinkMode, ldr *loader.Loader, tramp *loader.SymbolBuilder, target loader.Sym, offset int64) {
+func gentramp(arch *sys.Arch, tramp *loader.SymbolBuilder, target loader.Sym, offset int64) {
 	tramp.SetSize(12) // 3 instructions
 	P := make([]byte, tramp.Size())
-	t := ldr.SymValue(target) + offset
 	o1 := uint32(0xe5900000 | 12<<12 | 15<<16) // MOVW (R15), R12 // R15 is actual pc + 8
 	o2 := uint32(0xe12fff10 | 12)              // JMP  (R12)
-	o3 := uint32(t)                            // WORD $target
+	o3 := uint32(0)                            // WORD $target // filled in with relocation
 	arch.ByteOrder.PutUint32(P, o1)
 	arch.ByteOrder.PutUint32(P[4:], o2)
 	arch.ByteOrder.PutUint32(P[8:], o3)
 	tramp.SetData(P)
 
-	if linkmode == ld.LinkExternal || ldr.SymValue(target) == 0 {
-		r, _ := tramp.AddRel(objabi.R_ADDR)
-		r.SetOff(8)
-		r.SetSiz(4)
-		r.SetSym(target)
-		r.SetAdd(offset)
-	}
+	// Always use a relocation, even if the target already has an
+	// address: textaddress assigns temporary addresses to the text
+	// of the current package before laying it out, so the target's
+	// address may not be final yet.
+	r, _ := tramp.AddRel(objabi.R_ADDR)
+	r.SetOff(8)
+	r.SetSiz(4)
+	r.SetSym(target)
+	r.SetAdd(offset)
 }
 
 // generate a trampoline to target+offset in position independent code.
