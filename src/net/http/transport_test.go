@@ -1828,6 +1828,47 @@ func TestTransportProxyHTTPSConnectLeak(t *testing.T) {
 	<-listenerDone
 }
 
+func TestTransportHTTPSProxyHandshakeError(t *testing.T) {
+	for _, tc := range []struct {
+		name, reply string
+		wantErr     error // nil for tls.RecordHeaderError
+	}{
+		{"HTTP", "HTTP/1.1 400 Bad Request\r\n\r\n", nil},
+		{"EOF", "", io.EOF},
+		{"UnexpectedEOF", "HT", io.ErrUnexpectedEOF},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			proxy := httptest.NewTestServer(t, nil)
+			proxy.Config.ConnState = func(c net.Conn, state ConnState) {
+				if state == StateNew {
+					io.WriteString(c, tc.reply)
+					c.(*nettest.Conn).CloseWrite()
+				}
+			}
+			client := proxy.Client()
+			tr := client.Transport.(*Transport)
+			tr.DialTLSContext = nil // dial the plaintext listener, then attempt TLS
+			tr.Proxy = ProxyURL(&url.URL{Scheme: "https", Host: "proxy.example"})
+
+			resp, err := client.Get("https://example.com/")
+			if err == nil {
+				resp.Body.Close()
+				t.Fatal("request unexpectedly succeeded")
+			}
+			if !strings.Contains(err.Error(), "proxy may only support http://") {
+				t.Errorf("missing proxy scheme hint in %v", err)
+			}
+			if tc.wantErr != nil {
+				if !errors.Is(err, tc.wantErr) {
+					t.Errorf("got %v; want error wrapping %v", err, tc.wantErr)
+				}
+			} else if _, ok := errors.AsType[tls.RecordHeaderError](err); !ok {
+				t.Errorf("got %v; want error wrapping tls.RecordHeaderError", err)
+			}
+		})
+	}
+}
+
 // Issue 16997: test transport dial preserves typed errors
 func TestTransportDialPreservesNetOpProxyError(t *testing.T) {
 	var errDial = errors.New("some dial error")
