@@ -892,3 +892,17 @@ func bitsContiguousMaskU64(a uint64) (uint64, uint64, uint64) {
 	z := a & 0x00000ffffff00000
 	return x, y, z
 }
+
+func zeroShiftCount(n int) uint {
+	s := uint(0)
+	for i := 0; i < n; i++ {
+		s *= 3
+	}
+	return s
+}
+
+func bitsRotateAndMaskShiftZero(x uint64, n int) uint64 {
+	// The shift count is only known to be 0 after sccp (issue 84141).
+	// ppc64x: "RLDICL [$]0, R[0-9]*, [$]24, R"
+	return x >> zeroShiftCount(n) & 0xffffffffff
+}
