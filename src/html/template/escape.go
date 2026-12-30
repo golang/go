@@ -892,8 +892,8 @@ func contextAfterText(c context, s []byte) (context, int) {
 		i++
 	}
 	// On exiting an attribute, we discard all state information
-	// except the state and element.
-	return context{state: stateTag, element: element}, i
+	// except the state, element, and whether a script type was seen.
+	return context{state: stateTag, element: element, scriptTypeSeen: c.scriptTypeSeen}, i
 }
 
 // editActionNode records a change to an action pipeline for later commit.

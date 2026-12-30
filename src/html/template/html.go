@@ -218,7 +218,7 @@ func stripTags(html string) string {
 			// Consume any quote.
 			i1++
 		}
-		c, i = context{state: stateTag, element: c.element}, i1
+		c, i = context{state: stateTag, element: c.element, scriptTypeSeen: c.scriptTypeSeen}, i1
 	}
 	if allText {
 		return html

@@ -248,6 +248,26 @@ func TestEscape(t *testing.T) {
 			"<script type=\"\">\"\\u003cHello\\u003e\"</script>",
 		},
 		{
+			"scriptDuplicateTypeJSTypeFirst",
+			"<script type=\"text/javascript\" type=\"unknown\">{{.H}}</script>",
+			`<script type="text/javascript" type="unknown">"\u003cHello\u003e"</script>`,
+		},
+		{
+			"scriptDuplicateTypeNonJSTypeFirst",
+			"<script type=\"unknown\" type=\"text/javascript\">{{.H}}</script>",
+			`<script type="unknown" type="text/javascript">&lt;Hello&gt;</script>`,
+		},
+		{
+			"scriptDuplicateTypeCaseInsensitive",
+			"<script TYPE=\"text/javascript\" type=\"TEXT/TEMPLATE\">{{.H}}</script>",
+			`<script TYPE="text/javascript" type="TEXT/TEMPLATE">"\u003cHello\u003e"</script>`,
+		},
+		{
+			"scriptDuplicateTypeAction",
+			"<script type=\"text/javascript\" type=\"{{.C}}\">{{.H}}</script>",
+			`<script type="text/javascript" type="&lt;Cincinnati&gt;">"\u003cHello\u003e"</script>`,
+		},
+		{
 			"jsObjValueNotOverEscaped",
 			"<button onclick='alert({{.A | html}})'>",
 			`<button onclick='alert([&#34;\u003ca\u003e&#34;,&#34;\u003cb\u003e&#34;])'>`,
@@ -1650,7 +1670,11 @@ func TestEscapeText(t *testing.T) {
 		},
 		{
 			`<script type=text/javascript `,
-			context{state: stateTag, element: elementScript},
+			context{state: stateTag, element: elementScript, scriptTypeSeen: true},
+		},
+		{
+			`<script type=text/javascript type=unknown `,
+			context{state: stateTag, element: elementScript, scriptTypeSeen: true},
 		},
 		{
 			`<script>`,
