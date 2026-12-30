@@ -781,13 +781,13 @@ func (r *Request) write(w io.Writer, usingProxy bool, extraHeaders Header, waitF
 		w = bw
 	}
 
-	_, err = fmt.Fprintf(w, "%s %s HTTP/1.1\r\n", valueOrDefault(r.Method, "GET"), ruri)
+	_, err = io.WriteString(w, valueOrDefault(r.Method, "GET")+" "+ruri+" HTTP/1.1\r\n")
 	if err != nil {
 		return err
 	}
 
 	// Header lines
-	_, err = fmt.Fprintf(w, "Host: %s\r\n", host)
+	_, err = io.WriteString(w, "Host: "+host+"\r\n")
 	if err != nil {
 		return err
 	}
@@ -804,7 +804,7 @@ func (r *Request) write(w io.Writer, usingProxy bool, extraHeaders Header, waitF
 	if userAgent != "" {
 		userAgent = headerNewlineToSpace.Replace(userAgent)
 		userAgent = textproto.TrimString(userAgent)
-		_, err = fmt.Fprintf(w, "User-Agent: %s\r\n", userAgent)
+		_, err = io.WriteString(w, "User-Agent: "+userAgent+"\r\n")
 		if err != nil {
 			return err
 		}
