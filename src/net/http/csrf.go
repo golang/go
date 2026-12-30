@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"strings"
 	"sync"
 	"sync/atomic"
 )
@@ -45,6 +46,21 @@ func NewCrossOriginProtection() *CrossOriginProtection {
 	return &CrossOriginProtection{}
 }
 
+// originHost parses origin as a serialized "scheme://host[:port]" origin and
+// returns its host component if valid.
+func originHost(origin string) (string, bool) {
+	// Reject raw '?' and '#' delimiters because url.Parse does not preserve an
+	// empty trailing fragment in u.Fragment or u.RawFragment.
+	if strings.ContainsAny(origin, "?#") {
+		return "", false
+	}
+	u, err := url.Parse(origin)
+	if err != nil || u.Scheme == "" || u.Hostname() == "" || u.User != nil || u.Path != "" {
+		return "", false
+	}
+	return u.Host, true
+}
+
 // AddTrustedOrigin allows all requests with an [Origin] header
 // which exactly matches the given value.
 //
@@ -62,10 +78,12 @@ func (c *CrossOriginProtection) AddTrustedOrigin(origin string) error {
 	if u.Scheme == "" {
 		return fmt.Errorf("invalid origin %q: scheme is required", origin)
 	}
-	if u.Host == "" {
+	if u.Hostname() == "" {
 		return fmt.Errorf("invalid origin %q: host is required", origin)
 	}
-	if u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" {
+	// Check raw '?' and '#' delimiters in addition to parsed fields because
+	// url.Parse drops an empty trailing fragment (e.g. "https://example.com#").
+	if u.User != nil || u.Path != "" || strings.ContainsAny(origin, "?#") {
 		return fmt.Errorf("invalid origin %q: userinfo, path, query, and fragment are not allowed", origin)
 	}
 	c.trustedMu.Lock()
@@ -138,11 +156,11 @@ func (c *CrossOriginProtection) Check(req *Request) error {
 		return nil
 	}
 
-	switch req.Header.Get("Sec-Fetch-Site") {
-	case "":
-		// No Sec-Fetch-Site header is present.
-		// Fallthrough to check the Origin header.
-	case "same-origin", "none":
+	secFetchSites := req.Header.Values("Sec-Fetch-Site")
+	switch {
+	case len(secFetchSites) == 0, len(secFetchSites) == 1 && secFetchSites[0] == "":
+		// No non-empty Sec-Fetch-Site header; continue to the Origin header check.
+	case len(secFetchSites) == 1 && (secFetchSites[0] == "same-origin" || secFetchSites[0] == "none"):
 		return nil
 	default:
 		if c.isRequestExempt(req) {
@@ -151,21 +169,23 @@ func (c *CrossOriginProtection) Check(req *Request) error {
 		return errCrossOriginRequest
 	}
 
-	origin := req.Header.Get("Origin")
-	if origin == "" {
-		// Neither Sec-Fetch-Site nor Origin headers are present.
+	origins := req.Header.Values("Origin")
+	if len(origins) == 0 || (len(origins) == 1 && origins[0] == "") {
+		// Neither Sec-Fetch-Site nor Origin has a non-empty value.
 		// Either the request is same-origin or not a browser request.
 		return nil
 	}
 
-	if o, err := url.Parse(origin); err == nil && o.Host == req.Host {
-		// The Origin header matches the Host header. Note that the Host header
-		// doesn't include the scheme, so we don't know if this might be an
-		// HTTP→HTTPS cross-origin request. We fail open, since all modern
-		// browsers support Sec-Fetch-Site since 2023, and running an older
-		// browser makes a clear security trade-off already. Sites can mitigate
-		// this with HTTP Strict Transport Security (HSTS).
-		return nil
+	if len(origins) == 1 {
+		if host, ok := originHost(origins[0]); ok && host == req.Host {
+			// The Origin header matches the Host header. Note that the Host header
+			// doesn't include the scheme, so we don't know if this might be an
+			// HTTP→HTTPS cross-origin request. We fail open, since all modern
+			// browsers support Sec-Fetch-Site since 2023, and running an older
+			// browser makes a clear security trade-off already. Sites can mitigate
+			// this with HTTP Strict Transport Security (HSTS).
+			return nil
+		}
 	}
 
 	if c.isRequestExempt(req) {
@@ -190,11 +210,14 @@ func (c *CrossOriginProtection) isRequestExempt(req *Request) bool {
 		}
 	}
 
+	origins := req.Header.Values("Origin")
+	if len(origins) != 1 || origins[0] == "" {
+		return false
+	}
 	c.trustedMu.RLock()
 	defer c.trustedMu.RUnlock()
-	origin := req.Header.Get("Origin")
 	// The request matches a trusted origin.
-	return origin != "" && c.trusted[origin]
+	return c.trusted[origins[0]]
 }
 
 // Handler returns a handler that applies cross-origin checks
