@@ -243,6 +243,11 @@ func TestEscape(t *testing.T) {
 			"<script type=\"\t\">\"\\u003cHello\\u003e\"</script>",
 		},
 		{
+			"scriptEndTagCRLF",
+			"<script>f()</script\r\n><a href=\"{{\"javascript:alert(1)\"}}\">x</a><script>g()</script>",
+			"<script>f()</script\r\n><a href=\"#ZgotmplZ\">x</a><script>g()</script>",
+		},
+		{
 			"scriptTypeEmpty",
 			"<script type=\"\">{{.H}}</script>",
 			"<script type=\"\">\"\\u003cHello\\u003e\"</script>",
@@ -1662,6 +1667,18 @@ func TestEscapeText(t *testing.T) {
 		},
 		{
 			`<script>foo</script>`,
+			context{state: stateText},
+		},
+		{
+			"<script>foo</script\r\n>",
+			context{state: stateText},
+		},
+		{
+			"<style>p{}</style\r>",
+			context{state: stateText},
+		},
+		{
+			"<textarea>foo</textarea\r\n>",
 			context{state: stateText},
 		},
 		{
