@@ -5,6 +5,7 @@
 package fuzz
 
 import (
+	"encoding/binary"
 	"fmt"
 	"math/bits"
 )
@@ -48,6 +49,23 @@ func diffCoverage(base, snapshot []byte) []byte {
 		diff[i] = snapshot[i] &^ base[i]
 	}
 	return diff
+}
+
+// hasNewCoverageBits reports whether snapshot contains a bit absent from base.
+func hasNewCoverageBits(base, snapshot []byte) bool {
+	// Group bytes without changing the bitwise comparison. Byte order does not matter.
+	for len(snapshot) >= 8 {
+		if binary.LittleEndian.Uint64(snapshot)&^binary.LittleEndian.Uint64(base) != 0 {
+			return true
+		}
+		snapshot, base = snapshot[8:], base[8:]
+	}
+	for i, b := range snapshot {
+		if b&^base[i] != 0 {
+			return true
+		}
+	}
+	return false
 }
 
 // countNewCoverageBits returns the number of bits set in snapshot that are not
