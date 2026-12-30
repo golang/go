@@ -713,3 +713,11 @@ func TestMultipleKeyUpdate(t *testing.T) {
 		})
 	}
 }
+
+// TestGCMAsmAMD64 checks that the AMD64 assembly is not reported as available
+// on 386, which shares the X86 CPU feature flags but uses the generic AES-GCM.
+func TestGCMAsmAMD64(t *testing.T) {
+	if runtime.GOARCH != "amd64" && hasGCMAsmAMD64 {
+		t.Errorf("hasGCMAsmAMD64 = true on %s", runtime.GOARCH)
+	}
+}
