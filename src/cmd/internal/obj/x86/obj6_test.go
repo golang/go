@@ -74,6 +74,11 @@ CMPQ name(SB), $0 -> NOP; MOVQ name@GOT(SB), R15; CMPQ (R15), $0
 
 MOVQ $1, name(SB) -> NOP; MOVQ name@GOT(SB), R15; MOVQ $1, (R15)
 MOVQ $1, name+10(SB) -> NOP; MOVQ name@GOT(SB), R15; MOVQ $1, 10(R15)
+
+VMOVDQA32.Z name(SB), K1, Z1 -> NOP; MOVQ name@GOT(SB), R15; VMOVDQA32.Z (R15), K1, Z1
+VADDPD.BCST name(SB), Z2, K1, Z1 -> NOP; MOVQ name@GOT(SB), R15; VADDPD.BCST (R15), Z2, K1, Z1
+VADDPD.BCST.Z name(SB), Z2, K1, Z1 -> NOP; MOVQ name@GOT(SB), R15; VADDPD.BCST.Z (R15), Z2, K1, Z1
+VPTERNLOGD.BCST $7, name(SB), Z2, Z1 -> NOP; MOVQ name@GOT(SB), R15; VPTERNLOGD.BCST $7, (R15), Z2, Z1
 `
 
 type ParsedTestData struct {
