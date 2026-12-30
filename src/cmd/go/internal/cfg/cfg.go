@@ -40,6 +40,10 @@ var (
 	// in module-aware mode (as opposed to GOPATH mode).
 	// It is equal to modload.Enabled, but not all packages can import modload.
 	ModulesEnabled bool
+
+	// ChdirOff specifies that the -C=off flag was given, so the current
+	// directory must not be used to find a main module or workspace.
+	ChdirOff bool
 )
 
 func exeSuffix() string {

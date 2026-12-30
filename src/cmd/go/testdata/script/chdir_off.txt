@@ -1,0 +1,68 @@
+# -C=off disables use of the current directory (issue #56868):
+# no main module, no workspace, and relative package arguments fail.
+
+# Baseline: inside the module and workspace, both are found.
+cd ws/m/sub
+go env GOMOD GOWORK
+stdout 'ws[\\/]m[\\/]go\.mod'
+stdout 'ws[\\/]go\.work'
+go list .
+stdout '^example\.com/m/sub$'
+
+# With -C=off, go.mod and go.work are ignored (in both flag positions).
+go env -C=off GOMOD
+stdout '(^/dev/null$|^NUL$)'
+go env -C=off GOWORK
+stdout '^$'
+
+# Package arguments that need a module or the current directory fail.
+! go list -C=off .
+stderr '^go: no main module with -C=off'
+! go list -C=off . ./...
+stderr 'no main module with -C=off'
+! go list -C=off ./...
+stderr 'does not contain main module'
+! go list -C=off ../sub
+stderr 'no main module with -C=off'
+
+# Standard library packages and global settings work without a main module.
+go -C=off list runtime
+stdout '^runtime$'
+go list -C=off std
+stdout '^archive/tar$'
+go env -C=off GOROOT
+stdout 'go$'
+
+# A malformed go.mod in a parent directory is not consulted.
+cd ../../../bad/sub
+! go list runtime
+go list -C=off runtime
+stdout '^runtime$'
+
+# -modfile is rejected with -C=off.
+! go list -C=off -modfile=../../ws/m/go.mod runtime
+stderr '-modfile cannot be used with -C=off'
+
+-- ws/go.work --
+go 1.27
+
+use ./m
+
+-- ws/m/go.mod --
+module example.com/m
+
+go 1.27
+
+-- ws/m/m.go --
+package m
+
+-- ws/m/sub/sub.go --
+package sub
+
+-- bad/go.mod --
+module !!!invalid
+
+go 1.27
+
+-- bad/sub/sub.go --
+package sub

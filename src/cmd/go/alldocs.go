@@ -111,6 +111,11 @@
 //		Any files named on the command line are interpreted after
 //		changing directories.
 //		If used, this flag must be the first one in the command line.
+//		The special value "off" disables use of the current directory:
+//		no directory change is made, any go.mod or go.work found in the
+//		current directory or its parents is ignored, and there is no
+//		main module or workspace. Relative package arguments such as
+//		. or ./... fail.
 //	-a
 //		force rebuilding of packages that are already up-to-date.
 //	-n

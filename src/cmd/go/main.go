@@ -373,6 +373,9 @@ func maybeStartTrace(pctx context.Context) context.Context {
 // even with commands that have custom flag parsing.
 // handleChdirFlag handles the flag by chdir'ing to the directory
 // and then removing that flag from the command line entirely.
+// For -C=off there is no chdir to do, so instead the flag is moved to just after
+// the subcommand name (where ChdirFlag accepts and ignores it) to propagate to
+// child toolchains.
 //
 // We have to handle the -C flag this way for two reasons:
 //
@@ -404,6 +407,16 @@ func handleChdirFlag() {
 		os.Args = slices.Delete(os.Args, used, used+1)
 	}
 	counter.Inc("go/flag:C")
+
+	if dir == "off" {
+		// Leave a canonical -C=off right after the subcommand name, where
+		// ChdirFlag accepts and ignores it and child toolchains see it.
+		cfg.ChdirOff = true
+		_, n := lookupCmd(os.Args[1:])
+		pos := 1 + n
+		os.Args = slices.Insert(os.Args, pos, "-C=off")
+		return
+	}
 
 	if err := os.Chdir(dir); err != nil {
 		base.Fatalf("go: %v", err)
