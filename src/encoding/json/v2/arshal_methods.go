@@ -324,6 +324,8 @@ func makeMethodUnmarshaler(fncs *unmarshaler, t reflect.Type) *unmarshaler {
 	}
 
 	if _, ok := implements(t, textUnmarshalerType); ok {
+		kind := t.Kind()
+		legacyStringifiable := kind == reflect.String || (reflect.Bool <= kind && kind <= reflect.Float64)
 		fncs.nonDefault = true
 		fncs.fnc = func(dec *jsontext.Decoder, va alwaysAddressableValue, uo *jsonopts.Struct) error {
 			xd := export.Decoder(dec)
@@ -342,6 +344,25 @@ func makeMethodUnmarshaler(fncs *unmarshaler, t reflect.Type) *unmarshaler {
 				return newUnmarshalErrorAfter(dec, t, errNonStringValue)
 			}
 			s := jsonwire.UnquoteMayCopy(val, flags.IsVerbatim())
+			if legacyStringifiable && uo.Flags.Get(jsonflags.StringTag) && uo.Flags.Get(jsonflags.StringifyWithLegacySemantics) {
+				// v1 removes the tag's outer quotes before checking for
+				// a JSON string to pass to UnmarshalText.
+				if string(s) == "null" {
+					if !uo.Flags.Get(jsonflags.MergeWithLegacySemantics) {
+						va.SetZero()
+					}
+					return nil
+				}
+				var innerFlags jsonwire.ValueFlags
+				n, err := jsonwire.ConsumeString(&innerFlags, s, !uo.Flags.Get(jsonflags.AllowInvalidUTF8))
+				if err != nil {
+					return newUnmarshalErrorAfter(dec, t, err)
+				}
+				if n != len(s) {
+					return newUnmarshalErrorAfter(dec, t, errInvalidStringTag)
+				}
+				s = jsonwire.UnquoteMayCopy(s, innerFlags.IsVerbatim())
+			}
 			unmarshaler, _ := reflect.TypeAssert[encoding.TextUnmarshaler](va.Addr())
 			if err := unmarshaler.UnmarshalText(s); err != nil {
 				err = wrapErrUnsupported(err, "UnmarshalText method")
