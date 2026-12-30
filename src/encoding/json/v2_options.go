@@ -71,7 +71,9 @@
 //     is always callable regardless of addressability.
 //     The [CallMethodsWithLegacySemantics] option controls this behavior difference.
 //
-//   - In v1, MarshalJSON and UnmarshalJSON methods are never called for Go map keys.
+//   - In v1, MarshalJSON methods are never called for Go map keys, and
+//     UnmarshalJSON is only called if a pointer to the map key type also
+//     implements [encoding.TextUnmarshaler].
 //     In contrast, in v2 a MarshalJSON or UnmarshalJSON method is eligible for
 //     being called for Go map keys.
 //     The [CallMethodsWithLegacySemantics] option controls this behavior difference.
@@ -245,9 +247,11 @@ func DefaultOptionsV1() Options {
 //     the addressability of the parent. In contrast, the v2 semantic
 //     is to always call marshal methods regardless of addressability.
 //
-//   - When marshaling or unmarshaling, the [Marshaler] or [Unmarshaler]
-//     methods are ignored for map keys. However, [encoding.TextMarshaler]
-//     or [encoding.TextUnmarshaler] are still callable.
+//   - When marshaling a map key, [Marshaler] methods are ignored,
+//     but [encoding.TextMarshaler] methods are still callable.
+//     When unmarshaling a map key, if a pointer to the key type implements
+//     [encoding.TextUnmarshaler], [Unmarshaler] takes precedence over it.
+//     Otherwise, [Unmarshaler] methods are ignored for map keys.
 //     In contrast, the v2 semantic is to serialize map keys
 //     like any other value (with regard to calling methods),
 //     which may include calling [Marshaler] or [Unmarshaler] methods,
