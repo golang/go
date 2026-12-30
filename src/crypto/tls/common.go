@@ -318,8 +318,7 @@ type ConnectionState struct {
 	TLSUnique []byte
 
 	// ECHAccepted indicates if Encrypted Client Hello was offered by the client
-	// and accepted by the server. Currently, ECH is supported only on the
-	// client side.
+	// and accepted by the server.
 	ECHAccepted bool
 
 	// HelloRetryRequest indicates whether we sent a HelloRetryRequest if we

@@ -25,6 +25,11 @@ import (
 // must also be replaced with a per-AEAD constant.
 const echAEADTagLen = 16
 
+const (
+	echAcceptConfirmationLabel    = "ech accept confirmation"
+	hrrECHAcceptConfirmationLabel = "hrr ech accept confirmation"
+)
+
 type echCipher struct {
 	KDFID  uint16
 	AEADID uint16
