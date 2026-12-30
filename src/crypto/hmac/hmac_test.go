@@ -586,6 +586,13 @@ func TestHMAC(t *testing.T) {
 	}
 }
 
+func TestHMACSHA3(t *testing.T) {
+	cryptotest.MustMinimumFIPS140ModuleVersion(t, "v1.28.0")
+	cryptotest.TestHash(t, func() hash.Hash {
+		return New(func() hash.Hash { return sha3.New256() }, make([]byte, 32))
+	})
+}
+
 func TestNoClone(t *testing.T) {
 	h := New(func() hash.Hash { return justHash{sha256.New()} }, []byte("key"))
 	if _, ok := h.(hash.Cloner); !ok {
