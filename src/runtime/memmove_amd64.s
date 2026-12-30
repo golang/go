@@ -320,7 +320,8 @@ avxUnaligned:
 
 	// Non-temporal copy would be better for big sizes.
 	CMPQ	BX, $0x100000
-	JAE	gobble_big_data_fwd
+	JAE	check_amd_big_fwd
+cached_forward:
 
 	// Memory layout on the source side
 	// SI                                       CX
@@ -405,6 +406,31 @@ gobble_128_loop:
 	MOVOU	X11, -0x20(BX)
 	MOVOU	X12, -0x10(BX)
 	RET
+
+check_amd_big_fwd:
+	CMPB	runtime·memmoveAMDSelectiveFastPath(SB), $0
+	JEQ	gobble_big_data_fwd
+	CMPQ	BX, $0x400000
+	JBE	check_amd_close_overlap
+	CMPQ	BX, $0x1000000
+	JB	gobble_big_data_fwd
+	// For >= 16 MiB forward copies on tested AMD Zen 5 silicon (ERMS+FSRM),
+	// REP MOVSQ outperforms both non-temporal and cached AVX when dst is 16-byte
+	// aligned and src/dst share the same 64-byte cache-line offset.
+	TESTQ	$15, DI
+	JNZ	gobble_big_data_fwd
+	MOVQ	SI, AX
+	XORQ	DI, AX
+	TESTQ	$63, AX
+	JZ	fwdBy8
+	JMP	gobble_big_data_fwd
+
+check_amd_close_overlap:
+	// CX holds dst-src. Unsigned values >= -4096 correspond to dst < src
+	// with a 1..4096 byte gap (size >= 1 MiB guarantees forward overlap).
+	// Cached AVX avoids non-temporal store/load thrashing and cache eviction.
+	CMPQ	CX, $-4096
+	JAE	cached_forward
 
 gobble_big_data_fwd:
 	// There is forward copying for big regions.

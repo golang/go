@@ -122,6 +122,79 @@ func TestMemmoveOverlapLarge0x120000(t *testing.T) {
 	testOverlap(t, 0x120000)
 }
 
+func TestMemmoveLargeDispatch(t *testing.T) {
+	if testing.Short() && testenv.Builder() == "" {
+		t.Skip("-short")
+	}
+	if race.Enabled || asan.Enabled || msan.Enabled {
+		t.Skip("skipping large memmove test under sanitizers")
+	}
+
+	const (
+		mib      = 1 << 20
+		maxBytes = 16*mib + 64
+	)
+	// Over-allocate to align buffers to 64 bytes for deterministic cache-line offsets.
+	rawA := make([]byte, maxBytes+4096+128)
+	rawB := make([]byte, maxBytes+128)
+	rawRef := make([]byte, maxBytes+4096+128)
+	align64 := func(b []byte) []byte {
+		off := int(-uintptr(unsafe.Pointer(&b[0])) & 63)
+		return b[off:]
+	}
+	bufA := align64(rawA)
+	bufB := align64(rawB)
+	ref := align64(rawRef)
+
+	seed := make([]byte, maxBytes+4096+64)
+	for i := range seed {
+		seed[i] = byte(i ^ i>>5 ^ i>>11 ^ 0xa5)
+	}
+
+	checkOverlapFwd := func(size, dstOff, gap int) {
+		t.Helper()
+		total := dstOff + gap + size
+		copy(bufA[:total], seed[:total])
+		copy(ref[:total], seed[:total])
+		srcOff := dstOff + gap
+		copy(bufA[dstOff:dstOff+size], bufA[srcOff:srcOff+size])
+		copyref(ref[dstOff:dstOff+size], ref[srcOff:srcOff+size])
+		if p := cmpb(bufA[:total], ref[:total]); p >= 0 {
+			t.Fatalf("forward overlap size=%d dstOff=%d gap=%d mismatch at %d: got %d want %d",
+				size, dstOff, gap, p, bufA[p], ref[p])
+		}
+	}
+
+	for _, size := range []int{mib - 1, mib, mib + 1, 4*mib - 1, 4 * mib, 4*mib + 1} {
+		for _, dstOff := range []int{0, 1, 7} {
+			for _, gap := range []int{1, 16, 64, 4096, 4097} {
+				checkOverlapFwd(size, dstOff, gap)
+			}
+		}
+	}
+	for _, size := range []int{16*mib - 1, 16 * mib, 16*mib + 7} {
+		checkOverlapFwd(size, 0, 64)
+		for _, tc := range []struct {
+			srcOff int
+			dstOff int
+		}{
+			{0, 0},
+			{16, 16},
+			{48, 48},
+			{0, 16},
+			{1, 1},
+		} {
+			copy(bufA[:tc.srcOff+size], seed[:tc.srcOff+size])
+			clear(bufB[:tc.dstOff+size+64])
+			copy(bufB[tc.dstOff:tc.dstOff+size], bufA[tc.srcOff:tc.srcOff+size])
+			if p := cmpb(bufB[tc.dstOff:tc.dstOff+size], bufA[tc.srcOff:tc.srcOff+size]); p >= 0 {
+				t.Fatalf("disjoint size=%d srcOff=%d dstOff=%d mismatch at %d: got %d want %d",
+					size, tc.srcOff, tc.dstOff, p, bufB[tc.dstOff+p], bufA[tc.srcOff+p])
+			}
+		}
+	}
+}
+
 func testSize(t *testing.T, size int) {
 	src := make([]byte, size)
 	dst := make([]byte, size)
@@ -271,6 +344,124 @@ func TestMemmoveAtomicity(t *testing.T) {
 	}
 }
 
+func TestMemmoveLargeAtomicity(t *testing.T) {
+	if testing.Short() && testenv.Builder() == "" {
+		t.Skip("-short")
+	}
+	if race.Enabled || asan.Enabled || msan.Enabled {
+		t.Skip("skipping large memmove atomicity test under sanitizers")
+	}
+
+	var x int
+	const mib = 1 << 20
+	for _, tc := range []struct {
+		name    string
+		n       int
+		overlap bool
+	}{
+		{"1MiB-overlap-forward", mib / int(PtrSize), true},
+		{"16MiB-aligned-disjoint", (16 * mib) / int(PtrSize), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pad := 64 / int(PtrSize)
+			var src, dst []*int
+			if tc.overlap {
+				buf := make([]*int, tc.n+2*pad+1)
+				off := int(-uintptr(unsafe.Pointer(&buf[0]))&63) / int(PtrSize)
+				dst = buf[off : off+tc.n]
+				src = buf[off+1 : off+1+tc.n]
+				// Alternate &x and nil so each overlapping shift flips every
+				// pointer across head, body, and tail without clearing src.
+				for i := 0; i <= tc.n; i++ {
+					if i%2 == 0 {
+						buf[off+i] = &x
+					}
+				}
+			} else {
+				bufS := make([]*int, tc.n+pad)
+				bufD := make([]*int, tc.n+pad)
+				offS := int(-uintptr(unsafe.Pointer(&bufS[0]))&63) / int(PtrSize)
+				offD := int(-uintptr(unsafe.Pointer(&bufD[0]))&63) / int(PtrSize)
+				src = bufS[offS : offS+tc.n]
+				dst = bufD[offD : offD+tc.n]
+				for i := range src {
+					src[i] = &x
+				}
+				clear(dst)
+			}
+
+			sz := uintptr(tc.n) * PtrSize
+			var ready atomic.Uint32
+			var seenMask atomic.Uint32
+			go func() {
+				sp := unsafe.Pointer(&src[0])
+				dp := unsafe.Pointer(&dst[0])
+				ready.Store(1)
+				for i := 0; i < 2000; i++ {
+					Memmove(dp, sp, sz)
+					if tc.overlap {
+						// Maintain the alternating parity at the tail element.
+						if i%2 == 0 {
+							src[tc.n-1] = nil
+						} else {
+							src[tc.n-1] = &x
+						}
+					} else {
+						if i%4 == 0 {
+							Gosched()
+						}
+						MemclrNoHeapPointers(dp, sz)
+					}
+					if i%8 == 0 {
+						Gosched()
+					}
+					if i >= 100 && seenMask.Load() == 7 {
+						break
+					}
+				}
+				ready.Store(2)
+			}()
+
+			for ready.Load() == 0 {
+				Gosched()
+			}
+			mid := len(dst) / 2
+			tail := len(dst) - 1
+			headIdxs := []int{0, 1}
+			bodyIdxs := []int{mid - 1, mid, mid + 1}
+			tailIdxs := []int{tail - 1, tail}
+			checkRegion := func(idxs []int, bit uint32) {
+				for _, idx := range idxs {
+					p := dst[idx]
+					if p != nil && p != &x {
+						t.Fatalf("got partially updated pointer %p at dst[%d], want either nil or %p", p, idx, &x)
+					}
+					if p == &x {
+						seenMask.Store(seenMask.Load() | bit)
+					}
+				}
+			}
+			for ready.Load() != 2 {
+				checkRegion(headIdxs, 1)
+				checkRegion(bodyIdxs, 2)
+				checkRegion(tailIdxs, 4)
+				for i := 0; i < len(dst); i += 64 / int(PtrSize) {
+					p := dst[i]
+					if p != nil && p != &x {
+						t.Fatalf("got partially updated pointer %p at dst[%d], want either nil or %p", p, i, &x)
+					}
+				}
+			}
+			checkRegion(headIdxs, 1)
+			checkRegion(bodyIdxs, 2)
+			checkRegion(tailIdxs, 4)
+			if got := seenMask.Load(); got != 7 {
+				t.Fatalf("did not observe non-nil pointer across head/body/tail: mask=%#x", got)
+			}
+		})
+	}
+}
+
 func benchmarkSizes(b *testing.B, sizes []int, fn func(b *testing.B, n int)) {
 	for _, n := range sizes {
 		b.Run(fmt.Sprint(n), func(b *testing.B) {
@@ -372,6 +563,46 @@ func BenchmarkMemmoveUnalignedSrcOverlap(b *testing.B) {
 			copy(x[1:n+1], x[:n])
 		}
 	})
+}
+
+func BenchmarkMemmoveLarge(b *testing.B) {
+	const mib = 1 << 20
+	for _, tc := range []struct {
+		name string
+		size int
+		gap  int
+	}{
+		{"CloseOverlap1MiB_64", 1 * mib, 64},
+		{"CloseOverlap2MiB_4096", 2 * mib, 4096},
+		{"CloseOverlap4MiB_64", 4 * mib, 64},
+		{"Aligned16MiB", 16 * mib, 0},
+		{"Aligned24MiB", 24 * mib, 0},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			b.SetBytes(int64(tc.size))
+			if tc.gap > 0 {
+				buf := make([]byte, tc.size+tc.gap+64)
+				off := int(-uintptr(unsafe.Pointer(&buf[0])) & 63)
+				dst := buf[off : off+tc.size]
+				src := buf[off+tc.gap : off+tc.gap+tc.size]
+				b.ResetTimer()
+				for i := 0; i < b.N; i++ {
+					copy(dst, src)
+				}
+			} else {
+				bufS := make([]byte, tc.size+64)
+				bufD := make([]byte, tc.size+64)
+				offS := int(-uintptr(unsafe.Pointer(&bufS[0])) & 63)
+				offD := int(-uintptr(unsafe.Pointer(&bufD[0])) & 63)
+				src := bufS[offS : offS+tc.size]
+				dst := bufD[offD : offD+tc.size]
+				b.ResetTimer()
+				for i := 0; i < b.N; i++ {
+					copy(dst, src)
+				}
+			}
+		})
+	}
 }
 
 func TestMemclr(t *testing.T) {

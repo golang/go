@@ -10,6 +10,15 @@ import (
 
 var memmoveBits uint8
 
+// Set at startup in asm_amd64.s.
+var isAMD bool
+
+// memmoveAMDSelectiveFastPath enables selective memmove dispatch on tested
+// AMD Zen 5 silicon (CPUID family 0x1a, model 0x24): cached AVX for 1-4 MiB
+// close forward overlap, and REP MOVSQ for >=16 MiB forward copies with
+// 16-byte aligned dst and matching 64-byte cache-line offsets.
+var memmoveAMDSelectiveFastPath bool
+
 const (
 	// avxSupported indicates that the CPU supports AVX instructions.
 	avxSupported = 1 << 0
@@ -46,4 +55,8 @@ func init() {
 	if useREPMOV {
 		memmoveBits |= repmovsPreferred
 	}
+	// CPUID family 0x1a, model 0x24 (AMD Zen 5 Strix Point silicon), any stepping.
+	const signatureMask, amdZen5StrixPoint = 0x0fff0ff0, 0x00b20f40
+	memmoveAMDSelectiveFastPath = isAMD && processorVersionInfo&signatureMask == amdZen5StrixPoint &&
+		cpu.X86.HasAVX && cpu.X86.HasERMS && cpu.X86.HasFSRM
 }
