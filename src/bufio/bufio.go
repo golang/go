@@ -188,7 +188,9 @@ func (b *Reader) Discard(n int) (discarded int, err error) {
 	remain := n
 	for {
 		skip := b.Buffered()
-		if skip == 0 {
+		// Do not read again once an error is pending: fill would
+		// overwrite it with the next result, such as io.EOF.
+		if skip == 0 && b.err == nil {
 			b.fill()
 			skip = b.Buffered()
 		}
@@ -528,19 +530,23 @@ func (b *Reader) WriteTo(w io.Writer) (n int64, err error) {
 		}
 	}
 
-	if r, ok := b.rd.(io.WriterTo); ok {
-		m, err := r.WriteTo(w)
-		n += m
-		return n, err
+	// If an error is pending, the underlying reader must not be read again:
+	// the fast paths below would skip the error, and fill would overwrite it.
+	if b.err == nil {
+		if r, ok := b.rd.(io.WriterTo); ok {
+			m, err := r.WriteTo(w)
+			n += m
+			return n, err
+		}
+
+		if w, ok := w.(io.ReaderFrom); ok {
+			m, err := w.ReadFrom(b.rd)
+			n += m
+			return n, err
+		}
 	}
 
-	if w, ok := w.(io.ReaderFrom); ok {
-		m, err := w.ReadFrom(b.rd)
-		n += m
-		return n, err
-	}
-
-	if b.w-b.r < len(b.buf) {
+	if b.w-b.r < len(b.buf) && b.err == nil {
 		b.fill() // buffer not full
 	}
 
@@ -551,7 +557,9 @@ func (b *Reader) WriteTo(w io.Writer) (n int64, err error) {
 		if err != nil {
 			return n, err
 		}
-		b.fill() // buffer is empty
+		if b.err == nil {
+			b.fill() // buffer is empty
+		}
 	}
 
 	if b.err == io.EOF {
