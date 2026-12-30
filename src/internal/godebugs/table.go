@@ -67,6 +67,7 @@ var All = []Info{
 	{Name: "tlsdemote256ecc", Package: "crypto/tls", Opaque: true},
 	{Name: "tlsechgrease", Package: "crypto/tls", Changed: 28, Old: "0"},
 	{Name: "tlskex", Package: "crypto/tls", Opaque: true, Immutable: true},
+	{Name: "tlskeyusage", Package: "crypto/tls", Changed: 29, Old: "0"},
 	{Name: "tlsmaxrsasize", Package: "crypto/tls"},
 	{Name: "tlsmlkem", Package: "crypto/tls", Changed: 24, Old: "0", Opaque: true},
 	{Name: "tlssecpmlkem", Package: "crypto/tls", Changed: 26, Old: "0", Opaque: true},

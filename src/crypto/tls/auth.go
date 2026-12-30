@@ -12,12 +12,37 @@ import (
 	"crypto/elliptic"
 	"crypto/mldsa"
 	"crypto/rsa"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"hash"
+	"internal/godebug"
 	"io"
 	"slices"
 )
+
+var tlskeyusage = godebug.New("tlskeyusage")
+
+// checkSignatureKeyUsage returns an error if cert has a Key Usage extension that
+// doesn't allow its key to be used for digital signatures, and so to sign the
+// handshake.
+//
+// This matters most for an RSA key that is restricted to encryption. A party
+// that can decrypt with such a key, for example an attacker with access to a
+// padding oracle, can also make signatures with it, and could use them to
+// impersonate the owner of the certificate.
+//
+// See RFC 5246, Section 7.4.2, and RFC 8446, Section 4.4.2.2.
+func checkSignatureKeyUsage(cert *x509.Certificate) error {
+	if cert.KeyUsage == 0 || cert.KeyUsage&x509.KeyUsageDigitalSignature != 0 {
+		return nil
+	}
+	if tlskeyusage.Value() == "0" {
+		tlskeyusage.IncNonDefault()
+		return nil
+	}
+	return errors.New("key usage does not include digital signature")
+}
 
 // verifyHandshakeSignature verifies a signature against unhashed handshake contents.
 func verifyHandshakeSignature(sigType uint8, pubkey crypto.PublicKey, hashFunc crypto.Hash, signed, sig []byte) error {

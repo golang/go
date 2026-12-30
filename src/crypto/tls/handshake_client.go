@@ -765,6 +765,15 @@ func (hs *clientHandshakeState) doFullHandshake() error {
 		}
 	}
 
+	// The Key Usage extension isn't checked for the RSA key exchange, which is
+	// disabled by default.
+	if hs.suite.flags&suiteECDHE != 0 {
+		if err := checkSignatureKeyUsage(c.peerCertificates[0]); err != nil {
+			c.sendAlert(alertIllegalParameter)
+			return errors.New("tls: invalid server certificate: " + err.Error())
+		}
+	}
+
 	keyAgreement := hs.suite.ka(c.vers)
 
 	skx, ok := msg.(*serverKeyExchangeMsg)

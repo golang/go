@@ -87,9 +87,7 @@
 
         "MLKEMKeyShareIncludedThird-X25519MLKEM768": "We don't return key shares in client preference order",
 
-        "ECDSAKeyUsage-*": "We don't enforce ECDSA KU",
-
-        "RSAKeyUsage-*": "We don't enforce RSA KU",
+        "RSAKeyUsage-Client-WantEncipherment-GotSignature-*": "We don't enforce KU for the RSA key exchange",
 
         "CheckLeafCurve": "TODO: first pass, this should be fixed",
         "KeyUpdate-RequestACK": "TODO: first pass, this should be fixed",

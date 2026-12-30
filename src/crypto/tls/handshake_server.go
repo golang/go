@@ -780,6 +780,11 @@ func (hs *serverHandshakeState) doFullHandshake() error {
 			return unexpectedMessageError(certVerify, msg)
 		}
 
+		if err := checkSignatureKeyUsage(c.peerCertificates[0]); err != nil {
+			c.sendAlert(alertIllegalParameter)
+			return errors.New("tls: invalid client certificate: " + err.Error())
+		}
+
 		var sigType uint8
 		var sigHash crypto.Hash
 		if c.vers >= VersionTLS12 {
