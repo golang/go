@@ -50,7 +50,8 @@ func curvePreferenceOrder() []CurveID {
 		classical = []CurveID{X25519, CurveP256, CurveP384, CurveP521}
 	}
 	return slices.Concat([]CurveID{
-		X25519MLKEM768, SecP256r1MLKEM768, SecP384r1MLKEM1024, MLKEM1024,
+		X25519MLKEM768, SecP256r1MLKEM768, SecP384r1MLKEM1024,
+		MLKEM768, MLKEM1024,
 	}, classical)
 }
 
