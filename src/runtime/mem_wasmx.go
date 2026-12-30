@@ -30,6 +30,9 @@ func sbrk(n uintptr) unsafe.Pointer {
 	return unsafe.Pointer(bl)
 }
 
+func sysUnusedOSImpl(v unsafe.Pointer, n uintptr) {
+}
+
 // Implemented in src/runtime/sys_wasm.s and src/runtime/sys_wasm32.s.
 func growMemory(pages int32) int32
 

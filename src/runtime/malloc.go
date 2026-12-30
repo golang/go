@@ -167,6 +167,7 @@ const (
 	//       */64-bit         48        64MB           1    4M (32MB)
 	// windows/64-bit         48         4MB          64    1M  (8MB)
 	//      ios/arm64         40         4MB           1  256K  (2MB)
+	//    plan9/arm64         40        64MB           1   16K (128KB)
 	//       */32-bit         32         4MB           1  1024  (4KB)
 	//     */mips(le)         31         4MB           1   512  (2KB)
 	//           wasm         32       512KB           1  8192 (64KB)
