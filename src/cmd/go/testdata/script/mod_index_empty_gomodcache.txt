@@ -1,0 +1,32 @@
+# Without a module cache, the main module must not be read through the
+# module index, which treats module cache directories as immutable.
+# Issue #83477.
+
+env GOMODCACHE=
+env GOPATH=${:}$WORK/ignored
+go env GOMODCACHE
+stdout '^$'
+
+go list -f '{{.TestGoFiles}}' .
+stdout '^\[first_test.go\]$'
+
+cp added.go.txt added_test.go
+go list -f '{{.TestGoFiles}}' .
+stdout '^\[added_test.go first_test.go\]$'
+
+-- go.mod --
+module example.com/m
+
+go 1.24
+-- first_test.go --
+package m
+
+import "testing"
+
+func TestFirst(t *testing.T) {}
+-- added.go.txt --
+package m
+
+import "testing"
+
+func TestAdded(t *testing.T) {}
