@@ -1393,6 +1393,29 @@ func TestSinh(t *testing.T) {
 		}
 	}
 }
+
+func TestSinhCoshOverflow(t *testing.T) {
+	// The finite cases of math.TestSinhCoshOverflow, on the real axis.
+	for _, tt := range []struct {
+		x, want float64
+	}{
+		{709.5, 0x1.81e9b4b52d0c9p+1022},
+		{710, 0x1.3e21a464507f9p+1023},
+		// Largest float64 input for which sinh and cosh do not overflow.
+		{0x1.633ce8fb9f87dp+9, 0x1.ffffffffffd3bp+1023},
+	} {
+		for _, x := range []float64{tt.x, -tt.x} {
+			z := complex(x, 0)
+			if got, want := Sinh(z), complex(math.Copysign(tt.want, x), 0); !cSoclose(got, want, 2e-15) {
+				t.Errorf("Sinh(%g) = %g, want %g", z, got, want)
+			}
+			if got, want := Cosh(z), complex(tt.want, math.Copysign(0, x)); !cSoclose(got, want, 2e-15) {
+				t.Errorf("Cosh(%g) = %g, want %g", z, got, want)
+			}
+		}
+	}
+}
+
 func TestSqrt(t *testing.T) {
 	for i := 0; i < len(vc); i++ {
 		if f := Sqrt(vc[i]); !cVeryclose(sqrt[i], f) {

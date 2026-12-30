@@ -178,6 +178,13 @@ func sinhcosh(x float64) (sh, ch float64) {
 		return math.Sinh(x), math.Cosh(x)
 	}
 	e := math.Exp(x)
+	if math.IsInf(e, 1) {
+		// use e^x == (e^(0.5*x))^2 to avoid exp(x) overflow;
+		// e^-x is negligible here
+		w := math.Exp(0.5 * x)
+		e = w * 0.5 * w
+		return e, e
+	}
 	ei := 0.5 / e
 	e *= 0.5
 	return e - ei, e + ei
