@@ -688,6 +688,24 @@ func (t *transferReader) determineBodyLength(isResponse bool) error {
 		} else if parsedContentLength >= 0 {
 			t.Header["Content-Length"] = contentLength
 		}
+		// A 1xx or 204 response must carry neither Transfer-Encoding nor a
+		// non-zero Content-Length.
+		// https://www.rfc-editor.org/rfc/rfc9112.html#section-6.1
+		// https://www.rfc-editor.org/rfc/rfc9112.html#section-6.2
+		//
+		// When one does, anything following the header section is the start
+		// of a later response, and "a client MUST NOT process, cache, or
+		// forward such extra data as a separate response, since such
+		// behavior would be vulnerable to cache poisoning".
+		// https://www.rfc-editor.org/rfc/rfc9112.html#section-6.3
+		//
+		// Close the connection so those bytes are not read as the response
+		// to the next request on it. A 304 is exempt: it may report the
+		// Content-Length or Transfer-Encoding of the content it stands in
+		// for, so neither header means the framing is faulty there.
+		if t.StatusCode != 304 && (hasTransferEncoding || parsedContentLength > 0) {
+			t.Close = true
+		}
 		return nil
 	}
 
