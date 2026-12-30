@@ -1156,7 +1156,12 @@ func profilem(mp *m, thread uintptr) {
 	c = (*windows.Context)(unsafe.Pointer((uintptr(unsafe.Pointer(&cbuf[15]))) &^ 15))
 
 	c.ContextFlags = windows.CONTEXT_CONTROL
-	stdcall(_GetThreadContext, thread, uintptr(unsafe.Pointer(c)))
+	if stdcall(_GetThreadContext, thread, uintptr(unsafe.Pointer(c))) == 0 {
+		// GetThreadContext can fail even though SuspendThread
+		// succeeded. Without a context there is nothing to
+		// sample; c is all zeros. Drop the sample.
+		return
+	}
 
 	gp := gFromSP(mp, c.SP())
 
