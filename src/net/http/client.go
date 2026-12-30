@@ -615,7 +615,7 @@ func (c *Client) do(req *Request) (retres *Response, reterr error) {
 		deadline      = c.deadline()
 		reqs          []*Request
 		resp          *Response
-		copyHeaders   = c.makeHeadersCopier(req)
+		copyHeaders   func(*Request, bool, bool)
 		reqBodyClosed = false // have we closed the current req.Body?
 
 		// Redirect behavior:
@@ -639,6 +639,11 @@ func (c *Client) do(req *Request) (retres *Response, reterr error) {
 			URL: urlStr,
 			Err: err,
 		}
+	}
+	// With a Jar, send adds cookies to req.Header, so the original headers
+	// must be saved first. Otherwise, save them only if there is a redirect.
+	if c.Jar != nil {
+		copyHeaders = c.makeHeadersCopier(req)
 	}
 	for {
 		// For all but the first request, create the next
@@ -666,6 +671,9 @@ func (c *Client) do(req *Request) (retres *Response, reterr error) {
 				}
 			}
 			ireq := reqs[0]
+			if copyHeaders == nil {
+				copyHeaders = c.makeHeadersCopier(ireq)
+			}
 			req = &Request{
 				Method:   redirectMethod,
 				Response: resp,
