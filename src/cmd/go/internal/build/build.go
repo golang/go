@@ -1502,6 +1502,12 @@ func (ctxt *Context) matchFile(dir, name string, allTags map[string]bool, binary
 		// skip
 		return nil, nil
 	}
+	if ext != ".go" && strings.HasSuffix(name[:len(name)-len(ext)], "_test") {
+		// Only Go source files have test-only variants. Treating a file such as
+		// foo_test.s or foo_linux_amd64_test.syso as an ordinary file would
+		// silently include it in non-test builds, so ignore it instead.
+		return nil, nil
+	}
 
 	if !ctxt.goodOSArchFile(name, allTags) && !ctxt.UseAllFiles {
 		return nil, nil
@@ -2019,9 +2025,9 @@ func (ctxt *Context) matchTag(name string, allTags map[string]bool) bool {
 //	name_$(GOOS).*
 //	name_$(GOARCH).*
 //	name_$(GOOS)_$(GOARCH).*
-//	name_$(GOOS)_test.*
-//	name_$(GOARCH)_test.*
-//	name_$(GOOS)_$(GOARCH)_test.*
+//	name_$(GOOS)_test.go
+//	name_$(GOARCH)_test.go
+//	name_$(GOOS)_$(GOARCH)_test.go
 //
 // Exceptions:
 // if GOOS=android, then files with GOOS=linux are also matched.

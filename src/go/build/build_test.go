@@ -403,6 +403,11 @@ var matchFileTests = []struct {
 	{ctxtAndroid, "plan9_test.go", "", true},
 	{ctxtAndroid, "arm.s", "", true},
 	{ctxtAndroid, "amd64.s", "", true},
+	{ctxtAndroid, "foo_test.s", "", false},
+	{ctxtAndroid, "foo_test.syso", "", false},
+	{ctxtAndroid, "foo_android_test.s", "", false},
+	{ctxtAndroid, "foo_android_arm_test.syso", "", false},
+	{ctxtAndroid, "foo_android_arm_test.go", "", true},
 }
 
 func TestMatchFile(t *testing.T) {
@@ -421,6 +426,46 @@ func TestMatchFile(t *testing.T) {
 		if match != tt.match || err != nil {
 			t.Fatalf("MatchFile(%q) = %v, %v, want %v, nil", tt.name, match, err, tt.match)
 		}
+	}
+}
+
+func TestNonGoTestFilesIgnored(t *testing.T) {
+	dir := t.TempDir()
+	files := map[string]string{
+		"p.go":             "package p\n",
+		"foo_test.s":       "",
+		"foo_test.syso":    "",
+		"foo_linux_test.c": "",
+		"bar.s":            "",
+		"bar.syso":         "",
+		"p_test.go":        "package p\n",
+	}
+	for name, content := range files {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ctx := Default
+	ctx.GOOS = "linux"
+	ctx.GOARCH = "amd64"
+	p, err := ctx.ImportDir(dir, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(p.SFiles, []string{"bar.s"}) {
+		t.Errorf("SFiles = %q, want [bar.s]", p.SFiles)
+	}
+	if !slices.Equal(p.SysoFiles, []string{"bar.syso"}) {
+		t.Errorf("SysoFiles = %q, want [bar.syso]", p.SysoFiles)
+	}
+	if !slices.Contains(p.TestGoFiles, "p_test.go") {
+		t.Errorf("TestGoFiles = %q, want p_test.go", p.TestGoFiles)
+	}
+	gotIgnored := append([]string(nil), p.IgnoredOtherFiles...)
+	slices.Sort(gotIgnored)
+	wantIgnored := []string{"foo_linux_test.c", "foo_test.s", "foo_test.syso"}
+	if !slices.Equal(gotIgnored, wantIgnored) {
+		t.Errorf("IgnoredOtherFiles = %q, want %q", gotIgnored, wantIgnored)
 	}
 }
 
