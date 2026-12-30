@@ -9,6 +9,8 @@ package net
 import (
 	"net/netip"
 	"reflect"
+	"runtime/metrics"
+	"slices"
 	"testing"
 )
 
@@ -144,6 +146,114 @@ func TestSortByRFC6724(t *testing.T) {
 
 	}
 
+}
+
+// TestSortByRFC6724Rule9 checks that rule 9 (longest matching prefix)
+// is not applied to IPv6 destinations with GODEBUG=netrfc6724rule9=0,
+// the default for modules declaring go 1.29 or later, and that
+// GODEBUG=netrfc6724rule9=1 restores it. See go.dev/issue/NNNNN.
+func TestSortByRFC6724Rule9(t *testing.T) {
+	// All destinations are global unicast addresses from 2001:db8::/32
+	// (policy table entry ::/0) with a global source from the same
+	// prefix, so rules 1-8 consider them equal.
+	// The common prefix length of each with the source is below 64.
+	src := netip.MustParseAddr("2001:db8:1:2::100")
+	var (
+		d32 = IPAddr{IP: ParseIP("2001:db8:ff00::1")} // 32 bits in common with src
+		d56 = IPAddr{IP: ParseIP("2001:db8:1:ff::1")} // 56 bits
+		d63 = IPAddr{IP: ParseIP("2001:db8:1:3::1")}  // 63 bits
+	)
+	for _, d := range []IPAddr{d32, d56, d63} {
+		if n := commonPrefixLen(src, d.IP); n >= 64 {
+			t.Fatalf("commonPrefixLen(%v, %v) = %d; want < 64", src, d.IP, n)
+		}
+	}
+	inputs := [][]IPAddr{
+		{d32, d56, d63},
+		{d63, d32, d56},
+		{d56, d63, d32},
+	}
+	// The default depends on the go version of the main module,
+	// so only explicit settings are tested here.
+	tests := []struct {
+		godebug string
+		rule9   bool
+	}{
+		{"netrfc6724rule9=0", false},
+		{"netrfc6724rule9=", false}, // empty value means new behavior
+		{"netrfc6724rule9=1", true},
+	}
+	for _, tt := range tests {
+		t.Run("GODEBUG="+tt.godebug, func(t *testing.T) {
+			t.Setenv("GODEBUG", tt.godebug)
+			for _, in := range inputs {
+				got := slices.Clone(in)
+				srcs := []netip.Addr{src, src, src}
+				sortByRFC6724withSrcs(got, srcs)
+				want := in
+				if tt.rule9 {
+					want = []IPAddr{d63, d56, d32}
+				}
+				if !reflect.DeepEqual(got, want) {
+					t.Errorf("in = %v\ngot:  %v\nwant: %v", in, got, want)
+				}
+			}
+		})
+	}
+}
+
+// TestSortByRFC6724Rule9NonDefault checks that the netrfc6724rule9
+// non-default behavior counter only counts comparisons
+// that rule 9 actually decided.
+func TestSortByRFC6724Rule9NonDefault(t *testing.T) {
+	const metric = "/godebug/non-default-behavior/netrfc6724rule9:events"
+	count := func() uint64 {
+		s := []metrics.Sample{{Name: metric}}
+		metrics.Read(s)
+		if s[0].Value.Kind() != metrics.KindUint64 {
+			t.Fatalf("metric %s is not supported", metric)
+		}
+		return s[0].Value.Uint64()
+	}
+	src := netip.MustParseAddr("2001:db8:1:2::100")
+	sorted := func(a, b string) {
+		t.Helper()
+		in := []IPAddr{{IP: ParseIP(a)}, {IP: ParseIP(b)}}
+		sortByRFC6724withSrcs(in, []netip.Addr{src, src})
+	}
+
+	t.Setenv("GODEBUG", "netrfc6724rule9=1")
+
+	// Same common prefix length (32) with the source: rule 9 does not
+	// decide, so the old behavior is not used.
+	before := count()
+	sorted("2001:db8:ff00::1", "2001:db8:ff01::1")
+	if got := count(); got != before {
+		t.Errorf("tie: %s = %d; want %d", metric, got, before)
+	}
+
+	// Different common prefix lengths: rule 9 decides.
+	// Try both orders, so that it prefers DA in one and DB in the other.
+	for _, pair := range [][2]string{
+		{"2001:db8:ff00::1", "2001:db8:1:3::1"},
+		{"2001:db8:1:3::1", "2001:db8:ff00::1"},
+	} {
+		before = count()
+		sorted(pair[0], pair[1])
+		if got := count(); got <= before {
+			t.Errorf("rule 9 decided for %v: %s = %d; want > %d", pair, metric, got, before)
+		}
+	}
+
+	// With the new behavior, the counter is not touched.
+	for _, godebug := range []string{"netrfc6724rule9=0", "netrfc6724rule9="} {
+		t.Setenv("GODEBUG", godebug)
+		before = count()
+		sorted("2001:db8:ff00::1", "2001:db8:1:3::1")
+		if got := count(); got != before {
+			t.Errorf("GODEBUG=%s: %s = %d; want %d", godebug, metric, got, before)
+		}
+	}
 }
 
 func TestRFC6724PolicyTableOrder(t *testing.T) {

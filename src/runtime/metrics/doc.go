@@ -370,6 +370,10 @@ Below is the full list of supported metrics, ordered lexicographically.
 		The number of non-default behaviors executed by the net package
 		due to a non-default GODEBUG=netmarshal=... setting.
 
+	/godebug/non-default-behavior/netrfc6724rule9:events
+		The number of non-default behaviors executed by the net package
+		due to a non-default GODEBUG=netrfc6724rule9=... setting.
+
 	/godebug/non-default-behavior/panicnil:events
 		The number of non-default behaviors executed by the runtime
 		package due to a non-default GODEBUG=panicnil=... setting.

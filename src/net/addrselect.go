@@ -7,9 +7,15 @@
 package net
 
 import (
+	"internal/godebug"
 	"net/netip"
 	"slices"
 )
+
+// netrfc6724rule9 controls whether RFC 6724 rule 9 (longest matching
+// prefix) is applied when sorting IPv6 destination addresses.
+// See go.dev/issue/NNNNN.
+var netrfc6724rule9 = godebug.New("netrfc6724rule9")
 
 func sortByRFC6724(addrs []IPAddr) {
 	if len(addrs) < 2 {
@@ -188,15 +194,23 @@ func compareByRFC6724(a, b byRFC6724Info) int {
 	// then prefer DB.
 	//
 	// However, applying this rule to IPv4 addresses causes
-	// problems (see issues 13283 and 18518), so limit to IPv6.
-	if DA.To4() == nil && DB.To4() == nil {
+	// problems (see issues 13283 and 18518), and for the same reason
+	// it is not applied to IPv6 addresses either (see issue NNNNN):
+	// when the destinations share prefixes of different lengths
+	// (within the first 64 bits) with the source, the rule puts the
+	// same one first on every lookup, which defeats DNS round-robin
+	// load balancing, while the length of the prefix shared with an
+	// unrelated global address says little about how close it is.
+	// GODEBUG=netrfc6724rule9=1 restores the old behavior for IPv6.
+	if DA.To4() == nil && DB.To4() == nil && netrfc6724rule9.Value() == "1" {
 		commonA := commonPrefixLen(SourceDA, DA)
 		commonB := commonPrefixLen(SourceDB, DB)
 
-		if commonA > commonB {
-			return preferDA
-		}
-		if commonA < commonB {
+		if commonA != commonB {
+			netrfc6724rule9.IncNonDefault()
+			if commonA > commonB {
+				return preferDA
+			}
 			return preferDB
 		}
 	}

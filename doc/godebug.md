@@ -154,6 +154,17 @@ for example,
 see the [runtime documentation](/pkg/runtime#hdr-Environment_Variables)
 and the [go command documentation](/cmd/go#hdr-Build_and_test_caching).
 
+### Go 1.29
+
+Go 1.29 stopped applying rule 9 of RFC 6724 (longest matching prefix)
+when the pure Go resolver sorts IPv6 addresses, as it already did for IPv4,
+so that the order of addresses returned by DNS or listed in /etc/hosts
+is kept among otherwise equally preferred IPv6 addresses.
+This keeps DNS round-robin load balancing working for IPv6.
+Programs targeting Go 1.29 or later default to `netrfc6724rule9=0`.
+Programs targeting Go 1.28 or earlier default to `netrfc6724rule9=1`,
+which keeps applying rule 9 to IPv6 addresses.
+
 ### Go 1.28
 
 Go 1.28 moved P-384 and P-521 ahead of X25519 and P-256 in the TLS group preference order.
