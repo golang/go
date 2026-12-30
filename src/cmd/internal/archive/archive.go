@@ -211,8 +211,12 @@ func (r *objReader) readFull(b []byte) error {
 
 // skip skips n bytes in the input.
 func (r *objReader) skip(n int64) {
+	if r.err != nil {
+		return
+	}
 	if n < 0 {
 		r.error(fmt.Errorf("debug/goobj: internal error: misuse of skip"))
+		return
 	}
 	if n < int64(len(r.tmp)) {
 		// Since the data is so small, a just reading from the buffered
@@ -228,6 +232,10 @@ func (r *objReader) skip(n int64) {
 		r.readFull(r.tmp[:n])
 	} else {
 		// Seek, giving up buffered data.
+		if n > r.limit-r.offset {
+			r.error(io.ErrUnexpectedEOF)
+			return
+		}
 		r.b.MustSeek(r.offset+n, io.SeekStart)
 		r.offset += n
 	}
@@ -342,8 +350,11 @@ func (r *objReader) parseArchive(verbose bool) error {
 			return errCorruptArchive
 		}
 		data = data[60:]
+		if size < 0 {
+			return errCorruptArchive
+		}
 		fsize := size + size&1
-		if fsize < 0 || fsize < size {
+		if fsize < 0 {
 			return errCorruptArchive
 		}
 		switch name {
@@ -405,11 +416,17 @@ func (r *objReader) parseArchive(verbose bool) error {
 				Obj:   o,
 			})
 		}
-		if size&1 != 0 {
+		if r.err != nil {
+			return r.err
+		}
+		if size&1 != 0 && r.offset < r.limit {
 			r.skip(1)
+			if r.err != nil {
+				return r.err
+			}
 		}
 	}
-	return nil
+	return r.err
 }
 
 // parseObject parses a single Go object file.
@@ -421,6 +438,9 @@ func (r *objReader) parseObject(o *GoObj, size int64) error {
 	h := make([]byte, 0, 256)
 	var c1, c2, c3 byte
 	for {
+		if int64(len(h)) >= size {
+			return r.error(errCorruptObject)
+		}
 		c1, c2, c3 = c2, c3, r.readByte()
 		h = append(h, c3)
 		// The new export format can contain 0 bytes.
@@ -439,6 +459,9 @@ func (r *objReader) parseObject(o *GoObj, size int64) error {
 	}
 	o.Offset = r.offset
 	o.Size = size - int64(len(h))
+	if o.Size < int64(len(goobj.Magic)) {
+		return r.error(errCorruptObject)
+	}
 
 	p, err := r.peek(8)
 	if err != nil {
@@ -451,7 +474,7 @@ func (r *objReader) parseObject(o *GoObj, size int64) error {
 		return r.error(errCorruptObject)
 	}
 	r.skip(o.Size)
-	return nil
+	return r.err
 }
 
 // AddEntry adds an entry to the end of a, with the content from r.

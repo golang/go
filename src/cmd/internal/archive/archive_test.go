@@ -6,6 +6,7 @@ package archive
 
 import (
 	"bytes"
+	"cmd/internal/goobj"
 	"debug/elf"
 	"debug/macho"
 	"debug/pe"
@@ -390,5 +391,79 @@ func TestExactly16Bytes(t *testing.T) {
 		if strings.HasSuffix(str, ".syso") && !strings.HasSuffix(strings.TrimRight(got, " "), ".syso") {
 			t.Errorf("exactly16Bytes(%q) is %q, did not preserve .syso suffix", str, got)
 		}
+	}
+}
+
+func TestParseCorrupt(t *testing.T) {
+	makeEntry := func(name string, size int64, payload []byte) []byte {
+		var buf bytes.Buffer
+		buf.Write(archiveHeader)
+		fmt.Fprintf(&buf, entryHeader, exactly16Bytes(name), 0, 0, 0, 0644, size)
+		buf.Write(payload)
+		return buf.Bytes()
+	}
+
+	objHeader := append([]byte("go object linux amd64 devel \n!\n"), []byte(goobj.Magic)...)
+	tests := []struct {
+		name string
+		data []byte
+	}{
+		{
+			name: "negative_size",
+			data: makeEntry("__.PKGDEF", -1, nil),
+		},
+		{
+			name: "object_header_exceeds_size",
+			data: makeEntry("go.o", 10, objHeader),
+		},
+		{
+			name: "truncated_seek_past_eof",
+			data: makeEntry("native.o", 1<<20, []byte("notgoobj")),
+		},
+	}
+
+	dir := t.TempDir()
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(dir, tc.name+".a")
+			if err := os.WriteFile(path, tc.data, 0644); err != nil {
+				t.Fatal(err)
+			}
+			f, err := os.Open(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer f.Close()
+
+			if _, err := Parse(f, false); err == nil {
+				t.Errorf("Parse(%s) succeeded, want error", tc.name)
+			}
+		})
+	}
+}
+
+func TestParseOddFinalEntryNoPad(t *testing.T) {
+	var buf bytes.Buffer
+	buf.Write(archiveHeader)
+	payload := []byte("hello1234")
+	fmt.Fprintf(&buf, entryHeader, exactly16Bytes("odd.o"), 0, 0, 0, 0644, len(payload))
+	buf.Write(payload)
+
+	path := filepath.Join(t.TempDir(), "odd.a")
+	if err := os.WriteFile(path, buf.Bytes(), 0644); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+
+	a, err := Parse(f, false)
+	if err != nil {
+		t.Fatalf("Parse failed: %v", err)
+	}
+	if len(a.Entries) != 1 || a.Entries[0].Data.Size != int64(len(payload)) {
+		t.Fatalf("got entries %+v, want 1 entry of size %d", a.Entries, len(payload))
 	}
 }
