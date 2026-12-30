@@ -579,4 +579,53 @@ func TestRejectDuplicateExtensions(t *testing.T) {
 	if serverHelloCopy.unmarshal(serverHelloBytes) {
 		t.Fatal("Unmarshaled ServerHello with duplicate extensions")
 	}
+
+	for _, test := range []struct {
+		name string
+		msg  handshakeMessage
+		hex  string
+	}{
+		{"NewSessionTicket", new(newSessionTicketMsgTLS13), "0400001d00000000000000000000000010002a000400000001002a000400000001"},
+		{"CertificateRequest", new(certificateRequestMsgTLS13), "0d00000b0000080005000000050000"},
+		{"CertificateRequest (unknown extension)", new(certificateRequestMsgTLS13), "0d00000d00000a1a1a0001001a1a000100"},
+		{"Certificate", new(certificateMsgTLS13), "0b00001c00000018000001000012000500050100000100000500050100000100"},
+		{"non-leaf Certificate entry", new(certificateMsgTLS13), "0b0000220000001e000001000000000001000012000500050100000100000500050100000100"},
+	} {
+		b, err := hex.DecodeString(test.hex)
+		if err != nil {
+			t.Fatalf("failed to decode test %s: %s", test.name, err)
+		}
+		if test.msg.unmarshal(b) {
+			t.Errorf("Unmarshaled %s with a duplicate extension", test.name)
+		}
+	}
+}
+
+func TestNonLeafCertificateExtensions(t *testing.T) {
+	// The extensions of a non-leaf entry are checked like those of the leaf,
+	// but OCSP staples and SCTs are only kept for the leaf.
+	for _, test := range []struct {
+		name string
+		hex  string
+		ok   bool
+	}{
+		{"status_request", "0b00001900000015000001000000000001000009000500050100000100", true},
+		{"signed_certificate_timestamp", "0b00001900000015000001000000000001000009001200050003000100", true},
+		{"unknown extension", "0b000015000000110000010000000000010000051a1a000100", true},
+		{"server_name", "0b0000140000001000000100000000000100000400000000", false},
+		{"malformed status_request", "0b0000150000001100000100000000000100000500050001ff", false},
+		{"empty SCT list", "0b00001600000012000001000000000001000006001200020000", false},
+	} {
+		b, err := hex.DecodeString(test.hex)
+		if err != nil {
+			t.Fatalf("failed to decode test Certificate with %s: %s", test.name, err)
+		}
+		var m certificateMsgTLS13
+		if ok := m.unmarshal(b); ok != test.ok {
+			t.Errorf("Certificate with %s in a non-leaf entry: unmarshal = %t, want %t", test.name, ok, test.ok)
+		}
+		if m.ocspStapling || m.scts {
+			t.Errorf("Certificate with %s in a non-leaf entry: ocspStapling = %t, scts = %t, want false", test.name, m.ocspStapling, m.scts)
+		}
+	}
 }

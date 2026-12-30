@@ -1226,6 +1226,7 @@ func (m *newSessionTicketMsgTLS13) unmarshal(data []byte) bool {
 		return false
 	}
 
+	seenExts := make(map[uint16]bool)
 	for !extensions.Empty() {
 		var extension uint16
 		var extData cryptobyte.String
@@ -1233,6 +1234,11 @@ func (m *newSessionTicketMsgTLS13) unmarshal(data []byte) bool {
 			!extensions.ReadUint16LengthPrefixed(&extData) {
 			return false
 		}
+
+		if seenExts[extension] {
+			return false
+		}
+		seenExts[extension] = true
 
 		switch extension {
 		case extensionEarlyData:
@@ -1344,6 +1350,7 @@ func (m *certificateRequestMsgTLS13) unmarshal(data []byte) bool {
 		return false
 	}
 
+	seenExts := make(map[uint16]bool)
 	for !extensions.Empty() {
 		var extension uint16
 		var extData cryptobyte.String
@@ -1351,6 +1358,11 @@ func (m *certificateRequestMsgTLS13) unmarshal(data []byte) bool {
 			!extensions.ReadUint16LengthPrefixed(&extData) {
 			return false
 		}
+
+		if seenExts[extension] {
+			return false
+		}
+		seenExts[extension] = true
 
 		switch extension {
 		case extensionStatusRequest:
@@ -1580,6 +1592,9 @@ func unmarshalCertificate(s *cryptobyte.String, certificate *Certificate) bool {
 			return false
 		}
 		certificate.Certificate = append(certificate.Certificate, cert)
+		// This library only supports OCSP and SCT for leaf certificates.
+		leaf := len(certificate.Certificate) == 1
+		seenExts := make(map[uint16]bool)
 		for !extensions.Empty() {
 			var extension uint16
 			var extData cryptobyte.String
@@ -1587,18 +1602,23 @@ func unmarshalCertificate(s *cryptobyte.String, certificate *Certificate) bool {
 				!extensions.ReadUint16LengthPrefixed(&extData) {
 				return false
 			}
-			if len(certificate.Certificate) > 1 {
-				// This library only supports OCSP and SCT for leaf certificates.
-				continue
+
+			if seenExts[extension] {
+				return false
 			}
+			seenExts[extension] = true
 
 			switch extension {
 			case extensionStatusRequest:
 				var statusType uint8
+				var staple []byte
 				if !extData.ReadUint8(&statusType) || statusType != statusTypeOCSP ||
-					!readUint24LengthPrefixed(&extData, &certificate.OCSPStaple) ||
-					len(certificate.OCSPStaple) == 0 {
+					!readUint24LengthPrefixed(&extData, &staple) ||
+					len(staple) == 0 {
 					return false
+				}
+				if leaf {
+					certificate.OCSPStaple = staple
 				}
 			case extensionSCT:
 				var sctList cryptobyte.String
@@ -1611,8 +1631,10 @@ func unmarshalCertificate(s *cryptobyte.String, certificate *Certificate) bool {
 						len(sct) == 0 {
 						return false
 					}
-					certificate.SignedCertificateTimestamps = append(
-						certificate.SignedCertificateTimestamps, sct)
+					if leaf {
+						certificate.SignedCertificateTimestamps = append(
+							certificate.SignedCertificateTimestamps, sct)
+					}
 				}
 			case extensionServerName, extensionSupportedCurves,
 				extensionSupportedPoints, extensionSignatureAlgorithms,
