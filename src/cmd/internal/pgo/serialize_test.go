@@ -5,12 +5,16 @@
 package pgo
 
 import (
+	"bufio"
 	"bytes"
 	"encoding/binary"
+	"errors"
 	"fmt"
+	"io"
 	"reflect"
 	"strings"
 	"testing"
+	"testing/iotest"
 )
 
 // equal returns an error if got and want are not equal.
@@ -187,4 +191,39 @@ func FuzzRoundTrip(f *testing.F) {
 		d := constructFuzzProfile(t, b)
 		testRoundTrip(t, d)
 	})
+}
+
+// TestFromSerializedReadError checks that a read error on a caller line is
+// reported rather than silently truncating the profile (go.dev/issue/84023).
+func TestFromSerializedReadError(t *testing.T) {
+	long := strings.Repeat("a", bufio.MaxScanTokenSize+1)
+	errRead := errors.New("read failed")
+	for _, tc := range []struct {
+		name    string
+		r       io.Reader
+		wantErr error
+	}{
+		{
+			name:    "long caller",
+			r:       strings.NewReader(serializationHeader + "main.a\nmain.b\n1 1\n" + long + "\nmain.callee\n1 100\n"),
+			wantErr: bufio.ErrTooLong,
+		},
+		{
+			name:    "long callee",
+			r:       strings.NewReader(serializationHeader + "main.caller\n" + long + "\n1 100\n"),
+			wantErr: bufio.ErrTooLong,
+		},
+		{
+			name:    "reader error",
+			r:       io.MultiReader(strings.NewReader(serializationHeader+"main.a\nmain.b\n1 1\n"), iotest.ErrReader(errRead)),
+			wantErr: errRead,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p, err := FromSerialized(tc.r)
+			if !errors.Is(err, tc.wantErr) {
+				t.Fatalf("FromSerialized got profile %+v, err %v; want err %v", p, err, tc.wantErr)
+			}
+		})
+	}
 }
