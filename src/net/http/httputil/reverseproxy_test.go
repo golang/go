@@ -2484,3 +2484,61 @@ func TestReverseProxyURLSanitization(t *testing.T) {
 		}
 	}
 }
+
+// Issue 83703: a response the backend sends before it has read the whole
+// request body reaches the client while the client's body is stalled.
+func TestReverseProxyEarlyResponseWithStalledRequestBody(t *testing.T) {
+	backendLn, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer backendLn.Close()
+	go func() {
+		c, err := backendLn.Accept()
+		if err != nil {
+			return
+		}
+		defer c.Close()
+		br := bufio.NewReader(c)
+		for {
+			line, err := br.ReadString('\n')
+			if err != nil {
+				return
+			}
+			if line == "\r\n" {
+				break
+			}
+		}
+		// Wait until some of the body has been forwarded, then give up on
+		// the rest, as a server does when the body times out.
+		if _, err := io.ReadFull(br, make([]byte, 5)); err != nil {
+			return
+		}
+		io.WriteString(c, "HTTP/1.1 408 Request Timeout\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+	}()
+
+	backendURL, err := url.Parse("http://" + backendLn.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	proxy := NewSingleHostReverseProxy(backendURL)
+	proxy.ErrorLog = log.New(io.Discard, "", 0)
+	frontend := httptest.NewServer(proxy)
+	defer frontend.Close()
+
+	c, err := net.Dial("tcp", frontend.Listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	// Send 10 of the 100 body bytes, then stall.
+	io.WriteString(c, "POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 100\r\nConnection: close\r\n\r\n"+strings.Repeat("a", 10))
+	c.SetReadDeadline(time.Now().Add(10 * time.Second))
+	line, err := bufio.NewReader(c).ReadString('\n')
+	if err != nil {
+		t.Fatalf("reading response while request body is stalled: %v", err)
+	}
+	if got, want := strings.TrimSpace(line), "HTTP/1.1 408 Request Timeout"; got != want {
+		t.Errorf("status line = %q, want %q", got, want)
+	}
+}
