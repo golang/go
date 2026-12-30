@@ -26,10 +26,14 @@ import (
 
 var textfmtoutflag *string
 var liveflag *bool
+var totalflag *bool
 
 func makeDumpOp(cmd string) covOperation {
 	if cmd == textfmtMode || cmd == percentMode {
 		textfmtoutflag = flag.String("o", "", "Output text format to file")
+	}
+	if cmd == percentMode {
+		totalflag = flag.Bool("total", false, "Emit a single percentage of statements covered across all selected packages instead of one per package")
 	}
 	if cmd == debugDumpMode {
 		liveflag = flag.Bool("live", false, "Select only live (executed) functions for dump output.")
@@ -124,7 +128,12 @@ func (d *dstate) Usage(msg string) {
 	case percentMode:
 		fmt.Fprintf(os.Stderr, "  go tool covdata percent -i=dir1,dir2\n\n")
 		fmt.Fprintf(os.Stderr, "  \tmerges data from input directories dir1+dir2\n")
-		fmt.Fprintf(os.Stderr, "  \tand emits percentage of statements covered\n\n")
+		fmt.Fprintf(os.Stderr, "  \tand emits percentage of statements covered\n")
+		fmt.Fprintf(os.Stderr, "  \tfor each package.\n\n")
+		fmt.Fprintf(os.Stderr, "  go tool covdata percent -total -i=dir1,dir2\n\n")
+		fmt.Fprintf(os.Stderr, "  \tmerges data from input directories dir1+dir2\n")
+		fmt.Fprintf(os.Stderr, "  \tand emits percentage of statements covered\n")
+		fmt.Fprintf(os.Stderr, "  \tacross all packages.\n\n")
 	case funcMode:
 		fmt.Fprintf(os.Stderr, "  go tool covdata func -i=dir1,dir2\n\n")
 		fmt.Fprintf(os.Stderr, "  \treads coverage data files from dir1+dirs2\n")
@@ -325,7 +334,10 @@ func (d *dstate) Finish() {
 	// d.format maybe nil here if the specified input dir was empty.
 	if d.format != nil {
 		if d.cmd == percentMode {
-			d.format.EmitPercent(os.Stdout, nil, "", false, false)
+			// With -total, emit "coverage: [no statements]" if the
+			// selected packages have no statements, instead of
+			// emitting nothing.
+			d.format.EmitPercent(os.Stdout, nil, "", *totalflag, *totalflag)
 		}
 		if d.cmd == funcMode {
 			d.format.EmitFuncs(os.Stdout)
