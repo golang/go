@@ -1762,6 +1762,74 @@ func TestEscapeRace(t *testing.T) {
 	wg.Wait()
 }
 
+// https://golang.org/issue/69404
+func TestParseExecuteRace(t *testing.T) {
+	const evil = "<script>"
+	// Comments make Parse take long enough for Execute to run meanwhile.
+	padding := strings.Repeat("{{/* padding */}}", 1000)
+	for range 100 {
+		tmpl := Must(New("page").Parse("old {{.}}"))
+		started := make(chan bool)
+		done := make(chan bool)
+		go func() {
+			defer close(done)
+			close(started)
+			tmpl.Parse(padding + "new {{.}}") // Fails if Execute was first.
+		}()
+		<-started
+		if err := tmpl.Execute(io.Discard, evil); err != nil {
+			t.Error(err)
+		}
+		<-done
+
+		var sb strings.Builder
+		if err := tmpl.Execute(&sb, evil); err != nil {
+			t.Fatal(err)
+		}
+		if got := sb.String(); strings.Contains(got, evil) {
+			t.Fatalf("template is not escaped: %q", got)
+		}
+	}
+}
+
+// https://golang.org/issue/69404
+func TestParseFilesExecuteRace(t *testing.T) {
+	tmpl := New("root")
+	if _, err := tmpl.New("page").Parse("old {{.}}"); err != nil {
+		t.Fatal(err)
+	}
+	reading := make(chan bool)
+	release := make(chan bool)
+	readFile := func(string) (string, []byte, error) {
+		close(reading)
+		<-release
+		return "page", []byte("new {{.}}"), nil
+	}
+	done := make(chan error)
+	go func() {
+		_, err := parseFiles(tmpl, readFile, "page")
+		done <- err
+	}()
+	<-reading
+	// Execute while ParseFiles is still reading the file. ParseFiles
+	// must then fail without resetting the existing "page" template.
+	var sb strings.Builder
+	if err := tmpl.ExecuteTemplate(&sb, "page", "data"); err != nil {
+		t.Fatal(err)
+	}
+	close(release)
+	if err := <-done; err == nil {
+		t.Fatal("ParseFiles succeeded after Execute")
+	}
+	sb.Reset()
+	if err := tmpl.ExecuteTemplate(&sb, "page", "data"); err != nil {
+		t.Fatalf("existing template was lost: %v", err)
+	}
+	if got, want := sb.String(), "old data"; got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+}
+
 func TestRecursiveExecute(t *testing.T) {
 	tmpl := New("")
 
