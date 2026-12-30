@@ -222,15 +222,16 @@ var (
 	tagEndSeparators    = []byte("> \t\n\f/")
 )
 
-// tSpecialTagEnd is the context transition function for raw text and RCDATA
-// element states.
+// ignoresTagEnd reports whether an end tag of c.element does not end the
+// element. Script end tags ("</script") within script literals are ignored,
+// so that we can properly escape them.
+func ignoresTagEnd(c context) bool {
+	return c.element == elementScript && (isInScriptLiteral(c.state) || isComment(c.state))
+}
+
+// tSpecialTagEnd is the context transition function for RCDATA element states.
 func tSpecialTagEnd(c context, s []byte) (context, int) {
 	if c.element != elementNone {
-		// script end tags ("</script") within script literals are ignored, so that
-		// we can properly escape them.
-		if c.element == elementScript && (isInScriptLiteral(c.state) || isComment(c.state)) {
-			return c, len(s)
-		}
 		if i := indexTagEnd(s, specialTagEndMarkers[c.element]); i != -1 {
 			return context{}, i
 		}
