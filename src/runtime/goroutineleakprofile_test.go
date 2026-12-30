@@ -607,3 +607,21 @@ func TestGoroutineLeakProfile(t *testing.T) {
 	runTests("testgoroutineleakprofile", testCases)
 	runTests("testgoroutineleakprofile/goker", gokerTestCases)
 }
+
+// Test that GODEBUG=gccheckmark=1 neither crashes a goroutine leak GC cycle
+// nor hides the leaks it found.
+func TestGoroutineLeakProfileCheckmark(t *testing.T) {
+	t.Parallel()
+
+	exe, err := buildTestProg(t, "testgoroutineleakprofile")
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := runBuiltTestProgErr(t, exe, "ChanRecv", "GODEBUG=gccheckmark=1,asyncpreemptoff=1", "GOMAXPROCS=1")
+	if err != nil {
+		t.Fatalf("unexpected failure: %v\noutput:\n%s", err, out)
+	}
+	if !strings.Contains(out, "(leaked)") {
+		t.Fatalf("leak not reported\noutput:\n%s", out)
+	}
+}
