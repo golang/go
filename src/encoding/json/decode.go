@@ -757,6 +757,19 @@ func (d *decodeState) object(v reflect.Value) error {
 		}
 		d.scanWhile(scanSkipSpace)
 
+		// The field itself may be a nil embedded pointer to an unexported
+		// struct type with an explicit JSON name, which cannot be set.
+		// A JSON null leaves it nil; any other value is reported and skipped.
+		//
+		// See https://go.dev/issue/83868
+		if subv.IsValid() && subv.Kind() == reflect.Pointer && subv.IsNil() && !subv.CanSet() {
+			if d.opcode != scanBeginLiteral || d.data[d.readIndex()] != 'n' {
+				d.saveError(fmt.Errorf("json: cannot set embedded pointer to unexported struct: %v", subv.Type().Elem()))
+			}
+			subv = reflect.Value{}
+			destring = false
+		}
+
 		if destring {
 			switch qv := d.valueQuoted().(type) {
 			case nil:
