@@ -56,16 +56,19 @@ func (r *dataErrReader) Read(p []byte) (n int, err error) {
 	// loop because first call needs two reads:
 	// one to get data and a second to look for an error.
 	for {
-		if len(r.unread) == 0 {
+		if len(r.unread) == 0 && err == nil {
 			n1, err1 := r.r.Read(r.data)
 			r.unread = r.data[0:n1]
 			err = err1
 		}
-		if n > 0 || err != nil {
+		if n > 0 || err != nil && len(r.unread) == 0 || len(p) == 0 {
 			break
 		}
 		n = copy(p, r.unread)
 		r.unread = r.unread[n:]
+	}
+	if len(r.unread) > 0 {
+		err = nil
 	}
 	return
 }

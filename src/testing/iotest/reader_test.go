@@ -189,6 +189,11 @@ func TestDataErrReader_nonEmptyReader(t *testing.T) {
 
 	der := DataErrReader(buf)
 
+	var empty []byte
+	if n, err := der.Read(empty); err != nil || n != 0 {
+		t.Errorf("Empty buffer read returned n=%d err=%v", n, err)
+	}
+
 	b := make([]byte, 3)
 	got := new(strings.Builder)
 	var n int
@@ -205,6 +210,25 @@ func TestDataErrReader_nonEmptyReader(t *testing.T) {
 	}
 	if g, w := got.String(), "Hello, World!"; g != w {
 		t.Errorf("Read mismatch\n\tGot:  %q\n\tWant: %q", g, w)
+	}
+
+	for _, size := range []int{1, 3, 100} {
+		got.Reset()
+		der = DataErrReader(DataErrReader(strings.NewReader(msg)))
+		b = make([]byte, size)
+		for {
+			n, err = der.Read(b)
+			got.Write(b[:n])
+			if err != nil {
+				break
+			}
+		}
+		if err != io.EOF || n == 0 {
+			t.Errorf("size %d: Last Read returned n=%d err=%v", size, n, err)
+		}
+		if g, w := got.String(), "Hello, World!"; g != w {
+			t.Errorf("size %d: Read mismatch\n\tGot:  %q\n\tWant: %q", size, g, w)
+		}
 	}
 }
 
