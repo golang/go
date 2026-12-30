@@ -230,6 +230,15 @@ Any other value causes a panic at startup, as does `tlsauth=pq` when ML-DSA
 is not available: in Go 1.26, and with the v1.0.0 FIPS 140-3 module.
 These settings were backported to Go 1.26.12 and Go 1.27.5.
 
+Go 1.28 expanded `htmlmetacontenturlescape` (added in [Go 1.27](#go-127)) to
+filter all `<meta http-equiv="refresh">` content URL forms per the HTML
+declarative refresh specification (including omitted `url=`, dynamic delays,
+and full dynamic content values) and to fail escaping when `http-equiv="refresh"`
+(or a dynamic/split `http-equiv`) follows a dynamic `content` attribute, while
+leaving non-refresh `<meta>` elements unescaped as plain attributes. Setting
+`htmlmetacontenturlescape=0` disables both the refresh URL filtering and the
+reversed-attribute-order error.
+
 ### Go 1.27
 
 Go 1.27 removed the `gotypesalias` setting, as noted in the [Go 1.22](#go-122) section.
