@@ -6,10 +6,16 @@ package signal
 
 import (
 	"os"
+	"sync"
 	"syscall"
 )
 
-var sigtab = make(map[os.Signal]int)
+// sigtab maps notes to signal numbers. It has its own lock because
+// signum is called without handlers locked by process and Ignored.
+var (
+	sigtabMu sync.Mutex
+	sigtab   = make(map[os.Signal]int)
+)
 
 // Defined by the runtime package.
 func signal_disable(uint32)
@@ -33,6 +39,8 @@ const numSig = 256
 func signum(sig os.Signal) int {
 	switch sig := sig.(type) {
 	case syscall.Note:
+		sigtabMu.Lock()
+		defer sigtabMu.Unlock()
 		n, ok := sigtab[sig]
 		if !ok {
 			n = len(sigtab) + 1
