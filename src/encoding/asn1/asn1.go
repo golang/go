@@ -353,6 +353,12 @@ func parseUTCTime(bytes []byte) (ret time.Time, err error) {
 
 	if ret.Year() >= 2050 {
 		// UTCTime only encodes times prior to 2050. See https://tools.ietf.org/html/rfc5280#section-4.1.2.5.1
+		if ret.Location() != time.UTC {
+			// Keep the parsed offset. time.Parse may have placed ret
+			// in time.Local, whose offset can differ a century earlier.
+			_, offset := ret.Zone()
+			ret = ret.In(time.FixedZone("", offset))
+		}
 		ret = ret.AddDate(-100, 0, 0)
 	}
 

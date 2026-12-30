@@ -322,6 +322,26 @@ func TestUTCTime(t *testing.T) {
 	}
 }
 
+// Test that the century adjustment keeps a numeric offset that matches
+// the local time zone in 2055 but not in 1955.
+func TestUTCTimeLocalOffset(t *testing.T) {
+	loc, err := time.LoadLocation("Europe/Amsterdam")
+	if err != nil {
+		t.Skip(err)
+	}
+	defer func(local *time.Location) { time.Local = local }(time.Local)
+	time.Local = loc
+
+	have, err := parseUTCTime([]byte("550423191933+0200"))
+	want := time.Date(1955, 4, 23, 17, 19, 33, 0, time.UTC)
+	if err != nil || !have.Equal(want) {
+		t.Errorf("parseUTCTime = %v, %v; want %v", have, err, want)
+	}
+	if have, _ := parseUTCTime([]byte("550423191933Z")); have.Location() != time.UTC {
+		t.Errorf("parseUTCTime of Z time has location %v; want UTC", have.Location())
+	}
+}
+
 var generalizedTimeTestData = []timeTest{
 	{"20100102030405Z", true, time.Date(2010, 01, 02, 03, 04, 05, 0, time.UTC)},
 	{"20100102030405", false, time.Time{}},
