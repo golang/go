@@ -1425,6 +1425,20 @@ var resolveReferenceTests = []struct {
 	{"http:opaque?x=y#zzz", "https:bar/baz?a=b#frag", "https:bar/baz?a=b#frag"},
 	{"http:opaque?x=y#zzz", "https://user@host:1234?a=b#frag", "https://user@host:1234?a=b#frag"},
 	{"http:opaque?x=y#zzz", "?a=b#frag", "http:opaque?a=b#frag"},
+
+	// A base URL with no authority: the result has none either.
+	// See go.dev/issue/84366.
+	{"file:/a/b", "", "file:/a/b"},
+	{"file:/a/b", "c", "file:/a/c"},
+	{"file:/a/b", "/c", "file:/c"},
+	{"file:/a/b", "?q", "file:/a/b?q"},
+	{"file:/a/b", "#f", "file:/a/b#f"},
+	{"file:/a/b", "//host/c", "file://host/c"},
+	{"file:/a/b", "http://host/c", "http://host/c"},
+	{"file:/a/b", ".//c", "file:/a//c"},
+	{"file:/a", ".//c", "file:%2F/c"},
+	{"file:///a/b", "c", "file:///a/c"},
+	{"http://host/a", "file:/c", "file:/c"},
 }
 
 func TestResolveReference(t *testing.T) {
