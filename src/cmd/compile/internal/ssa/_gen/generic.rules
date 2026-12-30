@@ -868,13 +868,20 @@
 // of its own. Without it, a group of loads covering the copy would be split
 // between the source and the destination, which stops them from being
 // recombined into one wider load.
-(Load <t1> op1:(OffPtr [o1] p1) move:(Move [n] p2 src mem))
+//
+// Forwarding a load to the source of a Move must not make the load
+// misaligned. The source is only guaranteed to have the alignment of the
+// copied type {t}; the offset must also keep the address aligned. Targets
+// that support unaligned loads do not need this check.
+(Load <t1> op1:(OffPtr [o1] p1) move:(Move [n] {t} p2 src mem))
 	&& o1 >= 0 && o1+t1.Size() <= n && ssa.IsSamePtr(p1, p2)
 	&& !ssa.IsVolatile(src)
+	&& (config.UnalignedOK || (t.Alignment() >= t1.Alignment() && o1%t1.Alignment() == 0))
 	=> @move.Block (Load <t1> (OffPtr <op1.Type> [o1] src) mem)
-(Load <t1> p1 move:(Move [n] p2 src mem))
+(Load <t1> p1 move:(Move [n] {t} p2 src mem))
 	&& t1.Size() <= n && ssa.IsSamePtr(p1, p2)
 	&& !ssa.IsVolatile(src)
+	&& (config.UnalignedOK || t.Alignment() >= t1.Alignment())
 	=> @move.Block (Load <t1> src mem)
 
 // Pass constants through math.Float{32,64}bits and math.Float{32,64}frombits
