@@ -152,7 +152,7 @@ func (g *Graph) WalkBreadthFirst(f func(m module.Version)) {
 	var queue []module.Version
 	enqueued := make(map[module.Version]bool)
 	for _, m := range g.roots {
-		if m.Version != "none" {
+		if !enqueued[m] && m.Version != "none" {
 			queue = append(queue, m)
 			enqueued[m] = true
 		}
