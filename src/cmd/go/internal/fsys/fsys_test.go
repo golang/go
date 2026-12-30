@@ -5,6 +5,7 @@
 package fsys
 
 import (
+	"encoding/json"
 	"errors"
 	"internal/testenv"
 	"internal/txtar"
@@ -1333,5 +1334,57 @@ func testReadDir(t *testing.T, name string, want ...string) {
 	}
 	if !slices.Equal(names, want) || err != nil {
 		t.Errorf("ReadDir(%q) = %q, %v, want %q, nil", name, names, err, want)
+	}
+}
+
+// TestOverlayRootChildren checks the children of the root directory
+// when the overlay replaces files in it (go.dev/issue/84022).
+func TestOverlayRootChildren(t *testing.T) {
+	tmp := t.TempDir()
+	cwd = sync.OnceValue(func() string { return tmp })
+	defer resetForTesting()
+
+	root := filepath.VolumeName(tmp) + string(filepath.Separator)
+	real := filepath.Join(tmp, "real.go")
+	replace := map[string]string{
+		filepath.Join(root, "az.go"):                 real,
+		filepath.Join(root, "bb.go"):                 real,
+		filepath.Join(root, "tmp", "x", "main.go"):   real,
+		filepath.Join(root, "zz", "y", "deleted.go"): "",
+	}
+	js, err := json.Marshal(map[string]any{"Replace": replace})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := initFromJSON(js); err != nil {
+		t.Fatal(err)
+	}
+
+	info := stat(root)
+	var got []string
+	for name := range info.children() {
+		got = append(got, name)
+		if len(got) > 10 {
+			break // children is looping
+		}
+	}
+	want := []string{"az.go", "bb.go", "tmp"}
+	if !slices.Equal(got, want) {
+		t.Errorf("children of %s = %q, want %q", root, got, want)
+	}
+
+	// Replacing the root with a file is inconsistent with replacing
+	// files inside it.
+	js, err = json.Marshal(map[string]any{"Replace": map[string]string{
+		root:                         real,
+		filepath.Join(root, "az.go"): real,
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	resetForTesting()
+	cwd = sync.OnceValue(func() string { return tmp })
+	if err := initFromJSON(js); err == nil || !strings.Contains(err.Error(), "inconsistent files") {
+		t.Errorf("initFromJSON(%s) = %v, want inconsistent files error", js, err)
 	}
 }
