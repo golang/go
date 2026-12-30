@@ -195,6 +195,10 @@ type poolWaiter struct {
 	// We therefore use the poolWaiter for both
 	// waiting-for-a-request and dialing-a-new-conn-for-a-request state.
 	dialCancel context.CancelFunc // called to cancel the dial
+
+	// A particular non-exclusive dial this waiter joined. Only accessed under
+	// the pool lock. Capacity-limited and exclusive waiters do not join it.
+	coalescedDial *poolWaiter
 }
 
 // withPoolLock calls f with the pool locked.
@@ -264,7 +268,10 @@ func (t *Transport) poolReconcileEntryLocked(ent *poolEntry) {
 		if waiter.dialed {
 			continue
 		}
-		canDial, atLimit := t.poolCanDialLocked(ent, waiter.exclusive)
+		canDial, atLimit, coalescedDial := t.poolCanDialLocked(ent, waiter.exclusive)
+		if coalescedDial != nil {
+			waiter.coalescedDial = coalescedDial
+		}
 		if atLimit && !canGet {
 			// At the connection limit and out of idle conns.
 			break
@@ -287,40 +294,35 @@ func (t *Transport) poolReconcileEntryLocked(ent *poolEntry) {
 		// close the connection.
 		dialCtx, cancel := context.WithCancel(context.WithoutCancel(waiter.ctx))
 		waiter.dialed = true
+		waiter.coalescedDial = nil
 		waiter.dialCancel = cancel
 		ent.dials.pushBack(waiter)
 		go t.poolDialForEntry(dialCtx, ent, waiter)
 	}
 }
 
-// poolCanDialLocked reports whether a new dial may start (canDial).
-// It also reports whether the entry is at the MaxConnsPerHost limit, blocking all dials.
-func (t *Transport) poolCanDialLocked(ent *poolEntry, exclusive bool) (canDial, atLimit bool) {
+// poolCanDialLocked reports whether a dial can start, whether MaxConnsPerHost
+// blocks all dials, and the particular existing dial that a waiter can join.
+func (t *Transport) poolCanDialLocked(ent *poolEntry, exclusive bool) (canDial, atLimit bool, coalescedDial *poolWaiter) {
 	if t.MaxConnsPerHost > 0 && ent.numConns+ent.dials.size >= t.MaxConnsPerHost {
-		// At the MaxConnsPerHost limit.
-		return false, true
+		return false, true, nil
 	}
 	if exclusive {
-		// Dials for an exclusive connection ignore coalescing and
-		// StrictMaxConcurrentRequests.
-		return true, false
+		// Exclusive dials ignore coalescing and StrictMaxConcurrentRequests.
+		return true, false, nil
+	}
+	if ent.sharedH2 > 0 && t.strictMaxConcurrentRequests() {
+		// Wait for capacity on the existing shared connection.
+		return false, false, nil
 	}
 	if ent.coalesceDials {
 		for dial := range ent.dials.all() {
 			if !dial.exclusive {
-				// Coalese with this in-progress dial.
-				// (Note that we don't want to coalesce with an exclusive dial,
-				// since we wouldn't be able to share its connection.)
-				return false, false
+				return false, false, dial
 			}
 		}
 	}
-	if ent.sharedH2 > 0 && t.strictMaxConcurrentRequests() {
-		// StrictMaxConcurrentRequests limits us to one shared HTTP/2 connection.
-		return false, false
-	}
-	// The dial may proceed.
-	return true, false
+	return true, false, nil
 }
 
 func (t *Transport) strictMaxConcurrentRequests() bool {
@@ -792,10 +794,11 @@ func (t *Transport) poolDialForEntry(ctx context.Context, ent *poolEntry, waiter
 		if ent.waiters.contains(waiter) {
 			t.poolDeliverAndRemoveWaiterLocked(ent, waiter, deliverConn, deliverErr)
 		}
-		if dialErr != nil && ctx.Err() == nil && ent.coalesceDials && !waiter.exclusive {
-			// Dialing failed. Deliver the error to waiters that coalesced with it.
+		if dialErr != nil && ctx.Err() == nil && ent.coalesceDials && !waiter.exclusive && ent.sharedH2 == 0 {
+			// With no shared connection, waiters that joined this dial get
+			// its error. Otherwise they can wait for a stream or dial again.
 			for w := range ent.waiters.all() {
-				if !w.dialed {
+				if w.coalescedDial == waiter {
 					t.poolDeliverAndRemoveWaiterLocked(ent, w, nil, dialErr)
 				}
 			}
