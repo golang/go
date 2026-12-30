@@ -229,6 +229,7 @@ var errClosed = errors.New("lzw: reader/writer is closed")
 // It does not close the underlying [io.Reader].
 func (r *Reader) Close() error {
 	r.err = errClosed // in case any Reads come along
+	r.toRead = nil
 	return nil
 }
 
