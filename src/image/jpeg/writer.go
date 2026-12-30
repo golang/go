@@ -388,6 +388,14 @@ func (e *encoder) writeBlock(b *block, q quantIndex, prevDC int32) int32 {
 // toYCbCr converts the 8x8 region of m whose top-left corner is p to its
 // YCbCr values.
 func toYCbCr(m image.Image, p image.Point, yBlock, cbBlock, crBlock *block) {
+	switch n := m.(type) {
+	case *image.NRGBA:
+		nrgbaToYCbCr(n, p, yBlock, cbBlock, crBlock)
+		return
+	case *image.NRGBA64:
+		nrgbaToYCbCr(n, p, yBlock, cbBlock, crBlock)
+		return
+	}
 	b := m.Bounds()
 	xmax := b.Max.X - 1
 	ymax := b.Max.Y - 1
@@ -395,6 +403,22 @@ func toYCbCr(m image.Image, p image.Point, yBlock, cbBlock, crBlock *block) {
 		for i := 0; i < 8; i++ {
 			r, g, b, _ := m.At(min(p.X+i, xmax), min(p.Y+j, ymax)).RGBA()
 			yy, cb, cr := color.RGBToYCbCr(uint8(r>>8), uint8(g>>8), uint8(b>>8))
+			yBlock[8*j+i] = int32(yy)
+			cbBlock[8*j+i] = int32(cb)
+			crBlock[8*j+i] = int32(cr)
+		}
+	}
+}
+
+// nrgbaToYCbCr avoids wrapping every NRGBA or NRGBA64 pixel in a color.Color.
+func nrgbaToYCbCr(m image.RGBA64Image, p image.Point, yBlock, cbBlock, crBlock *block) {
+	b := m.Bounds()
+	xmax, ymax := b.Max.X-1, b.Max.Y-1
+	for j := 0; j < 8; j++ {
+		y := min(p.Y+j, ymax)
+		for i := 0; i < 8; i++ {
+			c := m.RGBA64At(min(p.X+i, xmax), y)
+			yy, cb, cr := color.RGBToYCbCr(uint8(c.R>>8), uint8(c.G>>8), uint8(c.B>>8))
 			yBlock[8*j+i] = int32(yy)
 			cbBlock[8*j+i] = int32(cb)
 			crBlock[8*j+i] = int32(cr)
