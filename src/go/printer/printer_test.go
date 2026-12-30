@@ -252,6 +252,35 @@ func TestLineComments(t *testing.T) {
 	}
 }
 
+func TestNodeSize(t *testing.T) {
+	t.Parallel()
+	for _, src := range []string{
+		"π", "0Xff", `"世界"`, "`a\nb`", "`a\fb`",
+		"Key: value", "\"世界\": 42", "Key: `a\nb`", "Key: f(x)",
+	} {
+		fs := token.NewFileSet()
+		expr, err := parser.ParseExprFrom(fs, "", "T{"+src+"}", 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		x := expr.(*ast.CompositeLit).Elts[0]
+		var buf bytes.Buffer
+		if err := (&Config{Mode: RawFormat}).Fprint(&buf, fs, x); err != nil {
+			t.Fatal(err)
+		}
+		const limit = 100
+		p := printer{fset: fs, nodeSizes: make(map[ast.Node]int)}
+		got := p.nodeSize(x, limit)
+		if bytes.ContainsAny(buf.Bytes(), "\n\f") {
+			if got <= limit {
+				t.Errorf("nodeSize(%q) = %d, want > %d", src, got, limit)
+			}
+		} else if got != buf.Len() {
+			t.Errorf("nodeSize(%q) = %d, want %d", src, got, buf.Len())
+		}
+	}
+}
+
 // Verify that the printer can be invoked during initialization.
 func init() {
 	const name = "foobar"
