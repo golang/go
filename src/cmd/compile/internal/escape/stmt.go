@@ -128,15 +128,34 @@ func (e *escape) stmt(n ir.Node) {
 			e.discard(n.Tag)
 		}
 
+		// Visit all case expressions before any clause body. A default
+		// clause runs after all of them, even if it comes first in the
+		// source, and closure captures depend on seeing assignments in
+		// execution order (see OCLOSURE in exprSkipInit).
 		for _, cas := range n.Cases {
 			e.discards(cas.List)
+		}
+		for _, cas := range n.Cases {
 			e.block(cas.Body)
 		}
 
 	case ir.OSELECT:
 		n := n.(*ir.SelectStmt)
+		// As for OSWITCH: the channel operands and sent values of all
+		// clauses are evaluated first. Then the selected clause assigns
+		// the received values, if any, and runs its body.
 		for _, cas := range n.Cases {
-			e.stmt(cas.Comm)
+			if recv, ok := cas.Comm.(*ir.AssignListStmt); ok {
+				e.discard(recv.Rhs[0])
+			} else {
+				e.stmt(cas.Comm)
+			}
+		}
+		for _, cas := range n.Cases {
+			if recv, ok := cas.Comm.(*ir.AssignListStmt); ok {
+				e.stmts(recv.Init())
+				e.reassigned(e.addrs(recv.Lhs), recv)
+			}
 			e.block(cas.Body)
 		}
 	case ir.ORECV:
@@ -165,7 +184,7 @@ func (e *escape) stmt(n ir.Node) {
 	case ir.OAS2MAPR: // v, ok = m[k]
 		n := n.(*ir.AssignListStmt)
 		e.assignList(n.Lhs, n.Rhs, "assign-pair-mapr", n)
-	case ir.OAS2RECV, ir.OSELRECV2: // v, ok = <-ch
+	case ir.OAS2RECV: // v, ok = <-ch
 		n := n.(*ir.AssignListStmt)
 		e.assignList(n.Lhs, n.Rhs, "assign-pair-receive", n)
 
