@@ -109,6 +109,9 @@ func (hs *serverHandshakeStateTLS13) handshake() error {
 	if err := hs.readClientFinished(); err != nil {
 		return err
 	}
+	if err := hs.sendSessionTickets(); err != nil {
+		return err
+	}
 
 	c.isHandshakeComplete.Store(true)
 
@@ -948,15 +951,6 @@ func (hs *serverHandshakeStateTLS13) sendServerFinished() error {
 
 	c.ekm = hs.suite.exportKeyingMaterial(hs.masterSecret, hs.transcript)
 
-	// If we did not request client certificates, at this point we can
-	// precompute the client finished and roll the transcript forward to send
-	// session tickets in our first flight.
-	if !hs.requestClientCert() {
-		if err := hs.sendSessionTickets(); err != nil {
-			return err
-		}
-	}
-
 	return nil
 }
 
@@ -977,7 +971,6 @@ func (hs *serverHandshakeStateTLS13) shouldSendSessionTickets() bool {
 func (hs *serverHandshakeStateTLS13) sendSessionTickets() error {
 	c := hs.c
 
-	hs.clientFinished = hs.suite.finishedHash(c.in.trafficSecret, hs.transcript)
 	finishedMsg := &finishedMsg{
 		verifyData: hs.clientFinished,
 	}
@@ -1136,17 +1129,15 @@ func (hs *serverHandshakeStateTLS13) readClientCertificate() error {
 		}
 	}
 
-	// If we waited until the client certificates to send session tickets, we
-	// are ready to do it now.
-	if err := hs.sendSessionTickets(); err != nil {
-		return err
-	}
-
 	return nil
 }
 
 func (hs *serverHandshakeStateTLS13) readClientFinished() error {
 	c := hs.c
+
+	// Compute the expected client Finished before reading it, so it can be
+	// verified. Session tickets are only sent after verification succeeds.
+	hs.clientFinished = hs.suite.finishedHash(c.in.trafficSecret, hs.transcript)
 
 	// finishedMsg is not included in the transcript.
 	msg, err := c.readHandshake(nil)
