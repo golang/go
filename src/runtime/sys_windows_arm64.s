@@ -72,32 +72,32 @@ TEXT runtime·lastcontinuetramp(SB),NOSPLIT|NOFRAME,$0
 	MOVD	$const_callbackLastVCH, R1
 	B	sigtramp<>(SB)
 
-TEXT runtime·callbackasm1(SB),NOSPLIT,$208-0
-	NO_LOCAL_POINTERS
-
+TEXT runtime·callbackasm1(SB),NOSPLIT|NOFRAME,$0
 	// On entry, the trampoline in zcallback_windows_arm64.s left
 	// the callback index in R12 (which is volatile in the C ABI).
 
+	// Open the frame by hand. The assembler's prologue for a frame this large
+	// uses R20 as a scratch register, and R20 is callee-save in the C ABI.
+	// FP and LR go where that prologue puts them.
+	SUB	$(8*34), RSP
+	STP	(R29, R30), -8(RSP)
+	SUB	$8, RSP, R29
+
 	// Save callback register arguments R0-R7.
 	// We do this at the top of the frame so they're contiguous with stack arguments.
-	// The 7*8 setting up R14 looks like a bug but is not: the eighth word
-	// is the space the assembler reserved for our caller's frame pointer,
-	// but we are not called from Go so that space is ours to use,
-	// and we must to be contiguous with the stack arguments.
-	MOVD	$arg0-(7*8)(SP), R14
-	STP	(R0, R1), (0*8)(R14)
-	STP	(R2, R3), (2*8)(R14)
-	STP	(R4, R5), (4*8)(R14)
-	STP	(R6, R7), (6*8)(R14)
+	STP	(R0, R1), (8*26)(RSP)
+	STP	(R2, R3), (8*28)(RSP)
+	STP	(R4, R5), (8*30)(RSP)
+	STP	(R6, R7), (8*32)(RSP)
 
-	// Push C callee-save registers R19-R28.
-	// LR, FP already saved.
-	SAVE_R19_TO_R28(8*9)
+	// Push C callee-save registers R19-R28 and F8-F15.
+	SAVE_R19_TO_R28(8*8)
+	SAVE_F8_TO_F15(8*18)
 
 	// Create a struct callbackArgs on our stack.
-	MOVD	$cbargs-(18*8+callbackArgs__size)(SP), R13
+	ADD	$(8*4), RSP, R13
 	MOVD	R12, callbackArgs_index(R13)	// callback index
-	MOVD	R14, R0
+	ADD	$(8*26), RSP, R0
 	MOVD	R0, callbackArgs_args(R13)		// address of args vector
 	MOVD	$0, R0
 	MOVD	R0, callbackArgs_result(R13)	// result
@@ -111,10 +111,13 @@ TEXT runtime·callbackasm1(SB),NOSPLIT,$208-0
 	BL	runtime·cgocallback(SB)
 
 	// Get callback result.
-	MOVD	$cbargs-(18*8+callbackArgs__size)(SP), R13
+	ADD	$(8*4), RSP, R13
 	MOVD	callbackArgs_result(R13), R0
 
-	RESTORE_R19_TO_R28(8*9)
+	RESTORE_R19_TO_R28(8*8)
+	RESTORE_F8_TO_F15(8*18)
+	LDP	-8(RSP), (R29, R30)
+	ADD	$(8*34), RSP
 
 	RET
 
