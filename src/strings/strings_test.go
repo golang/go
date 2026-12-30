@@ -915,6 +915,24 @@ var trimTests = []struct {
 	{"Trim", "\x80test\xff", "\xff", "test"},
 	{"Trim", " Ġ ", " ", "Ġ"},
 	{"Trim", " Ġİ0", "0 ", "Ġİ"},
+	{"Trim", " \t a \t ", " \t", "a"},
+	{"TrimLeft", "\r\n\r\nx\r\n", "\r\n", "x\r\n"},
+	{"TrimRight", "\r\nx\r\n\r\n", "\n\r", "\r\nx"},
+	{"Trim", "ĠaĠ", "Ġ", "a"},
+	{"Trim", "Ġa", "\xa0\xc4", "Ġa"},
+	{"Trim", "a\xff", "a\xff", ""},
+	{"Trim", Repeat(" \t", 40) + "a" + Repeat("\t ", 40), " \t", "a"},
+	{"Trim", Repeat(" \t", 40), " \t", ""},
+	{"Trim", "a" + Repeat(" \t", 40) + "a", "\t ", "a" + Repeat(" \t", 40) + "a"},
+	{"TrimLeft", Repeat(" ", 32) + "a ", " \t", "a "},
+	{"TrimLeft", Repeat("\t", 33) + "a\t", " \t", "a\t"},
+	{"TrimRight", " a" + Repeat(" ", 32), " \t", " a"},
+	{"TrimRight", "\ta" + Repeat("\t", 33), " \t", "\ta"},
+	{"Trim", Repeat(" ", 33) + "a", " \t", "a"},
+	{"Trim", "a" + Repeat(" ", 33), " \t", "a"},
+	{"Trim", "ax\xfe", "a\xff", "x"},
+	{"TrimLeft", "\xfex", "\xffa", "x"},
+	{"TrimRight", "x\xfe", "a\xff", "x"},
 	//empty string tests
 	{"Trim", "abba", "", "abba"},
 	{"Trim", "", "123", ""},
@@ -2209,6 +2227,13 @@ func BenchmarkTrimByte(b *testing.B) {
 	x := "  the quick brown fox   "
 	for i := 0; i < b.N; i++ {
 		Trim(x, " ")
+	}
+}
+
+func BenchmarkTrimTwoBytes(b *testing.B) {
+	x := " \tthe quick brown fox\t \t"
+	for b.Loop() {
+		Trim(x, " \t")
 	}
 }
 
