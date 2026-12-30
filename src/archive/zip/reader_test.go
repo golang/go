@@ -10,9 +10,11 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"hash/crc32"
 	"internal/obscuretestdata"
 	"io"
 	"io/fs"
+	"math"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -1904,6 +1906,72 @@ func TestIssue83052(t *testing.T) {
 
 	if _, err := NewReader(bytes.NewReader(data), int64(len(data))); err != ErrFormat {
 		t.Fatalf("NewReader of archive with overstated directory offset: got %v, want %v", err, ErrFormat)
+	}
+}
+
+func TestIssue84172(t *testing.T) {
+	// build returns a single-entry archive, preceded by prefix bytes,
+	// whose central directory gives the local header offset in a Zip64
+	// extra field.
+	build := func(prefix int, headerOffset uint64) []byte {
+		name, content := []byte("a.txt"), []byte("hello")
+		crc := crc32.ChecksumIEEE(content)
+		var b bytes.Buffer
+		b.Write(make([]byte, prefix))
+		start := b.Len()
+		b.WriteString("PK\x03\x04")
+		binary.Write(&b, binary.LittleEndian, [5]uint16{20, 0, 0, 0, 0})
+		binary.Write(&b, binary.LittleEndian, [3]uint32{crc, uint32(len(content)), uint32(len(content))})
+		binary.Write(&b, binary.LittleEndian, [2]uint16{uint16(len(name)), 0})
+		b.Write(name)
+		b.Write(content)
+		dirOffset := b.Len() - start
+		b.WriteString("PK\x01\x02")
+		binary.Write(&b, binary.LittleEndian, [6]uint16{20, 20, 0, 0, 0, 0})
+		binary.Write(&b, binary.LittleEndian, [3]uint32{crc, uint32(len(content)), uint32(len(content))})
+		binary.Write(&b, binary.LittleEndian, [5]uint16{uint16(len(name)), 12, 0, 0, 0})
+		binary.Write(&b, binary.LittleEndian, [2]uint32{0, uint32max})
+		b.Write(name)
+		binary.Write(&b, binary.LittleEndian, [2]uint16{zip64ExtraID, 8})
+		binary.Write(&b, binary.LittleEndian, headerOffset)
+		dirSize := b.Len() - start - dirOffset
+		b.WriteString("PK\x05\x06")
+		binary.Write(&b, binary.LittleEndian, [4]uint16{0, 0, 1, 1})
+		binary.Write(&b, binary.LittleEndian, [2]uint32{uint32(dirSize), uint32(dirOffset)})
+		binary.Write(&b, binary.LittleEndian, uint16(0))
+		return b.Bytes()
+	}
+
+	for _, prefix := range []int{0, 10} {
+		data := build(prefix, 0)
+		r, err := NewReader(bytes.NewReader(data), int64(len(data)))
+		if err != nil {
+			t.Fatalf("prefix %d: NewReader of valid archive: %v", prefix, err)
+		}
+		rc, err := r.File[0].Open()
+		if err != nil {
+			t.Fatalf("prefix %d: Open of valid archive: %v", prefix, err)
+		}
+		got, err := io.ReadAll(rc)
+		rc.Close()
+		if err != nil || string(got) != "hello" {
+			t.Fatalf("prefix %d: reading valid archive: got %q, %v; want %q", prefix, got, err, "hello")
+		}
+	}
+
+	tests := []struct {
+		name         string
+		prefix       int
+		headerOffset uint64
+	}{
+		{"offset above MaxInt64", 0, math.MaxUint64},
+		{"offset plus base offset overflows", 10, math.MaxInt64},
+	}
+	for _, tt := range tests {
+		data := build(tt.prefix, tt.headerOffset)
+		if _, err := NewReader(bytes.NewReader(data), int64(len(data))); err != ErrFormat {
+			t.Errorf("%s: NewReader: got %v, want %v", tt.name, err, ErrFormat)
+		}
 	}
 }
 
