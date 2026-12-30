@@ -177,13 +177,47 @@ func TestChunkReadingIgnoresExtensions(t *testing.T) {
 		"hello, \r\n" +
 		"17;someext\r\n" + // token without value
 		"world! 0123456789abcdef\r\n" +
-		"0;someextension=sometoken\r\n" // token=token
+		"1 \t;ext\r\n" + // whitespace before the semicolon (BWS, RFC 9112 section 7.1.1)
+		"!\r\n" +
+		"0 ;someextension=sometoken\r\n" // token=token with BWS before semicolon
 	data, err := io.ReadAll(NewChunkedReader(strings.NewReader(in)))
 	if err != nil {
 		t.Fatalf("ReadAll = %q, %v", data, err)
 	}
-	if g, e := string(data), "hello, world! 0123456789abcdef"; g != e {
+	if g, e := string(data), "hello, world! 0123456789abcdef!"; g != e {
 		t.Errorf("read %q; want %q", g, e)
+	}
+}
+
+func TestChunkExtensionWhitespace(t *testing.T) {
+	// RFC 9112 section 7.1.1:
+	//   chunk-ext = *( BWS ";" BWS chunk-ext-name [ BWS "=" BWS chunk-ext-val ] )
+	for _, tc := range []struct {
+		name   string
+		header string
+		want   string
+		wantOK bool
+	}{
+		{"no extension", "5\r\n", "hello", true},
+		{"space before semicolon", "5 ;x=y\r\n", "hello", true},
+		{"tab before semicolon", "5\t;x=y\r\n", "hello", true},
+		{"multiple BWS around extension", "5 \t ; x = y \r\n", "hello", true},
+		{"trailing OWS without extension", "5  \r\n", "hello", true},
+		{"whitespace inside chunk-size", "5 x\r\n", "", false},
+		{"leading whitespace before chunk-size", " 5 ;x=y\r\n", "", false},
+		{"bare CR inside chunk-size", "5\r ;x=y\r\n", "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			in := tc.header + "hello\r\n0\r\n\r\n"
+			got, err := io.ReadAll(NewChunkedReader(strings.NewReader(in)))
+			if tc.wantOK {
+				if err != nil || string(got) != tc.want {
+					t.Errorf("ReadAll(%q header) = %q, %v; want %q, nil", tc.header, got, err, tc.want)
+				}
+			} else if err == nil {
+				t.Errorf("ReadAll(%q header) = %q, nil; want error", tc.header, got)
+			}
+		})
 	}
 }
 
