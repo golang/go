@@ -23,6 +23,7 @@ import (
 	"net/url"
 	"reflect"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -2334,5 +2335,50 @@ func testProbeZeroLengthBody(t *testing.T, mode testMode) {
 	wg.Wait()
 	if gotBody != content {
 		t.Fatalf("server got body %q, want %q", gotBody, content)
+	}
+}
+
+// The initial headers are saved before the first call to CheckRedirect, so
+// changing them there must not affect the following hops.
+func TestClientRedirectKeepsInitialHeaders(t *testing.T) {
+	runSynctest(t, testClientRedirectKeepsInitialHeaders)
+}
+func testClientRedirectKeepsInitialHeaders(t *testing.T, mode testMode) {
+	for _, withJar := range []bool{false, true} {
+		var got []string // handlers run one at a time
+		ts := newClientServerTest(t, mode, HandlerFunc(func(w ResponseWriter, r *Request) {
+			got = append(got, r.Header.Get("X-Test"))
+			switch r.URL.Path {
+			case "/":
+				Redirect(w, r, "/a", StatusFound)
+			case "/a":
+				Redirect(w, r, "/b", StatusFound)
+			}
+		})).ts
+		c := ts.Client()
+		if withJar {
+			jar, err := cookiejar.New(nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			c.Jar = jar
+		}
+		c.CheckRedirect = func(req *Request, via []*Request) error {
+			via[0].Header.Set("X-Test", "changed")
+			return nil
+		}
+		req, err := NewRequest("GET", ts.URL, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("X-Test", "initial")
+		res, err := c.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		if want := []string{"initial", "initial", "initial"}; !slices.Equal(got, want) {
+			t.Errorf("withJar=%v: X-Test = %q, want %q", withJar, got, want)
+		}
 	}
 }
