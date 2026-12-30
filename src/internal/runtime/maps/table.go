@@ -260,8 +260,8 @@ func (t *table) getWithoutKey(typ *abi.MapType, hash uintptr, key unsafe.Pointer
 // PutSlot returns a pointer to the element slot where an inserted element
 // should be written, and ok if it returned a valid slot.
 //
-// PutSlot returns ok false if the table was split and the Map needs to find
-// the new table.
+// PutSlot returns ok false if the table was rehashed and the caller must
+// retry from the Map directory.
 //
 // hash must be the hash of key.
 func (t *table) PutSlot(typ *abi.MapType, m *Map, hash uintptr, key unsafe.Pointer) (unsafe.Pointer, bool) {
@@ -326,11 +326,6 @@ func (t *table) PutSlot(typ *abi.MapType, m *Map, hash uintptr, key unsafe.Point
 			g = firstDeletedGroup
 			i = firstDeletedSlot
 			t.growthLeft++ // will be decremented below to become a no-op.
-		}
-
-		// If we have no space left, first try to remove some tombstones.
-		if t.growthLeft == 0 {
-			t.pruneTombstones(typ, m)
 		}
 
 		// If there is room left to grow, just insert the new entry.
@@ -1202,10 +1197,17 @@ func (it *Iter) Next() {
 	return
 }
 
-// Replaces the table with one larger table or two split tables to fit more
-// entries. Since the table is replaced, t is now stale and should not be
-// modified.
+// rehash recovers capacity from tombstones in place if possible, or otherwise
+// replaces the table with one larger table or two split tables to fit more
+// entries. Since the table may be replaced, callers must not access t after
+// rehash returns.
 func (t *table) rehash(typ *abi.MapType, m *Map) {
+	// Before growing, if there are lots of tombstones try to remove them.
+	t.pruneTombstones(typ, m)
+	if t.growthLeft > 0 {
+		return
+	}
+
 	// TODO(prattmic): SwissTables typically perform a "rehash in place"
 	// operation which recovers capacity consumed by tombstones without growing
 	// the table by reordering slots as necessary to maintain the probe

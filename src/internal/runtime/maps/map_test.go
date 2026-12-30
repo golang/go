@@ -9,6 +9,8 @@ import (
 	"internal/abi"
 	"internal/runtime/maps"
 	"math"
+	"reflect"
+	"strconv"
 	"testing"
 	"unsafe"
 )
@@ -944,6 +946,68 @@ func TestTableGroupCount(t *testing.T) {
 	})
 }
 
+func testTombstoneGrow[K comparable, V any](t *testing.T, tableSize, initialElems, iters int, makeKey func(int) K, checkAllocs bool) {
+	capacity := tableSize * 7 / 8
+	maxGrowths := 1
+	if initialElems == capacity {
+		maxGrowths = 2
+	}
+	maxGroups := uint64(tableSize/abi.MapGroupSlots) << maxGrowths
+
+	var gotTables int
+	var gotGroups uint64
+	run := func() {
+		// Fill the map with elements.
+		m := escape(make(map[K]V, capacity))
+		mm := *(**maps.Map)(unsafe.Pointer(&m))
+		var zero V
+		for i := range initialElems {
+			m[makeKey(i)] = zero
+		}
+
+		// This is the heart of our test.
+		// Loop over the map repeatedly, deleting a key then adding a not-yet-seen key
+		// while keeping the map at a ~constant number of elements (+/-1).
+		nextKey := initialElems
+		for range iters {
+			for k := range m {
+				delete(m, k)
+				break
+			}
+			m[makeKey(nextKey)] = zero
+			nextKey++
+			if len(m) != initialElems {
+				t.Fatal("len(m) should remain constant")
+			}
+		}
+
+		gotTables = mm.TableCount()
+		gotGroups = mm.GroupCount()
+	}
+
+	if checkAllocs {
+		allocs := testing.AllocsPerRun(1, run)
+
+		// The make has 4 allocs (map, directory, table, groups).
+		// Each growth has 2 allocs (table, groups).
+		// We allow two growths if we start full, 1 otherwise.
+		// Fail (somewhat arbitrarily) if there are more than that.
+		allowed := float64(4 + maxGrowths*2)
+		if allocs > allowed {
+			t.Fatalf("got %v allocations, allowed %v", allocs, allowed)
+		}
+	} else {
+		run()
+	}
+
+	if gotTables > 1 {
+		t.Fatalf("got %d tables, want at most 1", gotTables)
+	}
+	if gotGroups > maxGroups {
+		t.Fatalf("got %d groups, allowed at most %d", gotGroups, maxGroups)
+	}
+}
+
 func TestTombstoneGrow(t *testing.T) {
 	tableSizes := []int{16, 32, 64, 128, 256}
 	for _, tableSize := range tableSizes {
@@ -959,43 +1023,199 @@ func TestTombstoneGrow(t *testing.T) {
 				initialElems = capacity
 			}
 			t.Run(fmt.Sprintf("tableSize=%d/elems=%d/load=%0.3f", tableSize, initialElems, float64(initialElems)/float64(tableSize)), func(t *testing.T) {
-				allocs := testing.AllocsPerRun(1, func() {
-					// Fill the map with elements.
-					m := make(map[int]int, capacity)
-					for i := range initialElems {
-						m[i] = i
-					}
+				testTombstoneGrow[int, int](t, tableSize, initialElems, 100000, func(i int) int { return i }, true)
+			})
+		}
+	}
+}
 
-					// This is the heart of our test.
-					// Loop over the map repeatedly, deleting a key then adding a not-yet-seen key
-					// while keeping the map at a ~constant number of elements (+/-1).
-					nextKey := initialElems
-					for range 100000 {
+// TestTombstoneGrowTypes checks that tombstone pruning prevents unbounded
+// growth across all mapassign dispatch paths, indirect key/elem layouts,
+// NaN keys, reflect.Value.SetMapIndex, and direct Map.Put calls.
+func TestTombstoneGrowTypes(t *testing.T) {
+	const (
+		tableSize = 64
+		capacity  = tableSize * 7 / 8
+		iters     = 10000
+	)
+	loads := []struct {
+		name         string
+		initialElems int
+	}{
+		{"mid", capacity / 2},
+		{"high", capacity},
+	}
+
+	type ptrStructKey struct {
+		p *int
+		n int
+	}
+
+	totalKeys := capacity + iters
+	backing := make([]int, totalKeys)
+	strKeys := make([]string, totalKeys)
+	for i := range strKeys {
+		strKeys[i] = strconv.Itoa(i)
+	}
+
+	for _, load := range loads {
+		initialElems := load.initialElems
+		maxGrowths := 1
+		if initialElems == capacity {
+			maxGrowths = 2
+		}
+		maxGroups := uint64(tableSize/abi.MapGroupSlots) << maxGrowths
+
+		t.Run(load.name, func(t *testing.T) {
+			t.Run("uint32", func(t *testing.T) {
+				testTombstoneGrow[uint32, int](t, tableSize, initialElems, iters, func(i int) uint32 {
+					return uint32(i)
+				}, true)
+			})
+			t.Run("uint64", func(t *testing.T) {
+				testTombstoneGrow[uint64, int](t, tableSize, initialElems, iters, func(i int) uint64 {
+					return uint64(i)
+				}, true)
+			})
+			t.Run("ptr", func(t *testing.T) {
+				testTombstoneGrow[*int, int](t, tableSize, initialElems, iters, func(i int) *int {
+					return &backing[i]
+				}, true)
+			})
+			t.Run("string", func(t *testing.T) {
+				testTombstoneGrow[string, int](t, tableSize, initialElems, iters, func(i int) string {
+					return strKeys[i]
+				}, true)
+			})
+			t.Run("array16", func(t *testing.T) {
+				testTombstoneGrow[[16]byte, int](t, tableSize, initialElems, iters, func(i int) [16]byte {
+					return [16]byte{byte(i), byte(i >> 8), byte(i >> 16), byte(i >> 24)}
+				}, true)
+			})
+			t.Run("ptrStruct", func(t *testing.T) {
+				testTombstoneGrow[ptrStructKey, int](t, tableSize, initialElems, iters, func(i int) ptrStructKey {
+					return ptrStructKey{p: &backing[i], n: i}
+				}, true)
+			})
+			t.Run("float64_NaN", func(t *testing.T) {
+				const nanKeys = 4
+				var gotTables, gotNaNs int
+				var gotGroups uint64
+				allocs := testing.AllocsPerRun(1, func() {
+					m := escape(make(map[float64]int, capacity))
+					mm := *(**maps.Map)(unsafe.Pointer(&m))
+					for range nanKeys {
+						m[math.NaN()] = -1
+					}
+					for i := range initialElems - nanKeys {
+						m[float64(i)] = i
+					}
+					nextKey := initialElems - nanKeys
+					for range iters {
 						for k := range m {
+							if k != k {
+								continue // NaN keys cannot be deleted by value.
+							}
 							delete(m, k)
 							break
 						}
-						m[nextKey] = nextKey
+						m[float64(nextKey)] = nextKey
 						nextKey++
 						if len(m) != initialElems {
 							t.Fatal("len(m) should remain constant")
 						}
 					}
+					gotTables = mm.TableCount()
+					gotGroups = mm.GroupCount()
+					gotNaNs = 0
+					for k := range m {
+						if k != k {
+							gotNaNs++
+						}
+					}
 				})
-
-				// The make has 4 allocs (map, directory, table, groups).
-				// Each growth has 2 allocs (table, groups).
-				// We allow two growths if we start full, 1 otherwise.
-				// Fail (somewhat arbitrarily) if there are more than that.
-				allowed := float64(4 + 1*2)
-				if initialElems == capacity {
-					allowed += 2
-				}
+				allowed := float64(4 + maxGrowths*2)
 				if allocs > allowed {
 					t.Fatalf("got %v allocations, allowed %v", allocs, allowed)
 				}
+				if gotTables > 1 {
+					t.Fatalf("got %d tables, want at most 1", gotTables)
+				}
+				if gotGroups > maxGroups {
+					t.Fatalf("got %d groups, allowed at most %d", gotGroups, maxGroups)
+				}
+				if gotNaNs != nanKeys {
+					t.Fatalf("got %d NaN keys, want %d", gotNaNs, nanKeys)
+				}
 			})
-		}
+			t.Run("indirectKey", func(t *testing.T) {
+				testTombstoneGrow[[256]byte, int](t, tableSize, initialElems, iters, func(i int) [256]byte {
+					return [256]byte{byte(i), byte(i >> 8), byte(i >> 16), byte(i >> 24)}
+				}, false)
+			})
+			t.Run("indirectElem", func(t *testing.T) {
+				testTombstoneGrow[int, [256]byte](t, tableSize, initialElems, iters, func(i int) int {
+					return i
+				}, false)
+			})
+			t.Run("reflect", func(t *testing.T) {
+				m := escape(make(map[int]int, capacity))
+				mm := *(**maps.Map)(unsafe.Pointer(&m))
+				rv := reflect.ValueOf(m)
+				for i := range initialElems {
+					rv.SetMapIndex(reflect.ValueOf(i), reflect.ValueOf(i))
+				}
+				nextKey := initialElems
+				for range iters {
+					for k := range m {
+						rv.SetMapIndex(reflect.ValueOf(k), reflect.Value{})
+						break
+					}
+					rv.SetMapIndex(reflect.ValueOf(nextKey), reflect.ValueOf(nextKey))
+					nextKey++
+					if len(m) != initialElems {
+						t.Fatal("len(m) should remain constant")
+					}
+				}
+				if got := mm.TableCount(); got > 1 {
+					t.Fatalf("got %d tables, want at most 1", got)
+				}
+				if got := mm.GroupCount(); got > maxGroups {
+					t.Fatalf("got %d groups, allowed at most %d", got, maxGroups)
+				}
+			})
+			t.Run("MapPut", func(t *testing.T) {
+				m, typ := maps.NewTestMap[[16]byte, int](uintptr(capacity))
+				makeKey := func(i int) [16]byte {
+					return [16]byte{byte(i), byte(i >> 8), byte(i >> 16), byte(i >> 24)}
+				}
+				for i := range initialElems {
+					k, v := makeKey(i), i
+					m.Put(typ, unsafe.Pointer(&k), unsafe.Pointer(&v))
+				}
+				nextKey := initialElems
+				for range iters {
+					var it maps.Iter
+					it.Init(typ, m)
+					it.Next()
+					k := *(*[16]byte)(it.Key())
+					m.Delete(typ, unsafe.Pointer(&k))
+
+					nk, nv := makeKey(nextKey), nextKey
+					m.Put(typ, unsafe.Pointer(&nk), unsafe.Pointer(&nv))
+					nextKey++
+					if int(m.Used()) != initialElems {
+						t.Fatal("m.Used() should remain constant")
+					}
+				}
+				if got := m.TableCount(); got > 1 {
+					t.Fatalf("got %d tables, want at most 1", got)
+				}
+				if got := m.GroupCount(); got > maxGroups {
+					t.Fatalf("got %d groups, allowed at most %d", got, maxGroups)
+				}
+			})
+		})
 	}
 }
 
