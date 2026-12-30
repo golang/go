@@ -1510,3 +1510,19 @@ func TestHTMLAutoClose(t *testing.T) {
 		}
 	}
 }
+
+func BenchmarkEscapeText(b *testing.B) {
+	for _, bm := range []struct{ name, text string }{
+		{"Plain", strings.Repeat("The quick brown fox jumps over the lazy dog. ", 20)},
+		{"Markup", strings.Repeat(`<a href="x?b=1&c=2">'y'</a>`+"\n", 20)},
+		{"NonASCII", strings.Repeat("Però più città, perché 東京. ", 20)},
+	} {
+		b.Run(bm.name, func(b *testing.B) {
+			s := []byte(bm.text)
+			b.SetBytes(int64(len(s)))
+			for b.Loop() {
+				EscapeText(io.Discard, s)
+			}
+		})
+	}
+}
