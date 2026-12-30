@@ -12,6 +12,7 @@ import (
 	"internal/runtime/sys"
 	"io"
 	"iter"
+	"math"
 	"reflect"
 	"strings"
 	"sync"
@@ -1313,6 +1314,15 @@ var cmpTests = []cmpTest{
 	{"gt .Uthree .NegOne", "true", true},
 	{"ge .NegOne .Uthree", "false", true},
 	{"ge .Uthree .NegOne", "true", true},
+	{"eq .NaN .NaN", "false", true},
+	{"ne .NaN .NaN", "true", true},
+	{"lt .NaN 1.5", "false", true},
+	{"le .NaN 1.5", "false", true},
+	{"gt .NaN 1.5", "false", true},
+	{"ge .NaN 1.5", "false", true},
+	{"gt 1.5 .NaN", "false", true},
+	{"ge 1.5 .NaN", "false", true},
+	{"ge .NaN .NaN", "false", true},
 	{"eq (index `x` 0) 'x'", "true", true}, // The example that triggered this rule.
 	{"eq (index `x` 0) 'y'", "false", true},
 	{"eq .V1 .V2", "true", true},
@@ -1345,6 +1355,7 @@ func TestComparison(t *testing.T) {
 	var cmpStruct = struct {
 		Uthree, Ufour    uint
 		NegOne, Three    int
+		NaN              float64
 		Ptr, NilPtr      *int
 		NonNilMap        map[int]int
 		Map              map[int]int
@@ -1355,6 +1366,7 @@ func TestComparison(t *testing.T) {
 		Ufour:     4,
 		NegOne:    -1,
 		Three:     3,
+		NaN:       math.NaN(),
 		Ptr:       new(int),
 		NonNilMap: make(map[int]int),
 		Iface1:    b,
