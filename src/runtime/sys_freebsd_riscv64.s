@@ -10,6 +10,7 @@
 #include "go_asm.h"
 #include "go_tls.h"
 #include "textflag.h"
+#include "cgo/abi_riscv64.h"
 
 #define CLOCK_REALTIME		0
 #define CLOCK_MONOTONIC		4
@@ -261,6 +262,19 @@ ok:
 	MOVW	A0, ret+24(FP)
 	RET
 
+// Call the function stored in _cgo_sigaction using the GCC calling convention.
+TEXT runtime·callCgoSigaction(SB),NOSPLIT,$0
+	MOV	sig+0(FP), A0
+	MOV	new+8(FP), A1
+	MOV	old+16(FP), A2
+	MOV	_cgo_sigaction(SB), T1
+	MOV	X2, X9		// save SP in X9 (callee-saved in C ABI)
+	ANDI	$~15, X2	// align SP to 16 bytes per C ABI
+	JALR	RA, T1
+	MOV	X9, X2
+	MOVW	A0, ret+24(FP)
+	RET
+
 // func sigfwd(fn uintptr, sig uint32, info *siginfo, ctx unsafe.Pointer)
 TEXT runtime·sigfwd(SB),NOSPLIT,$0-32
 	MOVW	sig+8(FP), A0
@@ -271,10 +285,15 @@ TEXT runtime·sigfwd(SB),NOSPLIT,$0-32
 	RET
 
 // func sigtramp(signo, ureg, ctxt unsafe.Pointer)
-TEXT runtime·sigtramp(SB),NOSPLIT,$64
+TEXT runtime·sigtramp(SB),NOSPLIT|TOPFRAME,$224
 	MOVW	A0, 8(X2)
 	MOV	A1, 16(X2)
 	MOV	A2, 24(X2)
+
+	// Save callee-saved C registers, since the caller may be a C signal
+	// handler. When using cgo, it is always libthr's.
+	SAVE_GPR((8*4))
+	SAVE_FPR((8*16))
 
 	// this might be called in external code context,
 	// where g is not set.
@@ -284,6 +303,10 @@ TEXT runtime·sigtramp(SB),NOSPLIT,$64
 ok:
 	MOV	$runtime·sigtrampgo(SB), A0
 	JALR	RA, A0
+
+	// Restore callee-saved registers.
+	RESTORE_GPR((8*4))
+	RESTORE_FPR((8*16))
 	RET
 
 // func mmap(addr uintptr, n uintptr, prot int, flags int, fd int, off int64) (ret uintptr, err error)

@@ -5100,12 +5100,26 @@ func (ab *AsmBuf) doasm(ctxt *obj.Link, cursym *obj.LSym, p *obj.Prog) {
 								})
 								ab.PutInt32(0)
 
+								var add int64 = 2
+								if ctxt.Headtype == objabi.Hfreebsd {
+									// The above needs two relocations on the same
+									// field, which LLD does not support. Emit
+									//     leal gotpc(dst), dst
+									//     movl g@gotntpoff(dst), dst
+									// instead. The 2 is the distance from the PC
+									// in dst to the relocated field.
+									// The linker emits both relocations for the
+									// R_TLS_IE, see elfreloc1 in cmd/link/internal/x86.
+									ab.Put2(0x8D, byte(2<<6|reg[dst]|(reg[dst]<<3)))
+									ab.PutInt32(2)
+									add = 0
+								}
 								ab.Put2(0x8B, byte(2<<6|reg[dst]|(reg[dst]<<3)))
 								cursym.AddRel(ctxt, obj.Reloc{
 									Type: objabi.R_TLS_IE,
 									Off:  int32(p.Pc + int64(ab.Len())),
 									Siz:  4,
-									Add:  2,
+									Add:  add,
 								})
 								ab.PutInt32(0)
 							} else {
@@ -5430,8 +5444,15 @@ func (ab *AsmBuf) asmins(ctxt *obj.Link, cursym *obj.LSym, p *obj.Prog) {
 			}
 		}
 		if r.Type == objabi.R_GOTPCREL && ctxt.Arch.Family == sys.I386 {
-			// On 386, R_GOTPCREL makes the same assumptions as R_PCREL.
-			r.Add += int64(r.Off) - p.Pc + int64(r.Siz)
+			if ctxt.Headtype == objabi.Hfreebsd {
+				// The base register holds the address of the GOT,
+				// see rewriteToPcrel. Only compensate for the linker
+				// treating the addend as relative to the end of the field.
+				r.Add += int64(r.Siz)
+			} else {
+				// On 386, R_GOTPCREL makes the same assumptions as R_PCREL.
+				r.Add += int64(r.Off) - p.Pc + int64(r.Siz)
+			}
 		}
 
 	}

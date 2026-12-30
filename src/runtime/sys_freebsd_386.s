@@ -100,13 +100,16 @@ DATA exitStack<>+0x04(SB)/4, $0
 
 // func exitThread(wait *atomic.Uint32)
 TEXT runtime·exitThread(SB),NOSPLIT,$0-4
+	// Get the address of the fake stack while still having a real one:
+	// in position-independent code, this instruction becomes a call.
+	MOVL	$exitStack<>(SB), BX
 	MOVL	wait+0(FP), AX
 	// We're done using the stack.
 	MOVL	$0, (AX)
 	// thr_exit takes a single pointer argument, which it expects
 	// on the stack. We want to pass 0, so switch over to a fake
 	// stack of 0s. It won't write to the stack.
-	MOVL	$exitStack<>(SB), SP
+	MOVL	BX, SP
 	MOVL	$SYS_thr_exit, AX
 	INT	$0x80
 	MOVL	$0xf1, 0xf1  // crash
@@ -270,6 +273,25 @@ TEXT runtime·asmSigaction(SB),NOSPLIT,$-4
 	MOVL	AX, ret+12(FP)
 	RET
 
+// Call the function stored in _cgo_sigaction using the GCC calling convention.
+TEXT runtime·callCgoSigaction(SB),NOSPLIT,$0-16
+	MOVL	_cgo_sigaction(SB), AX
+	MOVL	sig+0(FP), BX
+	MOVL	new+4(FP), CX
+	MOVL	old+8(FP), DX
+	MOVL	SP, SI		// align stack to call C function
+	SUBL	$32, SP
+	ANDL	$~15, SP
+	MOVL	BX, 0(SP)
+	MOVL	CX, 4(SP)
+	MOVL	DX, 8(SP)
+	MOVL	SI, 12(SP)
+	CALL	AX
+	MOVL	12(SP), BX
+	MOVL	BX, SP
+	MOVL	AX, ret+12(FP)
+	RET
+
 TEXT runtime·sigfwd(SB),NOSPLIT,$12-16
 	MOVL	fn+0(FP), AX
 	MOVL	sig+4(FP), BX
@@ -287,24 +309,31 @@ TEXT runtime·sigfwd(SB),NOSPLIT,$12-16
 	MOVL	AX, SP
 	RET
 
-// Called by OS using C ABI.
-TEXT runtime·sigtramp(SB),NOSPLIT|TOPFRAME,$12
+// Called using C ABI, by the kernel's signal trampoline or, when using cgo,
+// by libthr's signal handler. Return to the caller rather than invoking
+// sigreturn from here: libthr has work left to do after the handler.
+TEXT runtime·sigtramp(SB),NOSPLIT|TOPFRAME,$28
 	NOP	SP	// tell vet SP changed - stop checking offsets
-	MOVL	16(SP), BX	// signo
+	// Save callee-saved C registers, since the caller may be a C signal handler.
+	MOVL	BX, bx-4(SP)
+	MOVL	BP, bp-8(SP)
+	MOVL	SI, si-12(SP)
+	MOVL	DI, di-16(SP)
+	// We don't save mxcsr or the x87 control word because sigtrampgo doesn't
+	// modify them.
+
+	MOVL	(28+4)(SP), BX	// signo
 	MOVL	BX, 0(SP)
-	MOVL	20(SP), BX // info
+	MOVL	(28+8)(SP), BX	// info
 	MOVL	BX, 4(SP)
-	MOVL	24(SP), BX // context
+	MOVL	(28+12)(SP), BX	// context
 	MOVL	BX, 8(SP)
 	CALL	runtime·sigtrampgo(SB)
 
-	// call sigreturn
-	MOVL	24(SP), AX	// context
-	MOVL	$0, 0(SP)	// syscall gap
-	MOVL	AX, 4(SP)
-	MOVL	$SYS_sigreturn, AX
-	INT	$0x80
-	MOVL	$0xf1, 0xf1  // crash
+	MOVL	di-16(SP), DI
+	MOVL	si-12(SP), SI
+	MOVL	bp-8(SP), BP
+	MOVL	bx-4(SP), BX
 	RET
 
 TEXT runtime·sigaltstack(SB),NOSPLIT,$0

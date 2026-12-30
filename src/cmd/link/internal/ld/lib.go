@@ -860,7 +860,9 @@ func (ctxt *Link) linksetup() {
 	// The Android Q linker started to complain about underalignment of the our TLS
 	// section. We don't actually use the section on android, so don't
 	// generate it.
-	if buildcfg.GOOS != "android" {
+	// On FreeBSD, only 386 and amd64 use it. Do not generate it for the others:
+	// there is little static TLS space for libraries loaded at run time.
+	if buildcfg.GOOS != "android" && (ctxt.HeadType != objabi.Hfreebsd || ctxt.Arch.InFamily(sys.I386, sys.AMD64)) {
 		tlsg := ctxt.loader.LookupOrCreateSym("runtime.tlsg", 0)
 		sb := ctxt.loader.MakeSymbolUpdater(tlsg)
 

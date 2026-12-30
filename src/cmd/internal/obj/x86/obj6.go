@@ -55,6 +55,8 @@ func CanUse1InsnTLS(ctxt *obj.Link) bool {
 			objabi.Hplan9,
 			objabi.Hwindows:
 			return false
+		case objabi.Hfreebsd:
+			return !ctxt.Flag_shared
 		}
 
 		return true
@@ -651,7 +653,22 @@ func rewriteToPcrel(ctxt *obj.Link, p *obj.Prog, newprog obj.ProgAlloc) {
 	}
 	q := obj.Appendp(p, newprog)
 	q.RegTo2 = 1
-	r := obj.Appendp(q, newprog)
+	last := q
+	if ctxt.Headtype == objabi.Hfreebsd && p.From.Name == obj.NAME_GOTREF {
+		// Turn the PC into the address of the GOT with an instruction of
+		// its own. Doing both at once needs two relocations on the same
+		// field, which LLD does not support.
+		last = obj.Appendp(q, newprog)
+		last.RegTo2 = 1
+		last.As = ALEAL
+		last.From.Type = obj.TYPE_MEM
+		last.From.Name = obj.NAME_STATIC
+		last.From.Sym = ctxt.Lookup("_GLOBAL_OFFSET_TABLE_")
+		last.From.Reg = dst
+		last.To.Type = obj.TYPE_REG
+		last.To.Reg = dst
+	}
+	r := obj.Appendp(last, newprog)
 	r.RegTo2 = 1
 	q.As = obj.ACALL
 	thunkname := "__x86.get_pc_thunk." + strings.ToLower(rconv(int(dst)))

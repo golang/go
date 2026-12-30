@@ -2,11 +2,11 @@
 // Use of this source code is governed by a BSD-style
 // license that can be found in the LICENSE file.
 
-//go:build (linux && !386 && !amd64 && !arm64 && !loong64 && !ppc64 && !ppc64le && !riscv64) || (freebsd && !amd64)
+//go:build linux && !386 && !amd64 && !arm64 && !loong64 && !ppc64 && !ppc64le && !riscv64
 
 package runtime
 
-// This version is used on Linux and FreeBSD systems on which we don't
+// This version is used on Linux systems on which we don't
 // use cgo to call the C version of sigaction.
 
 //go:nosplit

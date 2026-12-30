@@ -314,10 +314,30 @@ func adddynrel(target *ld.Target, ldr *loader.Loader, syms *ld.ArchSyms, s loade
 }
 
 func elfreloc1(ctxt *ld.Link, out *ld.OutBuf, ldr *loader.Loader, s loader.Sym, r loader.ExtReloc, ri int, sectoff int64) bool {
-	out.Write32(uint32(sectoff))
-
 	elfsym := ld.ElfSymForReloc(ctxt, r.Xsym)
 	siz := r.Size
+
+	if ctxt.HeadType == objabi.Hfreebsd && siz == 4 {
+		// LLD does not support multiple relocations on the same field.
+		// The assembler uses a separate instruction to add the address
+		// of the GOT.
+		switch r.Type {
+		case objabi.R_GOTPCREL:
+			out.Write32(uint32(sectoff))
+			out.Write32(uint32(elf.R_386_GOT32) | uint32(elfsym)<<8)
+			return true
+		case objabi.R_TLS_IE:
+			// The preceding instruction is LEAL gotpc(reg), reg,
+			// its field is 6 bytes earlier.
+			out.Write32(uint32(sectoff - 6))
+			out.Write32(uint32(elf.R_386_GOTPC))
+			out.Write32(uint32(sectoff))
+			out.Write32(uint32(elf.R_386_TLS_GOTIE) | uint32(elfsym)<<8)
+			return true
+		}
+	}
+
+	out.Write32(uint32(sectoff))
 	switch r.Type {
 	default:
 		return false
