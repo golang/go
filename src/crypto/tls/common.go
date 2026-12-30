@@ -310,6 +310,8 @@ type ConnectionState struct {
 
 	// OCSPResponse is a stapled Online Certificate Status Protocol (OCSP)
 	// response provided by the peer for the leaf certificate, if any.
+	// With default certificate verification, clients validate this response
+	// if the leaf certificate requires the status_request TLS feature (RFC 7633).
 	OCSPResponse []byte
 
 	// TLSUnique contains the "tls-unique" channel binding value (see RFC 5929,
