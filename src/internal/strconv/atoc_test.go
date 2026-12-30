@@ -44,6 +44,8 @@ func TestParseComplex(t *testing.T) {
 		{"3+", 0, ErrSyntax},
 		{"3+5", 0, ErrSyntax},
 		{"3+5+5i", 0, ErrSyntax},
+		{"3+-5i", 0, ErrSyntax},
+		{"3+-Infi", 0, ErrSyntax},
 
 		// Parentheses
 		{"()", 0, ErrSyntax},

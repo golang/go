@@ -57,7 +57,7 @@ func ParseComplex(s string, bitSize int) (complex128, error) {
 	case '+':
 		// Consume the '+' to avoid an error if we have "+NaNi", but
 		// do this only if we don't have a "++" (don't hide that error).
-		if len(s) > 1 && s[1] != '+' {
+		if len(s) > 1 && s[1] != '+' && s[1] != '-' {
 			s = s[1:]
 		}
 	case '-':
