@@ -603,6 +603,12 @@ func parseExtKeyUsageExtension(der cryptobyte.String) ([]ExtKeyUsage, []asn1.Obj
 	return extKeyUsages, unknownUsages, nil
 }
 
+// DER encodings of id-qt-cps and id-qt-unotice (RFC 5280, 4.2.1.4).
+var (
+	oidQTCPS        = []byte{0x2b, 0x06, 0x01, 0x05, 0x05, 0x07, 0x02, 0x01}
+	oidQTUserNotice = []byte{0x2b, 0x06, 0x01, 0x05, 0x05, 0x07, 0x02, 0x02}
+)
+
 func parseCertificatePoliciesExtension(der cryptobyte.String) ([]OID, error) {
 	var oids []OID
 	seenOIDs := map[string]bool{}
@@ -628,6 +634,40 @@ func parseCertificatePoliciesExtension(der cryptobyte.String) ([]OID, error) {
 			return nil, errors.New("x509: invalid certificate policies")
 		}
 		oids = append(oids, oid)
+
+		// RFC 5280 requires that a critical certificatePolicies extension be
+		// interpreted including its qualifiers, or else rejected. Validate the
+		// qualifier syntax for the standard qualifier types rather than silently
+		// ignoring the rest of PolicyInformation.
+		var qualifiers cryptobyte.String
+		if !cp.ReadOptionalASN1(&qualifiers, nil, cryptobyte_asn1.SEQUENCE) {
+			return nil, errors.New("x509: invalid certificate policies")
+		}
+		for !qualifiers.Empty() {
+			var pqi cryptobyte.String
+			var qualifierOID, qualifier cryptobyte.String
+			var tag cryptobyte_asn1.Tag
+			if !qualifiers.ReadASN1(&pqi, cryptobyte_asn1.SEQUENCE) ||
+				!pqi.ReadASN1(&qualifierOID, cryptobyte_asn1.OBJECT_IDENTIFIER) ||
+				!pqi.ReadAnyASN1(&qualifier, &tag) || !pqi.Empty() {
+				return nil, errors.New("x509: invalid certificate policies")
+			}
+			switch {
+			case bytes.Equal(qualifierOID, oidQTCPS):
+				// CPSuri ::= IA5String
+				if tag != cryptobyte_asn1.IA5String {
+					return nil, errors.New("x509: invalid cps policy qualifier")
+				}
+			case bytes.Equal(qualifierOID, oidQTUserNotice):
+				// UserNotice ::= SEQUENCE
+				if tag != cryptobyte_asn1.SEQUENCE {
+					return nil, errors.New("x509: invalid user notice policy qualifier")
+				}
+			}
+		}
+		if !cp.Empty() {
+			return nil, errors.New("x509: invalid certificate policies")
+		}
 	}
 	return oids, nil
 }
