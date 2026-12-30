@@ -1,0 +1,11 @@
+Written by hand.
+Major version 2 of a gopkg.in module.
+
+-- .mod --
+module gopkg.in/majorupdate.v2
+-- .info --
+{"Version":"v2.0.0"}
+-- go.mod --
+module gopkg.in/majorupdate.v2
+-- p.go --
+package majorupdate

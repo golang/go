@@ -12,6 +12,8 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 
 	"cmd/go/internal/base"
 	"cmd/go/internal/cfg"
@@ -23,6 +25,7 @@ import (
 	"cmd/go/internal/search"
 
 	"golang.org/x/mod/module"
+	"golang.org/x/mod/semver"
 )
 
 var (
@@ -131,12 +134,14 @@ func ModuleInfo(ld *Loader, ctx context.Context, path string) *modinfo.ModulePub
 }
 
 // addUpdate fills in m.Update if an updated version is available.
-func addUpdate(ld *Loader, ctx context.Context, m *modinfo.ModulePublic) {
+// The query is "upgrade" for the latest release or "patch" for the latest
+// patch release.
+func addUpdate(ld *Loader, ctx context.Context, m *modinfo.ModulePublic, query string) {
 	if m.Version == "" {
 		return
 	}
 
-	info, err := Query(ld, ctx, m.Path, "upgrade", m.Version, ld.CheckAllowed)
+	info, err := Query(ld, ctx, m.Path, query, m.Version, ld.CheckAllowed)
 	if _, ok := errors.AsType[*NoMatchingVersionError](err); ok ||
 		errors.Is(err, fs.ErrNotExist) ||
 		errors.Is(err, ErrDisallowed) {
@@ -166,6 +171,73 @@ func addUpdate(ld *Loader, ctx context.Context, m *modinfo.ModulePublic) {
 			Time:    &info.Time,
 		}
 	}
+}
+
+// addMajorUpdate fills in m.MajorUpdate if a newer major version of the module
+// is available. Each major version from v2 on is a separate module, whose path
+// ends in a major version suffix (path/v2, path/v3, and so on, or path.v2,
+// path.v3 for gopkg.in paths). addMajorUpdate looks up the latest version of
+// each successive major version, stopping at the first one that does not
+// exist, and reports the last one found.
+//
+// addMajorUpdate must run after addUpdate, because an update to a
+// +incompatible version can raise the major version to start from.
+func addMajorUpdate(ld *Loader, ctx context.Context, m *modinfo.ModulePublic) {
+	if m.Version == "" {
+		return
+	}
+	prefix, pathMajor, ok := module.SplitPathVersion(m.Path)
+	if !ok || strings.HasSuffix(pathMajor, "-unstable") {
+		return
+	}
+	gopkgin := strings.HasPrefix(m.Path, "gopkg.in/")
+
+	major := versionMajor(m.Version)
+	if m.Update != nil {
+		major = max(major, versionMajor(m.Update.Version))
+	}
+	next := major + 1
+	if !gopkgin {
+		// Paths without a suffix hold both v0 and v1.
+		next = max(next, 2)
+	}
+
+	for n := next; ; n++ {
+		var path string
+		if gopkgin {
+			path = fmt.Sprintf("%s.v%d", prefix, n)
+		} else {
+			path = fmt.Sprintf("%s/v%d", prefix, n)
+		}
+		info, err := Query(ld, ctx, path, "latest", "", ld.CheckAllowed)
+		if _, ok := errors.AsType[*NoMatchingVersionError](err); ok ||
+			errors.Is(err, fs.ErrNotExist) ||
+			errors.Is(err, ErrDisallowed) {
+			// There is no such major version, or all of its versions are
+			// excluded or retracted. As in addUpdate, report other errors.
+			return
+		} else if err != nil {
+			if m.Error == nil {
+				m.Error = &modinfo.ModuleError{Err: err.Error()}
+			}
+			return
+		}
+		m.MajorUpdate = &modinfo.ModulePublic{
+			Path:    path,
+			Version: info.Version,
+			Time:    &info.Time,
+		}
+	}
+}
+
+// versionMajor returns the major version number of the semantic version v,
+// or 0 if v is not a valid semantic version.
+func versionMajor(v string) int {
+	n, err := strconv.Atoi(strings.TrimPrefix(semver.Major(v), "v"))
+	if err != nil {
+		return 0
+	}
+	return n
 }
 
 // mergeOrigin returns the union of data from two origins,

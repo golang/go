@@ -1035,25 +1035,26 @@
 // applied to a Go struct, but now a Module struct:
 //
 //	type Module struct {
-//	    Path       string        // module path
-//	    Query      string        // version query corresponding to this version
-//	    Version    string        // module version
-//	    Versions   []string      // available module versions
-//	    Replace    *Module       // replaced by this module
-//	    Time       *time.Time    // time version was created
-//	    Update     *Module       // available update (with -u)
-//	    Main       bool          // is this the main module?
-//	    Indirect   bool          // module is only indirectly needed by main module
-//	    Dir        string        // directory holding local copy of files, if any
-//	    GoMod      string        // path to go.mod file describing module, if any
-//	    GoVersion  string        // go version used in module
-//	    Retracted  []string      // retraction information, if any (with -retracted or -u)
-//	    Deprecated string        // deprecation message, if any (with -u)
-//	    Error      *ModuleError  // error loading module
-//	    Sum        string        // checksum for path, version (as in go.sum)
-//	    GoModSum   string        // checksum for go.mod (as in go.sum)
-//	    Origin     any           // provenance of module
-//	    Reuse      bool          // reuse of old module info is safe
+//	    Path        string        // module path
+//	    Query       string        // version query corresponding to this version
+//	    Version     string        // module version
+//	    Versions    []string      // available module versions
+//	    Replace     *Module       // replaced by this module
+//	    Time        *time.Time    // time version was created
+//	    Update      *Module       // available update (with -u)
+//	    MajorUpdate *Module       // latest version of the newest major version (with -u=major)
+//	    Main        bool          // is this the main module?
+//	    Indirect    bool          // module is only indirectly needed by main module
+//	    Dir         string        // directory holding local copy of files, if any
+//	    GoMod       string        // path to go.mod file describing module, if any
+//	    GoVersion   string        // go version used in module
+//	    Retracted   []string      // retraction information, if any (with -retracted or -u)
+//	    Deprecated  string        // deprecation message, if any (with -u)
+//	    Error       *ModuleError  // error loading module
+//	    Sum         string        // checksum for path, version (as in go.sum)
+//	    GoModSum    string        // checksum for go.mod (as in go.sum)
+//	    Origin      any           // provenance of module
+//	    Reuse       bool          // reuse of old module info is safe
 //	}
 //
 //	type ModuleError struct {
@@ -1096,6 +1097,22 @@
 //	rsc.io/pdf v0.1.1 (retracted) [v0.1.2]
 //
 // (For tools, 'go list -m -u -json all' may be more convenient to parse.)
+//
+// The -u=patch flag is like -u, but the Update field describes the latest
+// patch release with the same major and minor version as the current one.
+//
+// The -u=major flag is like -u, but it also reports newer major versions.
+// From v2 on, each major version of a module is a separate module whose path
+// ends in the major version, such as rsc.io/quote/v3 for rsc.io/quote.
+// When a newer major version is available, list -u=major sets the Module's
+// MajorUpdate field to the latest version of the newest one, found by looking
+// up each following major version until one does not exist. The String method
+// formats it in brackets after any Update, with its module path.
+// For example, 'go list -m -u=major all' might print:
+//
+//	my/main/module
+//	rsc.io/quote v1.5.1 [v1.5.2] [rsc.io/quote/v4 v4.0.1]
+//	gopkg.in/yaml.v2 v2.4.0 [gopkg.in/yaml.v3 v3.0.1]
 //
 // The -versions flag causes list to set the Module's Versions field
 // to a list of all known versions of that module, ordered according
