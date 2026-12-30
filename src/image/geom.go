@@ -132,21 +132,25 @@ func (r Rectangle) Sub(p Point) Rectangle {
 // of r's dimensions is less than 2*n then an empty rectangle near the center
 // of r will be returned.
 func (r Rectangle) Inset(n int) Rectangle {
-	if r.Dx() < 2*n {
-		r.Min.X = (r.Min.X + r.Max.X) / 2
-		r.Max.X = r.Min.X
-	} else {
-		r.Min.X += n
-		r.Max.X -= n
-	}
-	if r.Dy() < 2*n {
-		r.Min.Y = (r.Min.Y + r.Max.Y) / 2
-		r.Max.Y = r.Min.Y
-	} else {
-		r.Min.Y += n
-		r.Max.Y -= n
-	}
+	r.Min.X, r.Max.X = inset(r.Min.X, r.Max.X, n)
+	r.Min.Y, r.Max.Y = inset(r.Min.Y, r.Max.Y, n)
 	return r
+}
+
+// inset returns lo+n and hi-n, unless hi-lo < 2*n, in which case it returns
+// (lo+hi)/2 twice. It evaluates hi-lo < 2*n and (lo+hi)/2 without overflow.
+func inset(lo, hi, n int) (int, int) {
+	// halfLen is (hi-lo)/2, rounded down.
+	halfLen := hi>>1 - lo>>1 - (lo &^ hi & 1)
+	if halfLen >= n {
+		return lo + n, hi - n
+	}
+	// mid is (lo+hi)/2, rounded toward zero like Go's integer division.
+	mid := lo&hi + (lo^hi)>>1
+	if mid < 0 && (lo^hi)&1 != 0 {
+		mid++
+	}
+	return mid, mid
 }
 
 // Intersect returns the largest rectangle contained by both r and s. If the

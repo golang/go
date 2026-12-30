@@ -6,8 +6,34 @@ package image
 
 import (
 	"fmt"
+	"math"
 	"testing"
 )
+
+func TestRectangleInset(t *testing.T) {
+	const m = math.MinInt/2 - 1
+	tests := []struct {
+		r    Rectangle
+		n    int
+		want Rectangle
+	}{
+		{Rect(0, 0, 10, 10), 2, Rect(2, 2, 8, 8)},
+		{Rect(0, 0, 10, 10), -2, Rect(-2, -2, 12, 12)},
+		{Rect(0, 0, 10, 4), 3, Rect(3, 2, 7, 2)},
+		{Rect(-3, -3, 0, 0), 2, Rect(-1, -1, -1, -1)},
+		// Cases where Max-Min, Min+Max or 2*n overflow.
+		{Rect(math.MinInt, 0, math.MaxInt, 1), 1, Rect(math.MinInt+1, 0, math.MaxInt-1, 0)},
+		{Rect(math.MaxInt-2, math.MinInt, math.MaxInt, math.MinInt+2), 2,
+			Rect(math.MaxInt-1, math.MinInt+1, math.MaxInt-1, math.MinInt+1)},
+		{Rect(0, 0, 1, 1), math.MaxInt, Rect(0, 0, 0, 0)},
+		{Rect(0, 0, 1, 1), m, Rect(m, m, 1-m, 1-m)},
+	}
+	for _, tt := range tests {
+		if got := tt.r.Inset(tt.n); got != tt.want {
+			t.Errorf("%v.Inset(%d) = %v, want %v", tt.r, tt.n, got, tt.want)
+		}
+	}
+}
 
 func TestRectangle(t *testing.T) {
 	// in checks that every point in f is in g.
