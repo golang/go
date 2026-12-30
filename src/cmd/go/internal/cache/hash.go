@@ -153,7 +153,11 @@ func FileHash(file string) ([HashSize]byte, error) {
 		}
 		return [HashSize]byte{}, err
 	}
-	_, err = io.Copy(h, f)
+	// Hashing the inputs to a cached build can read thousands of files.
+	// Reuse the copy buffer, hiding File.WriteTo so CopyBuffer uses it.
+	buf := hashFileBuf.Get().(*[32 * 1024]byte)
+	_, err = io.CopyBuffer(h, struct{ io.Reader }{f}, buf[:])
+	hashFileBuf.Put(buf)
 	f.Close()
 	if err != nil {
 		if debugHash {
@@ -169,6 +173,8 @@ func FileHash(file string) ([HashSize]byte, error) {
 	SetFileHash(file, out)
 	return out, nil
 }
+
+var hashFileBuf = sync.Pool{New: func() any { return new([32 * 1024]byte) }}
 
 // SetFileHash sets the hash returned by FileHash for file.
 func SetFileHash(file string, sum [HashSize]byte) {
