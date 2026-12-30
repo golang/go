@@ -13,6 +13,29 @@ import (
 	"time"
 )
 
+func TestKeepAliveIntervalAndCount(t *testing.T) {
+	// Exercise the fallback for Solaris before 11.4 on any Solaris version.
+	// With idle and at least one other field negative, no socket is needed.
+	for _, tt := range []struct {
+		interval time.Duration
+		count    int
+		want     error
+	}{
+		{-1, 10, syscall.ENOPROTOOPT},
+		{-1, 0, syscall.ENOPROTOOPT},
+		{-time.Millisecond, 10, syscall.ENOPROTOOPT},
+		{time.Second, -1, syscall.ENOPROTOOPT},
+		{0, -1, syscall.ENOPROTOOPT},
+		{-1, -1, nil},
+		{-time.Second, -2, nil},
+	} {
+		err := setKeepAliveIdleAndIntervalAndCount(nil, -1, tt.interval, tt.count)
+		if err != tt.want {
+			t.Errorf("interval %v, count %d: got %v, want %v", tt.interval, tt.count, err, tt.want)
+		}
+	}
+}
+
 func getCurrentKeepAliveSettings(fd fdType) (cfg KeepAliveConfig, err error) {
 	tcpKeepAlive, err := syscall.GetsockoptInt(fd, syscall.SOL_SOCKET, syscall.SO_KEEPALIVE)
 	if err != nil {
@@ -102,11 +125,11 @@ func verifyKeepAliveSettings(t *testing.T, fd fdType, oldCfg, cfg KeepAliveConfi
 			tcpKeepAliveAbortThreshold = cfg.Interval * time.Duration(cfg.Count)
 		}
 	} else {
-		cfg.Interval = cfg.Interval * time.Duration(cfg.Count)
-		// Either Interval or Count is set to a negative value, TCP_KEEPALIVE_ABORT_THRESHOLD
-		// will remain the default value, so use the old Interval for the subsequent test.
-		if cfg.Interval == -1 || cfg.Count == -1 {
+		// A negative interval or count leaves the abort threshold unchanged.
+		if cfg.Interval < 0 || cfg.Count < 0 {
 			cfg.Interval = oldCfg.Interval
+		} else {
+			cfg.Interval *= time.Duration(cfg.Count)
 		}
 		cfg.Count = 1
 		tcpKeepAliveAbortThreshold = cfg.Interval
