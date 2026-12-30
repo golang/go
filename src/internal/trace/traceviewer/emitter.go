@@ -67,6 +67,9 @@ func ViewerDataTraceConsumer(w io.Writer, startIdx, endIdx int64) TraceConsumer 
 			allFrames[k] = v
 		},
 		Flush: func() {
+			if written == 0 {
+				io.WriteString(w, `"traceEvents": [`)
+			}
 			io.WriteString(w, `], "stackFrames":`)
 			enc.Encode(requiredFrames)
 			io.WriteString(w, `}`)
