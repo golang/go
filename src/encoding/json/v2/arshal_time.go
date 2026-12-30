@@ -219,6 +219,9 @@ func makeTimeUnmarshaler(fncs *unmarshaler, t reflect.Type) *unmarshaler {
 				val = jsonwire.UnquoteMayCopy(val, flags.IsVerbatim())
 				if err := u.unmarshal(val); err != nil {
 					if uo.Flags.Get(jsonflags.ReportErrorsWithLegacySemantics) {
+						// For historical reasons, v1 used the UnmarshalJSON method,
+						// which sets the zero time when parsing fails.
+						*tt = time.Time{}
 						return err // unlike marshal, never wrapped
 					}
 					return newUnmarshalErrorAfter(dec, t, err)
