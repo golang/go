@@ -189,3 +189,19 @@ func TestBenchmarkBLoopStop(t *T) {
 		t.Errorf("want N == 0, got %d", bRet.N)
 	}
 }
+
+func TestPredictNOverflow(t *T) {
+	// goalns*prevIters overflows int64 when -benchtime is large and the
+	// benchmark has run many iterations. predictN used to wrap around and
+	// return last+1, causing benchmarks to scale one iteration at a time.
+	// See https://go.dev/issue/75488.
+	const (
+		goalns    = int64(30 * time.Second)
+		prevIters = int64(500_000_000)
+		prevns    = int64(10 * time.Second)
+		last      = prevIters
+	)
+	if got, want := predictN(goalns, prevIters, prevns, last), maxBenchPredictIters; got != want {
+		t.Errorf("predictN(%d, %d, %d, %d) = %d, want %d", goalns, prevIters, prevns, last, got, want)
+	}
+}
