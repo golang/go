@@ -191,46 +191,9 @@ TEXT runtime·sigtramp(SB),NOSPLIT|TOPFRAME,$176
 	// where g is not set.
 	BL	runtime·load_g(SB)
 
-#ifdef GOOS_ios
-	MOVD	RSP, R6
-	CMP	$0, g
-	BEQ	nog
-	// iOS always use the main stack to run the signal handler.
-	// We need to switch to gsignal ourselves.
-	MOVD	g_m(g), R11
-	MOVD	m_gsignal(R11), R5
-	MOVD	(g_stack+stack_hi)(R5), R6
-
-nog:
-	// Restore arguments.
-	MOVW	(8*1)(RSP), R0
-	MOVD	(8*2)(RSP), R1
-	MOVD	(8*3)(RSP), R2
-
-	// Reserve space for args and the stack pointer on the
-	// gsignal stack.
-	SUB	$48, R6
-	// Save stack pointer.
-	MOVD	RSP, R4
-	MOVD	R4, (8*4)(R6)
-	// Switch to gsignal stack.
-	MOVD	R6, RSP
-
-	// Save arguments.
-	MOVW	R0, (8*1)(RSP)
-	MOVD	R1, (8*2)(RSP)
-	MOVD	R2, (8*3)(RSP)
-#endif
-
 	// Call sigtrampgo.
 	MOVD	$runtime·sigtrampgo(SB), R11
 	BL	(R11)
-
-#ifdef GOOS_ios
-	// Switch to old stack.
-	MOVD	(8*4)(RSP), R5
-	MOVD	R5, RSP
-#endif
 
 	// Restore callee-save registers.
 	RESTORE_R19_TO_R28(8*4)
@@ -417,19 +380,11 @@ noerr:
 	RET
 
 TEXT runtime·sigaltstack_trampoline(SB),NOSPLIT,$0
-#ifdef GOOS_ios
-	// sigaltstack on iOS is not supported and will always
-	// run the signal handler on the main stack, so our sigtramp has
-	// to do the stack switch ourselves.
-	MOVW	$43, R0
-	BL	libc_exit(SB)
-#else
 	MOVD	8(R0), R1		// arg 2 old
 	MOVD	0(R0), R0		// arg 1 new
 	CALL	libc_sigaltstack(SB)
 	CBZ	R0, 2(PC)
 	BL	notok<>(SB)
-#endif
 	RET
 
 // Thread related functions

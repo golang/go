@@ -70,9 +70,9 @@ functions to make sure that this limit cannot be violated.
 const (
 	// stackSystem is a number of additional bytes to add
 	// to each stack below the usual guard area for OS-specific
-	// purposes like signal handling. Used on Windows, Plan 9,
-	// and iOS because they do not use a separate stack.
-	stackSystem = goos.IsWindows*4096 + goos.IsPlan9*512 + goos.IsIos*goarch.IsArm64*1024
+	// purposes like signal handling. Used on Windows and Plan 9
+	// because they do not use a separate stack.
+	stackSystem = goos.IsWindows*4096 + goos.IsPlan9*512
 
 	// The minimum size of stack used by Go code
 	stackMin = 2048
