@@ -589,6 +589,13 @@ func parseExtKeyUsageExtension(der cryptobyte.String) ([]ExtKeyUsage, []asn1.Obj
 	if !der.Empty() {
 		return nil, nil, errors.New("x509: trailing data after extended key usages")
 	}
+	// RFC 5280, 4.2.1.12: ExtKeyUsageSyntax ::= SEQUENCE SIZE (1..MAX) OF KeyPurposeId
+	//
+	// An empty list must not be confused with a missing extension, which allows
+	// any usage.
+	if seq.Empty() {
+		return nil, nil, errors.New("x509: empty extended key usages")
+	}
 	for !seq.Empty() {
 		var eku asn1.ObjectIdentifier
 		if !seq.ReadASN1ObjectIdentifier(&eku) {

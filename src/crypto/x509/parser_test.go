@@ -397,6 +397,27 @@ func TestParseCertificateExtensionTrailingData(t *testing.T) {
 	}
 }
 
+func TestParseCertificateEmptyExtKeyUsage(t *testing.T) {
+	k, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmpl := &Certificate{
+		ExtraExtensions: []pkix.Extension{{
+			Id:    asn1.ObjectIdentifier{2, 5, 29, 37},
+			Value: []byte{0x30, 0x00},
+		}},
+	}
+	der, err := CreateCertificate(rand.Reader, tmpl, tmpl, &k.PublicKey, k)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "x509: empty extended key usages"
+	if _, err := ParseCertificate(der); err == nil || err.Error() != want {
+		t.Errorf("ParseCertificate() = %v, want %q", err, want)
+	}
+}
+
 func TestDomainNameValid(t *testing.T) {
 	for _, tc := range []struct {
 		name       string
