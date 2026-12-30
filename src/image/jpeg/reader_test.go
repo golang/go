@@ -590,6 +590,40 @@ func TestBadRestartMarker(t *testing.T) {
 	}
 }
 
+// TestDecodeRestartNonInterleaved checks that a restart interval in a
+// non-interleaved scan (every AC scan of a progressive image, and any
+// single-component scan) is honored for a subsampled component. The restart
+// interval counts data blocks there, not MCUs (ITU T.81 section A.2.2), so a
+// 4:2:0 image whose luma blocks are 2x2 within each MCU must still find the
+// restart markers at the right offsets. Adding restart markers must not change
+// the decoded pixels, so the image decodes identically with and without them.
+// See https://go.dev/issue/84217.
+func TestDecodeRestartNonInterleaved(t *testing.T) {
+	const base = "../testdata/jpeg-restart-420.progressive"
+	m0, err := decodeFile(base + ".jpeg")
+	if err != nil {
+		t.Fatalf("%s.jpeg: %v", base, err)
+	}
+	m1, err := decodeFile(base + ".restart.jpeg")
+	if err != nil {
+		t.Fatalf("%s.restart.jpeg: %v", base, err)
+	}
+	if m0.Bounds() != m1.Bounds() {
+		t.Fatalf("bounds differ: %v and %v", m0.Bounds(), m1.Bounds())
+	}
+	y0 := m0.(*image.YCbCr)
+	y1 := m1.(*image.YCbCr)
+	if err := check(y0.Bounds(), y0.Y, y1.Y, y0.YStride, y1.YStride); err != nil {
+		t.Errorf("Y: %v", err)
+	}
+	if err := check(y0.Bounds(), y0.Cb, y1.Cb, y0.CStride, y1.CStride); err != nil {
+		t.Errorf("Cb: %v", err)
+	}
+	if err := check(y0.Bounds(), y0.Cr, y1.Cr, y0.CStride, y1.CStride); err != nil {
+		t.Errorf("Cr: %v", err)
+	}
+}
+
 // TestDecodeFlexSubsampling tests that decoding images with non-standard
 // (flex) subsampling ratios works correctly.
 func TestDecodeFlexSubsampling(t *testing.T) {
