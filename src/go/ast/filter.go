@@ -70,6 +70,10 @@ func fieldName(x Expr) *Ident {
 		}
 	case *StarExpr:
 		return fieldName(t.X)
+	case *IndexExpr:
+		return fieldName(t.X)
+	case *IndexListExpr:
+		return fieldName(t.X)
 	}
 	return nil
 }

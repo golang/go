@@ -83,3 +83,89 @@ func TestFilterDuplicates(t *testing.T) {
 		t.Errorf("incorrect output:\n%s", output)
 	}
 }
+
+func TestFilterEmbeddedType(t *testing.T) {
+	tests := []struct {
+		field string
+		name  string
+	}{
+		// Non-generic embedded types.
+		{"Plain", "Plain"},
+		{"*pkg.Plain", "Plain"},
+		{"plain", "plain"},
+
+		// Instantiated types with one type argument.
+		{"Box[int]", "Box"},
+		{"Box[List[int]]", "Box"},
+		{"*Box[hidden]", "Box"},
+		{"pkg.Box[int]", "Box"},
+		{"*pkg.Box[int]", "Box"},
+
+		// Instantiated types with multiple type arguments.
+		{"Pair[int, string]", "Pair"},
+		{"*Pair[int, string]", "Pair"},
+		{"pkg.Pair[int, string]", "Pair"},
+		{"*pkg.Pair[int, string]", "Pair"},
+
+		// Unexported instantiated types.
+		{"box[int]", "box"},
+		{"*pkg.pair[int, string]", "pair"},
+		{"*pkg.hidden[int]", "hidden"},
+	}
+	modes := []string{"FileExports", "PackageExports", "FilterFile", "FilterDecl"}
+
+	for _, test := range tests {
+		for _, mode := range modes {
+			t.Run(test.field+"/"+mode, func(t *testing.T) {
+				// Parse a fresh struct because each filter modifies the AST in place.
+				src := "package p; type S struct { " + test.field + " }"
+				file, err := parser.ParseFile(token.NewFileSet(), "", src, parser.SkipObjectResolution)
+				if err != nil {
+					t.Fatal(err)
+				}
+
+				// Save the original field so we can check that it is preserved.
+				decl := file.Decls[0].(*ast.GenDecl)
+				spec := decl.Specs[0].(*ast.TypeSpec)
+				st := spec.Type.(*ast.StructType)
+				field := st.Fields.List[0]
+
+				// Export filters keep S because it is exported. The custom filter
+				// only matches the embedded field name, so S depends on that field.
+				filter := func(name string) bool { return name == test.name && ast.IsExported(name) }
+				wantField := ast.IsExported(test.name)
+				wantDeclaration := wantField
+				var gotDeclaration bool
+				switch mode {
+				case "FileExports":
+					gotDeclaration = ast.FileExports(file)
+					wantDeclaration = true
+				case "PackageExports":
+					pkg := &ast.Package{Files: map[string]*ast.File{"": file}}
+					gotDeclaration = ast.PackageExports(pkg)
+					wantDeclaration = true
+				case "FilterFile":
+					gotDeclaration = ast.FilterFile(file, filter)
+				case "FilterDecl":
+					gotDeclaration = ast.FilterDecl(decl, filter)
+				}
+				if gotDeclaration != wantDeclaration {
+					t.Errorf("%s returned %t, want %t", mode, gotDeclaration, wantDeclaration)
+				}
+
+				// Check the remaining fields and whether the struct was marked incomplete.
+				fields := st.Fields.List
+				if wantField {
+					if len(fields) != 1 || fields[0] != field {
+						t.Error("embedded field was removed or changed")
+					}
+				} else if len(fields) != 0 {
+					t.Error("embedded field was not removed")
+				}
+				if got, want := st.Incomplete, !wantField; got != want {
+					t.Errorf("Incomplete = %t, want %t", got, want)
+				}
+			})
+		}
+	}
+}
