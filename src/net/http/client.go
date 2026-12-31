@@ -995,7 +995,7 @@ func (b *cancelTimerBody) Read(p []byte) (n int, err error) {
 		return n, err
 	}
 	if b.reqDidTimeout() {
-		err = &timeoutError{err.Error() + " (Client.Timeout or context cancellation while reading body)"}
+		err = &timeoutError{err.Error() + " (Client.Timeout exceeded while reading body)"}
 	}
 	return n, err
 }
