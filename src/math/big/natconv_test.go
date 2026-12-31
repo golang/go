@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"math/bits"
+	"math/rand"
 	"strings"
 	"testing"
 )
@@ -372,6 +373,82 @@ func BenchmarkScan(b *testing.B) {
 
 				for i := 0; i < b.N; i++ {
 					z.scan(bytes.NewReader(s), base, false)
+				}
+			})
+		}
+	}
+}
+
+func TestScanLarge(t *testing.T) {
+	rnd := rand.New(rand.NewSource(1))
+	for _, base := range []int{3, 8, 10, 36, 62} {
+		bn, n := maxPow(Word(base))
+		for _, words := range []int{
+			1, scanLeafSize - 1, scanLeafSize, scanLeafSize + 1,
+			2*scanLeafSize - 1, 2 * scanLeafSize, 2*scanLeafSize + 1,
+			3*scanLeafSize + 7, 8*scanLeafSize + 1,
+		} {
+			for _, extra := range []int{0, 1, n - 1} {
+				for _, kind := range []string{"random", "max", "sparse", "zeros"} {
+					s := make([]byte, words*n+extra)
+					for i := range s {
+						switch {
+						case kind == "random":
+							s[i] = digits[rnd.Intn(base)]
+						case kind == "max":
+							s[i] = digits[base-1]
+						case kind == "sparse" && i == 0:
+							s[i] = '1'
+						default:
+							s[i] = '0'
+						}
+					}
+					if kind == "zeros" {
+						s[len(s)-1] = '1' // only leading zeros
+					}
+
+					// Compute the expected value one group of digits at a time.
+					var want nat
+					for rest := s; len(rest) > 0; {
+						g := rest[:min(n, len(rest))]
+						rest = rest[len(g):]
+						var d Word
+						for _, c := range g {
+							d = d*Word(base) + Word(strings.IndexByte(digits, c))
+						}
+						mul := bn
+						if len(g) < n {
+							mul = pow(Word(base), len(g))
+						}
+						want = want.mulAddWW(want, mul, d)
+					}
+
+					got, _, count, err := nat(nil).scan(bytes.NewReader(s), base, false)
+					if err != nil {
+						t.Fatalf("base %d, %d %s digits: %v", base, len(s), kind, err)
+					}
+					if count != len(s) {
+						t.Errorf("base %d, %d %s digits: got count %d", base, len(s), kind, count)
+					}
+					if got.cmp(want) != 0 {
+						t.Errorf("base %d, %d %s digits: wrong value", base, len(s), kind)
+					}
+				}
+			}
+		}
+	}
+}
+
+func BenchmarkScanLeafSize(b *testing.B) {
+	defer func(size int) { scanLeafSize = size }(scanLeafSize)
+	for _, n := range []int{1000, 10000, 100000, 1000000} {
+		s := bytes.Repeat([]byte("9876543210"), n/10)
+		for _, size := range []int{25, 50, 75, 100, 150, 200, 400} {
+			b.Run(fmt.Sprintf("%d/Leaf%d", n, size), func(b *testing.B) {
+				scanLeafSize = size
+				var z nat
+				for b.Loop() {
+					z, _, _, _ = z.scan(bytes.NewReader(s), 10, false)
 				}
 			})
 		}
