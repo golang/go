@@ -6125,3 +6125,38 @@ func protocols(protos ...string) *http.Protocols {
 
 //go:linkname transportFromH1Transport
 func transportFromH1Transport(tr *http.Transport) any
+
+// BenchmarkServerWriteData streams fixed-size writes on one HTTP/2 connection.
+// The peer's frame size determines whether the scheduler splits a write.
+func BenchmarkServerWriteData(b *testing.B) {
+	DisableGoroutineTracking(b)
+	for _, size := range []int{4, 16, 32, 64, 110, 256} {
+		b.Run(fmt.Sprintf("%dKiB", size), func(b *testing.B) {
+			data := make([]byte, size<<10)
+			ts := newTestServer(b, func(w http.ResponseWriter, r *http.Request) {
+				w.(http.Flusher).Flush()
+				for {
+					if _, err := w.Write(data); err != nil {
+						return
+					}
+				}
+			})
+			tr := newTransport(b)
+			tr.HTTP2.MaxReadFrameSize = 16 << 10
+			client := &http.Client{Transport: tr}
+			res, err := client.Get(ts.URL)
+			if err != nil {
+				b.Fatal(err)
+			}
+			defer res.Body.Close()
+			buf := make([]byte, len(data))
+			b.SetBytes(int64(len(data)))
+			b.ReportAllocs()
+			for b.Loop() {
+				if _, err := io.ReadFull(res.Body, buf); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
+}
