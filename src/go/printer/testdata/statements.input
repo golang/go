@@ -430,6 +430,39 @@ func _() {
 	switch x = {}; ((({} == x))) {}
 	switch x = (T{}); ((({} == x))) {}
 
+	// don't introduce parentheses around assigned or sent untyped composite
+	// literals - the result is not valid Go (go.dev/issue/84588)
+	if x <- {}; c {}
+	if x <- {1, 2}; c {}
+	if x <- {
+		a: T{},
+	}; c {}
+	if x = {
+		a: T{},
+	}; c {}
+	if x =
+	{}; c {}
+	if x, y = {}, {1}; c {}
+	if x, y = {},
+	{1}; c {}
+	if x, y = {}, x ==
+	{1}; c {}
+
+	for x <- {}; c; x <- {} {}
+	for x <- {{}}; c; x <- {
+		a: {},
+	} {}
+	for x =
+	{}; c; x = {
+		a: {},
+	} {}
+
+	switch x <- {}; c {}
+	switch x <- {}; y := x.(type) {}
+	switch x = {
+		a: {},
+	}; c {}
+
 	// leave parentheses - invalid composite literals accepted by the parser
 	if (f().T{}) {}
 	if (x == a[i].T{}) {}
