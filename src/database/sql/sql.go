@@ -1014,7 +1014,7 @@ func (db *DB) SetMaxIdleConns(n int) {
 	maxIdle := db.maxIdleConnsLocked()
 	if idleCount > maxIdle {
 		closing = db.freeConn[maxIdle:]
-		db.freeConn = db.freeConn[:maxIdle]
+		db.freeConn = db.freeConn[:maxIdle:maxIdle]
 	}
 	db.maxIdleClosed += int64(len(closing))
 	db.mu.Unlock()

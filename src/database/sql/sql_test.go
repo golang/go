@@ -2662,6 +2662,106 @@ func testMaxIdleConns(t *testing.T, db *DB) {
 	}
 }
 
+// blockingDriver is a driver whose connection id 3 blocks in Close
+// until the test closes release.
+type blockingDriver struct {
+	next      atomic.Int64
+	block     atomic.Int64
+	blocked   chan struct{}
+	blockOnce sync.Once
+	release   chan struct{}
+
+	mu          sync.Mutex
+	closedConns map[int64]bool
+}
+
+func (d *blockingDriver) Open(string) (driver.Conn, error) {
+	return &blockingConn{d: d, id: d.next.Add(1)}, nil
+}
+
+func (d *blockingDriver) Connect(context.Context) (driver.Conn, error) { return d.Open("") }
+func (d *blockingDriver) Driver() driver.Driver                        { return d }
+
+func (d *blockingDriver) isClosed(id int64) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.closedConns[id]
+}
+
+type blockingConn struct {
+	d  *blockingDriver
+	id int64
+}
+
+func (c *blockingConn) Prepare(string) (driver.Stmt, error) { return nil, driver.ErrSkip }
+func (c *blockingConn) Begin() (driver.Tx, error)           { return nil, driver.ErrSkip }
+func (c *blockingConn) Close() error {
+	if c.id == c.d.block.Load() {
+		c.d.blockOnce.Do(func() { close(c.d.blocked) })
+		<-c.d.release
+	}
+	c.d.mu.Lock()
+	c.d.closedConns[c.id] = true
+	c.d.mu.Unlock()
+	return nil
+}
+
+func TestSetMaxIdleConnsClosesEvictedConns(t *testing.T) {
+	drv := &blockingDriver{
+		blocked:     make(chan struct{}),
+		release:     make(chan struct{}),
+		closedConns: make(map[int64]bool),
+	}
+	db := OpenDB(drv)
+	defer db.Close()
+	db.SetMaxIdleConns(4)
+
+	cycle := func() {
+		var conns []*Conn
+		for range 4 {
+			c, err := db.Conn(context.Background())
+			if err != nil {
+				t.Fatal(err)
+			}
+			conns = append(conns, c)
+		}
+		for _, c := range conns {
+			if err := c.Close(); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	cycle()
+
+	// Evicting connections 3 and 4 closes connection 3 first, which blocks.
+	// Connections 2, 1, 5, and 6 are then returned to the pool while the
+	// eviction is still in progress.
+	drv.block.Store(3)
+	done := make(chan struct{})
+	go func() {
+		db.SetMaxIdleConns(2)
+		close(done)
+	}()
+	<-drv.blocked
+
+	db.SetMaxIdleConns(4)
+	cycle()
+
+	close(drv.release)
+	<-done
+
+	for id := int64(3); id <= 4; id++ {
+		if !drv.isClosed(id) {
+			t.Errorf("evicted connection %d was not closed", id)
+		}
+	}
+	for id := int64(5); id <= 6; id++ {
+		if drv.isClosed(id) {
+			t.Errorf("idle connection %d was closed", id)
+		}
+	}
+}
+
 func TestMaxOpenConns(t *testing.T) {
 	testDatabase(t, testMaxOpenConns)
 }
