@@ -418,6 +418,14 @@ func TestTypesInfo(t *testing.T) {
 		{`package r2; var _ func(int) = g[int]; func g[P any](P) {}`, `g`, `func[P any](P)`}, // go.dev/issues/60212
 		{`package r3; var _ func(int) = g[int]; func g[P any](P) {}`, `g[int]`, `func(int)`},
 		{`package r4; var _ func(int, string) = g; func g[P, Q any](P, Q) {}`, `g`, `func(int, string)`},
+
+		// go.dev/issue/84586
+		{`package r5; var _ = []func(int){g}; func g[P any](P) {}`, `g`, `func(int)`},
+		{`package r6; var _ = []func(int){t.m}; var t T; type T struct{}; func (T) m[P any](P) {}`, `t.m`, `func(int)`},
+		{`package r7; var _ = []func(T, int){T.m}; type T struct{}; func (T) m[P any](P) {}`, `T.m`, `func(r7.T, int)`},
+		{`package r8; var _ = struct{ f func(int) }{g}; func g[P any](P) {}`, `g`, `func(int)`},
+		{`package r9; var _ = map[int]func(int){0: g}; func g[P any](P) {}`, `g`, `func(int)`},
+		{`package r10; func _(c chan func(int)) { c <- g }; func g[P any](P) {}`, `g`, `func(int)`},
 		{`package r5; var _ func(int, string) = g[int]; func g[P, Q any](P, Q) {}`, `g`, `func[P, Q any](P, Q)`}, // go.dev/issues/60212
 		{`package r6; var _ func(int, string) = g[int]; func g[P, Q any](P, Q) {}`, `g[int]`, `func(int, string)`},
 
