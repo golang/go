@@ -70,7 +70,7 @@ func TestCompareBytes(t *testing.T) {
 	for i := 0; i <= 128; i++ {
 		lengths = append(lengths, i)
 	}
-	lengths = append(lengths, 256, 512, 1024, 1333, 4095, 4096, 4097)
+	lengths = append(lengths, 255, 256, 257, 319, 320, 321, 512, 1024, 1333, 4095, 4096, 4097)
 
 	if !testing.Short() {
 		lengths = append(lengths, 65535, 65536, 65537, 99999)
