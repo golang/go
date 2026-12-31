@@ -98,7 +98,7 @@ func (wr FrameWriteRequest) DataSize() int {
 	return 0
 }
 
-// Consume consumes min(n, available) bytes from this frame, where available
+// Consume consumes up to min(n, available) bytes from this frame, where available
 // is the number of flow control bytes available on the stream. Consume returns
 // 0, 1, or 2 frames, where the integer return value gives the number of frames
 // returned.
@@ -125,6 +125,12 @@ func (wr FrameWriteRequest) Consume(n int32) (FrameWriteRequest, FrameWriteReque
 	allowed := min(n, avail)
 	if wr.stream.sc.maxFrameSize < allowed {
 		allowed = wr.stream.sc.maxFrameSize
+		// A full 16 KiB DATA payload plus its header spills into a
+		// second TLS record. Leave room for the header only when
+		// the frame size already forces us to split this write.
+		if allowed == initialMaxFrameSize && wr.stream.sc.tlsState != nil && len(wd.p) > int(allowed) {
+			allowed -= frameHeaderLen
+		}
 	}
 	if allowed <= 0 {
 		return empty, empty, 0

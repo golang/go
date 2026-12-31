@@ -5,6 +5,7 @@
 package http2
 
 import (
+	"crypto/tls"
 	"fmt"
 	"math"
 	"reflect"
@@ -175,6 +176,46 @@ func TestFrameWriteRequestData(t *testing.T) {
 	}
 	if err := checkConsume(rest, math.MaxInt32, want); err != nil {
 		t.Errorf("Consume(remainder):\n%v", err)
+	}
+}
+
+func TestFrameWriteRequestDataTLS(t *testing.T) {
+	const size = initialMaxFrameSize
+	for _, tt := range []struct {
+		name                   string
+		tls                    bool
+		data                   int
+		maxFrame, window, want int32
+	}{
+		{"split", true, size + 1, size, 2 * size, size - frameHeaderLen},
+		{"exact", true, size, size, 2 * size, size},
+		{"plaintext", false, size + 1, size, 2 * size, size},
+		{"larger frame", true, 2*size + 1, 2 * size, 3 * size, 2 * size},
+		{"window limited", true, size + 1, size, size, size},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			sc := &serverConn{maxFrameSize: tt.maxFrame}
+			if tt.tls {
+				sc.tlsState = &tls.ConnectionState{}
+			}
+			st := &stream{id: 1, sc: sc}
+			st.flow.conn = &connOutflow{initial: tt.window, n: tt.window}
+			data := make([]byte, tt.data)
+			wr := FrameWriteRequest{&writeData{st.id, data, true}, st, make(chan error)}
+			want := []FrameWriteRequest{wr}
+			if int(tt.want) < len(data) {
+				want = []FrameWriteRequest{
+					{&writeData{st.id, data[:tt.want], false}, st, nil},
+					{&writeData{st.id, data[tt.want:], true}, st, wr.done},
+				}
+			}
+			if err := checkConsume(wr, math.MaxInt32, want); err != nil {
+				t.Fatal(err)
+			}
+			if got, ok := st.flow.available(); !ok || got != tt.window-tt.want {
+				t.Errorf("available window = %d, %v, want %d, true", got, ok, tt.window-tt.want)
+			}
+		})
 	}
 }
 
