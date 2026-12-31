@@ -279,7 +279,7 @@ func (p *printer) exprList(prev0 token.Pos, list []ast.Expr, depth int, mode exp
 			p.print(token.COLON, vtab)
 			p.expr(pair.Value)
 		} else {
-			p.expr0cc(x, depth, false)
+			p.value0cc(x, depth)
 		}
 
 		if size > 0 {
@@ -1299,6 +1299,18 @@ func (p *printer) expr0cc(x ast.Expr, depth int, cond bool) {
 	p.expr1(x.Pos(), x, token.LowestPrec, depth)
 }
 
+// value0cc is like expr0cc for a value x that is assigned or sent.
+// An untyped composite literal is never parenthesized: parentheses are not needed
+// after an assignment operator, comma, or arrow, and "x = ({})" is not valid because
+// the omitted type of {} cannot be inferred.
+func (p *printer) value0cc(x ast.Expr, depth int) {
+	if lit, _ := x.(*ast.CompositeLit); lit != nil && lit.Type == nil {
+		p.expr0(x, depth)
+		return
+	}
+	p.expr0cc(x, depth, false)
+}
+
 func (p *printer) expr(x ast.Expr) {
 	const depth = 1
 	p.expr1(x.Pos(), x, token.LowestPrec, depth)
@@ -1598,7 +1610,7 @@ func (p *printer) stmt(stmt ast.Stmt, nextIsRBrace bool) {
 		p.print(blank)
 		p.setPos(s.Arrow)
 		p.print(token.ARROW, blank)
-		p.expr0cc(s.Value, depth, false)
+		p.value0cc(s.Value, depth)
 
 	case *ast.IncDecStmt:
 		const depth = 1
