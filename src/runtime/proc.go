@@ -2533,6 +2533,12 @@ func needm(signal bool) {
 	asminit()
 	minit()
 
+	// A preemption signal sent to the thread that last used this M may
+	// have been dropped, because that thread had no g after dropm.
+	// Allow preemptM to signal this thread. This must follow minit,
+	// so that any later signal goes to the new procid.
+	mp.signalPending.Store(0)
+
 	// Emit a trace event for this dead -> syscall transition,
 	// but only if we're not in a signal handler.
 	//

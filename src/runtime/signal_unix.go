@@ -465,6 +465,12 @@ func sigtrampgo(sig uint32, info *siginfo, ctx unsafe.Pointer) {
 			if GOOS == "darwin" || GOOS == "ios" {
 				pendingPreemptSignals.Add(-1)
 			}
+			if gp != nil {
+				// The M stays bound to this thread and will run Go
+				// again, so acknowledge the signal.
+				gp.m.preemptGen.Add(1)
+				gp.m.signalPending.Store(0)
+			}
 			return
 		}
 		c.fixsigcode(sig)
