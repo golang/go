@@ -51,6 +51,10 @@ type State interface {
 // Formatter is implemented by any value that has a Format method.
 // The implementation controls how [State] and rune are interpreted,
 // and may call [Sprint] or [Fprint](f) etc. to generate its output.
+// To keep the default behavior for verbs it does not handle, a Format
+// method can call [Fprintf](f, [FormatString](f, verb), x), where x is
+// the value converted to a type that does not implement Formatter,
+// such as its underlying type.
 type Formatter interface {
 	Format(f State, verb rune)
 }
