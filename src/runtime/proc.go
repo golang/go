@@ -1831,6 +1831,19 @@ func startTheWorldWithSema(now int64, w worldStop) int64 {
 		injectglist(&list)
 		netpollAdjustWaiters(delta)
 	}
+	// A P can reach a stop holding mark work in its private gcWork, for example
+	// a mutator that took a buffer from the global list to satisfy a write
+	// barrier. Restarting may leave that P idle, where its work is neither
+	// visible to mark workers nor guaranteed to be reached by gcMarkDone, so
+	// the mark phase can stall. Publish the work before restarting.
+	if gcBlackenEnabled != 0 {
+		for _, pp := range allp {
+			if !pp.gcw.empty() {
+				pp.gcw.dispose()
+			}
+		}
+	}
+
 	lock(&sched.lock)
 
 	procs := gomaxprocs

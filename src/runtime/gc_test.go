@@ -806,6 +806,45 @@ func TestMyGenericFunc(t *testing.T) {
 	runtime.MyGenericFunc[int]()
 }
 
+// Test that restarting the world during the mark phase does not leave mark work
+// private to a P. Such a P may go idle, where no mark worker can see the work
+// and nothing is left to call gcMarkDone, so the GC never completes.
+func TestGCWorkPublishedAtStartTheWorld(t *testing.T) {
+	testenv.MustHaveParallelism(t)
+	if strings.Contains(os.Getenv("GODEBUG"), "gcstoptheworld") {
+		t.Skip("needs user goroutines to run during the mark phase")
+	}
+	defer runtime.GOMAXPROCS(runtime.GOMAXPROCS(2))
+	defer debug.SetGCPercent(debug.SetGCPercent(-1))
+
+	// Make sure there's no outstanding GC from a previous test.
+	runtime.GC()
+
+	// Large enough to be queued as an object rather than as part of a span.
+	obj := make([]*int, 128)
+
+	runtime.SetSpinBeforeRaggedBarrier(true)
+	done := make(chan struct{})
+	go func() {
+		runtime.GC()
+		close(done)
+	}()
+	for !runtime.GCMarkDoneSpinning() {
+		runtime.Gosched()
+	}
+	queued, private := runtime.GCWorkPrivateAfterSTW(unsafe.Pointer(unsafe.SliceData(obj)))
+	runtime.SetSpinBeforeRaggedBarrier(false)
+	<-done
+	runtime.KeepAlive(obj)
+
+	if !queued {
+		t.Fatal("failed to queue mark work during the mark phase")
+	}
+	if private {
+		t.Error("mark work still private to the P after the world restarted")
+	}
+}
+
 func TestWeakToStrongMarkTermination(t *testing.T) {
 	testenv.MustHaveParallelism(t)
 
