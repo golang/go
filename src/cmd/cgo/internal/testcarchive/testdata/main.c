@@ -12,7 +12,7 @@
 extern int install_handler();
 extern int check_handler();
 
-int main(void) {
+int main(int argc, char **argv) {
 	int32_t res;
 
 	int r1 = install_handler();
@@ -41,6 +41,16 @@ int main(void) {
 		return 2;
 	}
 
+	CheckArgs();
+
+	// C libraries may modify the argv strings in place, for example to
+	// change the process name shown by ps. os.Args must not alias those
+	// strings, or it would change along with them.
+	if (argc < 2) {
+		fprintf(stderr, "ERROR: expected at least one argument\n");
+		return 2;
+	}
+	memset(argv[1], 'x', strlen(argv[1]));
 	CheckArgs();
 
 	fprintf(stderr, "PASS\n");
