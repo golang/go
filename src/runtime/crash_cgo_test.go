@@ -973,6 +973,23 @@ func TestNeedmDeadlock(t *testing.T) {
 	}
 }
 
+// Test that a preemption signal received while a C thread is entering or
+// leaving Go does not prevent that thread from being preempted later.
+func TestCgoCallbackPreempt(t *testing.T) {
+	switch runtime.GOOS {
+	case "plan9", "windows":
+		t.Skipf("no signals on %s", runtime.GOOS)
+	}
+	if runtime.GOOS == "freebsd" && race.Enabled {
+		t.Skipf("race + cgo freebsd not supported. See https://go.dev/issue/73788.")
+	}
+	output := runTestProg(t, "testprogcgo", "CgoCallbackPreempt")
+	want := "OK\n"
+	if output != want {
+		t.Fatalf("want %s, got %s\n", want, output)
+	}
+}
+
 func TestCgoNoCallback(t *testing.T) {
 	if runtime.GOOS == "freebsd" && race.Enabled {
 		t.Skipf("race + cgo freebsd not supported. See https://go.dev/issue/73788.")
