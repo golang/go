@@ -1283,6 +1283,59 @@ func loadstore2(p, q *S1) {
 	q.a, q.b = a, b
 }
 
+// The loads are in different blocks. The combined load must be
+// after the second length check. See issue 84163.
+func loadstoreBlocks(p *[4]uint8, q []uint8, r *int, cond bool) {
+	if len(q) < 1 {
+		return
+	}
+	// amd64:-"MOVL"
+	// arm64:-"MOVWU"
+	x0 := q[0]
+	if len(q) >= 4 {
+		// amd64:"MOVL" -"MOVB"
+		// arm64:"MOVWU" -"MOVBU"
+		x1, x2, x3 := q[1], q[2], q[3]
+		*r = 1
+		if cond {
+			// amd64:"MOVL" -"MOVB"
+			// arm64:"MOVW" -"MOVB"
+			p[0], p[1], p[2], p[3] = x0, x1, x2, x3
+		}
+	}
+}
+
+// The loads are before a join and their use is after it.
+func loadJoin(b []byte, p *int, cond bool) uint32 {
+	_ = b[3]
+	// amd64:"MOVL" -"MOVBLZX"
+	// arm64:"MOVWU" -"MOVBU"
+	x0, x1, x2, x3 := b[0], b[1], b[2], b[3]
+	if cond {
+		*p = 1
+	} else {
+		*p = 2
+	}
+	// amd64:-"SHLL" -"ORL"
+	// arm64:-"ORR"
+	return uint32(x0) | uint32(x1)<<8 | uint32(x2)<<16 | uint32(x3)<<24
+}
+
+// Same for loads whose values are stored.
+func loadstoreJoin(p, q *[4]uint8, r *int, cond bool) {
+	// amd64:"MOVL" -"MOVB"
+	// arm64:"MOVWU" -"MOVBU"
+	x0, x1, x2, x3 := q[0], q[1], q[2], q[3]
+	if cond {
+		*r = 1
+	} else {
+		*r = 2
+	}
+	// amd64:"MOVL" -"MOVB"
+	// arm64:"MOVW" -"MOVB"
+	p[0], p[1], p[2], p[3] = x0, x1, x2, x3
+}
+
 func wideStore(p *[8]uint64) {
 	if p == nil {
 		return

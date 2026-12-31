@@ -227,54 +227,20 @@ func auxTo32F(i int64) float32 {
 	return truncate64Fto32F(math.Float64frombits(uint64(i)))
 }
 
-// mergePoint finds a block among a's blocks which dominates b and is itself
-// dominated by all of a's blocks. Returns nil if it can't find one.
-// Might return nil even if one does exist.
-func mergePoint(b *ssa.Block, a ...*ssa.Value) *ssa.Block {
-	// Walk backward from b looking for one of the a's blocks.
-
-	// Max distance
-	d := 100
-
-	for d > 0 {
-		for _, x := range a {
-			if b == x.Block {
-				goto found
-			}
-		}
-		if len(b.Preds) > 1 {
-			// Don't know which way to go back. Abort.
+// mergePoint returns the block among a's blocks which is dominated by all
+// of a's blocks. Returns nil if there isn't one.
+// If all of a dominate some use, there always is one.
+func mergePoint(a ...*ssa.Value) *ssa.Block {
+	sdom := a[0].Block.Func.Sdom()
+	b := a[0].Block
+	for _, x := range a[1:] {
+		if sdom.IsAncestorEq(b, x.Block) {
+			b = x.Block
+		} else if !sdom.IsAncestorEq(x.Block, b) {
 			return nil
 		}
-		b = b.Preds[0].B
-		d--
 	}
-	return nil // too far away
-found:
-	// At this point, r is the first value in a that we find by walking backwards.
-	// if we return anything, r will be it.
-	r := b
-
-	// Keep going, counting the other a's that we find. They must all dominate r.
-	na := 0
-	for d > 0 {
-		for _, x := range a {
-			if b == x.Block {
-				na++
-			}
-		}
-		if na == len(a) {
-			// Found all of a in a backwards walk. We can return r.
-			return r
-		}
-		if len(b.Preds) > 1 {
-			return nil
-		}
-		b = b.Preds[0].B
-		d--
-
-	}
-	return nil // too far away
+	return b
 }
 
 // encodes condition code and NZCV flags into result.
