@@ -1283,8 +1283,8 @@ func testClientTimeout(t *testing.T, mode testMode) {
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Errorf("ReadAll error = %q; expected some context.DeadlineExceeded", err)
 	}
-	if got := ne.Error(); !strings.Contains(got, "(Client.Timeout") {
-		t.Errorf("error string = %q; missing timeout substring", got)
+	if got, want := ne.Error(), "(Client.Timeout exceeded while reading body)"; !strings.Contains(got, want) {
+		t.Errorf("error string = %q; missing %q", got, want)
 	}
 }
 
