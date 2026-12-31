@@ -2013,11 +2013,36 @@ func (c *sizeCounter) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
+// simpleSize reports the raw printed size of an identifier or literal.
+// A line break in a raw string disqualifies it from column alignment.
+func simpleSize(n ast.Node, maxSize int) (int, bool) {
+	switch x := n.(type) {
+	case *ast.Ident:
+		return len(x.Name), true
+	case *ast.BasicLit:
+		if strings.ContainsAny(x.Value, "\n\f") {
+			return maxSize + 1, true
+		}
+		return len(x.Value), true
+	}
+	return 0, false
+}
+
 // nodeSize determines the size of n in chars after formatting.
 // The result is <= maxSize if the node fits on one line with at
 // most maxSize chars and the formatted output doesn't contain
 // any control chars. Otherwise, the result is > maxSize.
 func (p *printer) nodeSize(n ast.Node, maxSize int) (size int) {
+	if kv, ok := n.(*ast.KeyValueExpr); ok {
+		k, keyOK := simpleSize(kv.Key, maxSize)
+		v, valueOK := simpleSize(kv.Value, maxSize)
+		if keyOK && valueOK {
+			return k + len(": ") + v
+		}
+	} else if size, ok := simpleSize(n, maxSize); ok {
+		return size
+	}
+
 	// nodeSize invokes the printer, which may invoke nodeSize
 	// recursively. For deep composite literal nests, this can
 	// lead to an exponential algorithm. Remember previous
