@@ -76,9 +76,12 @@ func goargs() {
 	if GOOS == "windows" {
 		return
 	}
+	// Copy the arguments instead of aliasing argv. C libraries may modify
+	// the argv strings in place (for example, to change the process name
+	// shown by ps), and os.Args should not change with them.
 	argslice = make([]string, argc)
 	for i := int32(0); i < argc; i++ {
-		argslice[i] = gostringnocopy(argv_index(argv, i))
+		argslice[i] = gostring(argv_index(argv, i))
 	}
 }
 
