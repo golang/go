@@ -965,6 +965,13 @@ var gcDebugMarkDone struct {
 	// the ragged barrier.
 	spinAfterRaggedBarrier atomic.Bool
 
+	// spinBeforeRaggedBarrier forces gcMarkDone to spin before it acquires
+	// worldsema for the ragged barrier, holding the GC in the mark phase
+	// while still allowing the world to be stopped. spinning reports that
+	// gcMarkDone got there.
+	spinBeforeRaggedBarrier atomic.Bool
+	spinning                atomic.Bool
+
 	// restartedDueTo27993 indicates that we restarted mark termination
 	// due to the bug described in issue #27993.
 	//
@@ -1013,6 +1020,15 @@ top:
 
 	// forEachP needs worldsema to execute, and we'll need it to
 	// stop the world later, so acquire worldsema now.
+
+	// For debugging/testing.
+	for gcDebugMarkDone.spinBeforeRaggedBarrier.Load() {
+		gcDebugMarkDone.spinning.Store(true)
+		// Runtime code isn't async preemptible, so yield to let the
+		// world stop.
+		Gosched()
+	}
+
 	semacquire(&worldsema)
 
 	// Prevent weak->strong conversions from generating additional

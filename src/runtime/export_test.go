@@ -2030,6 +2030,42 @@ func SetSpinInGCMarkDone(spin bool) {
 	gcDebugMarkDone.spinAfterRaggedBarrier.Store(spin)
 }
 
+func SetSpinBeforeRaggedBarrier(spin bool) {
+	gcDebugMarkDone.spinning.Store(false)
+	gcDebugMarkDone.spinBeforeRaggedBarrier.Store(spin)
+}
+
+func GCMarkDoneSpinning() bool {
+	return gcDebugMarkDone.spinning.Load()
+}
+
+// GCWorkPrivateAfterSTW stops the world during the mark phase, queues obj in
+// the current P's private gcWork, as a write barrier flush could, and restarts
+// the world. It reports whether the work was queued, and whether it was still
+// private to the P afterwards. obj must point to the start of a heap object.
+func GCWorkPrivateAfterSTW(obj unsafe.Pointer) (queued, private bool) {
+	// Only look at the work buffers, which is where obj goes. gcWork.empty
+	// also counts spans already published for other Ps to steal.
+	buffered := func(gcw *gcWork) bool {
+		return gcw.wbuf1 != nil && (gcw.wbuf1.nobj != 0 || gcw.wbuf2.nobj != 0)
+	}
+	stw := stopTheWorld(stwForTestReadMemStatsSlow)
+	if gcphase == _GCmark {
+		systemstack(func() {
+			gcw := &getg().m.p.ptr().gcw
+			gcw.putObj(uintptr(obj))
+			queued = buffered(gcw)
+		})
+	}
+	// Stay on this P so that no mark worker can drain its gcWork before we
+	// look at it.
+	mp := acquirem()
+	startTheWorld(stw)
+	private = buffered(&mp.p.ptr().gcw)
+	releasem(mp)
+	return queued, private
+}
+
 func GCMarkDoneRestarted() bool {
 	// Only read this outside of the GC. If we're running during a GC, just report false.
 	mp := acquirem()
