@@ -792,6 +792,35 @@ func TestDialTCPDefaultKeepAlive(t *testing.T) {
 	}
 }
 
+func TestKeepAliveTime(t *testing.T) {
+	const week = 7 * 24 * time.Hour
+	const maxDuration = 1<<63 - 1
+	for _, tt := range []struct {
+		d, unit time.Duration
+		want    int
+	}{
+		{-time.Millisecond - 1, time.Millisecond, -1},
+		{-time.Millisecond, time.Millisecond, -1},
+		{-1, time.Millisecond, 0},
+		{0, time.Second, 0},
+		{1, time.Millisecond, 1},
+		{time.Second, time.Second, 1},
+		{time.Second + 1, time.Second, 2},
+		{time.Millisecond + 1, time.Millisecond, 2},
+		{week - time.Second, time.Second, 604799},
+		{week, time.Second, 604800},
+		{week + 1, time.Second, 604800},
+		{week + 1, time.Millisecond, 604800000},
+		{(1<<32 + 60) * time.Second, time.Second, 604800},
+		{maxDuration, time.Second, 604800},
+		{maxDuration, time.Millisecond, 604800000},
+	} {
+		if got := keepAliveTime(tt.d, tt.unit); got != tt.want {
+			t.Errorf("keepAliveTime(%v, %v) = %d, want %d", tt.d, tt.unit, got, tt.want)
+		}
+	}
+}
+
 func TestTCPListenAfterClose(t *testing.T) {
 	// Regression test for https://go.dev/issue/50216:
 	// after calling Close on a Listener, the fake net implementation would

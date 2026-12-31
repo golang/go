@@ -32,7 +32,7 @@ func setKeepAliveIdle(fd *netFD, d time.Duration) error {
 		return nil
 	}
 	// The kernel expects seconds so round to next highest second.
-	secs := int(roundDurationUp(d, time.Second))
+	secs := keepAliveTime(d, time.Second)
 	err := fd.pfd.SetsockoptInt(syscall.IPPROTO_TCP, sysTCP_KEEPIDLE, secs)
 	runtime.KeepAlive(fd)
 	return wrapSyscallError("setsockopt", err)
@@ -49,7 +49,7 @@ func setKeepAliveInterval(fd *netFD, d time.Duration) error {
 		return nil
 	}
 	// The kernel expects seconds so round to next highest second.
-	secs := int(roundDurationUp(d, time.Second))
+	secs := keepAliveTime(d, time.Second)
 	err := fd.pfd.SetsockoptInt(syscall.IPPROTO_TCP, sysTCP_KEEPINTVL, secs)
 	runtime.KeepAlive(fd)
 	return wrapSyscallError("setsockopt", err)
@@ -80,7 +80,7 @@ func setKeepAliveIdleAndIntervalAndCount(fd *netFD, idle, interval time.Duration
 	// The kernel expects milliseconds so round to next highest
 	// millisecond.
 	if idle > 0 {
-		msecs := int(roundDurationUp(idle, time.Millisecond))
+		msecs := keepAliveTime(idle, time.Millisecond)
 		err := fd.pfd.SetsockoptInt(syscall.IPPROTO_TCP, syscall.TCP_KEEPALIVE_THRESHOLD, msecs)
 		runtime.KeepAlive(fd)
 		if err != nil {
@@ -99,12 +99,9 @@ func setKeepAliveIdleAndIntervalAndCount(fd *netFD, idle, interval time.Duration
 	// with negative value for only one of them. On the other hand,
 	// setting both to negative values should pragmatically leave the
 	// TCP_KEEPALIVE_ABORT_THRESHOLD unchanged.
-	abortIdle := int(roundDurationUp(interval, time.Millisecond)) * count
+	abortIdle := keepAliveAbortTime(interval, count)
 	if abortIdle < 0 {
 		return syscall.ENOPROTOOPT
-	}
-	if interval < 0 && count < 0 {
-		abortIdle = -1
 	}
 
 	if abortIdle > 0 {
@@ -116,4 +113,22 @@ func setKeepAliveIdleAndIntervalAndCount(fd *netFD, idle, interval time.Duration
 	}
 
 	return nil
+}
+
+// keepAliveAbortTime returns the abort threshold in milliseconds for
+// Solaris before 11.4, zero to leave it unchanged, or -1 on error.
+func keepAliveAbortTime(interval time.Duration, count int) int {
+	const maxMillis = int(maxKeepAliveTime / time.Millisecond)
+	msecs := keepAliveTime(interval, time.Millisecond)
+	if msecs == 0 || count == 0 || msecs < 0 && count < 0 {
+		return 0
+	}
+	if msecs < 0 || count < 0 {
+		return -1
+	}
+	// Check the limit before multiplying to avoid overflow.
+	if count > maxMillis/msecs {
+		return maxMillis
+	}
+	return msecs * count
 }
