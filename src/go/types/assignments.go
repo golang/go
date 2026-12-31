@@ -94,9 +94,15 @@ func (check *Checker) assignment(x *operand, T Type, context string) {
 	// x.typ is typed
 
 	// A generic (non-instantiated) function value cannot be assigned to a variable.
+	typ := x.typ()
 	check.nonGeneric(newTarget(T, context), x)
 	if !x.isValid() {
 		return
+	}
+	if x.typ() != typ {
+		// x was instantiated with inferred type arguments:
+		// replace its recorded generic type (go.dev/issue/84586).
+		check.record(x)
 	}
 
 	// spec: "If a left-hand side is the blank identifier, any typed or
