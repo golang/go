@@ -1329,3 +1329,13 @@ func BenchmarkConsumeComment(b *testing.B) {
 		})
 	}
 }
+
+func BenchmarkParseAddressList(b *testing.B) {
+	const list = `"Bob Smith" <bob@example.com>, alice@example.org, Carol <carol@sub.example.net>`
+	b.ReportAllocs()
+	for b.Loop() {
+		if _, err := ParseAddressList(list); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
