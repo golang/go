@@ -340,6 +340,8 @@ func canonicalHost(host string) (string, error) {
 		if err != nil {
 			return "", err
 		}
+	} else if len(host) > 1 && host[0] == '[' && host[len(host)-1] == ']' {
+		host = host[1 : len(host)-1]
 	}
 	// Strip trailing dot from fully qualified domain names.
 	host = strings.TrimSuffix(host, ".")
