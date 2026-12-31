@@ -111,6 +111,8 @@ package slice
 // the length, which saves memory and copying cost.
 
 import (
+	"slices"
+
 	"cmd/compile/internal/base"
 	"cmd/compile/internal/escape"
 	"cmd/compile/internal/ir"
@@ -447,6 +449,15 @@ func analyze(fn *ir.Func) {
 		s.Opt = nil
 		if i.okUses != i.allUses {
 			// Some use of i.s that don't understand lurks. Give up.
+			continue
+		}
+		// If any append to s occurs inside the transition statement itself
+		// (for example, via an inlined call in the same return or assignment),
+		// prepending move2heap to i.transition.PtrInit() would run move2heap
+		// before that append, leaving the new backing store on the stack.
+		if i.transition != nil && len(i.appends) > 0 && ir.Any(i.transition, func(n ir.Node) bool {
+			return n.Op() == ir.OAPPEND && slices.Contains(i.appends, n.(*ir.CallExpr))
+		}) {
 			continue
 		}
 
