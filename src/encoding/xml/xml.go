@@ -1912,6 +1912,13 @@ var (
 	escFFFD = []byte("\uFFFD") // Unicode replacement character
 )
 
+// isPlainASCII reports whether c is an ASCII byte that
+// escaping copies to the output unchanged.
+func isPlainASCII(c byte) bool {
+	return 0x20 <= c && c < utf8.RuneSelf &&
+		c != '"' && c != '\'' && c != '&' && c != '<' && c != '>'
+}
+
 // EscapeText writes to w the properly escaped XML equivalent
 // of the plain text data s.
 func EscapeText(w io.Writer, s []byte) error {
@@ -1925,6 +1932,10 @@ func escapeText(w io.Writer, s []byte, escapeNewline bool) error {
 	var esc []byte
 	last := 0
 	for i := 0; i < len(s); {
+		if isPlainASCII(s[i]) {
+			i++
+			continue
+		}
 		r, width := utf8.DecodeRune(s[i:])
 		i += width
 		switch r {
@@ -1972,6 +1983,10 @@ func (p *printer) EscapeString(s string) {
 	var esc []byte
 	last := 0
 	for i := 0; i < len(s); {
+		if isPlainASCII(s[i]) {
+			i++
+			continue
+		}
 		r, width := utf8.DecodeRuneInString(s[i:])
 		i += width
 		switch r {
