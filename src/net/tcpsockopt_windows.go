@@ -31,7 +31,7 @@ func setKeepAliveIdle(fd *netFD, d time.Duration) error {
 		return nil
 	}
 	// The kernel expects seconds so round to next highest second.
-	secs := int(roundDurationUp(d, time.Second))
+	secs := keepAliveTime(d, time.Second)
 	err := fd.pfd.SetsockoptInt(syscall.IPPROTO_TCP, windows.TCP_KEEPIDLE, secs)
 	runtime.KeepAlive(fd)
 	return os.NewSyscallError("setsockopt", err)
@@ -48,7 +48,7 @@ func setKeepAliveInterval(fd *netFD, d time.Duration) error {
 		return nil
 	}
 	// The kernel expects seconds so round to next highest second.
-	secs := int(roundDurationUp(d, time.Second))
+	secs := keepAliveTime(d, time.Second)
 	err := fd.pfd.SetsockoptInt(syscall.IPPROTO_TCP, windows.TCP_KEEPINTVL, secs)
 	runtime.KeepAlive(fd)
 	return os.NewSyscallError("setsockopt", err)
@@ -103,8 +103,8 @@ func setKeepAliveIdleAndInterval(fd *netFD, idle, interval time.Duration) error 
 
 	// The kernel expects milliseconds so round to next highest
 	// millisecond.
-	tcpKeepAliveIdle := uint32(roundDurationUp(idle, time.Millisecond))
-	tcpKeepAliveInterval := uint32(roundDurationUp(interval, time.Millisecond))
+	tcpKeepAliveIdle := uint32(keepAliveTime(idle, time.Millisecond))
+	tcpKeepAliveInterval := uint32(keepAliveTime(interval, time.Millisecond))
 	ka := syscall.TCPKeepalive{
 		OnOff:    1,
 		Time:     tcpKeepAliveIdle,

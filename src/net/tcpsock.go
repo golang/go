@@ -472,11 +472,17 @@ func ListenTCP(network string, laddr *TCPAddr) (*TCPListener, error) {
 	return ln, nil
 }
 
-// roundDurationUp returns d/to rounded up. The divisor to must be positive.
-func roundDurationUp(d, to time.Duration) time.Duration {
-	q := d / to
-	if d%to > 0 {
+// Limit TCP keep-alive times to one week so they fit in a signed 32-bit
+// socket option even when expressed in milliseconds.
+const maxKeepAliveTime = 7 * 24 * time.Hour
+
+// keepAliveTime returns d rounded up to whole seconds or milliseconds
+// for a TCP keep-alive socket option.
+func keepAliveTime(d, unit time.Duration) int {
+	d = min(d, maxKeepAliveTime)
+	q := d / unit
+	if d%unit > 0 {
 		q++
 	}
-	return q
+	return int(q)
 }

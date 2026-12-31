@@ -792,26 +792,31 @@ func TestDialTCPDefaultKeepAlive(t *testing.T) {
 	}
 }
 
-func TestRoundDurationUp(t *testing.T) {
+func TestKeepAliveTime(t *testing.T) {
+	const week = 7 * 24 * time.Hour
 	const maxDuration = 1<<63 - 1
-	// last is the largest d for which d + (time.Second - 1) fits in a Duration.
-	const last = maxDuration - (time.Second - 1)
 	for _, tt := range []struct {
-		d, to, want time.Duration
+		d, unit time.Duration
+		want    int
 	}{
 		{-time.Millisecond - 1, time.Millisecond, -1},
 		{-time.Millisecond, time.Millisecond, -1},
 		{-1, time.Millisecond, 0},
 		{0, time.Second, 0},
+		{1, time.Millisecond, 1},
 		{time.Second, time.Second, 1},
 		{time.Second + 1, time.Second, 2},
-		{last, time.Second, 9_223_372_036},
-		{last + 1, time.Second, 9_223_372_036},
-		{maxDuration, time.Second, 9_223_372_037},
-		{maxDuration, time.Millisecond, 9_223_372_036_855},
+		{time.Millisecond + 1, time.Millisecond, 2},
+		{week - time.Second, time.Second, 604799},
+		{week, time.Second, 604800},
+		{week + 1, time.Second, 604800},
+		{week + 1, time.Millisecond, 604800000},
+		{(1<<32 + 60) * time.Second, time.Second, 604800},
+		{maxDuration, time.Second, 604800},
+		{maxDuration, time.Millisecond, 604800000},
 	} {
-		if got := roundDurationUp(tt.d, tt.to); got != tt.want {
-			t.Errorf("roundDurationUp(%v, %v) = %d, want %d", tt.d, tt.to, got, tt.want)
+		if got := keepAliveTime(tt.d, tt.unit); got != tt.want {
+			t.Errorf("keepAliveTime(%v, %v) = %d, want %d", tt.d, tt.unit, got, tt.want)
 		}
 	}
 }

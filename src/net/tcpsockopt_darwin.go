@@ -24,7 +24,7 @@ func setKeepAliveIdle(fd *netFD, d time.Duration) error {
 	}
 
 	// The kernel expects seconds so round to next highest second.
-	secs := int(roundDurationUp(d, time.Second))
+	secs := keepAliveTime(d, time.Second)
 	err := fd.pfd.SetsockoptInt(syscall.IPPROTO_TCP, syscall.TCP_KEEPALIVE, secs)
 	runtime.KeepAlive(fd)
 	return wrapSyscallError("setsockopt", err)
@@ -38,7 +38,7 @@ func setKeepAliveInterval(fd *netFD, d time.Duration) error {
 	}
 
 	// The kernel expects seconds so round to next highest second.
-	secs := int(roundDurationUp(d, time.Second))
+	secs := keepAliveTime(d, time.Second)
 	err := fd.pfd.SetsockoptInt(syscall.IPPROTO_TCP, sysTCP_KEEPINTVL, secs)
 	runtime.KeepAlive(fd)
 	return wrapSyscallError("setsockopt", err)

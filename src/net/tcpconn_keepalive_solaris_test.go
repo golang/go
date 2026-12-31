@@ -168,3 +168,21 @@ func verifyKeepAliveSettings(t *testing.T, fd fdType, oldCfg, cfg KeepAliveConfi
 		}
 	}
 }
+
+func TestKeepAliveAbortTime(t *testing.T) {
+	for _, tt := range []struct {
+		interval    time.Duration
+		count, want int
+	}{
+		{-1, -1, 0},
+		{time.Second, -1, -1},
+		{time.Millisecond + 1, 3, 6},
+		{24 * time.Hour, 7, 604800000},
+		{24 * time.Hour, 8, 604800000},
+		{time.Second, 1<<63 - 1, 604800000},
+	} {
+		if got := keepAliveAbortTime(tt.interval, tt.count); got != tt.want {
+			t.Errorf("keepAliveAbortTime(%v, %d) = %d, want %d", tt.interval, tt.count, got, tt.want)
+		}
+	}
+}
