@@ -7,6 +7,7 @@ package net
 import (
 	"bufio"
 	"os"
+	"path/filepath"
 	"runtime"
 	"testing"
 )
@@ -71,5 +72,37 @@ func TestDtoi(t *testing.T) {
 		if n != tt.out || i != tt.off || ok != tt.ok {
 			t.Errorf("got %d, %d, %v; want %d, %d, %v", n, i, ok, tt.out, tt.off, tt.ok)
 		}
+	}
+}
+
+func TestReadLineLong(t *testing.T) {
+	const longLen = 100 << 10
+	path := filepath.Join(t.TempDir(), "long")
+	data := make([]byte, longLen)
+	for i := range data {
+		data[i] = 'a'
+	}
+	data = append(data, '\n')
+	data = append(data, "short\n"...)
+	if err := os.WriteFile(path, data, 0666); err != nil {
+		t.Fatal(err)
+	}
+
+	file, err := open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.close()
+
+	line, ok := file.readLine()
+	if !ok || len(line) != longLen {
+		t.Fatalf("first readLine returned ok=%v, len=%d; want true, %d", ok, len(line), longLen)
+	}
+	line, ok = file.readLine()
+	if !ok || line != "short" {
+		t.Fatalf("second readLine = %q, %v; want %q, true", line, ok, "short")
+	}
+	if line, ok := file.readLine(); ok {
+		t.Fatalf("third readLine = %q, true; want false", line)
 	}
 }

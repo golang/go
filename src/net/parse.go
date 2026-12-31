@@ -47,10 +47,19 @@ func (f *file) getLineFromData() (s string, ok bool) {
 }
 
 func (f *file) readLine() (s string, ok bool) {
-	if s, ok = f.getLineFromData(); ok {
-		return
-	}
-	if len(f.data) < cap(f.data) {
+	for {
+		if s, ok = f.getLineFromData(); ok {
+			return
+		}
+		if f.atEOF {
+			return "", false
+		}
+		if len(f.data) == cap(f.data) {
+			// Grow the buffer for a line longer than the current capacity.
+			data := make([]byte, len(f.data), max(2*cap(f.data), 512))
+			copy(data, f.data)
+			f.data = data
+		}
 		ln := len(f.data)
 		n, err := io.ReadFull(f.file, f.data[ln:cap(f.data)])
 		if n >= 0 {
@@ -58,10 +67,10 @@ func (f *file) readLine() (s string, ok bool) {
 		}
 		if err == io.EOF || err == io.ErrUnexpectedEOF {
 			f.atEOF = true
+		} else if err != nil {
+			return "", false
 		}
 	}
-	s, ok = f.getLineFromData()
-	return
 }
 
 func (f *file) stat() (fs.FileInfo, error) {
@@ -73,7 +82,7 @@ func open(name string) (*file, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &file{fd, make([]byte, 0, 64*1024), false}, nil
+	return &file{fd, make([]byte, 0, 4096), false}, nil
 }
 
 func stat(name string) (fs.FileInfo, error) {
