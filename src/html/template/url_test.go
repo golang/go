@@ -227,6 +227,13 @@ func TestParseMetaRefresh(t *testing.T) {
 		{"1e1; url=foo", false, ""},
 		{"10e-1; url=foo", false, ""},
 		{"-0.1; url=foo", false, ""},
+
+		// Not valid per the specification, but accepted by Chromium.
+		{"\v0; url=foo", true, "foo"},
+		{"0\v; url=foo", true, "foo"},
+		{"\u20030; url=foo", true, "foo"},
+		{"0\u2003; url=foo", true, "foo"},
+		{" \u3000 0 \u3000 ; url=foo", true, "foo"},
 	}
 	for _, tc := range tests {
 		valid, u := parseMetaRefresh(tc.input)
