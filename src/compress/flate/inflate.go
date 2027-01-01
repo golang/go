@@ -457,6 +457,12 @@ func (f *decompressor) readHuffman() error {
 		}
 	}
 
+	// The end-of-block symbol must be present in the literal/length code.
+	// Without it, a block can never terminate.
+	if f.bits[endBlockMarker] == 0 {
+		return CorruptInputError(f.roffset)
+	}
+
 	if !f.h1.init(f.bits[0:nlit]) || !f.h2.init(f.bits[nlit:nlit+ndist]) {
 		return CorruptInputError(f.roffset)
 	}
