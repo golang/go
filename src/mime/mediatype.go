@@ -39,7 +39,9 @@ func FormatMediaType(t string, param map[string]string) string {
 		value := param[attribute]
 		b.WriteByte(';')
 		b.WriteByte(' ')
-		if !isToken(attribute) {
+		if !isToken(attribute) || strings.Contains(attribute, "*") {
+			// Attribute names containing '*' are reserved for RFC 2231
+			// extended parameters and cannot be formatted unambiguously.
 			return ""
 		}
 		attribute = strings.ToLower(attribute)
