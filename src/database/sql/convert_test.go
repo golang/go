@@ -525,6 +525,31 @@ func TestDriverArgs(t *testing.T) {
 	}
 }
 
+type removeArgCheckerConn struct {
+	driver.Conn
+}
+
+type removeArg struct{}
+
+func (removeArgCheckerConn) CheckNamedValue(nv *driver.NamedValue) error {
+	if _, ok := nv.Value.(removeArg); ok {
+		return driver.ErrRemoveArgument
+	}
+	return nil
+}
+
+func TestDriverArgsRemoveArgumentClearsName(t *testing.T) {
+	ds := &driverStmt{Locker: &sync.Mutex{}, si: stubDriverStmt{nil}}
+	got, err := driverArgsConnLocked(removeArgCheckerConn{}, ds, []any{Named("a", removeArg{}), 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []driver.NamedValue{{Ordinal: 1, Value: 2}}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("got %+v, want %+v", got, want)
+	}
+}
+
 type dec struct {
 	form        byte
 	neg         bool
