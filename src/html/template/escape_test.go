@@ -2712,6 +2712,24 @@ func TestMetaRefreshEscaping(t *testing.T) {
 			want:  `<meta http-equiv="refresh" content="#ZgotmplZ">`,
 		},
 		{
+			name:  "full dynamic unsafe vertical tab before delay",
+			tmpl:  `<meta http-equiv="refresh" content="{{.}}">`,
+			input: "\v0;url=javascript:alert(1)",
+			want:  `<meta http-equiv="refresh" content="#ZgotmplZ">`,
+		},
+		{
+			name:  "full dynamic unsafe unicode space before delay",
+			tmpl:  `<meta http-equiv="refresh" content="{{.}}">`,
+			input: "\u20030;url=javascript:alert(1)",
+			want:  `<meta http-equiv="refresh" content="#ZgotmplZ">`,
+		},
+		{
+			name:  "full dynamic unsafe unicode space after delay",
+			tmpl:  `<meta http-equiv="refresh" content="{{.}}">`,
+			input: "0\u2003;url=javascript:alert(1)",
+			want:  `<meta http-equiv="refresh" content="#ZgotmplZ">`,
+		},
+		{
 			name:  "full dynamic safe delay only",
 			tmpl:  `<meta http-equiv="refresh" content="{{.}}">`,
 			input: "30",

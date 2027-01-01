@@ -7,6 +7,7 @@ package template
 import (
 	"fmt"
 	"strings"
+	"unicode"
 )
 
 // urlFilter returns its input unless it contains an unsafe scheme in which
@@ -219,14 +220,16 @@ func filterSrcsetElement(s string, left int, right int, b *strings.Builder) {
 // according to the WHATWG HTML "shared declarative refresh steps" algorithm
 // (https://html.spec.whatwg.org/multipage/semantics.html#shared-declarative-refresh-steps).
 //
+// Unlike the specification, it accepts any whitespace around the delay, not only
+// ASCII whitespace, because Chromium accepts vertical tabs and most Unicode
+// spaces there.
+//
 // It reports whether s is syntactically accepted as a declarative refresh and
 // returns the extracted URL substring (empty if s only specifies a delay).
 func parseMetaRefresh(s string) (valid bool, url string) {
+	// Step 3: Skip whitespace.
+	s = strings.TrimLeftFunc(s, unicode.IsSpace)
 	i, n := 0, len(s)
-	// Step 3: Skip ASCII whitespace.
-	for i < n && isHTMLSpace(s[i]) {
-		i++
-	}
 	// Steps 5-6: Collect ASCII digits; if empty, next byte must be '.'.
 	digitStart := i
 	for i < n && '0' <= s[i] && s[i] <= '9' {
@@ -241,15 +244,14 @@ func parseMetaRefresh(s string) (valid bool, url string) {
 	for i < n && (('0' <= s[i] && s[i] <= '9') || s[i] == '.') {
 		i++
 	}
-	// Step 10: If not at end, next byte must be ';', ',', or ASCII whitespace.
+	// Step 10: If not at end, next must be ';', ',', or whitespace.
 	if i == n {
 		return true, ""
 	}
-	if s[i] != ';' && s[i] != ',' && !isHTMLSpace(s[i]) {
+	delayEnd := i
+	i = n - len(strings.TrimLeftFunc(s[i:], unicode.IsSpace))
+	if i == delayEnd && s[i] != ';' && s[i] != ',' {
 		return false, ""
-	}
-	for i < n && isHTMLSpace(s[i]) {
-		i++
 	}
 	if i < n && (s[i] == ';' || s[i] == ',') {
 		i++
