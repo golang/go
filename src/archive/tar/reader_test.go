@@ -712,6 +712,25 @@ func TestReader(t *testing.T) {
 	}
 }
 
+func TestInvalidGlobalPAXHeader(t *testing.T) {
+	var buf bytes.Buffer
+	tw := NewWriter(&buf)
+	if err := tw.WriteHeader(&Header{
+		Name:       "pax_global_header",
+		Typeflag:   TypeXGlobalHeader,
+		PAXRecords: map[string]string{"uid": "abc"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	tr := NewReader(&buf)
+	if _, err := tr.Next(); err != ErrHeader {
+		t.Fatalf("Next() = %v, want ErrHeader", err)
+	}
+}
+
 func TestPartialRead(t *testing.T) {
 	type testCase struct {
 		cnt    int    // Number of bytes to read
