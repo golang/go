@@ -1014,6 +1014,7 @@ func (check *Checker) rawExpr(T *target, x *operand, e ast.Expr, allowGeneric bo
 
 // If x is a generic type, or a generic function whose type arguments cannot be inferred
 // from a non-nil target T, nonGeneric reports an error and invalidates x.mode and x.typ.
+// If the type arguments can be inferred, nonGeneric instantiates x and records its type.
 // Otherwise it leaves x alone.
 func (check *Checker) nonGeneric(T *target, x *operand) {
 	if !x.isValid() || x.mode() == novalue {
@@ -1029,6 +1030,10 @@ func (check *Checker) nonGeneric(T *target, x *operand) {
 		if t.tparams != nil {
 			if enableReverseTypeInference && T.sig() != nil {
 				check.funcInst(T, x.Pos(), x, nil, true)
+				if x.isValid() {
+					// x may have been recorded with its generic type already.
+					check.record(x)
+				}
 				return
 			}
 			what = "function"
