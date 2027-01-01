@@ -36,6 +36,14 @@ func (p *Process) pidWait() (*ProcessState, error) {
 	//
 	// Checking for statusDone here would not be a complete fix, as the PID
 	// could still be waited on and reused prior to blockUntilWaitable.
+
+	// Read p.Pid only once. A concurrent Release sets it to pidReleased,
+	// and passing that value to Wait4 would wait for any child process.
+	pid := p.Pid
+	if pid == pidReleased {
+		return nil, syscall.EINVAL
+	}
+
 	switch p.pidStatus() {
 	case statusReleased:
 		return nil, syscall.EINVAL
@@ -61,7 +69,7 @@ func (p *Process) pidWait() (*ProcessState, error) {
 		rusage syscall.Rusage
 	)
 	pid1, err := ignoringEINTR2(func() (int, error) {
-		return syscall.Wait4(p.Pid, &status, 0, &rusage)
+		return syscall.Wait4(pid, &status, 0, &rusage)
 	})
 	if err != nil {
 		return nil, NewSyscallError("wait", err)
