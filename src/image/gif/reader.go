@@ -483,6 +483,7 @@ func (d *decoder) readImageDescriptor(keepAllFrames bool) error {
 	// "The scope of this extension is the first graphic rendering block
 	// to follow." We therefore reset the GCE fields to zero.
 	d.delayTime = 0
+	d.disposalMethod = 0
 	d.hasTransparentIndex = false
 	return nil
 }

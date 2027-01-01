@@ -424,6 +424,28 @@ func TestDecodeMemoryConsumption(t *testing.T) {
 	}
 }
 
+func TestDecodeAllResetsDisposal(t *testing.T) {
+	pal := color.Palette{color.Black, color.White}
+	m := image.NewPaletted(image.Rect(0, 0, 2, 1), pal)
+	g := &GIF{
+		Image:    []*image.Paletted{m, m},
+		Delay:    []int{0, 0},
+		Disposal: []byte{DisposalBackground, 0},
+	}
+	var buf bytes.Buffer
+	if err := EncodeAll(&buf, g); err != nil {
+		t.Fatal("EncodeAll:", err)
+	}
+	d, err := DecodeAll(&buf)
+	if err != nil {
+		t.Fatal("DecodeAll:", err)
+	}
+	want := []byte{DisposalBackground, 0}
+	if !reflect.DeepEqual(d.Disposal, want) {
+		t.Errorf("Disposal = %v, want %v", d.Disposal, want)
+	}
+}
+
 func BenchmarkDecode(b *testing.B) {
 	data, err := os.ReadFile("../testdata/video-001.gif")
 	if err != nil {
