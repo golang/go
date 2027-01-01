@@ -300,7 +300,7 @@ func NewBuilder(workDir string, getVendorDir func() string) *Builder {
 			}
 			tmp = abs
 		}
-		b.WorkDir = tmp
+		b.WorkDir = filepath.Clean(tmp)
 		builderWorkDirs.Store(b, b.WorkDir)
 		printWorkDir = cfg.BuildX || cfg.BuildWork
 	}

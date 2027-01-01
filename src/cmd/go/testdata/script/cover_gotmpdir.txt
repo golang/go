@@ -1,0 +1,34 @@
+[short] skip
+[compiler:gccgo] skip # gccgo has no cover tool
+
+env GOCACHE=$WORK/cache
+mkdir $WORK/tmp
+env GOTMPDIR=$WORK/./tmp
+
+go build -cover ./p
+go build -x -cover -gcflags=-N ./p
+stderr 'compile.* -N '
+! stderr 'cover(\.exe)?"? .*-pkgcfg'
+
+[!cgo] stop
+go build -cover ./c
+env CGO_CFLAGS=-DUNUSED
+go build -x -cover ./c
+stderr 'cgo(\.exe)?"? .*-objdir'
+! stderr 'cover(\.exe)?"? .*-pkgcfg'
+
+-- go.mod --
+module m
+
+go 1.28
+-- p/p.go --
+package p
+
+func F() int { return 1 }
+-- c/c.go --
+package c
+
+// static int one(void) { return 1; }
+import "C"
+
+func F() int { return int(C.one()) }
