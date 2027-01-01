@@ -421,6 +421,16 @@ func TestTypesInfo(t *testing.T) {
 		{`package r5; var _ func(int, string) = g[int]; func g[P, Q any](P, Q) {}`, `g`, `func[P, Q any](P, Q)`}, // go.dev/issues/60212
 		{`package r6; var _ func(int, string) = g[int]; func g[P, Q any](P, Q) {}`, `g[int]`, `func(int, string)`},
 
+		// The inferred type is also recorded for elements, fields, and sent values.
+		{`package r7; var _ = []func(int){g}; func g[P any](P) {}`, `g`, `func(int)`},
+		{`package r8; var _ = [...]func(int){g}; func g[P any](P) {}`, `g`, `func(int)`},
+		{`package r9; var _ = map[string]func(int){"": g}; func g[P any](P) {}`, `g`, `func(int)`},
+		{`package r10; var _ = struct{ f func(int) }{g}; func g[P any](P) {}`, `g`, `func(int)`},
+		{`package r11; var _ = struct{ f func(int) }{f: g}; func g[P any](P) {}`, `g`, `func(int)`},
+		{`package r12; func _(c chan func(int)) { c <- g }; func g[P any](P) {}`, `g`, `func(int)`},
+		{`package r13; type T struct{}; func (T) m[P any](P) {}; var _ = []func(int){T{}.m}`, `T{}.m`, `func(int)`},
+		{`package r14; type T struct{}; func (T) m[P any](P) {}; var _ = []func(T, int){T.m}`, `T.m`, `func(r14.T, int)`},
+
 		{`package s1; func _() { f(g) }; func f(func(int)) {}; func g[P any](P) {}`, `g`, `func(int)`},
 		{`package s2; func _() { f(g[int]) }; func f(func(int)) {}; func g[P any](P) {}`, `g`, `func[P any](P)`}, // go.dev/issues/60212
 		{`package s3; func _() { f(g[int]) }; func f(func(int)) {}; func g[P any](P) {}`, `g[int]`, `func(int)`},
