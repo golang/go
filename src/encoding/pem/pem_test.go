@@ -625,16 +625,23 @@ tJQLJRZ+ItT5Irl4owSEBNLahC1j3fhQavbj9WVAfKk=
 `)
 
 func TestBadEncode(t *testing.T) {
-	b := &Block{Type: "BAD", Headers: map[string]string{"X:Y": "Z"}}
-	var buf bytes.Buffer
-	if err := Encode(&buf, b); err == nil {
-		t.Fatalf("Encode did not report invalid header")
-	}
-	if buf.Len() != 0 {
-		t.Fatalf("Encode wrote data before reporting invalid header")
-	}
-	if data := EncodeToMemory(b); data != nil {
-		t.Fatalf("EncodeToMemory returned non-nil data")
+	for _, b := range []*Block{
+		{Type: "BAD", Headers: map[string]string{"X:Y": "Z"}},
+		{Type: "BAD", Headers: map[string]string{"X\nY": "Z"}},
+		{Type: "BAD", Headers: map[string]string{"X\rY": "Z"}},
+		{Type: "BAD", Headers: map[string]string{"X": "Z\nW"}},
+		{Type: "BAD", Headers: map[string]string{"X": "Z\rW"}},
+	} {
+		var buf bytes.Buffer
+		if err := Encode(&buf, b); err == nil {
+			t.Errorf("Encode(%+v) did not report invalid header", b.Headers)
+		}
+		if buf.Len() != 0 {
+			t.Errorf("Encode(%+v) wrote data before reporting invalid header", b.Headers)
+		}
+		if data := EncodeToMemory(b); data != nil {
+			t.Errorf("EncodeToMemory(%+v) returned non-nil data", b.Headers)
+		}
 	}
 }
 
