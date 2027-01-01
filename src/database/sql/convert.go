@@ -146,6 +146,10 @@ func driverArgsConnLocked(ci driver.Conn, ds *driverStmt, args []any) ([]driver.
 	var n int
 	for _, arg := range args {
 		nv := &nvargs[n]
+		// The slot may have been used by a previous argument that was
+		// removed with driver.ErrRemoveArgument. Clear it so that the
+		// new argument does not inherit its name.
+		*nv = driver.NamedValue{}
 		if np, ok := arg.(NamedArg); ok {
 			if err = validateNamedValueName(np.Name); err != nil {
 				return nil, err
