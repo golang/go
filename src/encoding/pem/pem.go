@@ -254,9 +254,15 @@ func writeHeader(out io.Writer, k, v string) error {
 // Encode writes the PEM encoding of b to out.
 func Encode(out io.Writer, b *Block) error {
 	// Check for invalid block before writing any output.
-	for k := range b.Headers {
+	for k, v := range b.Headers {
 		if strings.Contains(k, ":") {
 			return errors.New("pem: cannot encode a header key that contains a colon")
+		}
+		if strings.ContainsAny(k, "\r\n") {
+			return errors.New("pem: cannot encode a header key that contains a newline")
+		}
+		if strings.ContainsAny(v, "\r\n") {
+			return errors.New("pem: cannot encode a header value that contains a newline")
 		}
 	}
 
