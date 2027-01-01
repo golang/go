@@ -12,6 +12,7 @@ import (
 	"internal/runtime/sys"
 	"io"
 	"iter"
+	"math"
 	"reflect"
 	"strings"
 	"sync"
@@ -1329,6 +1330,19 @@ var cmpTests = []cmpTest{
 	{"eq .Map nil", "true", true},         // Uncomparable types but nil is OK.
 	{"eq nil .Map", "true", true},         // Uncomparable types but nil is OK.
 	{"eq .Map .NonNilMap", "false", true}, // Uncomparable types but nil is OK.
+	// NaN is unordered: every ordered comparison must be false.
+	{"lt .NaN 1.5", "false", true},
+	{"le .NaN 1.5", "false", true},
+	{"gt .NaN 1.5", "false", true},
+	{"ge .NaN 1.5", "false", true},
+	{"lt 1.5 .NaN", "false", true},
+	{"le 1.5 .NaN", "false", true},
+	{"gt 1.5 .NaN", "false", true},
+	{"ge 1.5 .NaN", "false", true},
+	{"gt .NaN .NaN", "false", true},
+	{"ge .NaN .NaN", "false", true},
+	{"eq .NaN .NaN", "false", true},
+	{"ne .NaN .NaN", "true", true},
 	// Errors
 	{"eq `xy` 1", "", false},                // Different types.
 	{"eq 2 2.0", "", false},                 // Different types.
@@ -1350,6 +1364,7 @@ func TestComparison(t *testing.T) {
 		Map              map[int]int
 		V1, V2           V
 		Iface1, NilIface fmt.Stringer
+		NaN              float64
 	}{
 		Uthree:    3,
 		Ufour:     4,
@@ -1358,6 +1373,7 @@ func TestComparison(t *testing.T) {
 		Ptr:       new(int),
 		NonNilMap: make(map[int]int),
 		Iface1:    b,
+		NaN:       math.NaN(),
 	}
 	for _, test := range cmpTests {
 		text := fmt.Sprintf("{{if %s}}true{{else}}false{{end}}", test.expr)
