@@ -341,6 +341,12 @@ func canonicalHost(host string) (string, error) {
 			return "", err
 		}
 	}
+	// Strip brackets from IPv6 literal hosts without a port.
+	if strings.HasPrefix(host, "[") && strings.HasSuffix(host, "]") {
+		if _, err := netip.ParseAddr(host[1 : len(host)-1]); err == nil {
+			host = host[1 : len(host)-1]
+		}
+	}
 	// Strip trailing dot from fully qualified domain names.
 	host = strings.TrimSuffix(host, ".")
 	encoded, err := toASCII(host)
