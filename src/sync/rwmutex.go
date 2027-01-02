@@ -133,8 +133,11 @@ func (rw *RWMutex) rUnlockSlow(r int32) {
 	}
 	// A writer is pending.
 	if rw.readerWait.Add(-1) == 0 {
-		// The last reader unblocks the writer.
-		runtime_Semrelease(&rw.writerSem, false, 1)
+		// The last reader unblocks the writer. The writer already
+		// holds the lock, and every other reader and writer is
+		// waiting behind it, so hand it this P instead of leaving
+		// it in runnext to be stolen.
+		runtime_Semrelease(&rw.writerSem, true, 1)
 	}
 }
 
@@ -229,7 +232,7 @@ func (rw *RWMutex) Unlock() {
 // this private API to avoid having to change the type of ForkLock.
 // For more details see the syscall package.
 //
-//go:linkname syscall_hasWaitingReaders syscall.hasWaitingReaders
+//go:linknamestd syscall_hasWaitingReaders syscall.hasWaitingReaders
 func syscall_hasWaitingReaders(rw *RWMutex) bool {
 	r := rw.readerCount.Load()
 	return r < 0 && r+rwmutexMaxReaders > 0

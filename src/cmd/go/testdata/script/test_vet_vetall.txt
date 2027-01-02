@@ -1,4 +1,25 @@
-# ensure all runs non-default vet
+# Tests of the -vet flag's analyzer names, whose meaning depends on
+# which of go test's two analysis drivers is in use:
+#
+# - cmd/vet (the default): -vet=all enables every analyzer in the vet
+#   suite, and -vet=names enables exactly the named analyzers, including
+#   those that go test does not run by default. Each name must be that
+#   of a vet analyzer.
+#
+# - the analysis driver (GOEXPERIMENT=vetfiles, go.dev/issue/82464):
+#   go.vet files alone determine which analyzers are enabled, and -vet
+#   merely selects among them. -vet=all is equivalent to the absence of
+#   the flag, and each name must be that of an analyzer enabled for the
+#   package.
+#
+# Both are tested, whatever the experiment setting of the builder.
+
+env ORIG_GOEXPERIMENT=$GOEXPERIMENT
+
+# cmd/vet.
+env GOEXPERIMENT=$ORIG_GOEXPERIMENT,novetfiles
+
+# -vet=all runs analyzers that are not run by default (here, httpresponse).
 ! go test -vet=all ./vetall/...
 stderr 'using resp before checking for errors'
 
@@ -11,6 +32,29 @@ stderr '-vet argument must be a supported analyzer'
 stderr 'using resp before checking for errors'
 
 # Test with a list of analyzers
+go test -vet=atomic,bools,nilfunc ./vetall/...
+stdout 'm/vetall.*\[no tests to run\]'
+
+[short] stop 'builds and runs an analysis tool'
+
+# The analysis driver (GOEXPERIMENT=vetfiles).
+env GOEXPERIMENT=$ORIG_GOEXPERIMENT,vetfiles
+
+# -vet=all does not enable httpresponse.
+go test -vet=all ./vetall/...
+stdout 'm/vetall.*\[no tests to run\]'
+! stderr 'using resp before checking for errors'
+
+# Test issue #47309
+! go test -vet=bools,xyz ./vetall/...
+stderr '-vet: not the name of any enabled analyzer: xyz$'
+
+# Test with a single analyzer, not enabled by any go.vet file.
+! go test -vet=httpresponse ./vetall/...
+stderr '-vet: not the name of any enabled analyzer: httpresponse$'
+! stderr 'using resp before checking for errors'
+
+# Test with a list of enabled analyzers (atomic, by sync/atomic/go.vet).
 go test -vet=atomic,bools,nilfunc ./vetall/...
 stdout 'm/vetall.*\[no tests to run\]'
 

@@ -276,6 +276,8 @@ var optab = []Optab{
 	{AADD, C_UCON, C_NONE, C_REG, 25, 8, 0, 0, 0},
 	{AADDV, C_UCON, C_REG, C_REG, 25, 8, 0, sys.MIPS64, 0},
 	{AADDV, C_UCON, C_NONE, C_REG, 25, 8, 0, sys.MIPS64, 0},
+	{ASUBV, C_UCON, C_REG, C_REG, 25, 8, 0, sys.MIPS64, 0},
+	{ASUBV, C_UCON, C_NONE, C_REG, 25, 8, 0, sys.MIPS64, 0},
 	{AAND, C_UCON, C_REG, C_REG, 25, 8, 0, 0, 0},
 	{AAND, C_UCON, C_NONE, C_REG, 25, 8, 0, 0, 0},
 
@@ -1403,8 +1405,12 @@ func (c *ctxt0) asmout(p *obj.Prog, o *Optab, out []uint32) {
 			o1 = OP_RRR(c.oprrr(p.As), p.From.Reg, p.Reg, REGZERO)
 		}
 
-	case 23: /* add $lcon,r1,r2 ==> lu+or+add */
-		v := c.regoff(&p.From)
+	case 23: /* add/and $lcon,r1,r2 ==> lu+or+add */
+		v64 := c.vregoff(&p.From)
+		if c.ctxt.Arch.Family == sys.MIPS64 && !isint32(v64) && (p.As != AADD && p.As != AADDU || !isuint32(uint64(v64))) {
+			c.ctxt.Diag("constant %#x out of range: %v", v64, p)
+		}
+		v := int32(v64)
 		o1 = OP_IRR(c.opirr(ALUI), uint32(v>>16), REGZERO, REGTMP)
 		o2 = OP_IRR(c.opirr(AOR), uint32(v), REGTMP, REGTMP)
 		r := p.Reg
@@ -1417,8 +1423,12 @@ func (c *ctxt0) asmout(p *obj.Prog, o *Optab, out []uint32) {
 		v := c.regoff(&p.From)
 		o1 = OP_IRR(c.opirr(ALUI), uint32(v>>16), REGZERO, p.To.Reg)
 
-	case 25: /* add/and $ucon,[r1],r2 ==> lu $con,t; add t,[r1],r2 */
-		v := c.regoff(&p.From)
+	case 25: /* add/sub/and $ucon,[r1],r2 ==> lu $con,t; add/sub/and t,[r1],r2 */
+		v64 := c.vregoff(&p.From)
+		if c.ctxt.Arch.Family == sys.MIPS64 && !isint32(v64) && (p.As != AADD && p.As != AADDU || !isuint32(uint64(v64))) {
+			c.ctxt.Diag("constant %#x out of range: %v", v64, p)
+		}
+		v := int32(v64)
 		o1 = OP_IRR(c.opirr(ALUI), uint32(v>>16), REGZERO, REGTMP)
 		r := p.Reg
 		if r == obj.REG_NONE {
@@ -1449,7 +1459,7 @@ func (c *ctxt0) asmout(p *obj.Prog, o *Optab, out []uint32) {
 		switch o.size {
 		case 12:
 			o1 = OP_IRR(c.opirr(ALUI), uint32((v+1<<15)>>16), REGZERO, REGTMP)
-			o2 = OP_RRR(c.oprrr(add), r, REGTMP, REGTMP)
+			o2 = c.addOffsetHi(add, v, r)
 			o3 = OP_IRR(c.opirr(a), uint32(v), REGTMP, p.To.Reg)
 
 		case 4:
@@ -1469,7 +1479,7 @@ func (c *ctxt0) asmout(p *obj.Prog, o *Optab, out []uint32) {
 		switch o.size {
 		case 12:
 			o1 = OP_IRR(c.opirr(ALUI), uint32((v+1<<15)>>16), REGZERO, REGTMP)
-			o2 = OP_RRR(c.oprrr(add), r, REGTMP, REGTMP)
+			o2 = c.addOffsetHi(add, v, r)
 			o3 = OP_IRR(c.opirr(a), uint32(v), REGTMP, p.From.Reg)
 
 		case 4:
@@ -1513,7 +1523,7 @@ func (c *ctxt0) asmout(p *obj.Prog, o *Optab, out []uint32) {
 		}
 		v := c.regoff(&p.To)
 		o1 = OP_IRR(c.opirr(ALUI), uint32((v+1<<15)>>16), REGZERO, REGTMP)
-		o2 = OP_RRR(c.oprrr(add), r, REGTMP, REGTMP)
+		o2 = c.addOffsetHi(add, v, r)
 		o3 = OP_IRR(c.opirr(p.As), uint32(v), REGTMP, p.From.Reg)
 
 	case 36: /* mov lext/auto/oreg,r ==> lw o(REGTMP) */
@@ -1523,7 +1533,7 @@ func (c *ctxt0) asmout(p *obj.Prog, o *Optab, out []uint32) {
 		}
 		v := c.regoff(&p.From)
 		o1 = OP_IRR(c.opirr(ALUI), uint32((v+1<<15)>>16), REGZERO, REGTMP)
-		o2 = OP_RRR(c.oprrr(add), r, REGTMP, REGTMP)
+		o2 = c.addOffsetHi(add, v, r)
 		o3 = OP_IRR(c.opirr(-p.As), uint32(v), REGTMP, p.To.Reg)
 
 	case 37: /* movw r,mr */
@@ -1702,6 +1712,15 @@ func (c *ctxt0) asmout(p *obj.Prog, o *Optab, out []uint32) {
 	out[1] = o2
 	out[2] = o3
 	out[3] = o4
+}
+
+func (c *ctxt0) addOffsetHi(add obj.As, offset int32, base int16) uint32 {
+	if add == AADDVU && offset >= 0x7fff8000 {
+		// LUI sign-extends the rounded high part to -2^31 on MIPS64.
+		// Subtract it to get the correct base for the signed low part.
+		return OP_RRR(c.oprrr(ASUBVU), REGTMP, base, REGTMP)
+	}
+	return OP_RRR(c.oprrr(add), base, REGTMP, REGTMP)
 }
 
 func (c *ctxt0) vregoff(a *obj.Addr) int64 {

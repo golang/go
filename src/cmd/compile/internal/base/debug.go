@@ -6,6 +6,9 @@
 
 package base
 
+// DefaultMaxShapeLen is the default threshold for -d=maxshapelen.
+const DefaultMaxShapeLen = 500
+
 // Debug holds the parsed debugging configuration values.
 var Debug DebugFlags
 
@@ -45,6 +48,7 @@ type DebugFlags struct {
 	GCCheck               int    `help:"check heap/gc use by compiler" concurrent:"ok"`
 	GCProg                int    `help:"print dump of GC programs"`
 	GCStart               int    `help:"specify \"starting\" compiler's heap size in MiB" concurrent:"ok"`
+	GenericsDedup         int    `help:"skip compiling unused duplicate generic instantiations" concurrent:"ok"`
 	Gossahash             string `help:"hash value for use in debugging the compiler"`
 	Html                  string `help:"dump named function to ssa.html" concurrent:"ok"`
 	InlFuncsWithClosures  int    `help:"allow functions with closures to be inlined" concurrent:"ok"`
@@ -88,7 +92,7 @@ type DebugFlags struct {
 	PGODevirtualize       int    `help:"enable profile-guided devirtualization; 0 to disable, 1 to enable interface devirtualization, 2 to enable function devirtualization" concurrent:"ok"`
 	RangeFuncCheck        int    `help:"insert code to check behavior of range iterator functions" concurrent:"ok"`
 	VariableMakeHash      string `help:"hash value for debugging stack allocation of variable-sized make results" concurrent:"ok"`
-	VariableMakeThreshold int    `help:"threshold in bytes for possible stack allocation of variable-sized make results" concurrent:"ok"`
+	VariableMakeThreshold int    `help:"threshold in bytes for possible stack allocation of variable-sized make results (must be 0 or a runtime size class <= 128, or <= 512 on 64-bit)" concurrent:"ok"`
 	WrapGlobalMapDbg      int    `help:"debug trace output for global map init wrapping"`
 	WrapGlobalMapCtl      int    `help:"global map init wrap control (0 => default, 1 => off, 2 => stress mode, no size cutoff)" concurrent:"ok"`
 	ZeroCopy              int    `help:"enable zero-copy string->[]byte conversions" concurrent:"ok"`

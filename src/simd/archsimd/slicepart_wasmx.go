@@ -1,0 +1,205 @@
+// Copyright 2026 The Go Authors. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+//go:build goexperiment.simdstable && (wasm || wasm32)
+
+package archsimd
+
+import "unsafe"
+
+// LoadUint32x4Part loads n=min(len(s), 4) elements from slice s as a
+// vector and returns the vector and n. If len(s) < 4, the
+// remaining vector elements will be zero.
+func LoadUint32x4Part(s []uint32) (z Uint32x4, n int) {
+	l := len(s)
+	if l >= 4 {
+		return LoadUint32x4(s), 4
+	}
+	var x Uint32x4
+	if l == 0 {
+		return x, 0
+	}
+	if l >= 2 { // 2,3
+		x = x.ReshapeToUint64s().SetElem(0, *uint64atP32(&s[0])).ReshapeToUint32s()
+		if l == 3 {
+			x = x.SetElem(2, s[2])
+		}
+	} else { // l == 1
+		x = x.SetElem(0, s[0])
+	}
+	return x, l
+}
+
+// StorePart stores n=min(len(s), 4) elements of x into s and returns n.
+func (x Uint32x4) StorePart(s []uint32) (n int) {
+	l := len(s)
+	if l >= 4 {
+		x.Store(s)
+		return 4
+	}
+	if l == 0 {
+		return 0
+	}
+	if l >= 2 { // 2,3
+		*uint64atP32(&s[0]) = x.ReshapeToUint64s().Elem(0)
+		if l == 3 {
+			s[2] = x.Elem(2)
+		}
+	} else { // l == 1
+		s[0] = x.Elem(0)
+	}
+	return l
+}
+
+// LoadUint64x2Part loads n=min(len(s), 2) elements from slice s as a
+// vector and returns the vector and n. If len(s) < 2, the
+// remaining vector elements will be zero.
+func LoadUint64x2Part(s []uint64) (z Uint64x2, n int) {
+	l := len(s)
+	if l >= 2 {
+		return LoadUint64x2(s), 2
+	}
+	var x Uint64x2
+	if l == 0 {
+		return x, 0
+	}
+	// l == 1
+	x = x.SetElem(0, s[0])
+	return x, 1
+}
+
+// StorePart stores n=min(len(s), 2) elements of x into s and returns n.
+func (x Uint64x2) StorePart(s []uint64) (n int) {
+	l := len(s)
+	if l >= 2 {
+		x.Store(s)
+		return 2
+	}
+	if l == 0 {
+		return 0
+	}
+	// l == 1
+	s[0] = x.Elem(0)
+	return 1
+}
+
+// LoadInt32x4Part loads n=min(len(s), 4) elements from slice s as a
+// vector and returns the vector and n. If len(s) < 4, the
+// remaining vector elements will be zero.
+func LoadInt32x4Part(s []int32) (z Int32x4, n int) {
+	if len(s) == 0 {
+		var zero Int32x4
+		return zero, 0
+	}
+	t := unsafe.Slice((*uint32)(unsafe.Pointer(&s[0])), len(s))
+	v, l := LoadUint32x4Part(t)
+	return v.BitsToInt32(), l
+}
+
+// StorePart stores n=min(len(s), 4) elements of x into s and returns n.
+func (x Int32x4) StorePart(s []int32) (n int) {
+	if len(s) == 0 {
+		return 0
+	}
+	t := unsafe.Slice((*uint32)(unsafe.Pointer(&s[0])), len(s))
+	return x.ToBits().StorePart(t)
+}
+
+// LoadInt64x2Part loads n=min(len(s), 2) elements from slice s as a
+// vector and returns the vector and n. If len(s) < 2, the
+// remaining vector elements will be zero.
+func LoadInt64x2Part(s []int64) (z Int64x2, n int) {
+	if len(s) == 0 {
+		var zero Int64x2
+		return zero, 0
+	}
+	t := unsafe.Slice((*uint64)(unsafe.Pointer(&s[0])), len(s))
+	v, l := LoadUint64x2Part(t)
+	return v.BitsToInt64(), l
+}
+
+// StorePart stores n=min(len(s), 2) elements of x into s and returns n.
+func (x Int64x2) StorePart(s []int64) (n int) {
+	if len(s) == 0 {
+		return 0
+	}
+	t := unsafe.Slice((*uint64)(unsafe.Pointer(&s[0])), len(s))
+	return x.ToBits().StorePart(t)
+}
+
+// LoadFloat32x4Part loads n=min(len(s), 4) elements from slice s as a
+// vector and returns the vector and n. If len(s) < 4, the
+// remaining vector elements will be zero.
+func LoadFloat32x4Part(s []float32) (z Float32x4, n int) {
+	l := len(s)
+	if l >= 4 {
+		return LoadFloat32x4(s), 4
+	}
+	var x Float32x4
+	if l == 0 {
+		return x, l
+	}
+	if l >= 2 { // 2,3
+		x = x.ToBits().ReshapeToUint64s().BitsToFloat64().SetElem(0, *float64atP32(&s[0])).ToBits().ReshapeToUint32s().BitsToFloat32()
+		if l == 3 {
+			x = x.SetElem(2, s[2])
+		}
+	} else { // l == 1
+		x = x.SetElem(0, s[0])
+	}
+	return x, l
+}
+
+// StorePart stores n=min(len(s), 4) elements of x into s and returns n.
+func (x Float32x4) StorePart(s []float32) (n int) {
+	l := len(s)
+	if l >= 4 {
+		x.Store(s)
+		return 4
+	}
+	if l == 0 {
+		return 0
+	}
+	if l >= 2 { // 2,3(
+		*float64atP32(&s[0]) = x.ToBits().ReshapeToUint64s().BitsToFloat64().Elem(0)
+		if l == 3 {
+			s[2] = x.Elem(2)
+		}
+	} else { // l == 1
+		s[0] = x.Elem(0)
+	}
+	return l
+}
+
+// LoadFloat64x2Part loads n=min(len(s), 2) elements from slice s as a
+// vector and returns the vector and n. If len(s) < 2, the
+// remaining vector elements will be zero.
+func LoadFloat64x2Part(s []float64) (z Float64x2, n int) {
+	l := len(s)
+	if l >= 2 {
+		return LoadFloat64x2(s), 2
+	}
+	var x Float64x2
+	if l == 0 {
+		return x, l
+	}
+	// l == 1
+	x = x.SetElem(0, s[0])
+	return x, l
+}
+
+// StorePart stores n=min(len(s), 2) elements of x into s and returns n.
+func (x Float64x2) StorePart(s []float64) (n int) {
+	l := len(s)
+	if l >= 2 {
+		x.Store(s)
+		return 2
+	}
+	if l == 0 {
+		return 0
+	}
+	// l == 1
+	s[0] = x.Elem(0)
+	return l
+}

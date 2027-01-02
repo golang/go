@@ -2,7 +2,7 @@
 // Use of this source code is governed by a BSD-style
 // license that can be found in the LICENSE file.
 
-//go:build unix
+//go:build !goexperiment.runtimecgopurego && unix
 
 // When cross-compiling with clang to linux/armv5, atomics are emulated
 // and cause a compiler warning. This results in a build failure since
@@ -175,22 +175,4 @@ pthread_key_destructor(void* g) {
 		// before this destructor invoked.
 		x_crosscall2_ptr(NULL, g, 0, 0);
 	}
-}
-
-void
-x_cgo_thread_start(ThreadStart *arg)
-{
-	ThreadStart *ts;
-
-	/* Make our own copy that can persist after we return. */
-	_cgo_tsan_acquire();
-	ts = malloc(sizeof *ts);
-	_cgo_tsan_release();
-	if(ts == nil) {
-		fprintf(stderr, "runtime/cgo: out of memory in thread_start\n");
-		abort();
-	}
-	*ts = *arg;
-
-	_cgo_sys_thread_start(ts);	/* OS-dependent half */
 }

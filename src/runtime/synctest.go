@@ -55,7 +55,7 @@ func (bubble *synctestBubble) changegstatus(gp *g, oldval, newval uint32) {
 	case _Gdead, _Gdeadextra:
 		wasRunning = false
 		totalDelta++
-	case _Gwaiting:
+	case _Gwaiting, _Gleaked:
 		if gp.waitreason.isIdleInSynctest() {
 			wasRunning = false
 		}
@@ -68,7 +68,7 @@ func (bubble *synctestBubble) changegstatus(gp *g, oldval, newval uint32) {
 		if gp == bubble.main {
 			bubble.done = true
 		}
-	case _Gwaiting:
+	case _Gwaiting, _Gleaked:
 		if gp.waitreason.isIdleInSynctest() {
 			isRunning = false
 		}
@@ -167,7 +167,18 @@ func (bubble *synctestBubble) raceaddr() unsafe.Pointer {
 
 var bubbleGen atomic.Uint64 // bubble ID counter
 
-//go:linkname synctestRun internal/synctest.Run
+// activeBubbles is the number of bubbles which may contain goroutines.
+// When it is zero, no goroutine is in a bubble, which lets
+// internal/synctest.IsInBubble avoid calling into the runtime.
+//
+// It is incremented before a bubble's root goroutine joins the bubble
+// and decremented only after Run determines that no other goroutines
+// remain in the bubble. A bubble which deadlocks is never decremented.
+//
+//go:linknamestd activeBubbles internal/synctest.activeBubbles
+var activeBubbles atomic.Int32
+
+//go:linknamestd synctestRun internal/synctest.Run
 func synctestRun(f func()) {
 	gp := getg()
 	if gp.bubble != nil {
@@ -184,6 +195,9 @@ func synctestRun(f func()) {
 	lockInit(&bubble.mu, lockRankSynctest)
 	lockInit(&bubble.timers.mu, lockRankTimers)
 
+	if activeBubbles.Add(1) < 0 {
+		throw("activeBubbles overflow")
+	}
 	gp.bubble = bubble
 	defer func() {
 		gp.bubble = nil
@@ -251,6 +265,11 @@ func synctestRun(f func()) {
 		// This could happen if something in Run were to call timeSleep.
 		throw("synctest root goroutine has a fake timer")
 	}
+	// No goroutines other than the root remain in the bubble,
+	// and the root leaves it when Run returns.
+	if activeBubbles.Add(-1) < 0 {
+		throw("activeBubbles < 0")
+	}
 }
 
 type synctestDeadlockError struct {
@@ -277,7 +296,7 @@ func synctestidle_c(gp *g, _ unsafe.Pointer) bool {
 	return canIdle
 }
 
-//go:linkname synctestWait internal/synctest.Wait
+//go:linknamestd synctestWait internal/synctest.Wait
 func synctestWait() {
 	gp := getg()
 	if gp.bubble == nil {
@@ -322,12 +341,12 @@ func synctestwait_c(gp *g, _ unsafe.Pointer) bool {
 	return true
 }
 
-//go:linkname synctest_isInBubble internal/synctest.IsInBubble
+//go:linknamestd synctest_isInBubble internal/synctest.isInBubble
 func synctest_isInBubble() bool {
 	return getg().bubble != nil
 }
 
-//go:linkname synctest_acquire internal/synctest.acquire
+//go:linknamestd synctest_acquire internal/synctest.acquire
 func synctest_acquire() any {
 	if bubble := getg().bubble; bubble != nil {
 		bubble.incActive()
@@ -336,12 +355,12 @@ func synctest_acquire() any {
 	return nil
 }
 
-//go:linkname synctest_release internal/synctest.release
+//go:linknamestd synctest_release internal/synctest.release
 func synctest_release(bubble any) {
 	bubble.(*synctestBubble).decActive()
 }
 
-//go:linkname synctest_inBubble internal/synctest.inBubble
+//go:linknamestd synctest_inBubble internal/synctest.inBubble
 func synctest_inBubble(bubble any, f func()) {
 	gp := getg()
 	if gp.bubble != nil {
@@ -432,21 +451,27 @@ func getOrSetBubbleSpecial(p unsafe.Pointer, bubbleid uint64, add bool) (assoc i
 // synctest_associate associates p with the current bubble.
 // It returns false if p is already associated with a different bubble.
 //
-//go:linkname synctest_associate internal/synctest.associate
+//go:linknamestd synctest_associate internal/synctest.associate
 func synctest_associate(p unsafe.Pointer) int {
 	return getOrSetBubbleSpecial(p, getg().bubble.id, true)
 }
 
 // synctest_disassociate disassociates p from its bubble.
 //
-//go:linkname synctest_disassociate internal/synctest.disassociate
+//go:linknamestd synctest_disassociate internal/synctest.disassociate
 func synctest_disassociate(p unsafe.Pointer) {
-	removespecial(p, _KindSpecialBubble)
+	s := (*specialBubble)(unsafe.Pointer(removespecial(p, _KindSpecialBubble)))
+	if s == nil {
+		return
+	}
+	lock(&mheap_.speciallock)
+	mheap_.specialBubbleAlloc.free(unsafe.Pointer(s))
+	unlock(&mheap_.speciallock)
 }
 
 // synctest_isAssociated reports whether p is associated with the current bubble.
 //
-//go:linkname synctest_isAssociated internal/synctest.isAssociated
+//go:linknamestd synctest_isAssociated internal/synctest.isAssociated
 func synctest_isAssociated(p unsafe.Pointer) bool {
 	return getOrSetBubbleSpecial(p, getg().bubble.id, false) == bubbleAssocCurrentBubble
 }

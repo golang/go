@@ -78,14 +78,14 @@ func canLoadUnaligned(c *ssa.Config) bool {
 // canRotate reports whether the architecture supports
 // rotates of integer registers with the given number of bits.
 func canRotate(c *ssa.Config, bits int64) bool {
-	if bits > c.PtrSize*8 {
+	if bits > c.RegSize*8 {
 		// Don't rewrite to rotates bigger than the machine word.
 		return false
 	}
 	switch c.Arch {
 	case "386", "amd64", "arm64", "loong64", "riscv64":
 		return true
-	case "arm", "s390x", "ppc64", "ppc64le", "wasm":
+	case "arm", "s390x", "ppc64", "ppc64le", "wasm", "wasm32":
 		return bits >= 32
 	default:
 		return false
@@ -118,6 +118,21 @@ func devirtLECall(v *ssa.Value, sym *obj.LSym) *ssa.Value {
 		f.Warnl(v.Pos, "de-virtualizing call")
 	}
 	return v
+}
+
+// funcHandleSym returns the function named by a function-handle relocation
+// at off in sym, or nil if there is no such relocation.
+func funcHandleSym(sym ssa.Sym, off int64) *obj.LSym {
+	lsym := sym.(*obj.LSym)
+	if lsym.Type != objabi.SRODATA {
+		return nil
+	}
+	for _, r := range lsym.R {
+		if r.Type&^objabi.R_WEAK == objabi.R_WASMFCALL && int64(r.Off) == off && r.Add == 0 {
+			return r.Sym
+		}
+	}
+	return nil
 }
 
 // hasSmallRotate reports whether the architecture has rotate instructions
@@ -286,6 +301,10 @@ func isInlinableMemclr(c *ssa.Config, sz int64) bool {
 		return true
 	case "ppc64le", "ppc64", "loong64":
 		return sz < 512
+	case "riscv64":
+		// For small size, zeroing byte-by-byte is faster than a function call.
+		// Larger sizes still benefit from alignment and larger stores.
+		return sz <= 4
 	}
 	return false
 }
@@ -520,7 +539,7 @@ func rewriteFixedLoad(v *ssa.Value, sym ssa.Sym, sb *ssa.Value, off int64) *ssa.
 	if (v.Type.IsPtrShaped() || v.Type.IsUintptr()) && lsym.Type == objabi.SRODATA {
 		for _, r := range lsym.R {
 			if (r.Type == objabi.R_ADDR || r.Type == objabi.R_WEAKADDR) && int64(r.Off) == off && r.Add == 0 {
-				if strings.HasPrefix(r.Sym.Name, "type:") {
+				if r.Sym.IsGoType() {
 					// In case we're loading a type out of a dictionary, we need to record
 					// that the containing function might put that type in an interface.
 					// That information is currently recorded in relocations in the dictionary,

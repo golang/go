@@ -9,7 +9,7 @@
 // Don't run it - produces too much output.
 
 // This program solves the (English) peg solitaire board game.
-// See also: http://en.wikipedia.org/wiki/Peg_solitaire
+// See also: https://en.wikipedia.org/wiki/Peg_solitaire
 
 package main
 

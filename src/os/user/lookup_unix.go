@@ -69,16 +69,17 @@ func readColonFile(r io.Reader, fn lineFunc, readCols int) (v any, err error) {
 		// the same rules as the glibc parser, which allows comments and blank
 		// space at the beginning of a line.
 		wholeLine = bytes.TrimSpace(wholeLine)
-		if len(wholeLine) == 0 || wholeLine[0] == '#' {
-			continue
-		}
-		v, err = fn(wholeLine)
-		if v != nil || err != nil {
-			return
+		if len(wholeLine) > 0 && wholeLine[0] != '#' {
+			v, err = fn(wholeLine)
+			if v != nil || err != nil {
+				return
+			}
 		}
 
-		// If necessary, skip the rest of the line
-		for ; isPrefix; _, isPrefix, err = rd.ReadLine() {
+		// If necessary, skip the rest of the line, so that it isn't
+		// mistaken for the start of the next line.
+		for isPrefix {
+			_, isPrefix, err = rd.ReadLine()
 			if err != nil {
 				// We should return (nil, nil) if EOF is reached without a match.
 				if err == io.EOF {

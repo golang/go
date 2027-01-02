@@ -14,36 +14,39 @@ import (
 // the updated context and the number of bytes consumed from the front of the
 // input.
 var transitionFunc = [...]func(context, []byte) (context, int){
-	stateText:           tText,
-	stateTag:            tTag,
-	stateAttrName:       tAttrName,
-	stateAfterName:      tAfterName,
-	stateBeforeValue:    tBeforeValue,
-	stateHTMLCmt:        tHTMLCmt,
-	stateRCDATA:         tSpecialTagEnd,
-	stateAttr:           tAttr,
-	stateURL:            tURL,
-	stateMetaContent:    tMetaContent,
-	stateMetaContentURL: tMetaContentURL,
-	stateSrcset:         tURL,
-	stateJS:             tJS,
-	stateJSDqStr:        tJSDelimited,
-	stateJSSqStr:        tJSDelimited,
-	stateJSRegexp:       tJSDelimited,
-	stateJSTmplLit:      tJSTmpl,
-	stateJSBlockCmt:     tBlockCmt,
-	stateJSLineCmt:      tLineCmt,
-	stateJSHTMLOpenCmt:  tLineCmt,
-	stateJSHTMLCloseCmt: tLineCmt,
-	stateCSS:            tCSS,
-	stateCSSDqStr:       tCSSStr,
-	stateCSSSqStr:       tCSSStr,
-	stateCSSDqURL:       tCSSStr,
-	stateCSSSqURL:       tCSSStr,
-	stateCSSURL:         tCSSStr,
-	stateCSSBlockCmt:    tBlockCmt,
-	stateCSSLineCmt:     tLineCmt,
-	stateError:          tError,
+	stateText:               tText,
+	stateTag:                tTag,
+	stateAttrName:           tAttrName,
+	stateAfterName:          tAfterName,
+	stateBeforeValue:        tBeforeValue,
+	stateHTMLCmt:            tHTMLCmt,
+	stateRCDATA:             tSpecialTagEnd,
+	stateAttr:               tAttr,
+	stateURL:                tURL,
+	stateMetaRefreshStart:   tMetaRefreshStart,
+	stateMetaRefreshTime:    tMetaRefreshTime,
+	stateMetaRefreshDynTime: tMetaRefreshTime,
+	stateMetaRefreshTimeWS:  tMetaRefreshTimeWS,
+	stateMetaRefreshSep:     tMetaRefreshSep,
+	stateSrcset:             tURL,
+	stateJS:                 tJS,
+	stateJSDqStr:            tJSDelimited,
+	stateJSSqStr:            tJSDelimited,
+	stateJSRegexp:           tJSDelimited,
+	stateJSTmplLit:          tJSTmpl,
+	stateJSBlockCmt:         tBlockCmt,
+	stateJSLineCmt:          tLineCmt,
+	stateJSHTMLOpenCmt:      tLineCmt,
+	stateJSHTMLCloseCmt:     tLineCmt,
+	stateCSS:                tCSS,
+	stateCSSDqStr:           tCSSStr,
+	stateCSSSqStr:           tCSSStr,
+	stateCSSDqURL:           tCSSStr,
+	stateCSSSqURL:           tCSSStr,
+	stateCSSURL:             tCSSStr,
+	stateCSSBlockCmt:        tBlockCmt,
+	stateCSSLineCmt:         tLineCmt,
+	stateError:              tError,
 }
 
 var commentStart = []byte("<!--")
@@ -80,12 +83,14 @@ func tText(c context, s []byte) (context, int) {
 }
 
 var elementContentType = [...]state{
-	elementNone:     stateText,
-	elementScript:   stateJS,
-	elementStyle:    stateCSS,
-	elementTextarea: stateRCDATA,
-	elementTitle:    stateRCDATA,
-	elementMeta:     stateText,
+	elementNone:           stateText,
+	elementScript:         stateJS,
+	elementStyle:          stateCSS,
+	elementTextarea:       stateRCDATA,
+	elementTitle:          stateRCDATA,
+	elementMeta:           stateText,
+	elementMetaDynContent: stateText,
+	elementMetaRefresh:    stateText,
 }
 
 // tTag is the context transition function for the tag state.
@@ -102,7 +107,7 @@ func tTag(c context, s []byte) (context, int) {
 	if s[i] == '>' {
 		// Treat <meta> specially, because it doesn't have an end tag, and we
 		// want to transition into the correct state/element for it.
-		if c.element == elementMeta {
+		if isMetaElement(c.element) {
 			return context{state: stateText, element: elementNone}, i + 1
 		}
 		return context{
@@ -125,7 +130,11 @@ func tTag(c context, s []byte) (context, int) {
 	attrName := strings.ToLower(string(s[i:j]))
 	if c.element == elementScript && attrName == "type" {
 		attr = attrScriptType
-	} else if c.element == elementMeta && attrName == "content" {
+	} else if (c.element == elementMeta || c.element == elementMetaDynContent) && attrName == "http-equiv" {
+		attr = attrMetaHTTPEquiv
+	} else if c.element == elementMetaRefresh && attrName == "content" {
+		attr = attrMetaRefreshContent
+	} else if isMetaElement(c.element) && attrName == "content" {
 		attr = attrMetaContent
 	} else {
 		switch attrType(attrName) {
@@ -176,13 +185,15 @@ func tAfterName(c context, s []byte) (context, int) {
 }
 
 var attrStartStates = [...]state{
-	attrNone:        stateAttr,
-	attrScript:      stateJS,
-	attrScriptType:  stateAttr,
-	attrStyle:       stateCSS,
-	attrURL:         stateURL,
-	attrSrcset:      stateSrcset,
-	attrMetaContent: stateMetaContent,
+	attrNone:               stateAttr,
+	attrScript:             stateJS,
+	attrScriptType:         stateAttr,
+	attrStyle:              stateCSS,
+	attrURL:                stateURL,
+	attrSrcset:             stateSrcset,
+	attrMetaHTTPEquiv:      stateAttr,
+	attrMetaContent:        stateAttr,
+	attrMetaRefreshContent: stateMetaRefreshStart,
 }
 
 // tBeforeValue is the context transition function for stateBeforeValue.
@@ -214,11 +225,13 @@ func tHTMLCmt(c context, s []byte) (context, int) {
 // specialTagEndMarkers maps element types to the character sequence that
 // case-insensitively signals the end of the special tag body.
 var specialTagEndMarkers = [...][]byte{
-	elementScript:   []byte("script"),
-	elementStyle:    []byte("style"),
-	elementTextarea: []byte("textarea"),
-	elementTitle:    []byte("title"),
-	elementMeta:     []byte(""),
+	elementScript:         []byte("script"),
+	elementStyle:          []byte("style"),
+	elementTextarea:       []byte("textarea"),
+	elementTitle:          []byte("title"),
+	elementMeta:           []byte(""),
+	elementMetaDynContent: []byte(""),
+	elementMetaRefresh:    []byte(""),
 }
 
 var (
@@ -335,7 +348,14 @@ func tJS(c context, s []byte) (context, int) {
 	case '#':
 		if i+1 < len(s) && s[i+1] == '!' {
 			c.state, i = stateJSLineCmt, i+1
+			break
 		}
+		// A private identifier such as #yield is never a keyword, and
+		// precedes a div op.
+		for i+1 < len(s) && isJSIdentPart(rune(s[i+1])) {
+			i++
+		}
+		c.jsCtx = jsCtxDivOp
 	case '{':
 		// We only care about tracking brace depth if we are inside of a
 		// template literal.
@@ -386,7 +406,7 @@ func tJSTmpl(c context, s []byte) (context, int) {
 		case '$':
 			if len(s) >= i+2 && s[i+1] == '{' {
 				c.jsBraceDepth = append(c.jsBraceDepth, 0)
-				c.state = stateJS
+				c.state, c.jsCtx = stateJS, jsCtxRegexp
 				return c, i + 2
 			}
 		case '`':
@@ -632,28 +652,114 @@ func tError(c context, s []byte) (context, int) {
 	return c, len(s)
 }
 
-// tMetaContent is the context transition function for the meta content attribute state.
-func tMetaContent(c context, s []byte) (context, int) {
-	for i := range len(s) {
-		if i+3 <= len(s)-1 && bytes.EqualFold(s[i:i+3], []byte("url")) {
-			if j := eatWhiteSpace(s, i+3); j < len(s) && s[j] == '=' {
-				c.state = stateMetaContentURL
-				return c, j + 1
-			}
-		}
+// tMetaRefreshStart is the context transition function for the start of a
+// <meta http-equiv="refresh"> content attribute, per WHATWG HTML §4.2.5.3
+// "shared declarative refresh steps".
+func tMetaRefreshStart(c context, s []byte) (context, int) {
+	i := eatWhiteSpace(s, 0)
+	if i == len(s) {
+		return c, len(s)
 	}
+	if ('0' <= s[i] && s[i] <= '9') || s[i] == '.' {
+		c.state = stateMetaRefreshTime
+		return c, i + 1
+	}
+	// Does not begin with an ASCII digit or '.'; browsers abort the refresh.
+	c.state = stateAttr
 	return c, len(s)
 }
 
-// tMetaContentURL is the context transition function for the "url=" part of a meta content attribute state.
-func tMetaContentURL(c context, s []byte) (context, int) {
-	for i := range len(s) {
-		if s[i] == ';' {
-			c.state = stateMetaContent
-			return c, i + 1
+// tMetaRefreshTime is the context transition function for the delay portion
+// of a <meta http-equiv="refresh"> content attribute.
+func tMetaRefreshTime(c context, s []byte) (context, int) {
+	i := 0
+	for i < len(s) && (('0' <= s[i] && s[i] <= '9') || s[i] == '.') {
+		i++
+	}
+	if i == len(s) {
+		return c, len(s)
+	}
+	switch s[i] {
+	case ';', ',':
+		c.state = stateMetaRefreshSep
+		return c, i + 1
+	case ' ', '\t', '\n', '\f', '\r':
+		c.state = stateMetaRefreshTimeWS
+		return c, i + 1
+	default:
+		if c.state == stateMetaRefreshTime {
+			// Static delay followed by a non-separator byte; browsers abort.
+			c.state = stateAttr
+			return c, len(s)
+		}
+		// An earlier action may have emitted a separator or prefix; stay
+		// conservative and re-process s[i:] in stateMetaRefreshSep.
+		c.state = stateMetaRefreshSep
+		return c, i
+	}
+}
+
+// tMetaRefreshTimeWS is the context transition function after the delay and
+// ASCII whitespace in a <meta http-equiv="refresh"> content attribute, where a
+// single ';' or ',' separator is still allowed before the URL.
+func tMetaRefreshTimeWS(c context, s []byte) (context, int) {
+	i := eatWhiteSpace(s, 0)
+	if i == len(s) {
+		return c, len(s)
+	}
+	c.state = stateMetaRefreshSep
+	if s[i] == ';' || s[i] == ',' {
+		return c, i + 1
+	}
+	return c, i
+}
+
+// tMetaRefreshSep is the context transition function after the delay and
+// separator in a <meta http-equiv="refresh"> content attribute.
+func tMetaRefreshSep(c context, s []byte) (context, int) {
+	i := eatWhiteSpace(s, 0)
+	if i == len(s) {
+		return c, len(s)
+	}
+	if s[i] == '\'' || s[i] == '"' {
+		// Opening quote consumed; enter standard URL state at URL start.
+		c.state, c.urlPart = stateURL, urlPartNone
+		return c, i + 1
+	}
+	if s[i] == '=' {
+		// Handle split "url{{.}}={{.}}" or "{{.}}={{.}}" conservatively.
+		return c, i + 1
+	}
+	rem := s[i:]
+	if len(rem) <= 3 && bytes.EqualFold(rem, []byte("url")[:len(rem)]) {
+		// Chunk ends with "u", "ur", or "url"; stay in stateMetaRefreshSep so
+		// a following action supplying "=" or "rl=" is filtered.
+		return c, len(s)
+	}
+	if len(rem) >= 3 && bytes.EqualFold(rem[:3], []byte("url")) {
+		j := eatWhiteSpace(s, i+3)
+		if j == len(s) {
+			// Chunk ends with "url" + ASCII whitespace; stay in
+			// stateMetaRefreshSep so a following "=..." action is filtered.
+			return c, len(s)
+		}
+		if s[j] == '=' {
+			k := eatWhiteSpace(s, j+1)
+			if k == len(s) {
+				// Chunk ends right after "url=" + optional whitespace; stay in
+				// stateMetaRefreshSep so the following action is filtered.
+				return c, len(s)
+			}
+			c.state, c.urlPart = stateURL, urlPartNone
+			if s[k] == '\'' || s[k] == '"' {
+				return c, k + 1
+			}
+			return c, k
 		}
 	}
-	return c, len(s)
+	// Static non-keyword URL content starts at s[i]; hand off to tURL.
+	c.state, c.urlPart = stateURL, urlPartNone
+	return c, i
 }
 
 // eatAttrName returns the largest j such that s[i:j] is an attribute name.

@@ -71,7 +71,7 @@ func genhashSig(sig string) *obj.LSym {
 				memhashvarlen = typecheck.LookupRuntimeFunc("memhash_varlen")
 			}
 			ot := 0
-			ot = objw.SymPtr(closure, ot, memhashvarlen, 0)
+			ot = objw.SymFuncPtr(closure, ot, memhashvarlen)
 			ot = objw.Uintptr(closure, ot, uint64(n)) // size encoded in closue
 			objw.Global(closure, int32(ot), obj.DUPOK|obj.RODATA)
 			return closure
@@ -86,7 +86,7 @@ func genhashSig(sig string) *obj.LSym {
 
 	// Build closure. It doesn't close over any variables, so
 	// it contains just the function pointer.
-	objw.SymPtr(closure, 0, fn.Linksym(), 0)
+	objw.SymFuncPtr(closure, 0, fn.Linksym())
 	objw.Global(closure, int32(types.PtrSize), obj.DUPOK|obj.RODATA)
 	return closure
 }
@@ -189,13 +189,13 @@ func hashFunc(sig string) *ir.Func {
 			//         h = elemfn(p+i, h)
 			//     }
 			elemFn := hashFunc(elemSig).Nname
-			idx := typecheck.TempAt(pos, ir.CurFunc, types.Types[types.TUINTPTR])
+			idx := typecheck.TempAt(pos, fn, types.Types[types.TUINTPTR])
 			init := ir.NewAssignStmt(pos, idx, ir.NewInt(pos, off))
 			cond := ir.NewBinaryExpr(pos, ir.OLT, idx, ir.NewInt(pos, off+n*elemSize))
 			post := ir.NewAssignStmt(pos, idx, ir.NewBinaryExpr(pos, ir.OADD, idx, ir.NewInt(pos, elemSize)))
 
 			p := ir.NewBinaryExpr(pos, ir.OUNSAFEADD, np, idx)
-			call := typecheck.Call(pos, elemFn, []ir.Node{p, nh}, false)
+			call := typecheck.Call(fn, pos, elemFn, []ir.Node{p, nh}, false)
 			as := ir.NewAssignStmt(pos, nh, call)
 			loop := ir.NewForStmt(pos, init, cond, post, []ir.Node{as}, false)
 			fn.Body.Append(loop)
@@ -204,7 +204,7 @@ func hashFunc(sig string) *ir.Func {
 			var subSig string
 			subSig, sig = parseSubroutine(sig)
 			subFn := hashFunc(subSig).Nname
-			call := typecheck.Call(pos, subFn, []ir.Node{ptr(), nh}, false)
+			call := typecheck.Call(fn, pos, subFn, []ir.Node{ptr(), nh}, false)
 			fn.Body.Append(ir.NewAssignStmt(pos, nh, call))
 			off += sigSize(subSig)
 		}
@@ -216,12 +216,10 @@ func hashFunc(sig string) *ir.Func {
 		ir.DumpList("genhash body", fn.Body)
 	}
 
-	typecheck.FinishFuncBody()
-
 	fn.SetDupok(true)
 
-	ir.WithFunc(fn, func() {
-		typecheck.Stmts(fn.Body)
+	ir.WithPos(fn, func() {
+		typecheck.Stmts(fn, fn.Body)
 	})
 
 	fn.SetNilCheckDisabled(true)
@@ -234,7 +232,7 @@ func sysClosure(name string) *obj.LSym {
 	s := typecheck.LookupRuntimeVar(name + "·f")
 	if len(s.P) == 0 {
 		f := typecheck.LookupRuntimeFunc(name)
-		objw.SymPtr(s, 0, f, 0)
+		objw.SymFuncPtr(s, 0, f)
 		objw.Global(s, int32(types.PtrSize), obj.DUPOK|obj.RODATA)
 	}
 	return s
@@ -313,7 +311,7 @@ func geneqSig(sig string) *obj.LSym {
 				memequalvarlen = typecheck.LookupRuntimeFunc("memequal_varlen")
 			}
 			ot := 0
-			ot = objw.SymPtr(closure, ot, memequalvarlen, 0)
+			ot = objw.SymFuncPtr(closure, ot, memequalvarlen)
 			ot = objw.Uintptr(closure, ot, uint64(n))
 			objw.Global(closure, int32(ot), obj.DUPOK|obj.RODATA)
 			return closure
@@ -327,7 +325,7 @@ func geneqSig(sig string) *obj.LSym {
 	fn := eqFunc(sig)
 
 	// Generate a closure which points at the function we just generated.
-	objw.SymPtr(closure, 0, fn.Linksym(), 0)
+	objw.SymFuncPtr(closure, 0, fn.Linksym())
 	objw.Global(closure, int32(types.PtrSize), obj.DUPOK|obj.RODATA)
 	return closure
 }
@@ -358,7 +356,7 @@ func eqFunc(sig string) *ir.Func {
 	nr := fn.Dcl[2]
 
 	// Label to jump to if an equality test fails.
-	neq := typecheck.AutoLabel(".neq")
+	neq := typecheck.AutoLabel(fn, ".neq")
 
 	// Grab known alignment of argument pointers. (ptrSize is the default.)
 	align := int64(types.PtrSize)
@@ -414,7 +412,7 @@ func eqFunc(sig string) *ir.Func {
 			len, _ := load(types.Types[types.TUINTPTR])
 			// Note: we already checked that the lengths are equal.
 			memeq := typecheck.LookupRuntime("memequal")
-			test(typecheck.Call(pos, memeq, []ir.Node{ptrA, ptrB, len}, false))
+			test(typecheck.Call(fn, pos, memeq, []ir.Node{ptrA, ptrB, len}, false))
 			hasCall = true
 		}
 		pendingStrings = pendingStrings[:0]
@@ -434,7 +432,7 @@ func eqFunc(sig string) *ir.Func {
 				q := ir.NewBinaryExpr(pos, ir.OUNSAFEADD, nq, c)
 				len := ir.NewBasicLit(pos, types.Types[types.TUINTPTR], constant.MakeInt64(n))
 				memeq := typecheck.LookupRuntime("memequal")
-				test(typecheck.Call(pos, memeq, []ir.Node{p, q, len}, false))
+				test(typecheck.Call(fn, pos, memeq, []ir.Node{p, q, len}, false))
 				hasCall = true
 				off += n
 				n = 0
@@ -487,7 +485,7 @@ func eqFunc(sig string) *ir.Func {
 			} else {
 				eqFn = typecheck.LookupRuntime("ifaceeq")
 			}
-			test(typecheck.Call(pos, eqFn, []ir.Node{typeX, dataX, dataY}, false))
+			test(typecheck.Call(fn, pos, eqFn, []ir.Node{typeX, dataX, dataY}, false))
 			hasCall = true
 		case sigSkip:
 			var n int64
@@ -516,14 +514,14 @@ func eqFunc(sig string) *ir.Func {
 			//         if !eqfn(p+i, q+i) { goto neq }
 			//     }
 			elemFn := eqFunc(sigTrimSkip(elemSig)).Nname
-			idx := typecheck.TempAt(pos, ir.CurFunc, types.Types[types.TUINTPTR])
+			idx := typecheck.TempAt(pos, fn, types.Types[types.TUINTPTR])
 			init := ir.NewAssignStmt(pos, idx, ir.NewInt(pos, off))
 			cond := ir.NewBinaryExpr(pos, ir.OLT, idx, ir.NewInt(pos, off+n*elemSize))
 			post := ir.NewAssignStmt(pos, idx, ir.NewBinaryExpr(pos, ir.OADD, idx, ir.NewInt(pos, elemSize)))
 
 			p := ir.NewBinaryExpr(pos, ir.OUNSAFEADD, np, idx)
 			q := ir.NewBinaryExpr(pos, ir.OUNSAFEADD, nq, idx)
-			call := typecheck.Call(pos, elemFn, []ir.Node{p, q}, false)
+			call := typecheck.Call(fn, pos, elemFn, []ir.Node{p, q}, false)
 			nif := ir.NewIfStmt(pos, call, nil, []ir.Node{ir.NewBranchStmt(pos, ir.OGOTO, neq)})
 			loop := ir.NewForStmt(pos, init, cond, post, []ir.Node{nif}, false)
 			fn.Body.Append(loop)
@@ -532,7 +530,7 @@ func eqFunc(sig string) *ir.Func {
 			// TODO: if the element comparison can't panic, but has strings
 			// in it, maybe we do a loop first without string contents and a
 			// second loop with string contents. There is no way to accomplish
-			// this now they way this code works (to call the equality
+			// this now the way this code works (to call the equality
 			// function of the sub-signature).
 		case sigSubroutineStart:
 			flushStrings()
@@ -542,7 +540,7 @@ func eqFunc(sig string) *ir.Func {
 			c := ir.NewBasicLit(pos, types.Types[types.TUINTPTR], constant.MakeInt64(off))
 			p := ir.NewBinaryExpr(pos, ir.OUNSAFEADD, np, c)
 			q := ir.NewBinaryExpr(pos, ir.OUNSAFEADD, nq, c)
-			call := typecheck.Call(pos, subFn, []ir.Node{p, q}, false)
+			call := typecheck.Call(fn, pos, subFn, []ir.Node{p, q}, false)
 			test(call)
 			off += sigSize(subSig)
 		}
@@ -558,7 +556,7 @@ func eqFunc(sig string) *ir.Func {
 
 	// ret:
 	//   return
-	ret := typecheck.AutoLabel(".ret")
+	ret := typecheck.AutoLabel(fn, ".ret")
 	fn.Body.Append(ir.NewLabelStmt(pos, ret))
 	fn.Body.Append(ir.NewReturnStmt(pos, nil))
 
@@ -582,12 +580,10 @@ func eqFunc(sig string) *ir.Func {
 		ir.DumpList("geneq body", fn.Body)
 	}
 
-	typecheck.FinishFuncBody()
-
 	fn.SetDupok(true)
 
-	ir.WithFunc(fn, func() {
-		typecheck.Stmts(fn.Body)
+	ir.WithPos(fn, func() {
+		typecheck.Stmts(fn, fn.Body)
 	})
 
 	// Disable checknils while compiling this code.
@@ -646,7 +642,7 @@ func EqFor(t *types.Type) (ir.Node, bool) {
 //	I      = non-empty interface
 //	E      = empty interface
 //	[%d%s] = array: repeat signature %s %d times.
-//      <%s>   = subroutine: use equality function of signature %s as a subroutine
+//	<%s>   = subroutine: use equality function of signature %s as a subroutine
 //	A%d    = known alignment of type pointers (defaults to ptrSize)
 //
 // An alignment directive is only needed on platforms that can't do

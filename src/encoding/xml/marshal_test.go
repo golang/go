@@ -2600,3 +2600,36 @@ func TestClose(t *testing.T) {
 		})
 	}
 }
+
+// innerXMLEmbeddedString has an embedded field of the predeclared type
+// string, whose name is unexported.
+type innerXMLEmbeddedString struct {
+	string `xml:",innerxml"`
+}
+
+type innerXMLText string
+
+// innerXMLEmbeddedNamed has an embedded field of an unexported type
+// whose underlying type is string.
+type innerXMLEmbeddedNamed struct {
+	innerXMLText `xml:",innerxml"`
+}
+
+// TestMarshalInnerXMLEmbeddedUnexported tests that an embedded innerxml
+// field with an unexported name, which can only be read through
+// reflection, is marshaled like an exported one: written as is if it is a
+// string or a []byte and as an element otherwise.
+func TestMarshalInnerXMLEmbeddedUnexported(t *testing.T) {
+	for _, tt := range []struct {
+		v    any
+		want string
+	}{
+		{&innerXMLEmbeddedString{"<a/>"}, "<innerXMLEmbeddedString><a/></innerXMLEmbeddedString>"},
+		{&innerXMLEmbeddedNamed{"<a/>"}, "<innerXMLEmbeddedNamed><innerXMLText>&lt;a/&gt;</innerXMLText></innerXMLEmbeddedNamed>"},
+	} {
+		got, err := Marshal(tt.v)
+		if err != nil || string(got) != tt.want {
+			t.Errorf("Marshal(%T): got %q, %v, want %q", tt.v, got, err, tt.want)
+		}
+	}
+}

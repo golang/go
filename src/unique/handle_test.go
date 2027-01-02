@@ -98,6 +98,7 @@ func drainCleanupQueue(t *testing.T) {
 }
 
 func checkMapsFor[T comparable](t *testing.T, value T) {
+	t.Helper()
 	// Manually load the value out of the map.
 	typ := abi.TypeFor[T]()
 	a, ok := uniqueMaps.Load(typ)
@@ -186,7 +187,7 @@ func TestNestedHandle(t *testing.T) {
 //
 // Used only by tests.
 //
-//go:linkname runtime_blockUntilEmptyCleanupQueue
+//go:linknamestd runtime_blockUntilEmptyCleanupQueue
 func runtime_blockUntilEmptyCleanupQueue(timeout int64) bool
 
 var (

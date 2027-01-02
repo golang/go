@@ -12,9 +12,11 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"go/token"
 	"internal/godebug"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -39,6 +41,10 @@ func init() {
 	cf.Var((*base.StringsFlag)(&work.ExecCmd), "exec", "run the test binary using `xprog`; see 'go help run' for details")
 	cf.BoolVar(&testJSON, "json", false, "log verbose output and test results in JSON")
 	cf.Var(&testVet, "vet", "comma-separated list of vet `checks` to apply; \"off\" to disable, \"all\" to run all checks")
+	cf.BoolVar(&testVetConfig, "debug-vetconfig", false, "") // undocumented; see [work.PrintVetConfig]
+
+	cf.BoolVar(&testVetProfile, "debug-vetprofile", false, "") // undocumented; see [work.PrintAnalysisProfile]
+	cf.BoolVar(&cfg.DebugVetHermetic, "debug-vethermetic", true, "fail analyzers that access files other than their inputs, read environment variables, or change directory")
 
 	// Register flags to be forwarded to the test binary. We retain variables for
 	// some of them so that cmd/go knows what to do with the test output, or knows
@@ -166,7 +172,10 @@ func (f *vetFlag) Set(value string) error {
 			}
 			continue
 		default:
-			if _, ok := passAnalyzersToVet[arg]; !ok {
+			// With GOEXPERIMENT=vetfiles, the names of
+			// user-declared analyzers are accepted too; they
+			// are checked once the analyzers are known.
+			if _, ok := passAnalyzersToVet[arg]; !ok && !(cfg.Experiment.VetFiles && token.IsIdentifier(arg)) {
 				return fmt.Errorf("-vet argument must be a supported analyzer or a distinguished value; found %s", arg)
 			}
 			f.flags = append(f.flags, "-"+arg)
@@ -354,6 +363,9 @@ func testFlags(args []string) (packageNames, passToTest []string) {
 		injectedFlags = append(injectedFlags, "-test.v=test2json")
 		delete(addFromGOFLAGS, "v")
 		delete(addFromGOFLAGS, "test.v")
+		explicitArgs = slices.DeleteFunc(explicitArgs, func(s string) bool {
+			return strings.HasPrefix(s, "-test.v=")
+		})
 
 		if gotestjsonbuildtext.Value() == "1" {
 			gotestjsonbuildtext.IncNonDefault()

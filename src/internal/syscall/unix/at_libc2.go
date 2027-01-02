@@ -23,11 +23,11 @@ func Fstatat(dirfd int, path string, stat *syscall.Stat_t, flags int) error {
 	return fstatat(dirfd, path, stat, flags)
 }
 
-//go:linkname unlinkat syscall.unlinkat
+//go:linknamestd unlinkat syscall.unlinkat
 func unlinkat(dirfd int, path string, flags int) error
 
-//go:linkname openat syscall.openat
+//go:linknamestd openat syscall.openat
 func openat(dirfd int, path string, flags int, perm uint32) (int, error)
 
-//go:linkname fstatat syscall.fstatat
+//go:linknamestd fstatat syscall.fstatat
 func fstatat(dirfd int, path string, stat *syscall.Stat_t, flags int) error

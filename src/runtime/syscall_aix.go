@@ -64,7 +64,7 @@ var (
 // This is exported via linkname to assembly in the syscall package.
 //
 //go:nosplit
-//go:linkname syscall_Syscall
+//go:linknamestd syscall_Syscall
 func syscall_Syscall(fn, a1, a2, a3 uintptr) (r1, r2, err uintptr) {
 	return 0, 0, _EINVAL
 }
@@ -74,7 +74,7 @@ func syscall_Syscall(fn, a1, a2, a3 uintptr) (r1, r2, err uintptr) {
 //
 // This is exported via linkname to assembly in the syscall package.
 //
-//go:linkname syscall_RawSyscall
+//go:linknamestd syscall_RawSyscall
 func syscall_RawSyscall(trap, a1, a2, a3 uintptr) (r1, r2, err uintptr) {
 	panic("RawSyscall not available on AIX")
 }
@@ -83,7 +83,7 @@ func syscall_RawSyscall(trap, a1, a2, a3 uintptr) (r1, r2, err uintptr) {
 //
 //go:nosplit
 //go:cgo_unsafe_args
-//go:linkname syscall_syscall6
+//go:linknamestd syscall_syscall6
 func syscall_syscall6(fn, nargs, a1, a2, a3, a4, a5, a6 uintptr) (r1, r2, err uintptr) {
 	c := libcall{
 		fn:   fn,
@@ -101,7 +101,7 @@ func syscall_syscall6(fn, nargs, a1, a2, a3, a4, a5, a6 uintptr) (r1, r2, err ui
 //
 //go:nosplit
 //go:cgo_unsafe_args
-//go:linkname syscall_rawSyscall6
+//go:linknamestd syscall_rawSyscall6
 func syscall_rawSyscall6(fn, nargs, a1, a2, a3, a4, a5, a6 uintptr) (r1, r2, err uintptr) {
 	c := libcall{
 		fn:   fn,
@@ -114,14 +114,14 @@ func syscall_rawSyscall6(fn, nargs, a1, a2, a3, a4, a5, a6 uintptr) (r1, r2, err
 	return c.r1, 0, c.err
 }
 
-//go:linkname syscall_chdir syscall.chdir
+//go:linknamestd syscall_chdir syscall.chdir
 //go:nosplit
 func syscall_chdir(path uintptr) (err uintptr) {
 	_, err = syscall1(&libc_chdir, path)
 	return
 }
 
-//go:linkname syscall_chroot1 syscall.chroot1
+//go:linknamestd syscall_chroot1 syscall.chroot1
 //go:nosplit
 func syscall_chroot1(path uintptr) (err uintptr) {
 	_, err = syscall1(&libc_chroot, path)
@@ -130,21 +130,21 @@ func syscall_chroot1(path uintptr) (err uintptr) {
 
 // like close, but must not split stack, for fork.
 //
-//go:linkname syscall_closeFD syscall.closeFD
+//go:linknamestd syscall_closeFD syscall.closeFD
 //go:nosplit
 func syscall_closeFD(fd int32) int32 {
 	_, err := syscall1(&libc_close, uintptr(fd))
 	return int32(err)
 }
 
-//go:linkname syscall_dup2child syscall.dup2child
+//go:linknamestd syscall_dup2child syscall.dup2child
 //go:nosplit
 func syscall_dup2child(old, new uintptr) (val, err uintptr) {
 	val, err = syscall2(&libc_dup2, old, new)
 	return
 }
 
-//go:linkname syscall_execve syscall.execve
+//go:linknamestd syscall_execve syscall.execve
 //go:nosplit
 func syscall_execve(path, argv, envp uintptr) (err uintptr) {
 	_, err = syscall3(&libc_execve, path, argv, envp)
@@ -153,83 +153,83 @@ func syscall_execve(path, argv, envp uintptr) (err uintptr) {
 
 // like exit, but must not split stack, for fork.
 //
-//go:linkname syscall_exit syscall.exit
+//go:linknamestd syscall_exit syscall.exit
 //go:nosplit
 func syscall_exit(code uintptr) {
 	syscall1(&libc_exit, code)
 }
 
-//go:linkname syscall_fcntl1 syscall.fcntl1
+//go:linknamestd syscall_fcntl1 syscall.fcntl1
 //go:nosplit
 func syscall_fcntl1(fd, cmd, arg uintptr) (val, err uintptr) {
 	val, err = syscall3(&libc_fcntl, fd, cmd, arg)
 	return
 }
 
-//go:linkname syscall_forkx syscall.forkx
+//go:linknamestd syscall_forkx syscall.forkx
 //go:nosplit
 func syscall_forkx(flags uintptr) (pid uintptr, err uintptr) {
 	pid, err = syscall1(&libc_fork, flags)
 	return
 }
 
-//go:linkname syscall_getpid syscall.getpid
+//go:linknamestd syscall_getpid syscall.getpid
 //go:nosplit
 func syscall_getpid() (pid, err uintptr) {
 	pid, err = syscall0(&libc_getpid)
 	return
 }
 
-//go:linkname syscall_ioctl syscall.ioctl
+//go:linknamestd syscall_ioctl syscall.ioctl
 //go:nosplit
 func syscall_ioctl(fd, req, arg uintptr) (err uintptr) {
 	_, err = syscall3(&libc_ioctl, fd, req, arg)
 	return
 }
 
-//go:linkname syscall_setgid syscall.setgid
+//go:linknamestd syscall_setgid syscall.setgid
 //go:nosplit
 func syscall_setgid(gid uintptr) (err uintptr) {
 	_, err = syscall1(&libc_setgid, gid)
 	return
 }
 
-//go:linkname syscall_setgroups1 syscall.setgroups1
+//go:linknamestd syscall_setgroups1 syscall.setgroups1
 //go:nosplit
 func syscall_setgroups1(ngid, gid uintptr) (err uintptr) {
 	_, err = syscall2(&libc_setgroups, ngid, gid)
 	return
 }
 
-//go:linkname syscall_setrlimit1 syscall.setrlimit1
+//go:linknamestd syscall_setrlimit1 syscall.setrlimit1
 //go:nosplit
 func syscall_setrlimit1(which uintptr, lim unsafe.Pointer) (err uintptr) {
 	_, err = syscall2(&libc_setrlimit, which, uintptr(lim))
 	return
 }
 
-//go:linkname syscall_setsid syscall.setsid
+//go:linknamestd syscall_setsid syscall.setsid
 //go:nosplit
 func syscall_setsid() (pid, err uintptr) {
 	pid, err = syscall0(&libc_setsid)
 	return
 }
 
-//go:linkname syscall_setuid syscall.setuid
+//go:linknamestd syscall_setuid syscall.setuid
 //go:nosplit
 func syscall_setuid(uid uintptr) (err uintptr) {
 	_, err = syscall1(&libc_setuid, uid)
 	return
 }
 
-//go:linkname syscall_setpgid syscall.setpgid
+//go:linknamestd syscall_setpgid syscall.setpgid
 //go:nosplit
 func syscall_setpgid(pid, pgid uintptr) (err uintptr) {
 	_, err = syscall2(&libc_setpgid, pid, pgid)
 	return
 }
 
-//go:linkname syscall_write1 syscall.write1
+//go:linknamestd syscall_write1 syscall.write1
 //go:nosplit
 func syscall_write1(fd, buf, nbyte uintptr) (n, err uintptr) {
 	n, err = syscall3(&libc_write, fd, buf, nbyte)
