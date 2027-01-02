@@ -47,7 +47,7 @@ type riscvHWProbePairs struct {
 	value uint64
 }
 
-//go:linkname riscvHWProbe
+//go:linknamestd riscvHWProbe
 func riscvHWProbe(pairs []riscvHWProbePairs, flags uint) bool
 
 func osInit() {

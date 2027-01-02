@@ -568,6 +568,7 @@ func (check *Checker) _Make(z *operand, call *syntax.CallExpr) {
 	arg0 := argList[0]
 	T := check.varType(arg0)
 	if !isValid(T) {
+		check.use(argList[1:]...)
 		return
 	}
 
@@ -583,6 +584,7 @@ func (check *Checker) _Make(z *operand, call *syntax.CallExpr) {
 	})
 	if err != nil {
 		check.errorf(arg0, InvalidMake, invalidArg+"cannot make %s: %s", arg0, err.format(check))
+		check.use(argList[1:]...)
 		return
 	}
 
@@ -598,6 +600,7 @@ func (check *Checker) _Make(z *operand, call *syntax.CallExpr) {
 	}
 	if nargs < min || min+1 < nargs {
 		check.errorf(call, WrongArgCount, invalidOp+"%v expects %d or %d arguments; found %d", call, min, min+1, nargs)
+		check.use(argList[1:]...)
 		return
 	}
 
@@ -710,6 +713,7 @@ func (check *Checker) _Min(z *operand, call *syntax.CallExpr) {
 // new(expr)
 func (check *Checker) _New(z *operand, call *syntax.CallExpr) {
 	if !check.argCount(call, len(call.ArgList), 1, false) {
+		check.use(call.ArgList...)
 		return
 	}
 
@@ -885,6 +889,7 @@ func (check *Checker) _Alignof(z *operand, call *syntax.CallExpr) {
 // unsafe.Offsetof(x T) uintptr, where x must be a selector
 func (check *Checker) _Offsetof(z *operand, call *syntax.CallExpr) {
 	if !check.argCount(call, len(call.ArgList), 1, false) {
+		check.use(call.ArgList...)
 		return
 	}
 
@@ -995,7 +1000,7 @@ func (check *Checker) _Slice(z *operand, call *syntax.CallExpr) {
 		return
 	}
 
-	u, _ := commonUnder(x.typ(), nil)
+	u := CommonUnderlying(x.typ())
 	ptr, _ := u.(*Pointer)
 	if ptr == nil {
 		check.errorf(x, InvalidUnsafeSlice, invalidArg+"%s is not a pointer", x)
@@ -1022,7 +1027,7 @@ func (check *Checker) _SliceData(z *operand, call *syntax.CallExpr) {
 		return
 	}
 
-	u, _ := commonUnder(x.typ(), nil)
+	u := CommonUnderlying(x.typ())
 	slice, _ := u.(*Slice)
 	if slice == nil {
 		check.errorf(x, InvalidUnsafeSliceData, invalidArg+"%s is not a slice", x)
@@ -1186,6 +1191,9 @@ func (check *Checker) arg1(call *syntax.CallExpr, n int, variadic bool) (x *oper
 		// args == nil in this case
 	}
 	if !check.argCount(call, nargs, n, variadic) {
+		if len(argList) > 1 {
+			check.use(argList[1:]...)
+		}
 		return nil, nil, 0
 	}
 	return x, args, nargs
@@ -1247,10 +1255,25 @@ func sliceElem(x *operand) (Type, *typeError) {
 // or if the type is infinitely-sized due to a cycle for which the type has not
 // yet been checked.
 func (check *Checker) hasVarSize(t Type) bool {
-	// Note: We could use Underlying here, but passing through the RHS may yield
-	// better error messages and allows us to stash the result on each traversed
-	// Named type.
-	switch t := Unalias(t).(type) {
+	assert(t != nil)
+
+	// We must traverse Alias and Named types step by step via their RHS rather
+	// than using Unalias or Underlying, since we may encounter incomplete types
+	// still on check.objPath. This also yields better cycle error messages and
+	// allows us to stash the result on each traversed Named type.
+	switch t := t.(type) {
+	case *Alias:
+		if i, ok := check.objPathIdx[t.obj]; ok {
+			cycle := check.objPath[i:]
+			check.cycleError(cycle, true)
+			return true
+		}
+
+		check.push(t.obj)
+		defer check.pop()
+
+		return check.hasVarSize(t.fromRHS)
+
 	case *Named:
 		if t.stateHas(hasVarSize) {
 			return t.varSize
@@ -1258,7 +1281,7 @@ func (check *Checker) hasVarSize(t Type) bool {
 
 		if i, ok := check.objPathIdx[t.obj]; ok {
 			cycle := check.objPath[i:]
-			check.cycleError(cycle, firstInSrc(cycle))
+			check.cycleError(cycle, true)
 			return true
 		}
 

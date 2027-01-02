@@ -7,6 +7,7 @@ package template
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"internal/testenv"
 	"os"
@@ -752,8 +753,13 @@ func TestEscape(t *testing.T) {
 		},
 		{
 			"meta content attribute url",
-			`<meta http-equiv="refresh" content="asd; url={{"javascript:alert(1)"}}; asd; url={{"vbscript:alert(1)"}}; asd">`,
-			`<meta http-equiv="refresh" content="asd; url=#ZgotmplZ; asd; url=#ZgotmplZ; asd">`,
+			`<meta http-equiv="refresh" content="0; url={{"javascript:alert(1)"}}">`,
+			`<meta http-equiv="refresh" content="0; url=#ZgotmplZ">`,
+		},
+		{
+			"meta content attribute vbscript url",
+			`<meta http-equiv="refresh" content="0; url={{"vbscript:alert(1)"}}">`,
+			`<meta http-equiv="refresh" content="0; url=#ZgotmplZ">`,
 		},
 		{
 			"meta content string",
@@ -2338,14 +2344,71 @@ func TestAliasedParseTreeDoesNotOverescape(t *testing.T) {
 
 func TestMetaContentEscapeGODEBUG(t *testing.T) {
 	testenv.SetGODEBUG(t, "htmlmetacontenturlescape=0")
-	tmpl := Must(New("").Parse(`<meta http-equiv="refresh" content="asd; url={{"javascript:alert(1)"}}; asd; url={{"vbscript:alert(1)"}}; asd">`))
-	var b strings.Builder
-	if err := tmpl.Execute(&b, nil); err != nil {
-		t.Fatalf("unexpected error: %s", err)
+	tests := []struct {
+		name  string
+		tmpl  string
+		input any
+		want  string
+	}{
+		{
+			name: "explicit url=",
+			tmpl: `<meta http-equiv="refresh" content="0; url={{"javascript:alert(1)"}}">`,
+			want: `<meta http-equiv="refresh" content="0; url=javascript:alert(1)">`,
+		},
+		{
+			name:  "bare url",
+			tmpl:  `<meta http-equiv="refresh" content="0;{{.}}">`,
+			input: "javascript:alert(1)",
+			want:  `<meta http-equiv="refresh" content="0;javascript:alert(1)">`,
+		},
+		{
+			name:  "full dynamic content",
+			tmpl:  `<meta http-equiv="refresh" content="{{.}}">`,
+			input: "0;url=javascript:alert(1)",
+			want:  `<meta http-equiv="refresh" content="0;url=javascript:alert(1)">`,
+		},
+		{
+			name:  "quoted url stateURL opt-out",
+			tmpl:  `<meta http-equiv="refresh" content="0; url='{{.}}'">`,
+			input: "javascript:alert(1)",
+			want:  `<meta http-equiv="refresh" content="0; url='javascript:alert(1)'">`,
+		},
+		{
+			name:  "reversed attribute order opt-out",
+			tmpl:  `<meta content="{{.}}" http-equiv="refresh">`,
+			input: "0;url=javascript:alert(1)",
+			want:  `<meta content="0;url=javascript:alert(1)" http-equiv="refresh">`,
+		},
+		{
+			name:  "href on refresh meta still filtered under GODEBUG=0",
+			tmpl:  `<meta http-equiv="refresh" href="{{.}}">`,
+			input: "javascript:alert(1)",
+			want:  `<meta http-equiv="refresh" href="#ZgotmplZ">`,
+		},
+		{
+			name:  "unquoted href on refresh meta still filtered under GODEBUG=0",
+			tmpl:  `<meta http-equiv="refresh" href={{.}}>`,
+			input: "javascript:alert(1)",
+			want:  `<meta http-equiv="refresh" href=#ZgotmplZ>`,
+		},
+		{
+			name:  "branch dynContent vs refresh allowed under GODEBUG=0",
+			tmpl:  `<meta {{if .}}content="{{.}}"{{else}}http-equiv="refresh"{{end}}>`,
+			input: "0;url=javascript:alert(1)",
+			want:  `<meta content="0;url=javascript:alert(1)">`,
+		},
 	}
-	want := `<meta http-equiv="refresh" content="asd; url=javascript:alert(1); asd; url=vbscript:alert(1); asd">`
-	if got := b.String(); got != want {
-		t.Fatalf("got %q, want %q", got, want)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tmpl := Must(New("").Parse(tt.tmpl))
+			var b strings.Builder
+			if err := tmpl.Execute(&b, tt.input); err != nil {
+				t.Fatalf("unexpected error: %s", err)
+			}
+			if got := b.String(); got != tt.want {
+				t.Fatalf("got %q, want %q", got, tt.want)
+			}
+		})
 	}
 }
 
@@ -2536,4 +2599,580 @@ func TestEscapeErrorMemoization(t *testing.T) {
 	if err := tmpl.ExecuteTemplate(&buf, "t0", nil); err == nil {
 		t.Fatal("ExecuteTemplate succeeded, want error")
 	}
+}
+
+func TestMetaRefreshEscaping(t *testing.T) {
+	type pair struct {
+		A, B any
+		C    bool
+	}
+	tests := []struct {
+		name  string
+		tmpl  string
+		input any
+		want  string
+	}{
+		// Bare refresh URLs (omitted url= keyword per WHATWG §4.2.5.3).
+		{
+			name:  "bare semicolon",
+			tmpl:  `<meta http-equiv="refresh" content="0;{{.}}">`,
+			input: "javascript:alert(1)",
+			want:  `<meta http-equiv="refresh" content="0;#ZgotmplZ">`,
+		},
+		{
+			name:  "bare semicolon with space",
+			tmpl:  `<meta http-equiv="refresh" content="0; {{.}}">`,
+			input: "javascript:alert(1)",
+			want:  `<meta http-equiv="refresh" content="0; #ZgotmplZ">`,
+		},
+		{
+			name:  "bare comma",
+			tmpl:  `<meta http-equiv="refresh" content="0,{{.}}">`,
+			input: "javascript:alert(1)",
+			want:  `<meta http-equiv="refresh" content="0,#ZgotmplZ">`,
+		},
+		{
+			name:  "bare space",
+			tmpl:  `<meta http-equiv="refresh" content="0 {{.}}">`,
+			input: "javascript:alert(1)",
+			want:  `<meta http-equiv="refresh" content="0 #ZgotmplZ">`,
+		},
+		{
+			name:  "bare fractional delay",
+			tmpl:  `<meta http-equiv="refresh" content=".5;{{.}}">`,
+			input: "javascript:alert(1)",
+			want:  `<meta http-equiv="refresh" content=".5;#ZgotmplZ">`,
+		},
+		{
+			name:  "bare multi-dot delay",
+			tmpl:  `<meta http-equiv="refresh" content="0...;{{.}}">`,
+			input: "data:text/html,<script>alert(1)</script>",
+			want:  `<meta http-equiv="refresh" content="0...;#ZgotmplZ">`,
+		},
+		{
+			name:  "bare quoted url unsafe",
+			tmpl:  `<meta http-equiv="refresh" content="0; '{{.}}'">`,
+			input: "javascript:alert(1)",
+			want:  `<meta http-equiv="refresh" content="0; '#ZgotmplZ'">`,
+		},
+		{
+			name:  "bare quoted url safe normalizes single quote",
+			tmpl:  `<meta http-equiv="refresh" content="0; '{{.}}'">`,
+			input: "https://example.com/a'b",
+			want:  `<meta http-equiv="refresh" content="0; 'https://example.com/a%27b'">`,
+		},
+		{
+			name:  "bare safe https",
+			tmpl:  `<meta http-equiv="refresh" content="0; {{.}}">`,
+			input: "https://example.com/a?b=1&c=2",
+			want:  `<meta http-equiv="refresh" content="0; https://example.com/a?b=1&amp;c=2">`,
+		},
+		{
+			name:  "bare safe relative",
+			tmpl:  `<meta http-equiv="refresh" content="0; {{.}}">`,
+			input: "/home",
+			want:  `<meta http-equiv="refresh" content="0; /home">`,
+		},
+		{
+			name:  "bare with dynamic url= unsafe",
+			tmpl:  `<meta http-equiv="refresh" content="0; {{.}}">`,
+			input: "url=javascript:alert(1)",
+			want:  `<meta http-equiv="refresh" content="0; #ZgotmplZ">`,
+		},
+		{
+			name:  "bare with dynamic url= safe",
+			tmpl:  `<meta http-equiv="refresh" content="0; {{.}}">`,
+			input: "url=https://example.com/",
+			want:  `<meta http-equiv="refresh" content="0; url=https://example.com/">`,
+		},
+
+		// Full dynamic content and dynamic delay.
+		{
+			name:  "full dynamic unsafe url=",
+			tmpl:  `<meta http-equiv="refresh" content="{{.}}">`,
+			input: "0;url=javascript:alert(1)",
+			want:  `<meta http-equiv="refresh" content="#ZgotmplZ">`,
+		},
+		{
+			name:  "full dynamic unsafe bare",
+			tmpl:  `<meta http-equiv="refresh" content="{{.}}">`,
+			input: "0;javascript:alert(1)",
+			want:  `<meta http-equiv="refresh" content="#ZgotmplZ">`,
+		},
+		{
+			name:  "full dynamic unsafe comma data",
+			tmpl:  `<meta http-equiv="refresh" content="{{.}}">`,
+			input: "0,data:text/html,<script>alert(1)</script>",
+			want:  `<meta http-equiv="refresh" content="#ZgotmplZ">`,
+		},
+		{
+			name:  "full dynamic unsafe quoted",
+			tmpl:  `<meta http-equiv="refresh" content="{{.}}">`,
+			input: "0; 'javascript:alert(1)'",
+			want:  `<meta http-equiv="refresh" content="#ZgotmplZ">`,
+		},
+		{
+			name:  "full dynamic safe delay only",
+			tmpl:  `<meta http-equiv="refresh" content="{{.}}">`,
+			input: "30",
+			want:  `<meta http-equiv="refresh" content="30">`,
+		},
+		{
+			name:  "full dynamic safe delay with semicolon",
+			tmpl:  `<meta http-equiv="refresh" content="{{.}}">`,
+			input: "0;",
+			want:  `<meta http-equiv="refresh" content="0;">`,
+		},
+		{
+			name:  "full dynamic safe refresh directive",
+			tmpl:  `<meta http-equiv="refresh" content="{{.}}">`,
+			input: "1;url=https://example.com/ok?a=1&b=2",
+			want:  `<meta http-equiv="refresh" content="1;url=https://example.com/ok?a=1&amp;b=2">`,
+		},
+		{
+			name:  "dynamic delay injecting url=",
+			tmpl:  `<meta http-equiv="refresh" content="{{.A}}; url={{.B}}">`,
+			input: pair{A: "0;url=javascript:alert(1)", B: "https://example.com/"},
+			want:  `<meta http-equiv="refresh" content="#ZgotmplZ; url=https://example.com/">`,
+		},
+		{
+			name:  "dynamic delay with bare url",
+			tmpl:  `<meta http-equiv="refresh" content="{{.A}}; {{.B}}">`,
+			input: pair{A: "5", B: "javascript:alert(1)"},
+			want:  `<meta http-equiv="refresh" content="5; #ZgotmplZ">`,
+		},
+		{
+			name:  "dynamic delay space bare url",
+			tmpl:  `<meta http-equiv="refresh" content="{{.A}} {{.B}}">`,
+			input: pair{A: "5", B: "javascript:alert(1)"},
+			want:  `<meta http-equiv="refresh" content="5 #ZgotmplZ">`,
+		},
+		{
+			name:  "static delay dynamic sep and url unsafe",
+			tmpl:  `<meta http-equiv="refresh" content="0{{.}}">`,
+			input: ";url=javascript:alert(1)",
+			want:  `<meta http-equiv="refresh" content="0#ZgotmplZ">`,
+		},
+		{
+			name:  "static delay dynamic sep and url safe",
+			tmpl:  `<meta http-equiv="refresh" content="0{{.}}">`,
+			input: ";url=https://example.com/",
+			want:  `<meta http-equiv="refresh" content="0;url=https://example.com/">`,
+		},
+		{
+			name:  "adjacent actions A=0; B=js",
+			tmpl:  `<meta http-equiv="refresh" content="{{.A}}{{.B}}">`,
+			input: pair{A: "0;", B: "javascript:alert(1)"},
+			want:  `<meta http-equiv="refresh" content="0;#ZgotmplZ">`,
+		},
+		{
+			name:  "adjacent actions A=0;url B==js",
+			tmpl:  `<meta http-equiv="refresh" content="{{.A}}{{.B}}">`,
+			input: pair{A: "0;url", B: "=javascript:alert(1)"},
+			want:  `<meta http-equiv="refresh" content="0;url#ZgotmplZ">`,
+		},
+		{
+			name:  "action then static url= then unsafe",
+			tmpl:  `<meta http-equiv="refresh" content="{{.A}}url={{.B}}">`,
+			input: pair{A: "0;", B: "javascript:alert(1)"},
+			want:  `<meta http-equiv="refresh" content="0;url=#ZgotmplZ">`,
+		},
+
+		// Split keyword and chunk-boundary cases.
+		{
+			name:  "chunk boundary url space then =js",
+			tmpl:  `<meta http-equiv="refresh" content="0;url {{.}}">`,
+			input: "=javascript:alert(1)",
+			want:  `<meta http-equiv="refresh" content="0;url #ZgotmplZ">`,
+		},
+		{
+			name:  "chunk boundary url then =js",
+			tmpl:  `<meta http-equiv="refresh" content="0;url{{.}}">`,
+			input: "=javascript:alert(1)",
+			want:  `<meta http-equiv="refresh" content="0;url#ZgotmplZ">`,
+		},
+		{
+			name:  "chunk boundary u then rl=js",
+			tmpl:  `<meta http-equiv="refresh" content="0;u{{.}}">`,
+			input: "rl=javascript:alert(1)",
+			want:  `<meta http-equiv="refresh" content="0;u#ZgotmplZ">`,
+		},
+		{
+			name:  "chunk boundary u safe relative",
+			tmpl:  `<meta http-equiv="refresh" content="0;u{{.}}">`,
+			input: "sers/123",
+			want:  `<meta http-equiv="refresh" content="0;users/123">`,
+		},
+		{
+			name:  "split url empty action =",
+			tmpl:  `<meta http-equiv="refresh" content="0;url{{""}}={{.}}">`,
+			input: "javascript:alert(1)",
+			want:  `<meta http-equiv="refresh" content="0;url=#ZgotmplZ">`,
+		},
+		{
+			name:  "dynamic keyword before =",
+			tmpl:  `<meta http-equiv="refresh" content="0; {{.A}}={{.B}}">`,
+			input: pair{A: "url", B: "javascript:alert(1)"},
+			want:  `<meta http-equiv="refresh" content="0; url=#ZgotmplZ">`,
+		},
+
+		// URL body handoff (query params, path suffixes, semicolons in URL).
+		{
+			name:  "url query param with colon not defanged",
+			tmpl:  `<meta http-equiv="refresh" content="0; url=https://example.com/search?q={{.}}">`,
+			input: "site:golang.org&x=1",
+			want:  `<meta http-equiv="refresh" content="0; url=https://example.com/search?q=site%3agolang.org%26x%3d1">`,
+		},
+		{
+			name:  "semicolon in static url does not reset state",
+			tmpl:  `<meta http-equiv="refresh" content="0; url=https://example.com/a;b?q={{.}}">`,
+			input: "a:b",
+			want:  `<meta http-equiv="refresh" content="0; url=https://example.com/a;b?q=a%3ab">`,
+		},
+		{
+			name:  "quoted url= unsafe",
+			tmpl:  `<meta http-equiv="refresh" content="0; url='{{.}}'">`,
+			input: "javascript:alert(1)",
+			want:  `<meta http-equiv="refresh" content="0; url='#ZgotmplZ'">`,
+		},
+		{
+			name:  "quoted url= with query param",
+			tmpl:  `<meta http-equiv="refresh" content="0; url='https://example.com/s?q={{.}}'">`,
+			input: "site:golang.org",
+			want:  `<meta http-equiv="refresh" content="0; url='https://example.com/s?q=site%3agolang.org'">`,
+		},
+		{
+			name:  "HTML entity encoded semicolon in content",
+			tmpl:  `<meta http-equiv="refresh" content="0&#59;{{.}}">`,
+			input: "javascript:alert(1)",
+			want:  `<meta http-equiv="refresh" content="0&#59;#ZgotmplZ">`,
+		},
+
+		// Unquoted attributes.
+		{
+			name:  "unquoted http-equiv and content",
+			tmpl:  `<meta http-equiv=Refresh content=0;{{.}}>`,
+			input: "javascript:alert(1)",
+			want:  `<meta http-equiv=Refresh content=0;#ZgotmplZ>`,
+		},
+		{
+			name:  "unquoted full dynamic content",
+			tmpl:  `<meta http-equiv=refresh content={{.}}>`,
+			input: "0;url=javascript:alert(1)",
+			want:  `<meta http-equiv=refresh content=#ZgotmplZ>`,
+		},
+
+		// http-equiv variants (case, entities, whitespace, dynamic, duplicates).
+		{
+			name:  "entity encoded http-equiv refresh",
+			tmpl:  `<meta http-equiv="&#114;efresh" content="0;{{.}}">`,
+			input: "javascript:alert(1)",
+			want:  `<meta http-equiv="&#114;efresh" content="0;#ZgotmplZ">`,
+		},
+		{
+			name:  "whitespace padded http-equiv refresh",
+			tmpl:  `<meta http-equiv=" refresh " content="0;{{.}}">`,
+			input: "javascript:alert(1)",
+			want:  `<meta http-equiv=" refresh " content="0;#ZgotmplZ">`,
+		},
+		{
+			name:  "dynamic http-equiv quoted",
+			tmpl:  `<meta http-equiv="{{.A}}" content="0;{{.B}}">`,
+			input: pair{A: "refresh", B: "javascript:alert(1)"},
+			want:  `<meta http-equiv="refresh" content="0;#ZgotmplZ">`,
+		},
+		{
+			name:  "dynamic http-equiv unquoted",
+			tmpl:  `<meta http-equiv={{.A}} content="0;{{.B}}">`,
+			input: pair{A: "refresh", B: "javascript:alert(1)"},
+			want:  `<meta http-equiv=refresh content="0;#ZgotmplZ">`,
+		},
+		{
+			name:  "split http-equiv with empty action",
+			tmpl:  `<meta http-equiv="re{{""}}fresh" content="0;{{.}}">`,
+			input: "javascript:alert(1)",
+			want:  `<meta http-equiv="refresh" content="0;#ZgotmplZ">`,
+		},
+		{
+			name:  "duplicate http-equiv refresh first wins",
+			tmpl:  `<meta http-equiv="refresh" http-equiv="Content-Security-Policy" content="0;{{.}}">`,
+			input: "javascript:alert(1)",
+			want:  `<meta http-equiv="refresh" http-equiv="Content-Security-Policy" content="0;#ZgotmplZ">`,
+		},
+		{
+			name:  "duplicate http-equiv csp first wins",
+			tmpl:  `<meta http-equiv="Content-Security-Policy" http-equiv="refresh" content="{{.}}">`,
+			input: "default-src 'self'; img-src data:",
+			want:  `<meta http-equiv="Content-Security-Policy" http-equiv="refresh" content="default-src &#39;self&#39;; img-src data:">`,
+		},
+
+		// Branching inside meta refresh content.
+		{
+			name:  "conditional semicolon after delay space",
+			tmpl:  `<meta http-equiv="refresh" content="0 {{if .C}};{{end}}{{.A}}">`,
+			input: pair{C: true, A: "javascript:alert(1)"},
+			want:  `<meta http-equiv="refresh" content="0 ;#ZgotmplZ">`,
+		},
+		{
+			name:  "conditional url= keyword",
+			tmpl:  `<meta http-equiv="refresh" content="0; {{if .C}}url={{end}}{{.A}}">`,
+			input: pair{C: false, A: "javascript:alert(1)"},
+			want:  `<meta http-equiv="refresh" content="0; #ZgotmplZ">`,
+		},
+		{
+			name:  "conditional full content",
+			tmpl:  `<meta http-equiv="refresh" content="{{if .C}}{{.A}}{{end}}">`,
+			input: pair{C: true, A: "0;url=javascript:alert(1)"},
+			want:  `<meta http-equiv="refresh" content="#ZgotmplZ">`,
+		},
+		{
+			name:  "conditional url suffix after static delay",
+			tmpl:  `<meta http-equiv="refresh" content="0{{if .C}}; url={{.A}}{{end}}">`,
+			input: pair{C: true, A: "javascript:alert(1)"},
+			want:  `<meta http-equiv="refresh" content="0; url=#ZgotmplZ">`,
+		},
+
+		// Range loops inside meta refresh content (re-entry safety).
+		{
+			name:  "range at start filters second iteration",
+			tmpl:  `<meta http-equiv="refresh" content="{{range .}}{{.}}{{end}}">`,
+			input: []string{"0;", "javascript:alert(1)"},
+			want:  `<meta http-equiv="refresh" content="0;#ZgotmplZ">`,
+		},
+		{
+			name:  "range with break filters unsafe",
+			tmpl:  `<meta http-equiv="refresh" content="{{range .}}{{.}}{{break}}{{end}}">`,
+			input: []string{"0;url=javascript:alert(1)"},
+			want:  `<meta http-equiv="refresh" content="#ZgotmplZ">`,
+		},
+		{
+			name:  "range safe parts",
+			tmpl:  `<meta http-equiv="refresh" content="{{range .}}{{.}}{{end}}">`,
+			input: []string{"0;", "https://example.com/"},
+			want:  `<meta http-equiv="refresh" content="0;https://example.com/">`,
+		},
+
+		// Conditional http-equiv joins (backward compatibility).
+		{
+			name:  "conditional http-equiv refresh with static content",
+			tmpl:  `<meta {{if .C}}http-equiv="refresh"{{end}} content="5">`,
+			input: pair{C: true},
+			want:  `<meta http-equiv="refresh" content="5">`,
+		},
+		{
+			name:  "conditional name vs http-equiv refresh",
+			tmpl:  `<meta {{if .C}}name="x"{{else}}http-equiv="refresh"{{end}} content="0; {{.A}}">`,
+			input: pair{C: false, A: "javascript:alert(1)"},
+			want:  `<meta http-equiv="refresh" content="0; #ZgotmplZ">`,
+		},
+		{
+			name:  "conditional csp vs refresh with csp value",
+			tmpl:  `<meta {{if .C}}http-equiv="Content-Security-Policy"{{else}}http-equiv="refresh"{{end}} content="{{.A}}">`,
+			input: pair{C: true, A: "default-src 'self'; img-src data:"},
+			want:  `<meta http-equiv="Content-Security-Policy" content="default-src &#39;self&#39;; img-src data:">`,
+		},
+		{
+			name:  "conditional csp vs refresh with unsafe refresh value",
+			tmpl:  `<meta {{if .C}}http-equiv="Content-Security-Policy"{{else}}http-equiv="refresh"{{end}} content="{{.A}}">`,
+			input: pair{C: false, A: "0;url=javascript:alert(1)"},
+			want:  `<meta http-equiv="refresh" content="#ZgotmplZ">`,
+		},
+		{
+			name:  "conditional csp vs name preserves description",
+			tmpl:  `<meta {{if .C}}http-equiv="Content-Security-Policy"{{else}}name="description"{{end}} content="{{.A}}">`,
+			input: pair{C: false, A: "2026 Review: Best Go Libraries"},
+			want:  `<meta name="description" content="2026 Review: Best Go Libraries">`,
+		},
+		{
+			name:  "conditional dynamic value inside http-equiv",
+			tmpl:  `<meta http-equiv="{{if .C}}{{.A}}{{end}}" content="0; {{.B}}">`,
+			input: pair{C: true, A: "refresh", B: "javascript:alert(1)"},
+			want:  `<meta http-equiv="refresh" content="0; #ZgotmplZ">`,
+		},
+		{
+			name:  "conditional static refresh inside http-equiv",
+			tmpl:  `<meta http-equiv="{{if .C}}refresh{{end}}" content="0; {{.A}}">`,
+			input: pair{C: true, A: "javascript:alert(1)"},
+			want:  `<meta http-equiv="refresh" content="0; #ZgotmplZ">`,
+		},
+
+		// Subtemplates inside meta refresh content.
+		{
+			name:  "subtemplate in full refresh content",
+			tmpl:  `{{define "c"}}{{.}}{{end}}<meta http-equiv="refresh" content="{{template "c" .}}">`,
+			input: "0;javascript:alert(1)",
+			want:  `<meta http-equiv="refresh" content="#ZgotmplZ">`,
+		},
+		{
+			name:  "subtemplate in bare refresh url",
+			tmpl:  `{{define "c"}}{{.}}{{end}}<meta http-equiv="refresh" content="0; {{template "c" .}}">`,
+			input: "javascript:alert(1)",
+			want:  `<meta http-equiv="refresh" content="0; #ZgotmplZ">`,
+		},
+
+		// template.URL bypasses scheme filtering.
+		{
+			name:  "template.URL in full content",
+			tmpl:  `<meta http-equiv="refresh" content="{{.}}">`,
+			input: URL("0; url=custom:foo"),
+			want:  `<meta http-equiv="refresh" content="0; url=custom:foo">`,
+		},
+		{
+			name:  "template.URL in bare url",
+			tmpl:  `<meta http-equiv="refresh" content="0; {{.}}">`,
+			input: URL("custom:foo"),
+			want:  `<meta http-equiv="refresh" content="0; custom:foo">`,
+		},
+
+		// Non-refresh <meta> elements are untouched (no false positives).
+		{
+			name:  "description starting with year and colon",
+			tmpl:  `<meta name="description" content="{{.}}">`,
+			input: "2026 Review: Best Go Libraries",
+			want:  `<meta name="description" content="2026 Review: Best Go Libraries">`,
+		},
+		{
+			name:  "description with numbered prefix and colon",
+			tmpl:  `<meta name="description" content="1. {{.}}">`,
+			input: "Overview: Getting Started",
+			want:  `<meta name="description" content="1. Overview: Getting Started">`,
+		},
+		{
+			name:  "description containing literal url=",
+			tmpl:  `<meta name="description" content="Set url={{.}}">`,
+			input: "foo:bar",
+			want:  `<meta name="description" content="Set url=foo:bar">`,
+		},
+		{
+			name:  "og:title with if/else inside content",
+			tmpl:  `<meta property="og:title" content="{{if .C}}{{.A}}{{else}}default{{end}}">`,
+			input: pair{C: true, A: "2026 Update: Go"},
+			want:  `<meta property="og:title" content="2026 Update: Go">`,
+		},
+		{
+			name:  "CSP meta content",
+			tmpl:  `<meta http-equiv="Content-Security-Policy" content="{{.}}">`,
+			input: "default-src 'self'; img-src data: https:",
+			want:  `<meta http-equiv="Content-Security-Policy" content="default-src &#39;self&#39;; img-src data: https:">`,
+		},
+		{
+			name:  "reversed content before name",
+			tmpl:  `<meta content="{{.}}" name="description">`,
+			input: "2026 Review: Best Go Libraries",
+			want:  `<meta content="2026 Review: Best Go Libraries" name="description">`,
+		},
+		{
+			name:  "reversed content before non-refresh http-equiv",
+			tmpl:  `<meta content="{{.}}" http-equiv="Content-Security-Policy">`,
+			input: "default-src 'self'; img-src data:",
+			want:  `<meta content="default-src &#39;self&#39;; img-src data:" http-equiv="Content-Security-Policy">`,
+		},
+		{
+			name:  "reversed content before non-refresh then duplicate refresh",
+			tmpl:  `<meta content="{{.}}" http-equiv="Content-Security-Policy" http-equiv="refresh">`,
+			input: "0;url=javascript:alert(1)",
+			want:  `<meta content="0;url=javascript:alert(1)" http-equiv="Content-Security-Policy" http-equiv="refresh">`,
+		},
+		{
+			name:  "static content before http-equiv refresh allowed",
+			tmpl:  `<meta content="0; url=https://example.com/" http-equiv="refresh">`,
+			input: nil,
+			want:  `<meta content="0; url=https://example.com/" http-equiv="refresh">`,
+		},
+		{
+			name:  "other dangerous attrs on meta still escaped",
+			tmpl:  `<meta http-equiv="refresh" onclick="f({{.}})">`,
+			input: "x",
+			want:  `<meta http-equiv="refresh" onclick="f(&#34;x&#34;)">`,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tmpl := Must(New(tt.name).Parse(tt.tmpl))
+			var b strings.Builder
+			if err := tmpl.Execute(&b, tt.input); err != nil {
+				t.Fatalf("Execute(%q) unexpected error: %v", tt.tmpl, err)
+			}
+			if got := b.String(); got != tt.want {
+				t.Errorf("Execute(%q) =\n\t%q\nwant\n\t%q", tt.tmpl, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestMetaRefreshReversedOrderErrors(t *testing.T) {
+	tests := []struct {
+		name string
+		tmpl string
+	}{
+		{
+			name: "quoted content before http-equiv refresh",
+			tmpl: `<meta content="{{.}}" http-equiv="refresh">`,
+		},
+		{
+			name: "unquoted content before unquoted http-equiv refresh",
+			tmpl: `<meta content={{.}} http-equiv=refresh>`,
+		},
+		{
+			name: "name and dynamic content before http-equiv refresh",
+			tmpl: `<meta name="x" content="{{.}}" http-equiv="refresh">`,
+		},
+		{
+			name: "dynamic content before dynamic http-equiv",
+			tmpl: `<meta content="{{.}}" http-equiv="{{.}}">`,
+		},
+		{
+			name: "dynamic content before unquoted dynamic http-equiv",
+			tmpl: `<meta content="{{.}}" http-equiv={{.}}>`,
+		},
+		{
+			name: "dynamic content before entity-encoded http-equiv refresh",
+			tmpl: `<meta content="{{.}}" http-equiv="&#114;efresh">`,
+		},
+		{
+			name: "dynamic content before conditional http-equiv refresh",
+			tmpl: `<meta content="{{.}}" http-equiv="{{if .}}refresh{{end}}">`,
+		},
+		{
+			name: "conditional dynamic content before http-equiv refresh",
+			tmpl: `<meta {{if .}}content="{{.}}"{{end}} http-equiv="refresh">`,
+		},
+		{
+			name: "unquoted conditional dynamic content before http-equiv refresh",
+			tmpl: `<meta content={{if .}}{{.}}{{end}} http-equiv="refresh">`,
+		},
+		{
+			name: "branch dynamic content vs http-equiv refresh",
+			tmpl: `<meta {{if .}}content="{{.}}"{{else}}http-equiv="refresh"{{end}}>`,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tmpl := Must(New(tt.name).Parse(tt.tmpl))
+			var b strings.Builder
+			err := tmpl.Execute(&b, "0;url=javascript:alert(1)")
+			if err == nil {
+				t.Fatalf("Execute(%q) succeeded with %q, want ErrAmbigContext", tt.tmpl, b.String())
+			}
+			var tmplErr *Error
+			if !errors.As(err, &tmplErr) || tmplErr.ErrorCode != ErrAmbigContext {
+				t.Errorf("Execute(%q) error = %v, want ErrAmbigContext", tt.tmpl, err)
+			}
+		})
+	}
+
+	t.Run("range re-entry shifting from sep to url fails closed", func(t *testing.T) {
+		tmpl := Must(New("range-reentry").Parse(`<meta http-equiv="refresh" content="{{range .}}0;{{.}}{{end}}">`))
+		var b strings.Builder
+		err := tmpl.Execute(&b, []string{"https://example.com/", "javascript:alert(1)"})
+		if err == nil {
+			t.Fatalf("Execute succeeded with %q, want ErrBranchEnd", b.String())
+		}
+		var tmplErr *Error
+		if !errors.As(err, &tmplErr) || tmplErr.ErrorCode != ErrBranchEnd {
+			t.Errorf("Execute error = %v, want ErrBranchEnd", err)
+		}
+	})
 }

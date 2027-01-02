@@ -283,6 +283,9 @@ https://book.kubebuilder.io/reference/markers.html) may have their own
 interpretation of the `json:",omitzero"` tag, so removing it may affect
 program behavior. For this reason, the omitzero modernizer will not
 make changes in any package that contains +kubebuilder annotations.
+Other packages, such as encoding/json/v2 and JSON schema generators,
+also read the `omitempty` tag, so omitzero is disabled by default in
+the `go fix` analyzer suite; see golang/go#83236.
 
 Replacing `omitempty` with `omitzero` is a change in behavior. The
 original code would always encode the struct field, whereas the

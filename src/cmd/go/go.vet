@@ -1,0 +1,6 @@
+// This file enables the housekeeping analyzers that go test runs on
+// the packages of the go command (see go.dev/issue/82464).
+
+// Ensure the code of GOEXPERIMENT=vetfiles is reachable from the rest
+// of the go command only through "if cfg.Experiment.VetFiles" guards.
+enable ./... cmd/go/internal/checks/vetfilesexperiment.Analyzer

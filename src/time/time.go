@@ -1320,16 +1320,16 @@ func now() (sec int64, nsec int32, mono int64)
 // runtimeNow returns the current time.
 // When called within a synctest.Run bubble, it returns the group's fake clock.
 //
-//go:linkname runtimeNow
+//go:linknamestd runtimeNow
 func runtimeNow() (sec int64, nsec int32, mono int64)
 
 // runtimeNano returns the current value of the runtime clock in nanoseconds.
 // When called within a synctest.Run bubble, it returns the group's fake clock.
 //
-//go:linkname runtimeNano
+//go:linknamestd runtimeNano
 func runtimeNano() int64
 
-//go:linkname runtimeIsBubbled
+//go:linknamestd runtimeIsBubbled
 func runtimeIsBubbled() bool
 
 // Monotonic times are reported as offsets from startNano.

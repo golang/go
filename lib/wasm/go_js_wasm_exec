@@ -16,6 +16,10 @@ DIR="$( cd -P "$( dirname "$SOURCE" )" && pwd )"
 # stack size limits.
 NODE_ARGS="--stack-size=8192"
 if [[ ",$GOWASM," == *",stackswitch,"* ]]; then
-	NODE_ARGS="$NODE_ARGS --experimental-wasm-wasmfx"
+	# Goroutines run on stack-switching stacks, which V8 sizes
+	# separately, with the same default of 984K.
+	# The size is fixed: on Node 26, --experimental-wasm-growable-stacks
+	# gave the same stack depth and memory use.
+	NODE_ARGS="$NODE_ARGS --experimental-wasm-wasmfx --wasm-stack-switching-stack-size=8192"
 fi
 exec node $NODE_ARGS "$DIR/wasm_exec_node.js" "$@"

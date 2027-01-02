@@ -5,11 +5,16 @@
 package ld
 
 import (
+	"bytes"
+	"debug/elf"
+	"encoding/binary"
+	"internal/platform"
 	"internal/testenv"
 	"os"
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"slices"
 	"testing"
 
 	"cmd/internal/bio"
@@ -269,6 +274,121 @@ func TestPEImportedDLLsValidation(t *testing.T) {
 	for _, arg := range dlls {
 		if arg == "-l../../../../../../tmp/evil" {
 			t.Errorf("peimporteddlls emitted unsafe -l path traversal flag: %q", arg)
+		}
+	}
+}
+
+func TestLinuxInternalLinkSDYNIMPORT(t *testing.T) {
+	testenv.MustHaveGoBuild(t)
+	t.Parallel()
+
+	const baseSrc = `package main
+
+import "unsafe"
+
+//go:cgo_import_dynamic dynPuts puts "libc.so.6"
+//go:linkname dynPuts dynPuts
+var dynPuts [2]uintptr
+
+var dataPtr = &dynPuts[0]
+var dataOff = &dynPuts[1]
+var noptrAddr = uintptr(unsafe.Pointer(&dynPuts))
+
+func main() {
+	if *dataPtr == 0 && *dataOff == 0 && noptrAddr == 0 {
+		println("unreachable")
+	}
+	checkText()
+}
+`
+	const textDirect = `package main
+import "unsafe"
+func checkText() {
+	if uintptr(unsafe.Pointer(&dynPuts)) == 0 {
+		println("unreachable")
+	}
+}
+`
+	const textNoop = `package main
+func checkText() {}
+`
+
+	arches := []string{"386", "amd64", "arm", "arm64", "loong64", "ppc64", "ppc64le", "riscv64", "s390x"}
+	if testing.Short() {
+		if runtime.GOOS != "linux" || !slices.Contains(arches, runtime.GOARCH) {
+			t.Skipf("skipping cross-compile test on %s/%s in short mode", runtime.GOOS, runtime.GOARCH)
+		}
+		arches = []string{runtime.GOARCH}
+	}
+	for _, goarch := range arches {
+		modes := []string{"exe"}
+		if platform.InternalLinkPIESupported("linux", goarch) {
+			modes = append(modes, "pie")
+		}
+		for _, mode := range modes {
+			t.Run(goarch+"_"+mode, func(t *testing.T) {
+				t.Parallel()
+				dir := t.TempDir()
+				if err := os.WriteFile(filepath.Join(dir, "main.go"), []byte(baseSrc), 0644); err != nil {
+					t.Fatal(err)
+				}
+				extra := textNoop
+				if goarch == "386" || goarch == "amd64" || goarch == "arm64" {
+					extra = textDirect
+				}
+				if err := os.WriteFile(filepath.Join(dir, "text.go"), []byte(extra), 0644); err != nil {
+					t.Fatal(err)
+				}
+				exe := filepath.Join(dir, "dyn.exe")
+				cmd := testenv.Command(t, testenv.GoToolPath(t), "build", "-buildmode="+mode, "-ldflags=-linkmode=internal", "-o", exe, filepath.Join(dir, "main.go"), filepath.Join(dir, "text.go"))
+				cmd.Env = append(os.Environ(), "CGO_ENABLED=0", "GOOS=linux", "GOARCH="+goarch)
+				if out, err := cmd.CombinedOutput(); err != nil {
+					t.Fatalf("build failed on linux/%s (%s): %v\n%s", goarch, mode, err, out)
+				}
+
+				ef, err := elf.Open(exe)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer ef.Close()
+
+				libs, err := ef.ImportedLibraries()
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !slices.Contains(libs, "libc.so.6") {
+					t.Errorf("DT_NEEDED = %v, want libc.so.6", libs)
+				}
+				if textrel, err := ef.DynValue(elf.DT_TEXTREL); err == nil && len(textrel) != 0 {
+					t.Errorf("unexpected DT_TEXTREL in linux/%s (%s) binary", goarch, mode)
+				}
+
+				if goarch == "386" || goarch == "arm" {
+					sec := ef.Section(".rel")
+					if sec == nil {
+						t.Fatalf("missing .rel section on linux/%s (%s)", goarch, mode)
+					}
+					data, err := sec.Data()
+					if err != nil {
+						t.Fatal(err)
+					}
+					var types []uint32
+					for r := bytes.NewReader(data); r.Len() > 0; {
+						var rel elf.Rel32
+						if err := binary.Read(r, ef.ByteOrder, &rel); err != nil {
+							t.Fatal(err)
+						}
+						types = append(types, elf.R_TYPE32(rel.Info))
+					}
+					if goarch == "386" {
+						if !slices.Contains(types, uint32(elf.R_386_GLOB_DAT)) || !slices.Contains(types, uint32(elf.R_386_32)) {
+							t.Errorf("386 reloc types = %v, want R_386_GLOB_DAT and R_386_32", types)
+						}
+					} else if !slices.Contains(types, uint32(elf.R_ARM_ABS32)) || slices.Contains(types, uint32(elf.R_ARM_GLOB_DAT)) {
+						t.Errorf("arm reloc types = %v, want R_ARM_ABS32 without R_ARM_GLOB_DAT", types)
+					}
+				}
+			})
 		}
 	}
 }

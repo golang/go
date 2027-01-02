@@ -31,7 +31,6 @@ package ssacompile
 //   memory usage.
 
 import (
-	"cmd/compile/internal/base"
 	"cmd/compile/internal/ir"
 	"cmd/compile/internal/ssa"
 	"cmd/compile/internal/ssa/ssaop"
@@ -132,10 +131,6 @@ func zeroValueForType(f *ssa.Func, t *types.Type) *ssa.Value {
 // (structs and arrays) accessed via OffPtr
 // into separate scalar variables, allowing mem2reg to promote them.
 func decomposeAddr(f *ssa.Func) {
-	if base.Flag.N != 0 {
-		return
-	}
-
 	// Get demographics up front: for a function with no candidate
 	// LocalAddr (the common case) this allocates nothing and the pass
 	// exits before setting up any of its machinery below.
@@ -523,7 +518,7 @@ NamesLoop:
 		// own leaves instead.
 		var partnerDisq []*decomposeCandidate
 		// This is to keep track of the values that are ready to be processed in a
-		// batched way, it will be commited to brokenDown entirely or not at all.
+		// batched way, it will be committed to brokenDown entirely or not at all.
 		localBrokenDown := make(map[*ssa.Value]bool)
 		derived := []*ssa.Value{} // all the addresses that are derived from the current name.
 		var collectDerived func(v *ssa.Value)

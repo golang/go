@@ -419,6 +419,24 @@ var genericOps = []opData{
 	{name: "IfElseFloat32", argLength: 3},
 	{name: "IfElseFloat64", argLength: 3},
 
+	// Bitwise operations on 256-bit SIMD masks held in vector registers.
+	// Unlike the integer vector operations, these can use either integer or
+	// floating-point instructions. AndNotMask256 computes arg0 &^ arg1.
+	{name: "AndMask256", argLength: 2, commutative: true},
+	{name: "OrMask256", argLength: 2, commutative: true},
+	{name: "XorMask256", argLength: 2, commutative: true},
+	{name: "AndNotMask256", argLength: 2},
+
+	// Bitwise operations on 512-bit SIMD masks. These lower to the same
+	// instructions as the integer vector operations, but are separate so
+	// that the ternary logic fusion can leave them alone: these masks are
+	// in K registers, so they shouldn't be moved to vectors to fuse their
+	// logic. AndNotMask512 computes arg0 &^ arg1.
+	{name: "AndMask512", argLength: 2, commutative: true},
+	{name: "OrMask512", argLength: 2, commutative: true},
+	{name: "XorMask512", argLength: 2, commutative: true},
+	{name: "AndNotMask512", argLength: 2},
+
 	// Normally we require that the source and destination of Move do not overlap.
 	// There is an exception when we know all the loads will happen before all
 	// the stores. In that case, overlap is ok. See
@@ -752,6 +770,22 @@ var genericOps = []opData{
 	// Returns true if arg0 is all zero.
 	{name: "IsZeroVec", argLength: 1},
 
+	// EqualVec* implement == on SIMD vectors and masks. They report whether
+	// every element of arg0 equals the corresponding element of arg1, as if
+	// the values were structs with one field per element (or one bool per
+	// element, for masks). Integer vectors and the fixed-width masks, which
+	// are vectors whose elements are 0 or -1, compare bitwise. Float vectors
+	// compare their elements as floats.
+	{name: "EqualVec128", argLength: 2, typ: "Bool"},
+	{name: "EqualVec256", argLength: 2, typ: "Bool"},
+	{name: "EqualVec512", argLength: 2, typ: "Bool"},
+	{name: "EqualVecFloat32x4", argLength: 2, typ: "Bool"},
+	{name: "EqualVecFloat32x8", argLength: 2, typ: "Bool"},
+	{name: "EqualVecFloat32x16", argLength: 2, typ: "Bool"},
+	{name: "EqualVecFloat64x2", argLength: 2, typ: "Bool"},
+	{name: "EqualVecFloat64x4", argLength: 2, typ: "Bool"},
+	{name: "EqualVecFloat64x8", argLength: 2, typ: "Bool"},
+
 	// Returns a mask indicating whether arg0's elements are NaN.
 	{name: "IsNaNFloat32x4", argLength: 1},
 	{name: "IsNaNFloat32x8", argLength: 1},
@@ -803,6 +837,19 @@ var genericOps = []opData{
 	{name: "BroadcastUint64s", argLength: 1},
 	{name: "BroadcastFloat64s", argLength: 1},
 
+	// Elem returns element arg1 of arg0. arg1 = the index (uint8), which
+	// the caller has checked against the runtime number of elements.
+	{name: "ElemInt8s", argLength: 2},
+	{name: "ElemUint8s", argLength: 2},
+	{name: "ElemInt16s", argLength: 2},
+	{name: "ElemUint16s", argLength: 2},
+	{name: "ElemInt32s", argLength: 2},
+	{name: "ElemUint32s", argLength: 2},
+	{name: "ElemFloat32s", argLength: 2},
+	{name: "ElemInt64s", argLength: 2},
+	{name: "ElemUint64s", argLength: 2},
+	{name: "ElemFloat64s", argLength: 2},
+
 	// AllTrue constructs a scalable predicate with every lane true. Written by
 	// hand: there is no instruction operand to unify on, and the lowering is
 	// the same synthesized PWHILELT the implicitly predicated operations use.
@@ -824,12 +871,12 @@ var genericOps = []opData{
 	{name: "Mask32sFirst", argLength: 1},
 	{name: "Mask64sFirst", argLength: 1},
 
-	// Next returns a mask with only the lane after the last active lane of
-	// arg0 active; lane 0 if arg0 has none.
-	{name: "Mask8sNext", argLength: 1},
-	{name: "Mask16sNext", argLength: 1},
-	{name: "Mask32sNext", argLength: 1},
-	{name: "Mask64sNext", argLength: 1},
+	// Next returns a mask with only the first active lane of arg0 that follows
+	// the last active lane of arg1 (cursor) active.
+	{name: "Mask8sNext", argLength: 2},
+	{name: "Mask16sNext", argLength: 2},
+	{name: "Mask32sNext", argLength: 2},
+	{name: "Mask64sNext", argLength: 2},
 
 	// All reports whether every lane of arg0 is active.
 	{name: "Mask8sAll", argLength: 1},
@@ -848,6 +895,43 @@ var genericOps = []opData{
 	{name: "Mask16sAny", argLength: 1},
 	{name: "Mask32sAny", argLength: 1},
 	{name: "Mask64sAny", argLength: 1},
+
+	// And returns the lanes active in both arg0 and arg1.
+	{name: "Mask8sAnd", argLength: 2, commutative: true},
+	{name: "Mask16sAnd", argLength: 2, commutative: true},
+	{name: "Mask32sAnd", argLength: 2, commutative: true},
+	{name: "Mask64sAnd", argLength: 2, commutative: true},
+
+	// AndNot returns the lanes active in arg0 but not in arg1.
+	{name: "Mask8sAndNot", argLength: 2},
+	{name: "Mask16sAndNot", argLength: 2},
+	{name: "Mask32sAndNot", argLength: 2},
+	{name: "Mask64sAndNot", argLength: 2},
+
+	// Or returns the lanes active in arg0 or arg1.
+	{name: "Mask8sOr", argLength: 2, commutative: true},
+	{name: "Mask16sOr", argLength: 2, commutative: true},
+	{name: "Mask32sOr", argLength: 2, commutative: true},
+	{name: "Mask64sOr", argLength: 2, commutative: true},
+
+	// Xor returns the lanes active in exactly one of arg0 and arg1.
+	{name: "Mask8sXor", argLength: 2, commutative: true},
+	{name: "Mask16sXor", argLength: 2, commutative: true},
+	{name: "Mask32sXor", argLength: 2, commutative: true},
+	{name: "Mask64sXor", argLength: 2, commutative: true},
+
+	// Not returns the lanes inactive in arg0.
+	{name: "Mask8sNot", argLength: 1},
+	{name: "Mask16sNot", argLength: 1},
+	{name: "Mask32sNot", argLength: 1},
+	{name: "Mask64sNot", argLength: 1},
+
+	// TrailingZeros returns the number of low-order inactive lanes of arg0, or
+	// the number of lanes if none is active.
+	{name: "Mask8sTrailingZeros", argLength: 1},
+	{name: "Mask16sTrailingZeros", argLength: 1},
+	{name: "Mask32sTrailingZeros", argLength: 1},
+	{name: "Mask64sTrailingZeros", argLength: 1},
 }
 
 //     kind          controls          successors   implicit exit

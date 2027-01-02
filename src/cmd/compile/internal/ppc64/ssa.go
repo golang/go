@@ -45,14 +45,13 @@ func ssaMarkMoves(s *ssagen.State, b *ssa.Block) {
 	//	}
 }
 
-// simdReg returns the VSX register operand to use when emitting a VSX
-// instruction (LXV/STXV/XXLOR/...) for a vector value allocated to register r.
-// With simdregmask == vsxReg, a Vec128 value may be allocated to the F0-F31
-// bank (= VSR0-VSR31); VSX instructions require a VSX operand there, and the
-// assembler does not accept an F-name where a VSX register is expected. V0-V31
-// (= VSR32-VSR63) are already accepted via the C_VREG->C_VSREG compatibility,
-// so they are returned unchanged.
-func simdReg(r int16) int16 {
+// simdObjReg converts a base arch register number to the obj register operand
+// for SIMD type t. With simdregmask == vsxReg, a Vec128 value may be allocated
+// to the F0-F31 bank (= VSR0-VSR31); VSX instructions require a VSX operand
+// there, and the assembler does not accept an F-name where a VSX register is
+// expected. V0-V31 (= VSR32-VSR63) are already accepted via the
+// C_VREG->C_VSREG compatibility, so they are returned unchanged.
+func simdObjReg(r int16, t *types.Type) int16 {
 	if r >= ppc64.REG_F0 && r <= ppc64.REG_F31 {
 		return ppc64.REG_VS0 + (r - ppc64.REG_F0)
 	}
@@ -152,10 +151,6 @@ func ssaGenValue(s *ssagen.State, v *ssa.Value) {
 
 			if t.IsSIMD() {
 				op = ppc64.AXXLOR
-				// A Vec128 may live in the F0-F31 bank; emit it as a
-				// VSX operand (see simdReg).
-				x = simdReg(x)
-				y = simdReg(y)
 			} else if t.IsFloat() {
 				op = ppc64.AFMOVD
 			}
@@ -502,18 +497,12 @@ func ssaGenValue(s *ssagen.State, v *ssa.Value) {
 		ssagen.AddrAuto(&p.From, v.Args[0])
 		p.To.Type = obj.TYPE_REG
 		p.To.Reg = v.Reg()
-		if v.Type.IsSIMD() {
-			p.To.Reg = simdReg(v.Reg())
-		}
 
 	case ssaop.OpStoreReg:
 		storeOp := storeByType(v.Type)
 		p := s.Prog(storeOp)
 		p.From.Type = obj.TYPE_REG
 		p.From.Reg = v.Args[0].Reg()
-		if v.Type.IsSIMD() {
-			p.From.Reg = simdReg(v.Args[0].Reg())
-		}
 		ssagen.AddrAuto(&p.To, v)
 
 	case ssaop.OpArgIntReg, ssaop.OpArgFloatReg:
@@ -1072,9 +1061,7 @@ func ssaGenValue(s *ssagen.State, v *ssa.Value) {
 		p.From.Reg = int16(ppc64.REG_CR0LT + v.AuxInt)
 
 	case ssaop.OpPPC64Zero128:
-		// The output may be allocated to the F0-F31 bank; XXLXOR is a VSX
-		// instruction and needs a VSX operand there (see simdReg).
-		r := simdReg(v.Reg())
+		r := v.Reg()
 		p := s.Prog(ppc64.AXXLXOR)
 		p.From.Type = obj.TYPE_REG
 		p.From.Reg = r
@@ -1991,6 +1978,7 @@ func ssaGenValue(s *ssagen.State, v *ssa.Value) {
 				xVal = int(c)
 			} else {
 				// Move constant to a register
+				xIsReg = true
 				if xVal == yVal {
 					xVal = 1
 				}

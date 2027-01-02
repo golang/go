@@ -1,0 +1,45 @@
+# Every package in GOROOT gets the vet checks that GOROOT/src/go.vet or
+# GOROOT/src/cmd/go.vet declares for ./... (the full vet suite), as all
+# packages in GOROOT did before go.vet files, including external test
+# packages, which are not Standard. Vendored packages, beneath vendor
+# directories, do not: like ./..., the declarations do not extend
+# beneath a vendor directory, so they get only go test's default checks.
+# (The vendored packages of cmd are not tested here: go test cmd/...
+# does not match them.)
+
+[short] skip 'builds and analyzes standard packages'
+[!compiler:gc] skip
+
+env GOEXPERIMENT=vetfiles
+
+# Each overlay file has a problem found by unusedresult, which is in the
+# full suite but not in go test's default set; stdvendor.go also has one
+# found by bools, which is in the default set.
+echo {"Replace":{"$GOROOT/src/strings/zz_test.go":"$WORK/gopath/src/xtest.go","$GOROOT/src/vendor/golang.org/x/net/http/httpguts/zz.go":"$WORK/gopath/src/stdvendor.go"}}
+cp stdout overlay.json
+replace '\\' '\\\\' overlay.json # escape Windows backslashes
+
+# An external test package of std.
+! go test -overlay=overlay.json -run=^$ strings
+stderr 'xtest.go:5:13: result of fmt.Sprint call not used'
+
+# A vendored package of std gets the default checks (here,
+# bools), but not the full suite.
+! go test -overlay=overlay.json -run=^$ vendor/golang.org/x/net/http/httpguts
+stderr 'stdvendor.go:7:[0-9]+: redundant or: x == 1 \|\| x == 1'
+! stderr 'result of fmt.Sprint call not used'
+
+-- xtest.go --
+package strings_test
+
+import "fmt"
+
+func zz() { fmt.Sprint("x") }
+-- stdvendor.go --
+package httpguts
+
+import "fmt"
+
+func zz() { fmt.Sprint("x") }
+
+func zz2(x int) bool { return x == 1 || x == 1 }

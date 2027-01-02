@@ -142,6 +142,7 @@ func TestParseFormUnknownContentType(t *testing.T) {
 
 func TestParseFormInitializeOnError(t *testing.T) {
 	nilBody, _ := NewRequest("POST", "http://www.google.com/search?q=foo", nil)
+	nilBody.Header = {"Content-Type": {"application/x-www-form-urlencoded"}}
 	tests := []*Request{
 		nilBody,
 		{Method: "GET", URL: nil},
@@ -154,6 +155,360 @@ func TestParseFormInitializeOnError(t *testing.T) {
 		if req.PostForm == nil {
 			t.Errorf("%d. PostForm not initialized, error %v", i, err)
 		}
+	}
+}
+
+func TestParseFormReparsesQueryParameters(t *testing.T) {
+	// Users sometimes set req.Form to force reparsing of query parameters.
+	// Verify this still works.
+	req, _ := NewRequest("POST", "http://example.tld?q=1", nil)
+	if got, want := req.FormValue("q"), "1"; got != want {
+		t.Errorf(`req.FormValue("q") = %q, want %q`, got, want)
+	}
+	req.URL.RawQuery = "q=2"
+	req.Form = nil // clear req.Form to force a reparse
+	if got, want := req.FormValue("q"), "2"; got != want {
+		t.Errorf(`req.FormValue("q") = %q, want %q`, got, want)
+	}
+}
+
+func TestParseFormUsesPriorQueryLimits(t *testing.T) {
+	// Counterpoint to TestParseFormReparsesQueryParameters:
+	// If the user parsed query parameters with a limit,
+	// a subsequent call to ParseForm shouldn't undo that limit.
+	req, _ := NewRequest("POST", "http://example.tld?a=1&b=2&c=3", nil)
+	if err := req.ParseQueryWithLimits({MaxValueCount: 1}); err == nil {
+		t.Errorf("req.ParseQueryWithLimits: success, want error")
+	}
+	if len(req.Query) != 0 {
+		t.Errorf("req.Query = %q, want empty", req.Query)
+	}
+	// ParseForm shouldn't reparse the query.
+	req.ParseForm()
+	if len(req.Query) != 0 {
+		t.Errorf("req.Query = %q, want empty", req.Query)
+	}
+	if len(req.Form) != 0 {
+		t.Errorf("req.Form = %q, want empty", req.Form)
+	}
+}
+
+func TestParsePostFormWithLimits(t *testing.T) {
+	long := strings.Repeat("x", (10<<20)+10)
+	rep := func(n int) string {
+		return long[:n]
+	}
+	concatBody := func(strs ...string) io.ReadCloser {
+		var r []io.Reader
+		for _, s := range strs {
+			r = append(r, strings.NewReader(s))
+		}
+		return io.NopCloser(io.MultiReader(r...))
+	}
+	const defaultMaxMemory = 10 << 20
+	type nilBody struct{ io.ReadCloser }
+	for _, test := range []struct {
+		desc        string
+		method      string
+		contentType string
+		body        string
+		bodyr       io.ReadCloser
+		limits      PostFormLimits
+		want        url.Values
+		wantError   bool
+	}{{
+		desc:        "wrong method",
+		method:      "GET",
+		contentType: "application/x-www-form-urlencoded",
+		body:        "a=1",
+		want:        {},
+		wantError:   true,
+	}, {
+		desc:        "wrong content type",
+		method:      "POST",
+		contentType: "text/plain",
+		body:        "a=1",
+		want:        {},
+		wantError:   true,
+	}, {
+		desc:      "missing content type",
+		method:    "POST",
+		body:      "a=1",
+		want:      {},
+		wantError: true,
+	}, {
+		desc:        "invalid content type param",
+		method:      "POST",
+		contentType: "application/x-www-form-urlencoded; bad=",
+		body:        "a=1",
+		want:        {},
+		wantError:   true,
+	}, {
+		desc:        "valid content type param",
+		method:      "POST",
+		contentType: "application/x-www-form-urlencoded; charset=utf-8",
+		body:        "a=1",
+		want:        {"a": {"1"}},
+	}, {
+		desc:        "success",
+		method:      "POST",
+		contentType: "application/x-www-form-urlencoded",
+		body:        "a=1",
+		want:        {"a": {"1"}},
+	}, {
+		desc:        "content type case",
+		method:      "POST",
+		contentType: "APPLICATION/X-WWW-FORM-URLENCODED",
+		body:        "a=1",
+		want:        {"a": {"1"}},
+	}, {
+		desc:        "bad query",
+		method:      "POST",
+		contentType: "application/x-www-form-urlencoded",
+		body:        "b=1&a=foo%qqbar",
+		want:        {},
+		wantError:   true,
+	}, {
+		desc:        "negative max memory",
+		method:      "POST",
+		contentType: "application/x-www-form-urlencoded",
+		limits:      {MaxMemory: -1},
+		body:        "a=1",
+		want:        {},
+		wantError:   true,
+	}, {
+		desc:        "max int64 max memory",
+		method:      "POST",
+		contentType: "application/x-www-form-urlencoded",
+		limits:      {MaxMemory: math.MaxInt64},
+		body:        "a=1&b=2",
+		want:        {"a": {"1"}, "b": {"2"}},
+	}, {
+		desc:        "max memory ok",
+		method:      "POST",
+		contentType: "application/x-www-form-urlencoded",
+		limits:      {MaxMemory: 7},
+		body:        "a=1&b=2", // 7 bytes
+		want:        {"a": {"1"}, "b": {"2"}},
+	}, {
+		desc:        "max memory exceeded",
+		method:      "POST",
+		contentType: "application/x-www-form-urlencoded",
+		limits:      {MaxMemory: 6},
+		body:        "a=1&b=2", // 7 bytes
+		want:        {},
+		wantError:   true,
+	}, {
+		desc:        "default max memory ok",
+		method:      "POST",
+		contentType: "application/x-www-form-urlencoded",
+		body:        "a=" + rep(defaultMaxMemory-len("a=")),
+		want:        {"a": {rep(defaultMaxMemory - len("a="))}},
+	}, {
+		desc:        "default max memory exceeded",
+		method:      "POST",
+		contentType: "application/x-www-form-urlencoded",
+		body:        "a=" + rep(defaultMaxMemory-len("a=")+1),
+		want:        {},
+		wantError:   true,
+	}, {
+		desc:        "default max memory overridden",
+		method:      "POST",
+		contentType: "application/x-www-form-urlencoded",
+		limits:      {MaxMemory: defaultMaxMemory + 1},
+		body:        "a=" + rep(defaultMaxMemory-len("a=")+1),
+		want:        {"a": {rep(defaultMaxMemory - len("a=") + 1)}},
+	}, {
+		desc:        "negative max value count",
+		method:      "POST",
+		contentType: "application/x-www-form-urlencoded",
+		limits:      {MaxValueCount: -1},
+		body:        "a=1",
+		want:        {},
+		wantError:   true,
+	}, {
+		desc:        "max value count ok",
+		method:      "POST",
+		contentType: "application/x-www-form-urlencoded",
+		limits:      {MaxValueCount: 3},
+		body:        "a=1&b=2&b=3",
+		want:        {"a": {"1"}, "b": {"2", "3"}},
+	}, {
+		desc:        "max value count exceeded",
+		method:      "POST",
+		contentType: "application/x-www-form-urlencoded",
+		limits:      {MaxValueCount: 2},
+		body:        "a=1&b=2&b=3",
+		want:        {},
+		wantError:   true,
+	}, {
+		desc:        "PUT",
+		method:      "PUT",
+		contentType: "application/x-www-form-urlencoded",
+		body:        "a=1&b=2",
+		want:        {"a": {"1"}, "b": {"2"}},
+	}, {
+		desc:        "PATCH",
+		method:      "PATCH",
+		contentType: "application/x-www-form-urlencoded",
+		body:        "a=1&b=2",
+		want:        {"a": {"1"}, "b": {"2"}},
+	}, {
+		desc:        "empty body",
+		method:      "POST",
+		contentType: "application/x-www-form-urlencoded",
+		body:        "",
+		want:        {},
+	}, {
+		desc:        "NoBody",
+		method:      "POST",
+		contentType: "application/x-www-form-urlencoded",
+		bodyr:       NoBody,
+		want:        {},
+	}, {
+		// Hyrum's Law demands we return an error if req.Body is nil.
+		desc:        "nil body",
+		method:      "POST",
+		contentType: "application/x-www-form-urlencoded",
+		bodyr:       nilBody{},
+		wantError:   true,
+		want:        {},
+	}, {
+		desc:        "default limit with unlimited reader",
+		method:      "POST",
+		contentType: "application/x-www-form-urlencoded",
+		bodyr:       concatBody("a=", rep(defaultMaxMemory+1)),
+		wantError:   true,
+		want:        {},
+	}, {
+		desc:        "MaxBytesReader overrides default limit",
+		method:      "POST",
+		contentType: "application/x-www-form-urlencoded",
+		bodyr: MaxBytesReader(
+			nil,
+			concatBody("a=", rep(defaultMaxMemory+1)),
+			defaultMaxMemory+100,
+		),
+		want: {"a": {rep(defaultMaxMemory + 1)}},
+	}} {
+		t.Run(test.desc, func(t *testing.T) {
+			body := test.bodyr
+			switch body {
+			case nil:
+				body = io.NopCloser(strings.NewReader(test.body))
+			case nilBody{}:
+				body = nil
+			}
+			req := &Request{
+				Method: test.method,
+				Header: Header{"Content-Type": {test.contentType}},
+				Body:   body,
+			}
+			err := req.ParsePostFormWithLimits(test.limits)
+			got := req.PostForm.Clone()
+			want := test.want.Clone()
+			abbreviate := func(s string) string {
+				if len(s) > 20 {
+					return fmt.Sprintf("(%v bytes)", len(s))
+				}
+				return s
+			}
+			if (err != nil) != test.wantError || !reflect.DeepEqual(got, want) {
+				desc := fmt.Sprintf("%v Content-Type=%v %v\nlimits: %#v", test.method, test.contentType, abbreviate(test.body), test.limits)
+				for _, vals := range []url.Values{got, want} {
+					for _, vs := range vals {
+						for i := range vs {
+							vs[i] = abbreviate(vs[i])
+						}
+					}
+				}
+				t.Errorf("req.ParsePostForm:\n%v\ngot  %q, %v\nwant %q, error=%v", desc, got, err, want, test.wantError)
+			}
+			if req.Form != nil {
+				t.Errorf("req.ParsePostForm unexpectedly set req.Form")
+			}
+		})
+	}
+}
+
+func TestParsePostForm(t *testing.T) {
+	req := &Request{
+		Method: "POST",
+		Header: Header{"Content-Type": {"application/x-www-form-urlencoded"}},
+		Body:   io.NopCloser(strings.NewReader("a=1&b=2")),
+	}
+	if err := req.ParsePostForm(); err != nil {
+		t.Errorf("req.ParsePostForm() = %v", err)
+	}
+	want := url.Values{"a": {"1"}, "b": {"2"}}
+	if !reflect.DeepEqual(req.PostForm, want) {
+		t.Errorf("req.PostForm = %q, want %q", req.PostForm, want)
+	}
+}
+
+func TestRequestParseQuery(t *testing.T) {
+	for _, test := range []struct {
+		desc    string
+		url     *url.URL
+		lim     url.QueryLimits
+		want    url.Values
+		wantErr bool
+	}{{
+		desc: "nil URL",
+		want: {},
+	}, {
+		desc: "success",
+		url:  {RawQuery: "a=1&b=2"},
+		want: {"a": {"1"}, "b": {"2"}},
+	}, {
+		desc:    "partial",
+		url:     {RawQuery: "a=%&b=2"},
+		want:    {"b": {"2"}},
+		wantErr: true,
+	}, {
+		desc:    "failure",
+		url:     {RawQuery: "a=%"},
+		want:    {},
+		wantErr: true,
+	}, {
+		desc: "limit ok",
+		url:  {RawQuery: "a=1&b=2"},
+		lim:  {MaxValueCount: 2},
+		want: {"a": {"1"}, "b": {"2"}},
+	}, {
+		desc:    "limit exceeded",
+		url:     {RawQuery: "a=1&b=2"},
+		lim:     {MaxValueCount: 1},
+		want:    {},
+		wantErr: true,
+	}} {
+		t.Run(test.desc, func(t *testing.T) {
+			req := &Request{
+				URL: test.url,
+			}
+			err := req.ParseQueryWithLimits(test.lim)
+			if (err != nil) != test.wantErr {
+				t.Errorf("ParseQuery() = %v; want error:%v", err, test.wantErr)
+			}
+			if !reflect.DeepEqual(req.Query, test.want) {
+				t.Errorf("req.Query:\ngot:  %q\nwant: %q", req.Query, test.want)
+			}
+		})
+	}
+}
+
+func TestRequestQueryValue(t *testing.T) {
+	req := &Request{
+		URL: {RawQuery: "a=1&b=2"},
+	}
+	if got, want := req.QueryValue("a"), "1"; got != want {
+		t.Errorf(`req.QueryValue("a") = %q, want %q`, got, want)
+	}
+	if got, want := req.QueryValue("b"), "2"; got != want {
+		t.Errorf(`req.QueryValue("b") = %q, want %q`, got, want)
+	}
+	if got, want := req.QueryValue("c"), ""; got != want {
+		t.Errorf(`req.QueryValue("c") = %q, want %q`, got, want)
 	}
 }
 
@@ -263,6 +618,37 @@ func TestParseMultipartForm(t *testing.T) {
 	err = req.ParseMultipartForm(25)
 	if err != ErrNotMultipart {
 		t.Error("expected ErrNotMultipart for text/plain")
+	}
+}
+
+func TestParseMultipartFormErrors(t *testing.T) {
+	// Test historical behavior of Request.ParseMultipartForm in response to
+	// various Content-Type errors and a nil Request.Body.
+	// Not principled, other than verifying nothing changes unintentionally.
+	for _, test := range []struct {
+		contentType string
+		body        io.ReadCloser
+		wantErr     error
+	}{
+		{"", NoBody, ErrNotMultipart},
+		{"", nil, ErrNotMultipart},
+		{"text/plain", NoBody, ErrNotMultipart},
+		{"text/plain", nil, ExportErrMissingFormBody},
+		{"multipart/form-data", NoBody, ErrMissingBoundary},
+		{"multipart/form-data", nil, ExportErrMissingFormBody},
+	} {
+		req := &Request{
+			Method: "POST",
+			Header: {},
+			Body:   test.body,
+		}
+		if test.contentType != "" {
+			req.Header.Set("Content-Type", test.contentType)
+		}
+		err := req.ParseMultipartForm(25)
+		if !errors.Is(err, test.wantErr) {
+			t.Errorf("Content-Type:%q, nil body:%v: ParseMultipartForm: %v, want error %q", test.contentType, test.body == nil, err, test.wantErr)
+		}
 	}
 }
 
@@ -1096,6 +1482,40 @@ func TestRequestClonePathValue(t *testing.T) {
 	}
 	if g, w := clonedReq.PathValue("p2"), "copy"; g != w {
 		t.Fatalf("p2 mismatch got %q, want %q", g, w)
+	}
+}
+
+func TestRequestCloneParsedValues(t *testing.T) {
+	req := &Request{
+		Query:    {},
+		Form:     {},
+		PostForm: {},
+		MultipartForm: {
+			Value: {},
+			File:  {},
+		},
+	}
+	clonedReq := req.Clone(context.Background())
+	req.Query.Set("x", "1")
+	req.Form.Set("x", "1")
+	req.PostForm.Set("x", "1")
+	req.MultipartForm.Value["x"] = {"1"}
+	req.MultipartForm.File["x"] = {{}}
+
+	if len(clonedReq.Query) != 0 {
+		t.Errorf("cloned req.Query modified")
+	}
+	if len(clonedReq.Form) != 0 {
+		t.Errorf("cloned req.Form modified")
+	}
+	if len(clonedReq.PostForm) != 0 {
+		t.Errorf("cloned req.PostForm modified")
+	}
+	if len(clonedReq.MultipartForm.Value) != 0 {
+		t.Errorf("cloned req.MultipartForm.Value modified")
+	}
+	if len(clonedReq.MultipartForm.File) != 0 {
+		t.Errorf("cloned req.MultipartForm.File modified")
 	}
 }
 

@@ -93,6 +93,10 @@ func arm64Negate(op ssaop.Op) ssaop.Op {
 		return ssaop.OpARM64NotEqual
 	case ssaop.OpARM64NotEqual:
 		return ssaop.OpARM64Equal
+	case ssaop.OpARM64LessThanNoov:
+		return ssaop.OpARM64GreaterEqualNoov
+	case ssaop.OpARM64GreaterEqualNoov:
+		return ssaop.OpARM64LessThanNoov
 	case ssaop.OpARM64LessThanF:
 		return ssaop.OpARM64NotLessThanF
 	case ssaop.OpARM64NotLessThanF:
@@ -153,8 +157,33 @@ func ccARM64Eval(op ssaop.Op, flags *ssa.Value) int {
 		return b2i(fc.Ge())
 	case ssaop.OpARM64GreaterEqualU:
 		return b2i(fc.Uge())
+	case ssaop.OpARM64LessThanNoov:
+		return b2i(fc.LtNoov())
+	case ssaop.OpARM64GreaterEqualNoov:
+		return b2i(fc.GeNoov())
 	}
 	return 0
+}
+
+// arm64CondFlagArg returns the flags argument of v if v is
+// a condition pseudo-op like (LessThan flags), and nil otherwise.
+// Unlike ssa.FlagArg, it excludes other ops that take a single flags
+// argument, like ADCzerocarry, which are not usable as condition codes.
+func arm64CondFlagArg(v *ssa.Value) *ssa.Value {
+	switch v.Op {
+	case ssaop.OpARM64Equal, ssaop.OpARM64NotEqual,
+		ssaop.OpARM64LessThan, ssaop.OpARM64LessThanU,
+		ssaop.OpARM64LessEqual, ssaop.OpARM64LessEqualU,
+		ssaop.OpARM64GreaterThan, ssaop.OpARM64GreaterThanU,
+		ssaop.OpARM64GreaterEqual, ssaop.OpARM64GreaterEqualU,
+		ssaop.OpARM64LessThanF, ssaop.OpARM64LessEqualF,
+		ssaop.OpARM64GreaterThanF, ssaop.OpARM64GreaterEqualF,
+		ssaop.OpARM64NotLessThanF, ssaop.OpARM64NotLessEqualF,
+		ssaop.OpARM64NotGreaterThanF, ssaop.OpARM64NotGreaterEqualF,
+		ssaop.OpARM64LessThanNoov, ssaop.OpARM64GreaterEqualNoov:
+		return ssa.FlagArg(v)
+	}
+	return nil
 }
 
 // checks if mask >> rshift applied at lsb is a valid arm64 bitfield op mask.

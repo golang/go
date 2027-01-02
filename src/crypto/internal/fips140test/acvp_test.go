@@ -49,6 +49,7 @@ import (
 	_ "embed"
 	"encoding/binary"
 	"errors"
+	"flag"
 	"fmt"
 	"hash"
 	"internal/testenv"
@@ -63,6 +64,8 @@ import (
 )
 
 var noPAAPAI = os.Getenv("GONOPAAPAI") == "1"
+
+var acvpBSSLDir = flag.String("acvp-bssl-dir", "", "BoringSSL checkout to use instead of the pinned module")
 
 // Use the capabilities, configuration and commands for the entropy source.
 // This is used to test the separate entropy source in crypto/internal/entropy
@@ -203,19 +206,41 @@ var (
 		"HKDF/SHA3-384":     cmdHkdfAft(func() hash.Hash { return sha3.New384() }),
 		"HKDF/SHA3-512":     cmdHkdfAft(func() hash.Hash { return sha3.New512() }),
 
+		"HKDFExtract/SHA2-224":     cmdHkdfExtractAft(func() hash.Hash { return sha256.New224() }),
 		"HKDFExtract/SHA2-256":     cmdHkdfExtractAft(func() hash.Hash { return sha256.New() }),
 		"HKDFExtract/SHA2-384":     cmdHkdfExtractAft(func() hash.Hash { return sha512.New384() }),
+		"HKDFExtract/SHA2-512":     cmdHkdfExtractAft(func() hash.Hash { return sha512.New() }),
+		"HKDFExtract/SHA2-512/224": cmdHkdfExtractAft(func() hash.Hash { return sha512.New512_224() }),
+		"HKDFExtract/SHA2-512/256": cmdHkdfExtractAft(func() hash.Hash { return sha512.New512_256() }),
+		"HKDFExtract/SHA3-224":     cmdHkdfExtractAft(func() hash.Hash { return sha3.New224() }),
+		"HKDFExtract/SHA3-256":     cmdHkdfExtractAft(func() hash.Hash { return sha3.New256() }),
+		"HKDFExtract/SHA3-384":     cmdHkdfExtractAft(func() hash.Hash { return sha3.New384() }),
+		"HKDFExtract/SHA3-512":     cmdHkdfExtractAft(func() hash.Hash { return sha3.New512() }),
+
+		"HKDFExpand/SHA2-224":     cmdHkdfExpandAft(func() hash.Hash { return sha256.New224() }),
+		"HKDFExpand/SHA2-256":     cmdHkdfExpandAft(func() hash.Hash { return sha256.New() }),
+		"HKDFExpand/SHA2-384":     cmdHkdfExpandAft(func() hash.Hash { return sha512.New384() }),
+		"HKDFExpand/SHA2-512":     cmdHkdfExpandAft(func() hash.Hash { return sha512.New() }),
+		"HKDFExpand/SHA2-512/224": cmdHkdfExpandAft(func() hash.Hash { return sha512.New512_224() }),
+		"HKDFExpand/SHA2-512/256": cmdHkdfExpandAft(func() hash.Hash { return sha512.New512_256() }),
+		"HKDFExpand/SHA3-224":     cmdHkdfExpandAft(func() hash.Hash { return sha3.New224() }),
+		"HKDFExpand/SHA3-256":     cmdHkdfExpandAft(func() hash.Hash { return sha3.New256() }),
+		"HKDFExpand/SHA3-384":     cmdHkdfExpandAft(func() hash.Hash { return sha3.New384() }),
+		"HKDFExpand/SHA3-512":     cmdHkdfExpandAft(func() hash.Hash { return sha3.New512() }),
+
 		"HKDFExpandLabel/SHA2-256": cmdHkdfExpandLabelAft(func() hash.Hash { return sha256.New() }),
 		"HKDFExpandLabel/SHA2-384": cmdHkdfExpandLabelAft(func() hash.Hash { return sha512.New384() }),
 
 		"PBKDF": cmdPbkdf(),
 
-		"ML-KEM-768/keyGen":      cmdMlKem768KeyGenAft(),
-		"ML-KEM-768/encap":       cmdMlKem768EncapAft(),
-		"ML-KEM-768/decap/seed":  cmdMlKem768DecapAft(),
-		"ML-KEM-1024/keyGen":     cmdMlKem1024KeyGenAft(),
-		"ML-KEM-1024/encap":      cmdMlKem1024EncapAft(),
-		"ML-KEM-1024/decap/seed": cmdMlKem1024DecapAft(),
+		"ML-KEM-768/keyGen":         cmdMlKem768KeyGenAft(),
+		"ML-KEM-768/encap":          cmdMlKem768EncapAft(),
+		"ML-KEM-768/encapKeyCheck":  cmdMlKemEncapKeyCheck(mlkem.NewEncapsulationKey768),
+		"ML-KEM-768/decap/seed":     cmdMlKem768DecapAft(),
+		"ML-KEM-1024/keyGen":        cmdMlKem1024KeyGenAft(),
+		"ML-KEM-1024/encap":         cmdMlKem1024EncapAft(),
+		"ML-KEM-1024/encapKeyCheck": cmdMlKemEncapKeyCheck(mlkem.NewEncapsulationKey1024),
+		"ML-KEM-1024/decap/seed":    cmdMlKem1024DecapAft(),
 
 		"hmacDRBG/SHA2-224":     cmdHmacDrbgAft(func() hash.Hash { return sha256.New224() }),
 		"hmacDRBG/SHA2-256":     cmdHmacDrbgAft(func() hash.Hash { return sha256.New() }),
@@ -785,6 +810,19 @@ func cmdHkdfExtractAft(h func() hash.Hash) command {
 	}
 }
 
+func cmdHkdfExpandAft(h func() hash.Hash) command {
+	return command{
+		requiredArgs: 3, // pseudorandom key, info, length bytes
+		handler: func(args [][]byte) ([][]byte, error) {
+			prk := args[0]
+			info := args[1]
+			keyLen := int(binary.LittleEndian.Uint32(args[2]))
+
+			return [][]byte{hkdf.Expand(h, prk, string(info), keyLen)}, nil
+		},
+	}
+}
+
 func cmdHkdfExpandLabelAft(h func() hash.Hash) command {
 	return command{
 		requiredArgs: 4, // output length, secret, label, transcript hash
@@ -1033,7 +1071,9 @@ func signEcdsa[P ecdsa.Point[P], H hash.Hash](c *ecdsa.Curve[P], h func() H, sig
 	var sig *ecdsa.Signature
 	switch sigType {
 	case ecdsaSigTypeNormal:
-		sig, err = ecdsa.Sign(c, h, priv, rand.Reader, digest)
+		// Like crypto/ecdsa, always use SHA-512 for the hedged signing DRBG,
+		// regardless of the hash that computed the digest.
+		sig, err = ecdsa.Sign(c, sha512.New, priv, rand.Reader, digest)
 	case ecdsaSigTypeDeterministic:
 		sig, err = ecdsa.SignDeterministic(c, h, priv, digest)
 	default:
@@ -1183,6 +1223,18 @@ func lookupHash(name string) (func() hash.Hash, error) {
 	}
 
 	return h, nil
+}
+
+func cmdMlKemEncapKeyCheck[K any](parseKey func([]byte) (K, error)) command {
+	return command{
+		requiredArgs: 1, // Encapsulation key
+		handler: func(args [][]byte) ([][]byte, error) {
+			if _, err := parseKey(args[0]); err != nil {
+				return [][]byte{{0}}, nil
+			}
+			return [][]byte{{1}}, nil
+		},
+	}
 }
 
 func cmdMlKem768KeyGenAft() command {
@@ -2108,9 +2160,9 @@ func TestACVP(t *testing.T) {
 
 	const (
 		bsslModule    = "boringssl.googlesource.com/boringssl.git"
-		bsslVersion   = "v0.0.0-20260804180546-69dd9a8a2afc"
+		bsslVersion   = "v0.0.0-20261111171859-cf762d02fe75"
 		goAcvpModule  = "github.com/geomys/acvp-testdata"
-		goAcvpVersion = "v0.0.0-20260804131014-77f1447dbc6f"
+		goAcvpVersion = "v0.0.0-20261214162037-cb992ec340dd"
 	)
 
 	// In crypto/tls/bogo_shim_test.go the test is skipped if run on a builder with runtime.GOOS == "windows"
@@ -2122,8 +2174,16 @@ func TestACVP(t *testing.T) {
 		t.Fatalf("failed to stat config file: %s", err)
 	}
 
-	// Fetch the BSSL module and use the JSON output to find the absolute path to the dir.
-	bsslDir := cryptotest.FetchModule(t, bsslModule, bsslVersion)
+	var bsslDir string
+	if *acvpBSSLDir != "" {
+		var err error
+		bsslDir, err = filepath.Abs(*acvpBSSLDir)
+		if err != nil {
+			t.Fatal(err)
+		}
+	} else {
+		bsslDir = cryptotest.FetchModule(t, bsslModule, bsslVersion)
+	}
 
 	t.Log("building acvptool")
 

@@ -1088,5 +1088,5 @@ func (e unhashableTypeError) Error() string { return "hash of unhashable type: "
 
 // Pushed from runtime
 //
-//go:linkname typeString
+//go:linknamestd typeString
 func typeString(typ *abi.Type) string

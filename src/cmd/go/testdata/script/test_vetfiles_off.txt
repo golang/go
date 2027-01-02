@@ -1,0 +1,48 @@
+# Without GOEXPERIMENT=vetfiles, go test runs cmd/vet, as it always has:
+# the analysis driver, the go.vet files of the standard library and of
+# the user, and the -debug-vet{config,profile} flags have no effect.
+
+[short] skip 'runs go test'
+
+# Disable the experiment, keeping any others.
+env ORIG_GOEXPERIMENT=$GOEXPERIMENT
+env GOEXPERIMENT=$ORIG_GOEXPERIMENT,novetfiles
+
+go test -n ./p
+stderr '[/\\]vet(\.exe)?"? .*vet\.cfg'
+! stderr analysistool
+
+# A go.vet file, even an invalid one, is ignored.
+go test ./q
+
+! go test -debug-vetconfig ./p
+stderr 'go: -debug-vetconfig requires GOEXPERIMENT=vetfiles'
+
+! go test -debug-vetprofile ./p
+stderr 'go: -debug-vetprofile requires GOEXPERIMENT=vetfiles'
+
+# With the setting, the analysis driver runs instead of cmd/vet, and
+# the go.vet files are read.
+env GOEXPERIMENT=$ORIG_GOEXPERIMENT,vetfiles
+go test -n ./p
+stderr 'analysistool(\.exe)?"? "?-describe='
+! stderr '[/\\]vet(\.exe)?"? .*vet\.cfg'
+! go test ./q
+stderr 'q[/\\]go.vet:1: unknown directive: nonsense'
+
+-- go.mod --
+module example.com/m
+
+go 1.26
+-- p/p.go --
+package p
+-- p/p_test.go --
+package p
+
+import "testing"
+
+func TestP(t *testing.T) {}
+-- q/q.go --
+package q
+-- q/go.vet --
+nonsense . example.com/m/p.Analyzer

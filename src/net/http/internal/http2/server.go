@@ -1803,6 +1803,8 @@ func (sc *serverConn) processWindowUpdate(f *WindowUpdateFrame) error {
 			// NOT treat this as an error, see Section 5.1."
 			return nil
 		}
+		avail, _ := st.flow.available()
+		wasBlocked := avail <= 0
 		if !st.flow.add(int32(f.Increment)) {
 			if st.flow.conn.flowErr {
 				// This is a lazily-detected connection-level flow control error.
@@ -1810,9 +1812,16 @@ func (sc *serverConn) processWindowUpdate(f *WindowUpdateFrame) error {
 			}
 			return sc.countError("bad_flow", streamError(f.StreamID, ErrCodeFlowControl))
 		}
+		if avail, _ := st.flow.available(); wasBlocked && avail > 0 {
+			sc.writeSched.Unblock(st.id)
+		}
 	default: // connection-level flow control
+		wasBlocked := sc.flow.n <= 0
 		if !sc.flow.add(int32(f.Increment)) {
 			return goAwayFlowError{}
+		}
+		if wasBlocked && sc.flow.n > 0 {
+			sc.writeSched.Unblock(0)
 		}
 	}
 	sc.scheduleFrameWrite()
@@ -1967,6 +1976,7 @@ func (sc *serverConn) processSetting(s Setting) error {
 
 func (sc *serverConn) processSettingInitialWindowSize(val uint32) error {
 	sc.serveG.check()
+	old := sc.flow.initial
 	if !sc.flow.changeInitialWindowSize(int64(val)) {
 		// 6.9.2 Initial Flow Control Window Size
 		// "An endpoint MUST treat a change to
@@ -1975,6 +1985,9 @@ func (sc *serverConn) processSettingInitialWindowSize(val uint32) error {
 		// connection error (Section 5.4.1) of type
 		// FLOW_CONTROL_ERROR."
 		return sc.countError("setting_win_size", ConnectionError(ErrCodeFlowControl))
+	}
+	if sc.flow.initial > old {
+		sc.writeSched.Unblock(0)
 	}
 	return nil
 }
@@ -2589,22 +2602,29 @@ func (sc *serverConn) handlerDone() {
 // Run on its own goroutine.
 func (sc *serverConn) runHandler(rw *responseWriter, req *ServerRequest, handleRequest func(*ResponseWriter, *ServerRequest) error) {
 	defer sc.sendServeMsg(handlerDoneMsg)
-	err := handleRequest(rw, req)
-	rw.rws.stream.cancelCtx()
-	if b := rw.rws.stream.reqBody; b != nil {
-		// Closing the body refunds flow control credit for any unconsumed data.
-		// (reqBody is nil for Upgrade: h2c requests, but those do not use flow
-		// control for the request body.)
-		b.Close()
+	handlerPanic := true // or runtime.Goexit
+	defer func() {
+		// handleRequest will recover panics, but do cleanup in a defer
+		// in case the handler calls runtime.Goexit.
+		rw.rws.stream.cancelCtx()
+		if b := rw.rws.stream.reqBody; b != nil {
+			// Closing the body refunds flow control credit for any unconsumed data.
+			// (reqBody is nil for Upgrade: h2c requests, but those do not use flow
+			// control for the request body.)
+			b.Close()
+		}
+		if handlerPanic {
+			sc.writeFrameFromHandler(FrameWriteRequest{
+				write:  handlerPanicRST{rw.rws.stream.id},
+				stream: rw.rws.stream,
+			})
+			return
+		}
+		rw.handlerDone()
+	}()
+	if err := handleRequest(rw, req); err == nil {
+		handlerPanic = false
 	}
-	if err != nil {
-		sc.writeFrameFromHandler(FrameWriteRequest{
-			write:  handlerPanicRST{rw.rws.stream.id},
-			stream: rw.rws.stream,
-		})
-		return
-	}
-	rw.handlerDone()
 }
 
 func handleHeaderListTooLong(w *ResponseWriter, r *ServerRequest) error {
@@ -2830,9 +2850,7 @@ func (rws *responseWriterState) declareTrailer(k string) {
 		rws.conn.logf("ignoring invalid trailer %q", k)
 		return
 	}
-	if !slices.Contains(rws.trailers, k) {
-		rws.trailers = append(rws.trailers, k)
-	}
+	rws.trailers = append(rws.trailers, k)
 }
 
 const TimeFormat = "Mon, 02 Jan 2006 15:04:05 GMT" // keep in sync with net/http
@@ -2924,7 +2942,7 @@ func (rws *responseWriterState) writeChunk(p []byte) (n int, err error) {
 
 	// only send trailers if they have actually been defined by the
 	// server handler.
-	hasNonemptyTrailers := rws.hasNonemptyTrailers()
+	hasNonemptyTrailers := rws.handlerDone && rws.hasNonemptyTrailers()
 	endStream := rws.handlerDone && !hasNonemptyTrailers
 	if len(p) > 0 || endStream {
 		// only send a 0 byte DATA frame if we're ending the stream.
@@ -2933,7 +2951,11 @@ func (rws *responseWriterState) writeChunk(p []byte) (n int, err error) {
 		}
 	}
 
-	if rws.handlerDone && hasNonemptyTrailers {
+	if hasNonemptyTrailers {
+		if len(rws.trailers) > 1 {
+			slices.Sort(rws.trailers)
+			rws.trailers = slices.Compact(rws.trailers)
+		}
 		err = rws.conn.writeHeaders(rws.stream, &writeResHeaders{
 			streamID:  rws.stream.id,
 			h:         rws.handlerHeader,
@@ -2989,10 +3011,6 @@ func (rws *responseWriterState) promoteUndeclaredTrailers() {
 		trailerKey := strings.TrimPrefix(k, TrailerPrefix)
 		rws.declareTrailer(trailerKey)
 		rws.handlerHeader[textproto.CanonicalMIMEHeaderKey(trailerKey)] = vv
-	}
-
-	if len(rws.trailers) > 1 {
-		slices.Sort(rws.trailers)
 	}
 }
 

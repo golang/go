@@ -1079,8 +1079,11 @@ func splitTwo12BitImmediate(imm int64) (off, base int64, ok bool) {
 
 // Split32BitImmediate splits a signed 32-bit immediate into a signed 20-bit
 // upper immediate and a signed 12-bit lower immediate to be added to the upper
-// result. For example, high may be used in LUI and low in a following ADDI to
+// result. For example, high may be used in LUI and low in a following ADDIW to
 // generate a full 32-bit constant.
+//
+// For imm in [0x7ffff800, 0x7fffffff], high wraps around to -0x80000, so low
+// must be added using 32-bit arithmetic, as ADDIW does.
 func Split32BitImmediate(imm int64) (low, high int64, err error) {
 	if err := immIFits(imm, 32); err != nil {
 		return 0, 0, err
@@ -1097,11 +1100,6 @@ func Split32BitImmediate(imm int64) (low, high int64, err error) {
 	//
 	// If that will result in a negative 12 bit number, add 1 to
 	// our upper bits to adjust for the borrow.
-	//
-	// It is not possible for this increment to overflow. To
-	// overflow, the 20 top bits would be 1, and the sign bit for
-	// the low 12 bits would be set, in which case the entire 32
-	// bit pattern fits in a 12 bit signed value.
 	if imm&(1<<11) != 0 {
 		high++
 	}
@@ -4010,6 +4008,12 @@ func instructionsForLoad(p *obj.Prog, as obj.As, rs int16) []*instruction {
 	// <load> $low, TMP, TO
 	insLUI := &instruction{as: ALUI, rd: REG_TMP, imm: high}
 	insADD := &instruction{as: AADD, rd: REG_TMP, rs1: REG_TMP, rs2: ins.rs1}
+	// Complete a wrapped offset with 32-bit arithmetic before adding the base.
+	if ins.imm > 0 && high < 0 {
+		insADDIW := &instruction{as: AADDIW, rd: REG_TMP, rs1: REG_TMP, imm: low}
+		ins.rs1, ins.imm = REG_TMP, 0
+		return []*instruction{insLUI, insADDIW, insADD, ins}
+	}
 	ins.rs1, ins.imm = REG_TMP, low
 
 	return []*instruction{insLUI, insADD, ins}
@@ -4063,6 +4067,12 @@ func instructionsForStore(p *obj.Prog, as obj.As, rd int16) []*instruction {
 	// <store> $low, REG, TMP
 	insLUI := &instruction{as: ALUI, rd: REG_TMP, imm: high}
 	insADD := &instruction{as: AADD, rd: REG_TMP, rs1: REG_TMP, rs2: ins.rd}
+	// Complete a wrapped offset with 32-bit arithmetic before adding the base.
+	if ins.imm > 0 && high < 0 {
+		insADDIW := &instruction{as: AADDIW, rd: REG_TMP, rs1: REG_TMP, imm: low}
+		ins.rd, ins.imm = REG_TMP, 0
+		return []*instruction{insLUI, insADDIW, insADD, ins}
+	}
 	ins.rd, ins.imm = REG_TMP, low
 
 	return []*instruction{insLUI, insADD, ins}
@@ -4553,6 +4563,31 @@ func instructionsForMinMax(p *obj.Prog, ins *instruction) []*instruction {
 	}
 }
 
+// checkMaskedVd reports an error if p, a masked vector instruction, writes
+// its destination to V0, which holds the mask. Section 5.3 exempts
+// destinations that are themselves masks or the scalar result of a reduction.
+func checkMaskedVd(p *obj.Prog) {
+	if p.To.Reg != REG_V0 {
+		return
+	}
+	switch p.As {
+	case AVMSEQVV, AVMSEQVX, AVMSEQVI, AVMSNEVV, AVMSNEVX, AVMSNEVI,
+		AVMSLTUVV, AVMSLTUVX, AVMSLTUVI, AVMSLTVV, AVMSLTVX, AVMSLTVI,
+		AVMSLEUVV, AVMSLEUVX, AVMSLEUVI, AVMSLEVV, AVMSLEVX, AVMSLEVI,
+		AVMSGTUVV, AVMSGTUVX, AVMSGTUVI, AVMSGTVV, AVMSGTVX, AVMSGTVI,
+		AVMSGEUVV, AVMSGEUVI, AVMSGEVV, AVMSGEVI,
+		AVMFEQVV, AVMFEQVF, AVMFNEVV, AVMFNEVF, AVMFLTVV, AVMFLTVF,
+		AVMFLEVV, AVMFLEVF, AVMFGTVV, AVMFGTVF, AVMFGEVV, AVMFGEVF,
+		AVMADCVVM, AVMADCVXM, AVMADCVIM, AVMSBCVVM, AVMSBCVXM,
+		AVREDSUMVS, AVREDMAXUVS, AVREDMAXVS, AVREDMINUVS, AVREDMINVS,
+		AVREDANDVS, AVREDORVS, AVREDXORVS, AVWREDSUMUVS, AVWREDSUMVS,
+		AVFREDOSUMVS, AVFREDUSUMVS, AVFREDMAXVS, AVFREDMINVS,
+		AVFWREDOSUMVS, AVFWREDUSUMVS:
+		return
+	}
+	p.Ctxt.Diag("%v: masked instruction cannot write its destination to V0, which holds the mask", p)
+}
+
 // instructionsForProg returns the machine instructions for an *obj.Prog.
 func instructionsForProg(p *obj.Prog, compress bool) []*instruction {
 	ins := instructionForProg(p)
@@ -4910,7 +4945,7 @@ func instructionsForProg(p *obj.Prog, compress bool) []*instruction {
 		}
 		inss = instructionsForRotate(p, ins)
 
-	case ASLLI, ASRLI, ASRAI:
+	case ASLLI, ASRLI, ASRAI, ASLLIUW, ABCLRI, ABEXTI, ABINVI, ABSETI:
 		if ins.imm < 0 || ins.imm > 63 {
 			p.Ctxt.Diag("%v: immediate out of range 0 to 63", p)
 		}
@@ -4990,6 +5025,8 @@ func instructionsForProg(p *obj.Prog, compress bool) []*instruction {
 			ins.funct7 |= 1 // unmasked
 		case ins.rs1 != REG_V0:
 			p.Ctxt.Diag("%v: invalid vector mask register", p)
+		default:
+			checkMaskedVd(p)
 		}
 		ins.rd, ins.rs1, ins.rs2 = uint32(p.To.Reg), uint32(p.From.Reg), obj.REG_NONE
 
@@ -5013,6 +5050,8 @@ func instructionsForProg(p *obj.Prog, compress bool) []*instruction {
 			ins.funct7 |= 1 // unmasked
 		case ins.rs3 != REG_V0:
 			p.Ctxt.Diag("%v: invalid vector mask register", p)
+		default:
+			checkMaskedVd(p)
 		}
 		ins.rs1, ins.rs2, ins.rs3 = ins.rs2, ins.rs1, obj.REG_NONE
 
@@ -5094,6 +5133,8 @@ func instructionsForProg(p *obj.Prog, compress bool) []*instruction {
 			ins.funct7 |= 1 // unmasked
 		case ins.rs3 != REG_V0:
 			p.Ctxt.Diag("%v: invalid vector mask register", p)
+		default:
+			checkMaskedVd(p)
 		}
 		ins.rd, ins.rs1, ins.rs2, ins.rs3 = uint32(p.To.Reg), uint32(p.From.Reg), uint32(p.Reg), obj.REG_NONE
 
@@ -5114,6 +5155,8 @@ func instructionsForProg(p *obj.Prog, compress bool) []*instruction {
 			ins.funct7 |= 1 // unmasked
 		case ins.rs3 != REG_V0:
 			p.Ctxt.Diag("%v: invalid vector mask register", p)
+		default:
+			checkMaskedVd(p)
 		}
 		ins.rd, ins.rs1, ins.rs2, ins.rs3 = uint32(p.To.Reg), uint32(p.Reg), uint32(p.From.Reg), obj.REG_NONE
 
@@ -5126,6 +5169,8 @@ func instructionsForProg(p *obj.Prog, compress bool) []*instruction {
 			ins.funct7 |= 1 // unmasked
 		case ins.rs3 != REG_V0:
 			p.Ctxt.Diag("%v: invalid vector mask register", p)
+		default:
+			checkMaskedVd(p)
 		}
 		ins.rd, ins.rs1, ins.rs2, ins.rs3 = uint32(p.To.Reg), obj.REG_NONE, uint32(p.Reg), obj.REG_NONE
 
@@ -5149,6 +5194,8 @@ func instructionsForProg(p *obj.Prog, compress bool) []*instruction {
 			ins.funct7 |= 1 // unmasked
 		case ins.rs1 != REG_V0:
 			p.Ctxt.Diag("%v: invalid vector mask register", p)
+		default:
+			checkMaskedVd(p)
 		}
 		ins.rs1 = obj.REG_NONE
 
@@ -5176,16 +5223,14 @@ func instructionsForProg(p *obj.Prog, compress bool) []*instruction {
 		ins.funct7 |= 1 // unmasked
 		ins.rd, ins.rs1, ins.rs2 = uint32(p.To.Reg), uint32(p.From.Reg), REG_V0
 
-	case AVADCVIM, AVADCVVM, AVADCVXM, AVSBCVVM, AVSBCVXM:
-		if ins.rd == REG_V0 {
-			p.Ctxt.Diag("%v: invalid destination register V0", p)
-		}
-		fallthrough
-
-	case AVMADCVVM, AVMADCVXM, AVMSBCVVM, AVMSBCVXM, AVMADCVIM, AVMERGEVVM, AVMERGEVXM, AVMERGEVIM, AVFMERGEVFM:
+	case AVADCVIM, AVADCVVM, AVADCVXM, AVSBCVVM, AVSBCVXM,
+		AVMADCVVM, AVMADCVXM, AVMSBCVVM, AVMSBCVXM, AVMADCVIM,
+		AVMERGEVVM, AVMERGEVXM, AVMERGEVIM, AVFMERGEVFM:
+		// Always masked.
 		if ins.rs3 != REG_V0 {
 			p.Ctxt.Diag("%v: invalid vector mask register", p)
 		}
+		checkMaskedVd(p)
 		ins.rd, ins.rs1, ins.rs2, ins.rs3 = uint32(p.To.Reg), uint32(p.From.Reg), uint32(p.Reg), obj.REG_NONE
 
 	case AVMADCVV, AVMADCVX, AVMSBCVV, AVMSBCVX, AVMADCVI:
@@ -5198,6 +5243,8 @@ func instructionsForProg(p *obj.Prog, compress bool) []*instruction {
 			ins.funct7 |= 1 // unmasked
 		case ins.rs1 != REG_V0:
 			p.Ctxt.Diag("%v: invalid vector mask register", p)
+		default:
+			checkMaskedVd(p)
 		}
 		switch ins.as {
 		case AVNEGV:
@@ -5218,6 +5265,8 @@ func instructionsForProg(p *obj.Prog, compress bool) []*instruction {
 			ins.funct7 |= 1 // unmasked
 		case ins.rs1 != REG_V0:
 			p.Ctxt.Diag("%v: invalid vector mask register", p)
+		default:
+			checkMaskedVd(p)
 		}
 		ins.as = AVXORVI
 		ins.rd, ins.rs1, ins.rs2, ins.imm = uint32(p.To.Reg), obj.REG_NONE, uint32(p.From.Reg), -1
@@ -5229,6 +5278,8 @@ func instructionsForProg(p *obj.Prog, compress bool) []*instruction {
 			ins.funct7 |= 1 // unmasked
 		case ins.rs3 != REG_V0:
 			p.Ctxt.Diag("%v: invalid vector mask register", p)
+		default:
+			checkMaskedVd(p)
 		}
 		switch ins.as {
 		case AVMSGTVV:
@@ -5253,6 +5304,8 @@ func instructionsForProg(p *obj.Prog, compress bool) []*instruction {
 			ins.funct7 |= 1 // unmasked
 		case ins.rs3 != REG_V0:
 			p.Ctxt.Diag("%v: invalid vector mask register", p)
+		default:
+			checkMaskedVd(p)
 		}
 		switch ins.as {
 		case AVMSLTVI:
@@ -5273,6 +5326,8 @@ func instructionsForProg(p *obj.Prog, compress bool) []*instruction {
 			ins.funct7 |= 1 // unmasked
 		case ins.rs1 != REG_V0:
 			p.Ctxt.Diag("%v: invalid vector mask register", p)
+		default:
+			checkMaskedVd(p)
 		}
 		switch ins.as {
 		case AVFABSV:
@@ -5307,6 +5362,8 @@ func instructionsForProg(p *obj.Prog, compress bool) []*instruction {
 			ins.funct7 |= 1 // unmasked
 		case ins.rs1 != REG_V0:
 			p.Ctxt.Diag("%v: invalid vector mask register", p)
+		default:
+			checkMaskedVd(p)
 		}
 		ins.rs1 = obj.REG_NONE
 
@@ -5317,6 +5374,8 @@ func instructionsForProg(p *obj.Prog, compress bool) []*instruction {
 			ins.funct7 |= 1 // unmasked
 		case ins.rd != obj.REG_NONE && ins.rs2 != REG_V0:
 			p.Ctxt.Diag("%v: invalid vector mask register", p)
+		default:
+			checkMaskedVd(p)
 		}
 		if ins.rd == obj.REG_NONE {
 			ins.rd = uint32(p.From.Reg)

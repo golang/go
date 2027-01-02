@@ -84,6 +84,16 @@ var (
 // Each .go file test case in GOROOT/test is registered as a subtest with
 // a full name like "Test/fixedbugs/bug000.go" ('/'-separated relative path).
 func Test(t *testing.T) {
+	if runtime.GOOS == "android" || runtime.GOOS == "ios" {
+		// cmd/dist did not run these tests on Android and iOS when it
+		// registered them itself. On android/arm64 the programs do not
+		// even link: the tests run the linker in its default build mode,
+		// and the port needs -buildmode=pie.
+		t.Skipf("skipping on %s", runtime.GOOS)
+	}
+	if testing.Short() && strings.Contains(testenv.Builder(), "plan9") && *target == "" {
+		t.Skipf("skipping test in -short mode on plan9 builder without -target flag; see go.dev/issue/83245")
+	}
 	if *target != "" {
 		// When -target is set, propagate it to GOOS/GOARCH in our environment
 		// so that all commands run with the target GOOS/GOARCH.
@@ -280,7 +290,7 @@ func (t test) expectFail() bool {
 	// Note: gccgo supports more 32-bit architectures than this, but
 	// hopefully the 32-bit failures are fixed before this matters.
 	switch goarch {
-	case "386", "arm", "mips", "mipsle":
+	case "386", "arm", "mips", "mipsle", "wasm32":
 		failureSets = append(failureSets, types2Failures32Bit)
 	}
 
@@ -431,8 +441,12 @@ func (ctxt *context) match(name string) bool {
 		return true
 	}
 
+	// Tool tags include goexperiment.* and GOAMD64 tags like amd64.v3.
+	if slices.Contains(build.Default.ToolTags, name) {
+		return true
+	}
 	if strings.HasPrefix(name, "goexperiment.") {
-		return slices.Contains(build.Default.ToolTags, name)
+		return false
 	}
 
 	if name == "cgo" && ctxt.cgoEnabled {
@@ -642,6 +656,12 @@ func (t test) run() error {
 		cmd.Stderr = &buf
 		// test/linkmain_run.go itself shells out to "go list -export", so we pass this along.
 		cmd.Env = append(os.Environ(), "GOENV=off", "GOFLAGS=", "TESTGO_EXPORT_ARCHIVE=1")
+		// Cap child GOMAXPROCS so concurrent testdir subtests do not oversubscribe
+		// high-core hosts. Skip WebAssembly targets because wasm runners inherit
+		// GOMAXPROCS and the wasm runtime throws on GOMAXPROCS > 1 at startup.
+		if goarch != "wasm" && goarch != "wasm32" {
+			cmd.Env = append(cmd.Env, "GOMAXPROCS="+strconv.Itoa(min(runtime.GOMAXPROCS(0), 4)))
+		}
 		if runInDir != "" {
 			cmd.Dir = runInDir
 			// Set PWD to match Dir to speed up os.Getwd in the child process.
@@ -752,7 +772,8 @@ func (t test) run() error {
 
 			cmdline = append(cmdline, long)
 			cmd := exec.Command(goTool, cmdline...)
-			cmd.Env = append(os.Environ(), env.Environ()...)
+			cmd.Env = append(os.Environ(), "GOMAXPROCS="+strconv.Itoa(min(runtime.GOMAXPROCS(0), 4)))
+			cmd.Env = append(cmd.Env, env.Environ()...)
 			if len(flags) > 0 && flags[0] == "-race" {
 				cmd.Env = append(cmd.Env, "CGO_ENABLED=1")
 			}
@@ -1040,7 +1061,7 @@ func (t test) run() error {
 		if err != nil {
 			return err
 		}
-		cmd = []string{"./a.exe"}
+		cmd = append(findExecCmd(), "./a.exe")
 		out, err := runcmd(append(cmd, args...)...)
 		if err != nil {
 			return err
@@ -1501,20 +1522,28 @@ const (
 	// matches), followed by a string literal enclosed in "" or ``. For "",
 	// backslashes must be handled.
 	reMatchCheck = `(-|[1-9]\d*)?(?:\x60[^\x60]*\x60|"(?:[^"\\]|\\.)*")`
+
+	// Regexp to match a single platform: architecture name, optionally followed
+	// by a version and a third triplet component, separated by "/".
+	//
+	// An example: darwin/arm64/v8.0
+	//	"\w+" matches "darwin"
+	//	"(?:/[\w.]+)?" matches "/arm64"
+	//	"(?:/[\w.]*)?" matches "/v8.0"; it's an optional part of the triplet
+	rePlatform = `\w+(?:/[\w.]+)?(?:/[\w.]*)?`
 )
 
 var (
 	// Regexp to split a line in code and comment, trimming spaces
 	rxAsmComment = regexp.MustCompile(`^\s*(.*?)\s*(?://\s*(.+)\s*)?$`)
 
-	// Regexp to extract an architecture check: architecture name (or triplet),
-	// followed by semi-colon, followed by a comma-separated list of opcode checks.
-	// Extraneous spaces are ignored.
+	// Regexp to extract an architecture check: optional comma-separated list of
+	// platforms, followed by a platform, followed by semi-colon, followed by a
+	// comma-separated list of opcode checks. Extraneous spaces are ignored.
 	//
-	// An example: arm64/v8.1 : -`ADD` `SUB`
-	//	"(\w+)" matches "arm64" (architecture name)
-	//	"(/[\w.]+)?" matches "v8.1" (architecture version)
-	//	"(/\w*)?" doesn't match anything here (it's an optional part of the triplet)
+	// An example: arm64/v8.0, arm64/v8.1 : -`ADD` `SUB`
+	//	"((?:" + rePlatform + `\s*,\s*)*)` matches "arm64/v8.0, " (preceding platforms)
+	//	"(" + rePlatform + ")" matches "arm64/v8.1" (platform)
 	//	"\s*:\s*" matches " : " (semi-colon)
 	//	"(" starts a capturing group
 	//      first reMatchCheck matches "-`ADD`"
@@ -1522,7 +1551,13 @@ var (
 	//	"[\s,]+" matches " "
 	//	second reMatchCheck matches "`SUB`"
 	//	")*)" closes started groups; "*" means that there might be other elements in the space-separated list
-	rxAsmPlatform = regexp.MustCompile(`(\w+)(/[\w.]+)?(/\w*)?\s*:\s*(` + reMatchCheck + `(?:[\s,]+` + reMatchCheck + `)*)`)
+	//
+	// Comma-separated platform lists are rejected, but they are matched
+	// here so that the checks aren't silently registered for only the last one.
+	//
+	// TODO: variants that contain a comma (e.g. GOARM=7,softfloat) can't be
+	// named explicitly.
+	rxAsmPlatform = regexp.MustCompile(`((?:` + rePlatform + `\s*,\s*)*)(` + rePlatform + `)\s*:\s*(` + reMatchCheck + `(?:[\s,]+` + reMatchCheck + `)*)`)
 
 	// Regexp to extract a single opcoded check
 	rxAsmCheck = regexp.MustCompile(reMatchCheck)
@@ -1543,6 +1578,7 @@ var (
 		"ppc64x":  {}, // A pseudo-arch representing both ppc64 and ppc64le
 		"s390x":   {},
 		"wasm":    {},
+		"wasm32":  {},
 		"riscv64": {"GORISCV64", "rva20u64", "rva22u64", "rva23u64"},
 	}
 )
@@ -1618,18 +1654,23 @@ func (t test) wantedAsmOpcodes(fn string) asmChecks {
 		lnum := fn + ":" + strconv.Itoa(i+1)
 		lastUsed := 0
 		for _, ac := range rxAsmPlatform.FindAllStringSubmatch(comment, -1) {
-			archspec, allchecks := ac[1:4], ac[4]
+			if ac[1] != "" {
+				t.Fatalf("%s:%d: comma-separated platform list %q is not supported; use a separate check per platform", t.goFileName(), i+1, ac[1]+ac[2])
+			}
+			archspec, allchecks := strings.Split(ac[2], "/"), ac[3]
 			lastUsed = strings.LastIndex(comment, allchecks) + len(allchecks)
 			var arch, subarch, os string
-			switch {
-			case archspec[2] != "": // 3 components: "linux/386/sse2"
-				os, arch, subarch = archspec[0], archspec[1][1:], archspec[2][1:]
-			case archspec[1] != "": // 2 components: "386/sse2"
-				os, arch, subarch = "linux", archspec[0], archspec[1][1:]
+			switch len(archspec) {
+			case 3: // 3 components: "linux/386/sse2"
+				os, arch, subarch = archspec[0], archspec[1], archspec[2]
+			case 2: // 2 components: "386/sse2"
+				os, arch, subarch = "linux", archspec[0], archspec[1]
 			default: // 1 component: "386"
 				os, arch, subarch = "linux", archspec[0], ""
 				if arch == "wasm" {
 					os = "js"
+				} else if arch == "wasm32" {
+					os = "wasip1"
 				}
 			}
 
@@ -1861,6 +1902,61 @@ func TestShouldTest(t *testing.T) {
 
 	// Test that //go:build tag match.
 	assert(shouldTest("//go:build go1.4", "linux", "amd64"))
+}
+
+func TestRxAsmPlatform(t *testing.T) {
+	type match struct{ list, platform, checks string }
+	tests := []struct {
+		comment string
+		want    []match
+	}{
+		// Platform components.
+		{`amd64:"ADDQ"`, []match{{"", "amd64", `"ADDQ"`}}},
+		{`amd64/v3:"ADDQ"`, []match{{"", "amd64/v3", `"ADDQ"`}}},
+		{`arm64/v8.0:"ADD"`, []match{{"", "arm64/v8.0", `"ADD"`}}},
+		{`riscv64/rva22u64:"MIN"`, []match{{"", "riscv64/rva22u64", `"MIN"`}}},
+		{`linux/386/sse2:"ADDL"`, []match{{"", "linux/386/sse2", `"ADDL"`}}},
+		{`darwin/arm64/v8.0:"ADD"`, []match{{"", "darwin/arm64/v8.0", `"ADD"`}}},
+		{`plan9/amd64/:"ADDQ"`, []match{{"", "plan9/amd64/", `"ADDQ"`}}},
+		{`wasm:"I64Add"`, []match{{"", "wasm", `"I64Add"`}}},
+
+		// Checks.
+		{`amd64 : "ADDQ"`, []match{{"", "amd64", `"ADDQ"`}}},
+		{"amd64:`ADDQ`", []match{{"", "amd64", "`ADDQ`"}}},
+		{`amd64:-"ADDQ"`, []match{{"", "amd64", `-"ADDQ"`}}},
+		{`amd64:2"ADDQ"`, []match{{"", "amd64", `2"ADDQ"`}}},
+		{`amd64:"ADDQ" -"SUBQ"`, []match{{"", "amd64", `"ADDQ" -"SUBQ"`}}},
+		{`amd64:"ADDQ",-"SUBQ"`, []match{{"", "amd64", `"ADDQ",-"SUBQ"`}}},
+		{`amd64:"MOVQ\t\"x\""`, []match{{"", "amd64", `"MOVQ\t\"x\""`}}},
+
+		// Several platforms in one comment.
+		{`amd64:"ADDQ" arm64:"ADD"`, []match{{"", "amd64", `"ADDQ"`}, {"", "arm64", `"ADD"`}}},
+		{`386/sse2:"ADDL" arm/7:"ADD"`, []match{{"", "386/sse2", `"ADDL"`}, {"", "arm/7", `"ADD"`}}},
+
+		// Comma-separated platform lists are captured so that they can be rejected.
+		{`amd64/v1,amd64/v2:"BSRQ"`, []match{{"amd64/v1,", "amd64/v2", `"BSRQ"`}}},
+		{`amd64/v1, amd64/v2 :"BSRQ"`, []match{{"amd64/v1, ", "amd64/v2", `"BSRQ"`}}},
+		{`linux/386/sse2,arm64/v8.0,ppc64x:"X"`, []match{{"linux/386/sse2,arm64/v8.0,", "ppc64x", `"X"`}}},
+
+		// Text before a platform isn't part of it.
+		{`TODO amd64:"ADDQ"`, []match{{"", "amd64", `"ADDQ"`}}},
+
+		// Not checks.
+		{`amd64`, nil},
+		{`amd64:`, nil},
+		{`amd64:ADDQ`, nil},
+		{`see https://go.dev/issue/1`, nil},
+	}
+
+	for _, tt := range tests {
+		var got []match
+		for _, m := range rxAsmPlatform.FindAllStringSubmatch(tt.comment, -1) {
+			got = append(got, match{m[1], m[2], m[3]})
+		}
+		if !slices.Equal(got, tt.want) {
+			t.Errorf("%s:\n got %q\nwant %q", tt.comment, got, tt.want)
+		}
+	}
 }
 
 // overlayDir makes a minimal-overhead copy of srcRoot in which new files may be added.

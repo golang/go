@@ -515,6 +515,9 @@ type mspan struct {
 	largeType             *_type        // malloc header for large objects.
 }
 
+// nosplit because it's called from nosplit functions.
+//
+//go:nosplit
 func (s *mspan) base() uintptr {
 	return s.startAddr
 }
@@ -1800,7 +1803,7 @@ func (h *mheap) scavengeAll() {
 	}
 }
 
-//go:linkname runtime_debug_freeOSMemory runtime/debug.freeOSMemory
+//go:linknamestd runtime_debug_freeOSMemory runtime/debug.freeOSMemory
 func runtime_debug_freeOSMemory() {
 	GC()
 	systemstack(func() { mheap_.scavengeAll() })
@@ -2216,6 +2219,7 @@ func setFinalizerContext(ptr unsafe.Pointer, ptrType *_type, createPC, funcPC ui
 // finalizer or cleanup special attached. Pass 0 for the cleanupID to indicate
 // a finalizer.
 func setCleanupContext(ptr unsafe.Pointer, ptrType *_type, createPC, funcPC uintptr, cleanupID uint64) {
+	funcPC = funcValuePC(funcPC)
 	lock(&mheap_.speciallock)
 	s := (*specialCheckFinalizer)(mheap_.specialCheckFinalizerAlloc.alloc())
 	unlock(&mheap_.speciallock)
@@ -2272,7 +2276,7 @@ func clearFinalizerContext(ptr uintptr) {
 	clearCleanupContext(ptr, 0)
 }
 
-// clearFinalizerContext removes the specialCheckFinalizer for the given pointer and cleanup ID, if any.
+// clearCleanupContext removes the specialCheckFinalizer for the given pointer and cleanup ID, if any.
 func clearCleanupContext(ptr uintptr, cleanupID uint64) {
 	// The following block removes the Special record of type cleanup for the object c.ptr.
 	span := spanOfHeap(ptr)
@@ -2399,12 +2403,12 @@ type specialWeakHandle struct {
 	handle *atomic.Uintptr
 }
 
-//go:linkname internal_weak_runtime_registerWeakPointer weak.runtime_registerWeakPointer
+//go:linknamestd internal_weak_runtime_registerWeakPointer weak.runtime_registerWeakPointer
 func internal_weak_runtime_registerWeakPointer(p unsafe.Pointer) unsafe.Pointer {
 	return unsafe.Pointer(getOrAddWeakHandle(p))
 }
 
-//go:linkname internal_weak_runtime_makeStrongFromWeak weak.runtime_makeStrongFromWeak
+//go:linknamestd internal_weak_runtime_makeStrongFromWeak weak.runtime_makeStrongFromWeak
 func internal_weak_runtime_makeStrongFromWeak(u unsafe.Pointer) unsafe.Pointer {
 	handle := (*atomic.Uintptr)(u)
 

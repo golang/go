@@ -19,7 +19,7 @@ type gTraceState struct {
 
 // reset resets the gTraceState for a new goroutine.
 func (s *gTraceState) reset() {
-	s.seq = [2]uint64{}
+	s.seq = [2]uint32{}
 	// N.B. s.statusTraced is managed and cleared separately.
 }
 
@@ -614,7 +614,7 @@ func (tl traceLocker) GoDestroySyscall() {
 
 // trace_userTaskCreate emits a UserTaskCreate event.
 //
-//go:linkname trace_userTaskCreate runtime/trace.userTaskCreate
+//go:linknamestd trace_userTaskCreate runtime/trace.userTaskCreate
 func trace_userTaskCreate(id, parentID uint64, taskType string) {
 	tl := traceAcquire()
 	if !tl.ok() {
@@ -627,7 +627,7 @@ func trace_userTaskCreate(id, parentID uint64, taskType string) {
 
 // trace_userTaskEnd emits a UserTaskEnd event.
 //
-//go:linkname trace_userTaskEnd runtime/trace.userTaskEnd
+//go:linknamestd trace_userTaskEnd runtime/trace.userTaskEnd
 func trace_userTaskEnd(id uint64) {
 	tl := traceAcquire()
 	if !tl.ok() {
@@ -643,7 +643,7 @@ func trace_userTaskEnd(id uint64) {
 //
 // TODO(mknyszek): Just make this two functions.
 //
-//go:linkname trace_userRegion runtime/trace.userRegion
+//go:linknamestd trace_userRegion runtime/trace.userRegion
 func trace_userRegion(id, mode uint64, name string) {
 	tl := traceAcquire()
 	if !tl.ok() {
@@ -665,7 +665,7 @@ func trace_userRegion(id, mode uint64, name string) {
 
 // trace_userLog emits a UserRegionBegin or UserRegionEnd event.
 //
-//go:linkname trace_userLog runtime/trace.userLog
+//go:linknamestd trace_userLog runtime/trace.userLog
 func trace_userLog(id uint64, category, message string) {
 	tl := traceAcquire()
 	if !tl.ok() {

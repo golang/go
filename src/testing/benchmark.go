@@ -738,6 +738,8 @@ func runBenchmarks(importPath string, matchString func(pat, str string) (bool, e
 
 // processBench runs bench b for the configured CPU counts and prints the results.
 func (s *benchState) processBench(b *B) {
+	// Repeated runs report failures to the original B so B.Run returns false.
+	original := b
 	for i, procs := range cpuList {
 		for j := uint(0); j < *count; j++ {
 			runtime.GOMAXPROCS(procs)
@@ -753,6 +755,7 @@ func (s *benchState) processBench(b *B) {
 					common: common{
 						signal: make(chan bool),
 						name:   b.name,
+						parent: &original.common,
 						w:      b.w,
 						chatty: b.chatty,
 						bench:  true,
@@ -1001,6 +1004,9 @@ func (b *B) SetParallelism(p int) {
 //
 // If f depends on testing flags, then [Init] must be used to register
 // those flags before calling Benchmark and before calling [flag.Parse].
+// The usual logging methods such as [B.Log], [B.Error], and [B.Fatal] all depend on
+// testing flags, so Init must be called before Benchmark if f may log or fail.
+// (Beware that [B.Loop] itself may report errors, such as premature loop termination.)
 //
 // If f calls Run, the result will be an estimate of running all its
 // subbenchmarks that don't call Run in sequence in a single benchmark.

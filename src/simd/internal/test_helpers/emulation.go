@@ -2,7 +2,7 @@
 // Use of this source code is governed by a BSD-style
 // license that can be found in the LICENSE file.
 
-//go:build goexperiment.simd
+//go:build goexperiment.simdstable
 
 package test_helpers
 
@@ -17,6 +17,22 @@ func ReduceSum[S number](s []S) S {
 	var x S
 	for _, v := range s {
 		x += v
+	}
+	return x
+}
+
+func ReduceMax[S number](s []S) S {
+	x := s[0]
+	for _, v := range s[1:] {
+		x = max(x, v)
+	}
+	return x
+}
+
+func ReduceMin[S number](s []S) S {
+	x := s[0]
+	for _, v := range s[1:] {
+		x = min(x, v)
 	}
 	return x
 }
@@ -73,10 +89,6 @@ func Xor[S integer](x, y S) S {
 
 func AndNot[S integer](x, y S) S {
 	return x &^ y
-}
-
-func Xnor[S integer](x, y S) S {
-	return ^(x ^ y)
 }
 
 func Not[S integer](x S) S {

@@ -8,6 +8,7 @@ package runtime_test
 
 import (
 	"bytes"
+	"errors"
 	"internal/testenv"
 	"io"
 	"os"
@@ -75,6 +76,7 @@ func TestCrashDumpsAllThreads(t *testing.T) {
 	}
 
 	testenv.MustHaveGoBuild(t)
+	t.Parallel()
 
 	if strings.Contains(os.Getenv("GOFLAGS"), "mayMoreStackPreempt") {
 		// This test occasionally times out in this debug mode. This is probably
@@ -266,6 +268,7 @@ func TestSignalIgnoreSIGTRAP(t *testing.T) {
 	if runtime.GOOS == "openbsd" {
 		testenv.SkipFlaky(t, 49725)
 	}
+	t.Parallel()
 
 	output := runTestProg(t, "testprognet", "SignalIgnoreSIGTRAP")
 	want := "OK\n"
@@ -328,5 +331,89 @@ func TestSignalM(t *testing.T) {
 		t.Fatal("signalM signal not received")
 	} else if want != got {
 		t.Fatalf("signal sent to M %d, but received on M %d", want, got)
+	}
+}
+
+// Regression test for https://go.dev/issue/81759.
+func TestEntersyscallSTW(t *testing.T) {
+	if *flagQuick {
+		t.Skip("-quick")
+	}
+
+	var wg sync.WaitGroup
+	// We want to Wait after closing the files so the reads and writes
+	// below error if we're exiting early due to a crash in the child.
+	defer wg.Wait()
+
+	// Parent-to-child
+	childR, parentW, err := os.Pipe()
+	if err != nil {
+		t.Fatalf("error creating pipe: %v", err)
+	}
+	defer childR.Close()
+	defer parentW.Close()
+
+	// Child-to-parent
+	parentR, childW, err := os.Pipe()
+	if err != nil {
+		t.Fatalf("error creating pipe: %v", err)
+	}
+	defer parentR.Close()
+	defer childW.Close()
+
+	exe, err := buildTestProg(t, "testprog")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Wake readers one at a time.
+	wg.Go(func() {
+		// https://go.dev/issue/81759 took a median of ~100k iterations
+		// to reproduce.
+		iters := 5 * 100000
+		if testing.Short() {
+			iters = 100000
+		}
+		for i := range iters {
+			if i%10000 == 0 {
+				t.Logf("step %d", i)
+			}
+
+			var buf [1]byte
+			_, err := parentW.Write(buf[:])
+			if errors.Is(err, syscall.EPIPE) || errors.Is(err, os.ErrClosed) {
+				return
+			}
+			if err != nil {
+				t.Errorf("Pipe Write got err %v want nil", err)
+				return
+			}
+
+			// Wait for acknowledgement.
+			_, err = parentR.Read(buf[:])
+			if errors.Is(err, io.EOF) || errors.Is(err, os.ErrClosed) {
+				return
+			}
+			if err != nil {
+				t.Errorf("Pipe Read got err %v want nil", err)
+				return
+			}
+		}
+
+		// Notify child that we're done.
+		parentR.Close()
+		parentW.Close()
+	})
+
+	cmd := testenv.CleanCmdEnv(testenv.Command(t, exe, "EntersyscallSTW"))
+	cmd.Env = append(cmd.Env, "GOTRACEBACK=crash")
+	cmd.Env = append(cmd.Env, "GO_TEST_ENTERSYSCALLSTW_RFD=3")
+	cmd.Env = append(cmd.Env, "GO_TEST_ENTERSYSCALLSTW_WFD=4")
+	cmd.ExtraFiles = []*os.File{childR, childW}
+	output, _ := runTestProgCmd(t, cmd)
+
+	want := "OK\n"
+	if output != want {
+		t.Fatalf("output is not %q\n%s", want, output)
 	}
 }

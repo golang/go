@@ -9,12 +9,6 @@ import "cmd/compile/internal/ssa"
 
 func RewriteValue(v *ssa.Value) bool {
 	switch v.Op {
-	case ssaop.OpAMD64MOVBQZX:
-		return rewriteValue_OpAMD64MOVBQZX(v)
-	case ssaop.OpAMD64MOVLQZX:
-		return rewriteValue_OpAMD64MOVLQZX(v)
-	case ssaop.OpAMD64MOVWQZX:
-		return rewriteValue_OpAMD64MOVWQZX(v)
 	case ssaop.OpAMD64SARL:
 		return rewriteValue_OpAMD64SARL(v)
 	case ssaop.OpAMD64SARQ:
@@ -45,51 +39,6 @@ func RewriteValue(v *ssa.Value) bool {
 		return rewriteValue_OpAMD64VPBROADCASTW128(v)
 	case ssaop.OpAMD64VPBROADCASTW128load:
 		return rewriteValue_OpAMD64VPBROADCASTW128load(v)
-	}
-	return false
-}
-func rewriteValue_OpAMD64MOVBQZX(v *ssa.Value) bool {
-	v_0 := v.Args[0]
-	// match: (MOVBQZX x)
-	// cond: ssa.ZeroUpper56Bits(x)
-	// result: x
-	for {
-		x := v_0
-		if !(ssa.ZeroUpper56Bits(x)) {
-			break
-		}
-		v.CopyOf(x)
-		return true
-	}
-	return false
-}
-func rewriteValue_OpAMD64MOVLQZX(v *ssa.Value) bool {
-	v_0 := v.Args[0]
-	// match: (MOVLQZX x)
-	// cond: ssa.ZeroUpper32Bits(x)
-	// result: x
-	for {
-		x := v_0
-		if !(ssa.ZeroUpper32Bits(x)) {
-			break
-		}
-		v.CopyOf(x)
-		return true
-	}
-	return false
-}
-func rewriteValue_OpAMD64MOVWQZX(v *ssa.Value) bool {
-	v_0 := v.Args[0]
-	// match: (MOVWQZX x)
-	// cond: ssa.ZeroUpper48Bits(x)
-	// result: x
-	for {
-		x := v_0
-		if !(ssa.ZeroUpper48Bits(x)) {
-			break
-		}
-		v.CopyOf(x)
-		return true
 	}
 	return false
 }

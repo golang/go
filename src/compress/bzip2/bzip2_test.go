@@ -7,6 +7,7 @@ package bzip2
 import (
 	"bytes"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"internal/obscuretestdata"
 	"io"
@@ -219,6 +220,33 @@ func TestZeroRead(t *testing.T) {
 	r := NewReader(bytes.NewReader(b))
 	if n, err := r.Read(nil); n != 0 || err != nil {
 		t.Errorf("Read(nil) = (%d, %v), want (0, nil)", n, err)
+	}
+}
+
+// errorAfterPrefixReader returns prefix together with err from its first
+// Read, and io.EOF after that.
+type errorAfterPrefixReader struct {
+	prefix []byte
+	err    error
+	done   bool
+}
+
+func (r *errorAfterPrefixReader) Read(p []byte) (int, error) {
+	if r.done {
+		return 0, io.EOF
+	}
+	r.done = true
+	return copy(p, r.prefix), r.err
+}
+
+func TestSourceError(t *testing.T) {
+	b := mustDecodeHex("425a6839314159265359b5aa5098000000600040000004200021008283177245385090b5aa5098")
+	errSource := errors.New("source error")
+	for n := 0; n < len(b); n++ {
+		r := NewReader(&errorAfterPrefixReader{prefix: b[:n], err: errSource})
+		if _, err := io.ReadAll(r); err != errSource {
+			t.Errorf("prefix of %d bytes: ReadAll error = %v, want %v", n, err, errSource)
+		}
 	}
 }
 

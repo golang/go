@@ -317,7 +317,7 @@ func dname(name, tag string, pkg *types.Pkg, exported, embedded bool) *obj.LSym 
 // backing array of the []method field should be written.
 func dextratype(lsym *obj.LSym, off int64, t *types.Type, dataAdd int) {
 	m := methods(t)
-	if t.Sym() == nil && len(m) == 0 {
+	if t.Sym() == nil && len(m) == 0 && !t.NotInHeap() {
 		base.Fatalf("extra requested of type with no extra info %v", t)
 	}
 	noff := types.RoundUp(off, int64(types.PtrSize))
@@ -345,7 +345,15 @@ func dextratype(lsym *obj.LSym, off int64, t *types.Type, dataAdd int) {
 	c.Field("Mcount").WriteUint16(uint16(mcount))
 	c.Field("Xcount").WriteUint16(uint16(xcount))
 	c.Field("Moff").WriteUint32(uint32(dataAdd))
-	// Note: there is an unused uint32 field here.
+	var uflags abi.UFlag
+	if t.IsSIMD() {
+		uflags |= abi.UFlagSIMD
+	}
+	if t.NotInHeap() {
+		uflags |= abi.UFlagNotInHeap
+	}
+	c.Field("Flags").WriteUint16(uint16(uflags))
+	// Note: there is an unused uint16 of padding here.
 
 	// Write the backing array for the []method field.
 	array := rttype.NewArrayCursor(lsym, off+int64(dataAdd), rttype.Method, mcount)
@@ -751,6 +759,7 @@ func writeType(t *types.Type) *obj.LSym {
 	// | internal/abi.UncommonType      |   dextratype
 	// | This section is optional,      |
 	// | if type has a name or methods  |
+	// | or uncommon flags              |
 	// +--------------------------------+                            - C
 	// | variable-length data           |   code in the switch below
 	// | referenced by                  |
@@ -764,8 +773,12 @@ func writeType(t *types.Type) *obj.LSym {
 	// internal/abi.Type.DescriptorSize is aware of this type layout,
 	// and must be changed if the layout change.
 
-	// UncommonType section is included if we have a name or a method.
-	extra := t.Sym() != nil || len(methods(t)) != 0
+	// UncommonType section is included if we have a name, methods,
+	// or uncommon flags. This must agree with types.hasUncommon,
+	// which decides TFlagUncommon.
+	// NotInHeap is only final once t's size is computed.
+	types.CalcSize(t)
+	extra := t.Sym() != nil || len(methods(t)) != 0 || t.NotInHeap()
 
 	// Decide the underlying type of the descriptor, and remember
 	// the size we need for variable-length data.
@@ -1108,7 +1121,7 @@ func writeITab(lsym *obj.LSym, typ, iface *types.Type, allowNonImplement bool) {
 		var a rttype.ArrayCursor
 		a, delta = c.ModifyArray(len(entries))
 		for i, fn := range entries {
-			a.Elem(i).WritePtrWeak(fn) // method pointer for each method
+			a.Elem(i).WriteFuncPtrWeak(fn) // method pointer for each method
 		}
 	}
 	// Nothing writes static itabs, so they are read only.

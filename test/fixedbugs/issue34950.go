@@ -1,6 +1,6 @@
 // run
 
-//go:build goexperiment.simd && amd64
+//go:build goexperiment.simdstable && amd64
 
 // Copyright 2026 The Go Authors. All rights reserved.
 // Use of this source code is governed by a BSD-style
@@ -10,18 +10,20 @@ package main
 
 import "simd/archsimd"
 
+var v archsimd.Int32x4
+
 //go:noinline
-func f(k bool, v archsimd.Int32x4) int32 {
+func f(k bool) int32 {
 	n := int32(0)
 	if k {
 		n = 1
 	}
 	if archsimd.X86.AVX() {
-		n += v.GetElem(0)
+		n += v.Elem(0)
 	}
 	return n
 }
 
 func main() {
-	_ = f(true, archsimd.Int32x4{})
+	_ = f(true)
 }

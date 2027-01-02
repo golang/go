@@ -4392,7 +4392,7 @@ func (c *ctxt9) oprrr(a obj.As) uint32 {
 	case ARLDCL:
 		return OPVCC(30, 8, 0, 0)
 	case ARLDCLCC:
-		return OPVCC(30, 0, 0, 1)
+		return OPVCC(30, 8, 0, 1)
 
 	case ARLDCR:
 		return OPVCC(30, 9, 0, 0)

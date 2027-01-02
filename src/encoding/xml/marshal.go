@@ -832,6 +832,11 @@ func (p *printer) marshalSimple(typ reflect.Type, val reflect.Value) (string, []
 
 var ddBytes = []byte("--")
 
+var (
+	bytesType  = reflect.TypeFor[[]byte]()
+	stringType = reflect.TypeFor[string]()
+)
+
 // indirect drills into interfaces and pointers, returning the pointed-at value.
 // If it encounters a nil interface or pointer, indirect returns that nil value.
 // This can turn into an infinite loop given a cyclic chain,
@@ -975,13 +980,16 @@ func (p *printer) marshalStruct(tinfo *typeInfo, val reflect.Value) error {
 
 		case fInnerXML:
 			vf = indirect(vf)
-			iface := vf.Interface()
-			switch raw := iface.(type) {
-			case []byte:
-				p.Write(raw)
+			// Check the reflect type directly rather than using
+			// vf.Interface with a type switch, since vf.Interface
+			// will panic on some values, such as an embedded field
+			// with an unexported name.
+			switch vf.Type() {
+			case bytesType:
+				p.Write(vf.Bytes())
 				continue
-			case string:
-				p.WriteString(raw)
+			case stringType:
+				p.WriteString(vf.String())
 				continue
 			}
 

@@ -16,10 +16,10 @@ import _ "unsafe" // for go:linkname
 // negative. Finally, we expose indicatorUnset as negative to the user, so that
 // we don't need to explicitly annotate fully non-approved services.
 
-//go:linkname getIndicator crypto/internal/fips140.getIndicator
+//go:linknamestd getIndicator crypto/internal/fips140.getIndicator
 func getIndicator() uint8
 
-//go:linkname setIndicator crypto/internal/fips140.setIndicator
+//go:linknamestd setIndicator crypto/internal/fips140.setIndicator
 func setIndicator(uint8)
 
 const (

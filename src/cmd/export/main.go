@@ -21,11 +21,10 @@ import (
 	"go/parser"
 	"go/token"
 	"go/types"
+	"go/types/exportdata"
 	"log"
 	"os"
 	"strings"
-
-	"golang.org/x/tools/go/gcexportdata"
 )
 
 const message = `export is a tool to write type information of Go programs.
@@ -108,15 +107,11 @@ func export(configFile string) error {
 	}
 
 	// Write export data.
-	f, err := os.Create(cfg.Output)
+	data, err := exportdata.Encode(fset, pkg, exportdata.EncodeOptions{})
 	if err != nil {
 		return err
 	}
-	if err := gcexportdata.Write(f, fset, pkg); err != nil {
-		f.Close() // ignore error
-		return err
-	}
-	return f.Close()
+	return os.WriteFile(cfg.Output, data, 0666)
 }
 
 func readConfig(filename string) (*config, error) {
@@ -153,12 +148,11 @@ func makeTypesImporter(cfg *config, fset *token.FileSet) types.Importer {
 		if !ok {
 			return nil, fmt.Errorf("can't resolve export %s", pkgPath)
 		}
-		f, err := os.Open(cfgPath)
+		data, err := os.ReadFile(cfgPath)
 		if err != nil {
 			return nil, err
 		}
-		defer f.Close()
-		return gcexportdata.Read(f, fset, imports, pkgPath)
+		return exportdata.Decode(fset, pkgPath, data, exportdata.PackagesFromMap(imports), exportdata.DecodeOptions{})
 	})
 }
 

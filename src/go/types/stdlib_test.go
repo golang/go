@@ -16,6 +16,7 @@ import (
 	"go/parser"
 	"go/scanner"
 	"go/token"
+	"go/types/internal/validate"
 	"internal/testenv"
 	"os"
 	"path/filepath"
@@ -370,7 +371,7 @@ func isExcluded(pkgPath string) bool {
 
 	// Submodules where not all dependencies are available.
 	// See go.dev/issue/46027.
-	if strings.HasPrefix(pkgPath, "simd/archsimd/_gen") {
+	if strings.HasPrefix(pkgPath, "simd/internal/_gen") {
 		return true
 	}
 	if slices.Contains(strings.Split(pkgPath, "/"), "_asm") {
@@ -433,8 +434,12 @@ func typecheckFiles(path string, filenames []string, importer Importer) (*Packag
 	}
 
 	// Perform checks of API invariants.
-	if invErrs := checkInvariants(pkg, &info, false); len(invErrs) > 0 {
-		return pkg, fmt.Errorf("invariant failure: %v", errors.Join(invErrs...))
+	if vs := validate.CheckInvariants(pkg, &info, false); len(vs) > 0 {
+		errs := make([]error, len(vs))
+		for i, v := range vs {
+			errs[i] = v.Err
+		}
+		return pkg, fmt.Errorf("invariant failure: %v", errors.Join(errs...))
 	}
 
 	// All Objects have a package, except predeclared ones.

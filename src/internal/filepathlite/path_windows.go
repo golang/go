@@ -28,6 +28,9 @@ func isLocal(path string) bool {
 		// Path rooted in the current drive.
 		return false
 	}
+	if stringslite.IndexByte(path, 0) >= 0 {
+		return false
+	}
 	if stringslite.IndexByte(path, ':') >= 0 {
 		// Colons are only valid when marking a drive letter ("C:foo").
 		// Rejecting any path with a colon is conservative but safe.
