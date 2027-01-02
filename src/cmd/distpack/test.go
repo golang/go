@@ -79,6 +79,7 @@ var modRules = []testRule{
 
 	{name: "golang.org/toolchain@*/lib/wasm/go_js_wasm_exec"},
 	{name: "golang.org/toolchain@*/lib/wasm/go_wasip1_wasm_exec"},
+	{name: "golang.org/toolchain@*/lib/wasm/go_wasip1_wasm32_exec"},
 	{name: "golang.org/toolchain@*/lib/wasm/wasm_exec.js"},
 	{name: "golang.org/toolchain@*/lib/wasm/wasm_exec_node.js"},
 

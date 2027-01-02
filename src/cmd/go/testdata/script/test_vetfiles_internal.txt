@@ -1,0 +1,128 @@
+# Tests of the rule for internal packages in go.vet files
+# (GOEXPERIMENT=vetfiles). Every reference must be visible from the
+# directory of its go.vet file. An "importers" declaration
+# applies to every importer, even one from which its analyzer is not
+# visible; such an importer can disable it by name.
+#
+#   prov's go.vet enables, for its importers, an internal
+#     analyzer (prov/internal/chk) and a public one (pub).
+#   prov/inside and prov/quiet, beneath prov, can see chk;
+#     prov/quiet disables it by reference.
+#   client, outside prov, cannot see chk, but gets it;
+#     clientquiet disables it by name.
+#   bad refers to chk, and to another module's internal package.
+
+[short] skip 'builds and runs an analysis tool'
+
+env GOEXPERIMENT=vetfiles
+
+# Importers that can see the internal analyzer get it.
+! go test ./prov/inside
+stderr 'inside.go:1:1: chk$'
+stderr 'inside.go:1:1: pub$'
+stderr 'prov[/\\]go.vet:1:1: \tfrom analyzer "chk" \(example.com/m/prov/internal/chk.Analyzer\), enabled here$'
+
+# ...and can disable it.
+! go test ./prov/quiet
+stderr 'quiet.go:1:1: pub$'
+! stderr ': chk$'
+
+# Importers that cannot see the internal analyzer get it too...
+# (Its provenance identifies it only by its Name.)
+! go test ./client
+stderr 'client.go:1:1: chk$'
+stderr 'client.go:1:1: pub$'
+stderr 'prov[/\\]go.vet:1:1: \tfrom analyzer "chk", enabled here$'
+stderr 'prov[/\\]go.vet:2:1: \tfrom analyzer "pub" \(example.com/m/pub.Analyzer\), enabled here$'
+! stderr 'not allowed'
+
+# ...and can disable it by name.
+! go test ./clientquiet
+stderr 'clientquiet.go:1:1: pub$'
+! stderr ': chk$'
+
+# A reference to a package that is not visible from the directory of
+# the go.vet file is an error, whether enable or disable.
+! go test ./bad
+stderr '^go: bad[/\\]go.vet:1: enable example.com/m/prov/internal/chk.Analyzer: use of internal package example.com/m/prov/internal/chk not allowed$'
+stderr '^go: bad[/\\]go.vet:2: disable example.com/m/prov/internal/chk.Analyzer: use of internal package example.com/m/prov/internal/chk not allowed$'
+stderr '^go: bad[/\\]go.vet:3: enable example.com/nonesuch/internal/x.Analyzer: use of internal package example.com/nonesuch/internal/x not allowed$'
+
+# Such a reference creates no module-loading edge, so go mod tidy
+# does not try to resolve example.com/nonesuch.
+go mod tidy
+! stderr nonesuch
+
+-- go.mod --
+module example.com/m
+
+go 1.26
+-- pub/pub.go --
+// Package pub defines a public analyzer.
+package pub
+
+import "go/analysis"
+
+var Analyzer = &analysis.Analyzer{
+	Name: "pub",
+	Doc:  "report the analyzer name",
+	Run: func(pass *analysis.Pass) (any, error) {
+		pass.Reportf(pass.Files[0].Package, "%s", pass.Analyzer.Name)
+		return nil, nil
+	},
+}
+-- prov/internal/chk/chk.go --
+// Package chk defines an internal analyzer of prov.
+package chk
+
+import "go/analysis"
+
+var Analyzer = &analysis.Analyzer{
+	Name: "chk",
+	Doc:  "report the analyzer name",
+	Run: func(pass *analysis.Pass) (any, error) {
+		pass.Reportf(pass.Files[0].Package, "%s", pass.Analyzer.Name)
+		return nil, nil
+	},
+}
+-- prov/prov.go --
+package prov
+
+func F() {}
+-- prov/go.vet --
+enable importers example.com/m/prov/internal/chk.Analyzer
+enable importers example.com/m/pub.Analyzer
+-- prov/inside/inside.go --
+package inside
+
+import "example.com/m/prov"
+
+func G() { prov.F() }
+-- prov/quiet/quiet.go --
+package quiet
+
+import "example.com/m/prov"
+
+func G() { prov.F() }
+-- prov/quiet/go.vet --
+disable . example.com/m/prov/internal/chk.Analyzer
+-- client/client.go --
+package client
+
+import "example.com/m/prov"
+
+func G() { prov.F() }
+-- clientquiet/clientquiet.go --
+package clientquiet
+
+import "example.com/m/prov"
+
+func G() { prov.F() }
+-- clientquiet/go.vet --
+disable . "chk"
+-- bad/bad.go --
+package bad
+-- bad/go.vet --
+enable . example.com/m/prov/internal/chk.Analyzer
+disable . example.com/m/prov/internal/chk.Analyzer
+enable . example.com/nonesuch/internal/x.Analyzer

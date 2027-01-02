@@ -22,7 +22,7 @@ func warnBlocked() {
 
 // fatal is [runtime.fatal], pushed via linkname.
 //
-//go:linkname fatal
+//go:linknamestd fatal
 func fatal(string)
 
 var testingOnlyFailRead bool

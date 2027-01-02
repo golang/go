@@ -9,4 +9,4 @@ package syscall
 import _ "unsafe"
 
 // used by internal/poll
-//go:linkname writev
+//go:linknamestd writev

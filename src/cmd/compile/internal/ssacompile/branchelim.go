@@ -123,7 +123,7 @@ func canCondSelect(v *ssa.Value, arch string, loadAddr *ssa.SparseSet) bool {
 // needs to be matched here.
 func floatMinMaxSelOp(cond, trueVal, falseVal *ssa.Value) ssaop.Op {
 	switch trueVal.Block.Func.Config.Arch {
-	case "amd64", "arm64":
+	case "amd64", "arm64", "loong64":
 	default:
 		return ssaop.OpInvalid
 	}
@@ -489,15 +489,12 @@ func shouldElimIfElse(no, yes, post *ssa.Block, arch string) bool {
 // accesses, panics and so on) except for execution time changes. It
 // also ensures that the block does not contain any phis which we can't
 // speculatively execute.
-// Warning: this function cannot currently detect values that represent
-// instructions the execution of which need to be guarded with CPU
-// hardware feature checks. See issue #34950.
 func canSpeculativelyExecute(b *ssa.Block) bool {
 	// don't fuse memory ops, Phi ops, divides (can panic),
 	// or anything else with side-effects
 	for _, v := range b.Values {
 		if v.Op == ssaop.OpPhi || isDivMod(v.Op) || isPtrArithmetic(v.Op) ||
-			v.Type.IsMemory() || ssaop.OpcodeTable[v.Op].HasSideEffects {
+			v.Type.IsMemory() || ssaop.OpcodeTable[v.Op].HasSideEffects || !ssaop.OpcodeTable[v.Op].EarlyOk {
 			return false
 		}
 

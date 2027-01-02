@@ -576,7 +576,8 @@ nosecret:
 	MOVV	(g_sched+gobuf_sp)(g), R3
 
 	// Now on a scheduling stack (a pthread-created stack).
-	// Save room for two of our pointers.
+	// Align SP to 16 bytes per C ABI and save room for two of our pointers.
+	AND	$~15, R3
 	ADDV	$-16, R3
 	MOVV	R13, 0(R3)	// save old g on stack
 	MOVV	(g_stack+stack_hi)(R13), R13
@@ -601,6 +602,7 @@ nosave:
 	MOVV	fn+0(FP), R25
 	MOVV	arg+8(FP), R4
 	MOVV	R3, R12
+	AND	$~15, R3
 	ADDV	$-16, R3
 	MOVV	R0, 0(R3)	// Where above code stores g, in case someone looks during debugging.
 	MOVV	R12, 8(R3)	// Save original stack pointer.
@@ -615,7 +617,12 @@ nosave:
 TEXT ·asmcgocall_no_g(SB),NOSPLIT,$0-16
 	MOVV	fn+0(FP), R25
 	MOVV	arg+8(FP), R4
+	MOVV	R3, R12
+	AND	$~15, R3
+	ADDV	$-16, R3
+	MOVV	R12, 8(R3)
 	JAL	(R25)
+	MOVV	8(R3), R3
 	RET
 
 // func cgocallback(fn, frame unsafe.Pointer, ctxt uintptr)
@@ -878,35 +885,34 @@ TEXT ·unspillArgs(SB),NOSPLIT,$0-0
 // gcWriteBarrier does NOT follow the Go ABI. It accepts the
 // number of bytes of buffer needed in R29, and returns a pointer
 // to the buffer space in R29.
-// It clobbers R30 (the linker temp register).
+// It clobbers R12, R13 and R30(the linker temp register).
 // The act of CALLing gcWriteBarrier will clobber R1 (LR).
 // It does not clobber any other general-purpose registers,
 // but may clobber others (e.g., floating point registers).
+//
+// gcWriteBarrier itself will not clobber R14, R15 and R20, but the
+// linker-inserted PLT/trampoline entries may clobber them.
 TEXT gcWriteBarrier<>(SB),NOSPLIT,$216
-	// Save the registers clobbered by the fast path.
-	MOVV	R19, 208(R3)
-	MOVV	R13, 216(R3)
 retry:
-	MOVV	g_m(g), R19
-	MOVV	m_p(R19), R19
-	MOVV	(p_wbBuf+wbBuf_next)(R19), R13
-	MOVV	(p_wbBuf+wbBuf_end)(R19), R30 // R30 is linker temp register
+	MOVV	g_m(g), R12
+	MOVV	m_p(R12), R12
+	MOVV	(p_wbBuf+wbBuf_next)(R12), R13
+	MOVV	(p_wbBuf+wbBuf_end)(R12), R30 // R30 is linker temp register
 	// Increment wbBuf.next position.
 	ADDV	R29, R13
 	// Is the buffer full?
 	BLTU	R30, R13, flush
 	// Commit to the larger buffer.
-	MOVV	R13, (p_wbBuf+wbBuf_next)(R19)
+	MOVV	R13, (p_wbBuf+wbBuf_next)(R12)
 	// Make return value (the original next position)
 	SUBV	R29, R13, R29
-	// Restore registers.
-	MOVV	208(R3), R19
-	MOVV	216(R3), R13
 	RET
 
 flush:
-	// Save all general purpose registers since these could be
-	// clobbered by wbBufFlush and were not saved by the caller.
+	// Save the general purpose registers that the write barrier must
+	// preserve, since they could be clobbered by wbBufFlush and were not
+	// saved by the caller. R12-R15 and R20 are clobbered by the write
+	// barrier ABI; R1, R29, and R30 are handled specially.
 	MOVV	R27, 8(R3)
 	MOVV	R28, 16(R3)
 	// R1 is LR, which was saved by the prologue.
@@ -920,23 +926,19 @@ flush:
 	MOVV	R9, 72(R3)
 	MOVV	R10, 80(R3)
 	MOVV	R11, 88(R3)
-	MOVV	R12, 96(R3)
-	// R13 already saved
-	MOVV	R14, 104(R3)
-	MOVV	R15, 112(R3)
+	// R12-R15 are clobbered by the write barrier.
 	MOVV	R16, 120(R3)
 	MOVV	R17, 128(R3)
 	MOVV	R18, 136(R3)
-	// R19 already saved
-	MOVV	R20, 144(R3)
+	MOVV	R19, 96(R3)
+	// R20 is clobbered by the write barrier.
 	MOVV	R21, 152(R3)
 	// R22 is g.
 	MOVV	R23, 160(R3)
 	MOVV	R24, 168(R3)
 	MOVV	R25, 176(R3)
 	MOVV	R26, 184(R3)
-	// R27 already saved
-	// R28 already saved.
+	// R27 and R28 are already saved.
 	MOVV	R29, 192(R3)
 	// R30 is tmp register.
 	MOVV	R31, 200(R3)
@@ -954,13 +956,10 @@ flush:
 	MOVV	72(R3), R9
 	MOVV	80(R3), R10
 	MOVV	88(R3), R11
-	MOVV	96(R3), R12
-	MOVV	104(R3), R14
-	MOVV	112(R3), R15
 	MOVV	120(R3), R16
 	MOVV	128(R3), R17
 	MOVV	136(R3), R18
-	MOVV	144(R3), R20
+	MOVV	96(R3), R19
 	MOVV	152(R3), R21
 	MOVV	160(R3), R23
 	MOVV	168(R3), R24

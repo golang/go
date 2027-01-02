@@ -61,7 +61,6 @@ type Curve[P Point[P]] struct {
 
 // Point is a generic constraint for the [nistec] Point types.
 type Point[P any] interface {
-	*nistec.P224Point | *nistec.P256Point | *nistec.P384Point | *nistec.P521Point
 	Bytes() []byte
 	BytesX() ([]byte, error)
 	SetBytes([]byte) (P, error)
@@ -137,6 +136,7 @@ var p521Order = []byte{0x01, 0xff,
 
 // GenerateKey generates a new ECDSA private key pair for the specified curve.
 func GenerateKey[P Point[P]](c *Curve[P], rand io.Reader) (*PrivateKey, error) {
+	fipsSelfTest()
 	fips140.RecordApproved()
 	// This procedure is equivalent to Key Pair Generation by Testing
 	// Candidates, specified in NIST SP 800-56A Rev. 3, Section 5.6.1.2.2.
@@ -187,6 +187,8 @@ func GenerateKey[P Point[P]](c *Curve[P], rand io.Reader) (*PrivateKey, error) {
 }
 
 func NewPrivateKey[P Point[P]](c *Curve[P], key []byte) (*PrivateKey, error) {
+	fipsSelfTest()
+
 	// SP 800-56A Rev. 3, Section 5.6.1.2.2 checks that c <= n – 2 and then
 	// returns d = c + 1. Note that it follows that 0 < d < n. Equivalently,
 	// we check that 0 < d < n, and return d.

@@ -29,6 +29,7 @@ import (
 	"cmd/compile/internal/ssa/rewrite/wasm"
 	"cmd/compile/internal/ssa/ssaop"
 	"cmd/internal/obj"
+	"internal/buildcfg"
 )
 
 func NewConfig(softFloat bool) *ssa.Config {
@@ -52,6 +53,7 @@ func newConfig(arch string, types ssa.Types, ctxt *obj.Link, optimize, softfloat
 		c.GpRegMask = gpRegMaskAMD64
 		c.FpRegMask = fpRegMaskAMD64
 		c.SimdRegMask = simdRegMaskAMD64
+		c.SimdMaskReg = simdMaskRegAMD64
 		c.SpecialRegMask = specialRegMaskAMD64
 		c.IntParamRegs = paramIntRegAMD64
 		c.FloatParamRegs = paramFloatRegAMD64
@@ -100,7 +102,7 @@ func newConfig(arch string, types ssa.Types, ctxt *obj.Link, optimize, softfloat
 		c.GpRegMask = gpRegMaskARM64
 		c.FpRegMask = fpRegMaskARM64
 		c.SimdRegMask = simdRegMaskARM64
-		c.SpecialRegMask = specialRegMaskARM64
+		c.SimdMaskReg = simdMaskRegARM64
 		c.IntParamRegs = paramIntRegARM64
 		c.FloatParamRegs = paramFloatRegARM64
 		c.FPReg = framepointerRegARM64
@@ -125,6 +127,11 @@ func newConfig(arch string, types ssa.Types, ctxt *obj.Link, optimize, softfloat
 		c.GpRegMask = gpRegMaskPPC64
 		c.FpRegMask = fpRegMaskPPC64
 		c.SpecialRegMask = specialRegMaskPPC64
+		if buildcfg.GOPPC64 >= 9 {
+			c.SimdRegMask = simdRegMaskPPC64
+		} else {
+			c.SimdRegMask = ssaop.RegMask{}
+		}
 		c.IntParamRegs = paramIntRegPPC64
 		c.FloatParamRegs = paramFloatRegPPC64
 		c.FPReg = framepointerRegPPC64
@@ -223,8 +230,8 @@ func newConfig(arch string, types ssa.Types, ctxt *obj.Link, optimize, softfloat
 		c.FloatParamRegs = paramFloatRegRISCV64
 		c.FPReg = framepointerRegRISCV64
 		c.HasGReg = true
-	case "wasm":
-		c.PtrSize = 8
+	case "wasm", "wasm32":
+		c.PtrSize = int64(ctxt.Arch.PtrSize)
 		c.RegSize = 8
 		c.LowerBlock = wasm.RewriteBlock
 		c.LowerValue = wasm.RewriteValue

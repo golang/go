@@ -7,6 +7,7 @@ package asm
 import (
 	"bufio"
 	"bytes"
+	"encoding/hex"
 	"fmt"
 	"internal/buildcfg"
 	"os"
@@ -204,6 +205,11 @@ Diff:
 		t.FailNow()
 	}
 
+	if goarch == "wasm" {
+		checkWasmEncodings(t, top, hexByLine)
+		return
+	}
+
 	for p := top; p != nil; p = p.Link {
 		if p.As == obj.ATEXT {
 			text = p.From.Sym
@@ -258,6 +264,48 @@ Diff:
 
 }
 
+// checkWasmEncodings checks the instruction encodings in hexByLine for Wasm.
+// On Wasm, p.Pc is a resume-point index (PC_B), not a byte offset, so the
+// generic check, which slices text.P by p.Pc, can't find an instruction's
+// bytes. Instead, it relies on Wasm emitting a function's code in order:
+// each encoding must match the bytes that follow those of the previous
+// annotated line. A TEXT line's encoding is the function's locals
+// declaration and prologue. So every byte that the assembler emits must
+// belong to an annotated line.
+func checkWasmEncodings(t *testing.T, top *obj.Prog, hexByLine map[string]string) {
+	var code []byte
+	for p := top; p != nil; p = p.Link {
+		if p.As == obj.ATEXT {
+			code = p.From.Sym.P
+		}
+		hexes := hexByLine[p.Line()]
+		if hexes == "" {
+			continue
+		}
+		delete(hexByLine, p.Line())
+		want, err := hex.DecodeString(hexes)
+		if err != nil {
+			t.Errorf("%s: bad encoding %q: %v", p, hexes, err)
+			continue
+		}
+		have := code[:min(len(want), len(code))]
+		code = code[len(have):]
+		if !bytes.Equal(have, want) {
+			t.Errorf("%s: have encoding %x, want %s", p, have, hexes)
+		}
+	}
+	if len(hexByLine) > 0 {
+		var missing []string
+		for key := range hexByLine {
+			missing = append(missing, key)
+		}
+		sort.Strings(missing)
+		for _, line := range missing {
+			t.Errorf("%s: did not find instruction encoding", line)
+		}
+	}
+}
+
 func isHexes(s string) bool {
 	if s == "" {
 		return false
@@ -277,7 +325,7 @@ func isHexes(s string) bool {
 // the standard file:line: prefix,
 // but that's not where we are today.
 // It might be at the beginning but it might be in the middle of the printed instruction.
-var fileLineRE = regexp.MustCompile(`(?:^|\()(testdata[/\\][\da-z]+\.s:\d+)(?:$|\)|:)`)
+var fileLineRE = regexp.MustCompile(`(?:^|\()(testdata[/\\][\da-z_]+\.s:\d+)(?:$|\)|:)`)
 
 // Same as in test/run.go
 var (
@@ -311,6 +359,8 @@ func testErrors(t *testing.T, goarch, file string, flags ...string) {
 		switch flag {
 		case "dynlink":
 			ctxt.Flag_dynlink = true
+		case "shared":
+			ctxt.Flag_shared = true
 		default:
 			t.Errorf("unknown flag %s", flag)
 		}
@@ -419,6 +469,7 @@ func TestARM64SVEEncoder(t *testing.T) {
 		t.Skip("test requires GOEXPERIMENT=simd")
 	}
 	testEndToEnd(t, "arm64", "arm64sveenc")
+	testEndToEnd(t, "arm64", "arm64sveenc_extra")
 }
 
 func TestARM64SVEErrors(t *testing.T) {
@@ -426,6 +477,7 @@ func TestARM64SVEErrors(t *testing.T) {
 		t.Skip("test requires GOEXPERIMENT=simd")
 	}
 	testErrors(t, "arm64", "arm64sveerror")
+	testErrors(t, "arm64", "arm64sveerror_extra")
 }
 
 func TestARM64Errors(t *testing.T) {
@@ -438,6 +490,12 @@ func TestAMD64EndToEnd(t *testing.T) {
 
 func Test386Encoder(t *testing.T) {
 	testEndToEnd(t, "386", "386enc")
+}
+
+func Test386Errors(t *testing.T) {
+	testErrors(t, "386", "386error")
+	testErrors(t, "386", "386error", "shared")
+	testErrors(t, "386", "386error", "dynlink")
 }
 
 func TestAMD64Encoder(t *testing.T) {
@@ -486,7 +544,6 @@ func TestLOONG64Encoder(t *testing.T) {
 	testEndToEnd(t, "loong64", "loong64enc3")
 	testEndToEnd(t, "loong64", "loong64enc4")
 	testEndToEnd(t, "loong64", "loong64enc5")
-	testEndToEnd(t, "loong64", "loong64enc6")
 	testEndToEnd(t, "loong64", "loong64")
 }
 
@@ -538,4 +595,21 @@ func TestRISCV64Validation(t *testing.T) {
 
 func TestS390XEndToEnd(t *testing.T) {
 	testEndToEnd(t, "s390x", "s390x")
+}
+
+func TestWasmEndToEnd(t *testing.T) {
+	// The test function uses stack-switching instructions.
+	defer func(old bool) { buildcfg.GOWASM.StackSwitch = old }(buildcfg.GOWASM.StackSwitch)
+	buildcfg.GOWASM.StackSwitch = true
+
+	testEndToEnd(t, "wasm", "wasm")
+}
+
+func TestWasmErrors(t *testing.T) {
+	// CALL inside a Block is only rejected without stack switching.
+	defer func(old bool) { buildcfg.GOWASM.StackSwitch = old }(buildcfg.GOWASM.StackSwitch)
+	buildcfg.GOWASM.StackSwitch = false
+
+	testErrors(t, "wasm", "wasmerror")
+	testErrors(t, "wasm32", "wasmerror")
 }

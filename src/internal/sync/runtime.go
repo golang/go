@@ -17,7 +17,7 @@ import _ "unsafe"
 // the reason for waiting in a backtrace, and is used to compute some metrics.
 // Otherwise they're functionally identical.
 //
-//go:linkname runtime_SemacquireMutex
+//go:linknamestd runtime_SemacquireMutex
 func runtime_SemacquireMutex(s *uint32, lifo bool, skipframes int)
 
 // Semrelease atomically increments *s and notifies a waiting goroutine
@@ -28,25 +28,25 @@ func runtime_SemacquireMutex(s *uint32, lifo bool, skipframes int)
 // skipframes is the number of frames to omit during tracing, counting from
 // runtime_Semrelease's caller.
 //
-//go:linkname runtime_Semrelease
+//go:linknamestd runtime_Semrelease
 func runtime_Semrelease(s *uint32, handoff bool, skipframes int)
 
 // Active spinning runtime support.
 // runtime_canSpin reports whether spinning makes sense at the moment.
 //
-//go:linkname runtime_canSpin
+//go:linknamestd runtime_canSpin
 func runtime_canSpin(i int) bool
 
 // runtime_doSpin does active spinning.
 //
-//go:linkname runtime_doSpin
+//go:linknamestd runtime_doSpin
 func runtime_doSpin()
 
-//go:linkname runtime_nanotime
+//go:linknamestd runtime_nanotime
 func runtime_nanotime() int64
 
-//go:linkname throw
+//go:linknamestd throw
 func throw(string)
 
-//go:linkname fatal
+//go:linknamestd fatal
 func fatal(string)

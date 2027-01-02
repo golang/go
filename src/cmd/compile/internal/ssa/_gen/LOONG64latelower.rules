@@ -8,69 +8,77 @@
 (EQZ (XOR x y) yes no) => (BEQ x y yes no)
 (NEZ (XOR x y) yes no) => (BNE x y yes no)
 
+((EQ|NE)Z (SLLVconst [c] bstr:(BSTRPICKV [aux] <typ.UInt64> x)) yes no) &&
+	(aux>>6)-(aux&0x3f) < 64-c => ((EQ|NE)Z bstr yes no)
+
 // use zero register
 (MOVVconst [0]) => (ZERO)
 
 // omit unsigned extension
-(MOVBUreg x) && ssa.ZeroUpper56Bits(x) => x
-(MOVHUreg x) && ssa.ZeroUpper48Bits(x) => x
-(MOVWUreg x) && ssa.ZeroUpper32Bits(x) => x
+(MOVBUreg x) && ssa.ZeroUpper56Bits(x) && ssa.WidenType(x, v.Type) => x
+(MOVHUreg x) && ssa.ZeroUpper48Bits(x) && ssa.WidenType(x, v.Type) => x
+(MOVWUreg x) && ssa.ZeroUpper32Bits(x) && ssa.WidenType(x, v.Type) => x
 
 
 // don't extend after proper load
-(MOVBreg x:(MOVBload _ _)) => (MOVVreg x)
-(MOVBUreg x:(MOVBUload _ _)) => (MOVVreg x)
-(MOVHreg x:(MOVBload _ _)) => (MOVVreg x)
-(MOVHreg x:(MOVBUload _ _)) => (MOVVreg x)
-(MOVHreg x:(MOVHload _ _)) => (MOVVreg x)
-(MOVHUreg x:(MOVBUload _ _)) => (MOVVreg x)
-(MOVHUreg x:(MOVHUload _ _)) => (MOVVreg x)
-(MOVWreg x:(MOVBload _ _)) => (MOVVreg x)
-(MOVWreg x:(MOVBUload _ _)) => (MOVVreg x)
-(MOVWreg x:(MOVHload _ _)) => (MOVVreg x)
-(MOVWreg x:(MOVHUload _ _)) => (MOVVreg x)
-(MOVWreg x:(MOVWload _ _)) => (MOVVreg x)
-(MOVWUreg x:(MOVBUload _ _)) => (MOVVreg x)
-(MOVWUreg x:(MOVHUload _ _)) => (MOVVreg x)
-(MOVWUreg x:(MOVWUload _ _)) => (MOVVreg x)
-(MOVBreg x:(MOVBloadidx _ _ _)) => (MOVVreg x)
-(MOVBUreg x:(MOVBUloadidx _ _ _)) => (MOVVreg x)
-(MOVHreg x:(MOVBloadidx _ _ _)) => (MOVVreg x)
-(MOVHreg x:(MOVBUloadidx _ _ _)) => (MOVVreg x)
-(MOVHreg x:(MOVHloadidx _ _ _)) => (MOVVreg x)
-(MOVHUreg x:(MOVBUloadidx _ _ _)) => (MOVVreg x)
-(MOVHUreg x:(MOVHUloadidx _ _ _)) => (MOVVreg x)
-(MOVWreg x:(MOVBloadidx _ _ _)) => (MOVVreg x)
-(MOVWreg x:(MOVBUloadidx _ _ _)) => (MOVVreg x)
-(MOVWreg x:(MOVHloadidx _ _ _)) => (MOVVreg x)
-(MOVWreg x:(MOVHUloadidx _ _ _)) => (MOVVreg x)
-(MOVWreg x:(MOVWloadidx _ _ _)) => (MOVVreg x)
-(MOVWUreg x:(MOVBUloadidx _ _ _)) => (MOVVreg x)
-(MOVWUreg x:(MOVHUloadidx _ _ _)) => (MOVVreg x)
-(MOVWUreg x:(MOVWUloadidx _ _ _)) => (MOVVreg x)
+(MOVBreg x:(MOVBload _ _)) && ssa.WidenType(x, v.Type) => x
+(MOVBUreg x:(MOVBUload _ _)) && ssa.WidenType(x, v.Type) => x
+(MOVHreg x:(MOVBload _ _)) && ssa.WidenType(x, v.Type) => x
+(MOVHreg x:(MOVBUload _ _)) && ssa.WidenType(x, v.Type) => x
+(MOVHreg x:(MOVHload _ _)) && ssa.WidenType(x, v.Type) => x
+(MOVHUreg x:(MOVBUload _ _)) && ssa.WidenType(x, v.Type) => x
+(MOVHUreg x:(MOVHUload _ _)) && ssa.WidenType(x, v.Type) => x
+(MOVWreg x:(MOVBload _ _)) && ssa.WidenType(x, v.Type) => x
+(MOVWreg x:(MOVBUload _ _)) && ssa.WidenType(x, v.Type) => x
+(MOVWreg x:(MOVHload _ _)) && ssa.WidenType(x, v.Type) => x
+(MOVWreg x:(MOVHUload _ _)) && ssa.WidenType(x, v.Type) => x
+(MOVWreg x:(MOVWload _ _)) && ssa.WidenType(x, v.Type) => x
+(MOVWUreg x:(MOVBUload _ _)) && ssa.WidenType(x, v.Type) => x
+(MOVWUreg x:(MOVHUload _ _)) && ssa.WidenType(x, v.Type) => x
+(MOVWUreg x:(MOVWUload _ _)) && ssa.WidenType(x, v.Type) => x
+(MOVBreg x:(MOVBloadidx _ _ _)) && ssa.WidenType(x, v.Type) => x
+(MOVBUreg x:(MOVBUloadidx _ _ _)) && ssa.WidenType(x, v.Type) => x
+(MOVHreg x:(MOVBloadidx _ _ _)) && ssa.WidenType(x, v.Type) => x
+(MOVHreg x:(MOVBUloadidx _ _ _)) && ssa.WidenType(x, v.Type) => x
+(MOVHreg x:(MOVHloadidx _ _ _)) && ssa.WidenType(x, v.Type) => x
+(MOVHUreg x:(MOVBUloadidx _ _ _)) && ssa.WidenType(x, v.Type) => x
+(MOVHUreg x:(MOVHUloadidx _ _ _)) && ssa.WidenType(x, v.Type) => x
+(MOVWreg x:(MOVBloadidx _ _ _)) && ssa.WidenType(x, v.Type) => x
+(MOVWreg x:(MOVBUloadidx _ _ _)) && ssa.WidenType(x, v.Type) => x
+(MOVWreg x:(MOVHloadidx _ _ _)) && ssa.WidenType(x, v.Type) => x
+(MOVWreg x:(MOVHUloadidx _ _ _)) && ssa.WidenType(x, v.Type) => x
+(MOVWreg x:(MOVWloadidx _ _ _)) && ssa.WidenType(x, v.Type) => x
+(MOVWUreg x:(MOVBUloadidx _ _ _)) && ssa.WidenType(x, v.Type) => x
+(MOVWUreg x:(MOVHUloadidx _ _ _)) && ssa.WidenType(x, v.Type) => x
+(MOVWUreg x:(MOVWUloadidx _ _ _)) && ssa.WidenType(x, v.Type) => x
 
 // fold double extensions
-(MOVBreg x:(MOVBreg _)) => (MOVVreg x)
-(MOVBUreg x:(MOVBUreg _)) => (MOVVreg x)
-(MOVHreg x:(MOVBreg _)) => (MOVVreg x)
-(MOVHreg x:(MOVBUreg _)) => (MOVVreg x)
-(MOVHreg x:(MOVHreg _)) => (MOVVreg x)
-(MOVHUreg x:(MOVBUreg _)) => (MOVVreg x)
-(MOVHUreg x:(MOVHUreg _)) => (MOVVreg x)
-(MOVWreg x:(MOVBreg _)) => (MOVVreg x)
-(MOVWreg x:(MOVBUreg _)) => (MOVVreg x)
-(MOVWreg x:(MOVHreg _)) => (MOVVreg x)
-(MOVWreg x:(MOVWreg _)) => (MOVVreg x)
-(MOVWUreg x:(MOVBUreg _)) => (MOVVreg x)
-(MOVWUreg x:(MOVHUreg _)) => (MOVVreg x)
-(MOVWUreg x:(MOVWUreg _)) => (MOVVreg x)
+(MOVBreg x:(MOVBreg _)) && ssa.WidenType(x, v.Type) => x
+(MOVBUreg x:(MOVBUreg _)) && ssa.WidenType(x, v.Type) => x
+(MOVHreg x:(MOVBreg _)) && ssa.WidenType(x, v.Type) => x
+(MOVHreg x:(MOVBUreg _)) && ssa.WidenType(x, v.Type) => x
+(MOVHreg x:(MOVHreg _)) && ssa.WidenType(x, v.Type) => x
+(MOVHUreg x:(MOVBUreg _)) && ssa.WidenType(x, v.Type) => x
+(MOVHUreg x:(MOVHUreg _)) && ssa.WidenType(x, v.Type) => x
+(MOVWreg x:(MOVBreg _)) && ssa.WidenType(x, v.Type) => x
+(MOVWreg x:(MOVBUreg _)) && ssa.WidenType(x, v.Type) => x
+(MOVWreg x:(MOVHreg _)) && ssa.WidenType(x, v.Type) => x
+(MOVWreg x:(MOVWreg _)) && ssa.WidenType(x, v.Type) => x
+(MOVWUreg x:(MOVBUreg _)) && ssa.WidenType(x, v.Type) => x
+(MOVWUreg x:(MOVHUreg _)) && ssa.WidenType(x, v.Type) => x
+(MOVWUreg x:(MOVWUreg _)) && ssa.WidenType(x, v.Type) => x
 
+// Use BSTRINSV/BSTRPICKV for ANDconst when the mask has a single contiguous block of 0s or 1s.
+(ANDconst [c] x) && !ssa.IsU12Bit(c) && ssa.IsContiguousZeros(uint64(c)) =>
+	(BSTRINSV [ssa.GetLoong64BSTRINSVAuxInt(uint64(c))] x (ZERO <typ.UInt64>))
 
-// if a register move has only 1 use, just use the same register without emitting instruction
-// MOVVnop doesn't emit instruction, only for ensuring the type.
-(MOVVreg x) && x.Uses == 1 => (MOVVnop x)
+(ANDconst [c] x) && !ssa.IsU12Bit(c) && ssa.IsContiguousOnes(uint64(c)) && ssa.GetContiguousOnesLSB(uint64(c)) != 0 =>
+	(SLLVconst [ssa.GetContiguousOnesLSB(uint64(c))] (BSTRPICKV [ssa.GetLoong64BSTRPICKVAuxInt(uint64(c))] <typ.UInt64> x))
 
-// TODO: we should be able to get rid of MOVVnop all together.
-// But for now, this is enough to get rid of lots of them.
-(MOVVnop (MOVVconst [c])) => (MOVVconst [c])
+(ANDconst [c] x) && !ssa.IsU12Bit(c) && ssa.IsContiguousOnes(uint64(c)) && ssa.GetContiguousOnesLSB(uint64(c)) == 0 =>
+	(BSTRPICKV [ssa.GetLoong64BSTRPICKVAuxInt(uint64(c))] x)
 
+(ANDconst [c] (SRLVconst [sc] x)) && c != -1 &&
+	ssa.IsContiguousOnes(uint64(c)) && ssa.GetContiguousOnesLSB(uint64(c)) == 0 &&
+	sc + ssa.Log64u(uint64(c)+1) <= 64 =>
+	(BSTRPICKV [ssa.GetLoong64BSTRPICKVAuxInt(uint64(c) << uint64(sc))] x)

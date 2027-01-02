@@ -335,11 +335,7 @@ var hasCgo = sync.OnceValue(func() bool {
 	if err != nil {
 		panic(fmt.Sprintf("%v: %v", cmd, out))
 	}
-	ok, err := strconv.ParseBool(string(bytes.TrimSpace(out)))
-	if err != nil {
-		panic(fmt.Sprintf("%v: non-boolean output %q", cmd, out))
-	}
-	return ok
+	return string(bytes.TrimSpace(out)) == "1"
 })
 
 // MustHaveCGO calls t.Skip if cgo is not available.
@@ -455,7 +451,7 @@ func SkipFlakyNet(t testing.TB) {
 // CPUIsSlow reports whether the CPU running the test is suspected to be slow.
 func CPUIsSlow() bool {
 	switch runtime.GOARCH {
-	case "arm", "mips", "mipsle", "mips64", "mips64le", "wasm":
+	case "arm", "mips", "mipsle", "mips64", "mips64le", "wasm", "wasm32":
 		return true
 	}
 	return false
@@ -499,6 +495,7 @@ func WriteImportcfg(t testing.TB, dstPath string, packageFiles map[string]string
 		// Use 'go list' to resolve any missing packages and rewrite the import map.
 		cmd := Command(t, GoToolPath(t), "list", "-export", "-deps", "-f", `{{if ne .ImportPath "command-line-arguments"}}{{if .Export}}{{.ImportPath}}={{.Export}}{{end}}{{end}}`)
 		cmd.Args = append(cmd.Args, pkgs...)
+		cmd.Env = append(cmd.Environ(), "TESTGO_EXPORT_ARCHIVE=1")
 		cmd.Stderr = new(strings.Builder)
 		out, err := cmd.Output()
 		if err != nil {

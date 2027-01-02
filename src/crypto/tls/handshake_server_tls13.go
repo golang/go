@@ -13,7 +13,7 @@ import (
 	"crypto/hpke"
 	"crypto/internal/fips140/tls13"
 	"crypto/rsa"
-	"crypto/tls/internal/fips140tls"
+	"crypto/subtle"
 	"crypto/x509"
 	"errors"
 	"fmt"
@@ -94,6 +94,17 @@ func (hs *serverHandshakeStateTLS13) handshake() error {
 	}
 	if err := hs.readClientCertificate(); err != nil {
 		return err
+	}
+	if hs.earlyData {
+		transcript := hs.suite.hash.New()
+		if err := transcriptMsg(hs.clientHello, transcript); err != nil {
+			return err
+		}
+		var earlyTrafficSecret []byte
+		subtle.WithDataIndependentTiming(func() { earlyTrafficSecret = hs.earlySecret.ClientEarlyTrafficSecret(transcript) })
+		if err := c.quicSetReadSecret(QUICEncryptionLevelEarly, hs.suite.id, earlyTrafficSecret); err != nil {
+			return err
+		}
 	}
 	if err := hs.readClientFinished(); err != nil {
 		return err
@@ -180,7 +191,7 @@ func (hs *serverHandshakeStateTLS13) processClientHello() error {
 	if !hasAESGCMHardwareSupport || !isAESGCMPreferred(hs.clientHello.cipherSuites) {
 		preferenceList = defaultCipherSuitesTLS13NoAES
 	}
-	if fips140tls.Required() {
+	if fips140Restrictions(c.config.noFIPS140Restrictions) {
 		preferenceList = allowedCipherSuitesTLS13FIPS
 	}
 	for _, suiteID := range preferenceList {
@@ -370,6 +381,10 @@ func (hs *serverHandshakeStateTLS13) checkForResumption() error {
 		if sessionHasClientCerts && c.config.time().After(sessionState.peerCertificates[0].NotAfter) {
 			continue
 		}
+		sessionState = authPolicySession(sessionState)
+		if sessionState == nil {
+			continue
+		}
 		opts := x509.VerifyOptions{
 			CurrentTime: c.config.time(),
 			Roots:       c.config.ClientCAs,
@@ -380,14 +395,11 @@ func (hs *serverHandshakeStateTLS13) checkForResumption() error {
 			continue
 		}
 
-		if c.quic != nil && c.quic.enableSessionEvents {
-			if err := c.quicResumeSession(sessionState); err != nil {
-				return err
-			}
-		}
-
-		hs.earlySecret = tls13.NewEarlySecret(hs.suite.hash.New, sessionState.secret)
-		binderKey := hs.earlySecret.ResumptionBinderKey()
+		var binderKey []byte
+		subtle.WithDataIndependentTiming(func() {
+			hs.earlySecret = tls13.NewEarlySecret(hs.suite.hash.New, sessionState.secret)
+			binderKey = hs.earlySecret.ResumptionBinderKey()
+		})
 		// Clone the transcript in case a HelloRetryRequest was recorded.
 		transcript := cloneHash(hs.transcript, hs.suite.hash)
 		if transcript == nil {
@@ -406,19 +418,16 @@ func (hs *serverHandshakeStateTLS13) checkForResumption() error {
 			return errors.New("tls: invalid PSK binder")
 		}
 
+		if c.quic != nil && c.quic.enableSessionEvents {
+			if err := c.quicResumeSession(sessionState); err != nil {
+				return err
+			}
+		}
+
 		if c.quic != nil && hs.clientHello.earlyData && i == 0 &&
 			sessionState.EarlyData && sessionState.cipherSuite == hs.suite.id &&
 			sessionState.alpnProtocol == c.clientProtocol {
 			hs.earlyData = true
-
-			transcript := hs.suite.hash.New()
-			if err := transcriptMsg(hs.clientHello, transcript); err != nil {
-				return err
-			}
-			earlyTrafficSecret := hs.earlySecret.ClientEarlyTrafficSecret(transcript)
-			if err := c.quicSetReadSecret(QUICEncryptionLevelEarly, hs.suite.id, earlyTrafficSecret); err != nil {
-				return err
-			}
 		}
 
 		c.didResume = true
@@ -496,7 +505,7 @@ func (hs *serverHandshakeStateTLS13) pickCertificate() error {
 	if certificate != nil {
 		hs.c.localCertificate = certificate.Certificate
 	}
-	hs.sigAlg, err = selectSignatureScheme(c.vers, certificate, hs.clientHello.supportedSignatureAlgorithms)
+	hs.sigAlg, err = selectSignatureScheme(c.vers, certificate, hs.clientHello.supportedSignatureAlgorithms, fips140Restrictions(c.config.noFIPS140Restrictions))
 	if err != nil {
 		// getCertificate returned a certificate that is unsupported or
 		// incompatible with the client's signature algorithms.
@@ -566,7 +575,10 @@ func (hs *serverHandshakeStateTLS13) doHelloRetryRequest(selectedGroup CurveID) 
 			c.sendAlert(alertInternalError)
 			return nil, err
 		}
-		acceptConfirmation := tls13.ExpandLabel(h, prf, "hrr ech accept confirmation", confTranscript.Sum(nil), 8)
+		var acceptConfirmation []byte
+		subtle.WithDataIndependentTiming(func() {
+			acceptConfirmation = tls13.ExpandLabel(h, prf, "hrr ech accept confirmation", confTranscript.Sum(nil), 8)
+		})
 		helloRetryRequest.encryptedClientHello = acceptConfirmation
 	}
 
@@ -730,8 +742,10 @@ func (hs *serverHandshakeStateTLS13) sendServerParameters() error {
 			c.sendAlert(alertInternalError)
 			return err
 		}
-		acceptConfirmation := tls13.ExpandLabel(h, prk, "ech accept confirmation", echTranscript.Sum(nil), 8)
-		copy(hs.hello.random[32-8:], acceptConfirmation)
+		subtle.WithDataIndependentTiming(func() {
+			acceptConfirmation := tls13.ExpandLabel(h, prk, "ech accept confirmation", echTranscript.Sum(nil), 8)
+			copy(hs.hello.random[32-8:], acceptConfirmation)
+		})
 	}
 
 	if err := transcriptMsg(hs.clientHello, hs.transcript); err != nil {
@@ -747,14 +761,19 @@ func (hs *serverHandshakeStateTLS13) sendServerParameters() error {
 	}
 
 	earlySecret := hs.earlySecret
-	if earlySecret == nil {
-		earlySecret = tls13.NewEarlySecret(hs.suite.hash.New, nil)
-	}
-	hs.handshakeSecret = earlySecret.HandshakeSecret(hs.sharedKey)
+	var serverSecret []byte
+	var clientSecret []byte
+	subtle.WithDataIndependentTiming(func() {
+		if earlySecret == nil {
+			earlySecret = tls13.NewEarlySecret(hs.suite.hash.New, nil)
+		}
+		hs.handshakeSecret = earlySecret.HandshakeSecret(hs.sharedKey)
+		serverSecret = hs.handshakeSecret.ServerHandshakeTrafficSecret(hs.transcript)
 
-	serverSecret := hs.handshakeSecret.ServerHandshakeTrafficSecret(hs.transcript)
-	c.setWriteTrafficSecret(hs.suite, QUICEncryptionLevelHandshake, serverSecret)
-	clientSecret := hs.handshakeSecret.ClientHandshakeTrafficSecret(hs.transcript)
+		c.setWriteTrafficSecret(hs.suite, QUICEncryptionLevelHandshake, serverSecret)
+		clientSecret = hs.handshakeSecret.ClientHandshakeTrafficSecret(hs.transcript)
+	})
+
 	if err := c.setReadTrafficSecret(hs.suite, QUICEncryptionLevelHandshake, clientSecret, false); err != nil {
 		return err
 	}
@@ -835,8 +854,8 @@ func (hs *serverHandshakeStateTLS13) sendServerCertificate() error {
 		certReq := new(certificateRequestMsgTLS13)
 		certReq.ocspStapling = true
 		certReq.scts = true
-		certReq.supportedSignatureAlgorithms = supportedSignatureAlgorithms(c.vers, c.vers)
-		certReq.supportedSignatureAlgorithmsCert = supportedSignatureAlgorithmsCert(c.vers, c.vers)
+		certReq.supportedSignatureAlgorithms, certReq.supportedSignatureAlgorithmsCert =
+			advertisedSignatureAlgorithms(c.vers, c.vers, fips140Restrictions(c.config.noFIPS140Restrictions))
 		if c.config.ClientCAs != nil {
 			certReq.certificateAuthorities = c.config.ClientCAs.Subjects()
 		}
@@ -903,10 +922,13 @@ func (hs *serverHandshakeStateTLS13) sendServerFinished() error {
 
 	// Derive secrets that take context through the server Finished.
 
-	hs.masterSecret = hs.handshakeSecret.MasterSecret()
+	var serverSecret []byte
+	subtle.WithDataIndependentTiming(func() {
+		hs.masterSecret = hs.handshakeSecret.MasterSecret()
 
-	hs.trafficSecret = hs.masterSecret.ClientApplicationTrafficSecret(hs.transcript)
-	serverSecret := hs.masterSecret.ServerApplicationTrafficSecret(hs.transcript)
+		hs.trafficSecret = hs.masterSecret.ClientApplicationTrafficSecret(hs.transcript)
+		serverSecret = hs.masterSecret.ServerApplicationTrafficSecret(hs.transcript)
+	})
 	c.setWriteTrafficSecret(hs.suite, QUICEncryptionLevelApplication, serverSecret)
 
 	if c.quic != nil {
@@ -963,7 +985,7 @@ func (hs *serverHandshakeStateTLS13) sendSessionTickets() error {
 		return err
 	}
 
-	c.resumptionSecret = hs.masterSecret.ResumptionMasterSecret(hs.transcript)
+	subtle.WithDataIndependentTiming(func() { c.resumptionSecret = hs.masterSecret.ResumptionMasterSecret(hs.transcript) })
 
 	if !hs.shouldSendSessionTickets() {
 		return nil
@@ -978,8 +1000,11 @@ func (c *Conn) sendSessionTicket(earlyData bool, extra [][]byte) error {
 	}
 	// ticket_nonce, which must be unique per connection, is always left at
 	// zero because we only ever send one ticket per connection.
-	psk := tls13.ExpandLabel(suite.hash.New, c.resumptionSecret, "resumption",
-		nil, suite.hash.Size())
+	var psk []byte
+	subtle.WithDataIndependentTiming(func() {
+		psk = tls13.ExpandLabel(suite.hash.New, c.resumptionSecret, "resumption",
+			nil, suite.hash.Size())
+	})
 
 	m := new(newSessionTicketMsgTLS13)
 
@@ -1083,9 +1108,10 @@ func (hs *serverHandshakeStateTLS13) readClientCertificate() error {
 		}
 
 		// See RFC 8446, Section 4.4.3.
-		// We don't use certReq.supportedSignatureAlgorithms because it would
-		// require keeping the certificateRequestMsgTLS13 around in the hs.
-		if !isSupportedSignatureAlgorithm(certVerify.signatureAlgorithm, supportedSignatureAlgorithms(c.vers, c.vers)) ||
+		// We don't use certReq.supportedSignatureAlgorithms because it might
+		// include PKCS#1 v1.5, which TLS 1.3 only allows in certificates, and it
+		// would require keeping the certificateRequestMsgTLS13 around in the hs.
+		if !isSupportedSignatureAlgorithm(certVerify.signatureAlgorithm, supportedSignatureAlgorithms(c.vers, c.vers, fips140Restrictions(c.config.noFIPS140Restrictions))) ||
 			!isSupportedSignatureAlgorithm(certVerify.signatureAlgorithm, signatureSchemesForPublicKey(c.vers, c.peerCertificates[0].PublicKey)) {
 			c.sendAlert(alertIllegalParameter)
 			return errors.New("tls: client certificate used with invalid signature algorithm")

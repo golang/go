@@ -19,10 +19,10 @@ import (
 	_ "unsafe"
 )
 
-//go:linkname randSetTestingReader crypto/internal/rand.SetTestingReader
+//go:linknamestd randSetTestingReader crypto/internal/rand.SetTestingReader
 func randSetTestingReader(r io.Reader)
 
-//go:linkname testingCheckParallel testing.checkParallel
+//go:linknamestd testingCheckParallel testing.checkParallel
 func testingCheckParallel(t *testing.T)
 
 // SetGlobalRandom sets a global, deterministic cryptographic randomness source

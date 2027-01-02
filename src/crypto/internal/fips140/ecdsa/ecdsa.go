@@ -62,7 +62,6 @@ type Curve[P Point[P]] struct {
 
 // Point is a generic constraint for the [nistec] Point types.
 type Point[P any] interface {
-	*nistec.P224Point | *nistec.P256Point | *nistec.P384Point | *nistec.P521Point
 	Bytes() []byte
 	BytesX() ([]byte, error)
 	SetBytes([]byte) (P, error)
@@ -161,6 +160,7 @@ var p521Order = []byte{0x01, 0xff,
 // slices. D must be the fixed-length big-endian encoding of the private scalar,
 // and Q must be the compressed or uncompressed encoding of the public point.
 func NewPrivateKey[P Point[P]](c *Curve[P], D, Q []byte) (*PrivateKey, error) {
+	fipsSelfTest()
 	fips140.RecordApproved()
 	pub, err := NewPublicKey(c, Q)
 	if err != nil {
@@ -198,6 +198,7 @@ func NewPublicKey[P Point[P]](c *Curve[P], Q []byte) (*PublicKey, error) {
 
 // GenerateKey generates a new ECDSA private key pair for the specified curve.
 func GenerateKey[P Point[P]](c *Curve[P], rand io.Reader) (*PrivateKey, error) {
+	fipsSelfTest()
 	fips140.RecordApproved()
 
 	k, Q, err := randomPoint(c, func(b []byte) error {
@@ -228,7 +229,7 @@ func randomPoint[P Point[P]](c *Curve[P], generate func([]byte) error) (k *bigmo
 	for {
 		b := make([]byte, c.N.Size())
 		if err := generate(b); err != nil {
-			return nil, nil, err
+			return nil, p, err
 		}
 
 		// Take only the leftmost bits of the generated random value. This is
@@ -307,7 +308,19 @@ func Sign[P Point[P], H hash.Hash](c *Curve[P], h func() H, priv *PrivateKey, ra
 	// information.
 	drbg := newDRBG(h, Z, nil, blockAlignedPersonalizationString{priv.d, bits2octets(c, hash)})
 
-	return sign(c, priv, drbg, hash)
+	// HMAC_DRBG with a hash shorter than 256 bits is not allowed in SP 800-90C
+	// RBG constructions, per FIPS 140-3 IG D.T. V is as long as the hash.
+	if len(drbg.V) < 256/8 {
+		fips140.RecordNonApproved()
+	}
+
+	sig, err := sign(c, priv, drbg, hash)
+
+	// This is for compliance with SP 800-90C, Section 2.7, item 1.
+	drbg.uninstantiate()
+	clear(Z)
+
+	return sig, err
 }
 
 // SignDeterministic signs a hash (which shall be the result of hashing a

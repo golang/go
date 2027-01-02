@@ -110,7 +110,7 @@ func longStringQuickEqualityTest(a, b string) bool {
 	return true
 }
 
-//go:linkname runtime_mapaccess1_faststr runtime.mapaccess1_faststr
+//go:linknamestd runtime_mapaccess1_faststr runtime.mapaccess1_faststr
 func runtime_mapaccess1_faststr(typ *abi.MapType, m *Map, key string) unsafe.Pointer {
 	p, _ := runtime_mapaccess2_faststr(typ, m, key)
 	return p
@@ -405,7 +405,7 @@ outer:
 	return slotElem
 }
 
-//go:linkname runtime_mapdelete_faststr runtime.mapdelete_faststr
+//go:linknamestd runtime_mapdelete_faststr runtime.mapdelete_faststr
 func runtime_mapdelete_faststr(typ *abi.MapType, m *Map, key string) {
 	if race.Enabled {
 		callerpc := sys.GetCallerPC()
