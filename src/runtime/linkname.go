@@ -6,11 +6,19 @@ package runtime
 
 import _ "unsafe"
 
-// used in internal/godebug and syscall
+// write should be an internal detail (used in internal/godebug and syscall),
+// but widely used packages access it using linkname.
+// Notable members of the hall of shame include:
+//   - github.com/ooni/oohttp
+//   - github.com/sw33tLie/oohttp
+//
+// Do not remove or change the type signature.
+// See go.dev/issue/67401.
+//
 //go:linkname write
 
 // used by cgo
-//go:linkname _cgo_panic_internal
+//go:linknamestd _cgo_panic_internal
 //go:linkname cgoAlwaysFalse
 //go:linkname cgoUse
 //go:linkname cgoKeepAlive
@@ -21,15 +29,15 @@ import _ "unsafe"
 //go:linkname gostringn
 
 // used in plugin
-//go:linkname doInit
+//go:linknamestd doInit
 
 // used in math/bits
-//go:linkname overflowError
-//go:linkname divideError
+//go:linknamestd overflowError
+//go:linknamestd divideError
 
 // used in tests
 //go:linkname extraMInUse
-//go:linkname blockevent
+//go:linknamestd blockevent
 //go:linkname haveHighResSleep
-//go:linkname blockUntilEmptyFinalizerQueue
-//go:linkname lockedOSThread
+//go:linknamestd blockUntilEmptyFinalizerQueue
+//go:linknamestd lockedOSThread

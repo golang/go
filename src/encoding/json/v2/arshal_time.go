@@ -18,7 +18,6 @@ import (
 	"strings"
 	"time"
 
-	"encoding/json/internal"
 	"encoding/json/internal/jsonflags"
 	"encoding/json/internal/jsonopts"
 	"encoding/json/internal/jsonwire"
@@ -30,6 +29,11 @@ var (
 	timeTimeType     = reflect.TypeFor[time.Time]()
 )
 
+// TODO(go.dev/issue/81380): Inlining this function prevents the closures
+// below from being analyzed for inlining.
+// This is purposefully and temporarily ugly while waiting for #81380.
+//
+//go:noinline
 func makeTimeMarshaler(fncs *marshaler, t reflect.Type) *marshaler {
 	// Ideally, time types would implement MarshalerTo,
 	// but that would incur a dependency on package json from package time.
@@ -92,7 +96,7 @@ func makeTimeMarshaler(fncs *marshaler, t reflect.Type) *marshaler {
 			k := stringOrNumberKind(!m.isNumeric() || xe.Tokens.Last.NeedObjectName() || mo.Flags.Get(jsonflags.StringifyNumbers|jsonflags.StringTag))
 			if err := xe.AppendRaw(k, !m.hasCustomFormat(), m.appendMarshal); err != nil {
 				if mo.Flags.Get(jsonflags.ReportErrorsWithLegacySemantics) {
-					return internal.NewMarshalerError(vm.ensureAddr().Addr().Interface(), err, "MarshalJSON") // unlike unmarshal, always wrapped
+					return newLegacyMarshalerError(vm, false, err, "MarshalJSON")
 				}
 				if !isSyntacticError(err) && !export.IsIOError(err) {
 					err = newMarshalErrorBefore(enc, t, err)
@@ -105,6 +109,11 @@ func makeTimeMarshaler(fncs *marshaler, t reflect.Type) *marshaler {
 	return fncs
 }
 
+// TODO(go.dev/issue/81380): Inlining this function prevents the closures
+// below from being analyzed for inlining.
+// This is purposefully and temporarily ugly while waiting for #81380.
+//
+//go:noinline
 func makeTimeUnmarshaler(fncs *unmarshaler, t reflect.Type) *unmarshaler {
 	// Ideally, time types would implement UnmarshalerFrom,
 	// but that would incur a dependency on package json from package time.

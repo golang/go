@@ -12,6 +12,13 @@
 // request, which is typically less efficient than using a
 // long-running server. This package is intended primarily for
 // compatibility with existing systems.
+//
+// # Security Considerations
+//
+// This package is not hardened against adversarial inputs
+// and is out of scope for the [Go Security Policy].
+// It should not be exposed to untrusted requests or
+// used to execute untrusted CGI programs.
 package cgi
 
 import (

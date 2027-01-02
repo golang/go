@@ -58,7 +58,6 @@ var depsRules = `
 	  internal/platform,
 	  internal/profilerecord,
 	  internal/runtime/pprof/label,
-	  internal/simd/variants,
 	  internal/syslist,
 	  internal/trace/tracev2,
 	  internal/trace/traceviewer/format,
@@ -268,12 +267,15 @@ var depsRules = `
 
 	FMT, simd/archsimd < simd/internal/bridge;
 
-	simd/internal/bridge, internal/simd/variants < simd;
+	simd/internal/bridge < simd;
 
 	fmt !< encoding/base32, encoding/base64;
 
+	STR, errors
+	< internal/mediatype;
+
 	FMT, encoding, encoding/base32, encoding/base64, encoding/binary,
-	internal/saferio
+	internal/mediatype, internal/saferio
 	< encoding/ascii85, encoding/csv, encoding/gob, encoding/hex,
 	  encoding/pem, encoding/xml, mime;
 
@@ -371,7 +373,7 @@ var depsRules = `
 	math/big, go/token
 	< go/constant;
 
-	FMT, internal/goexperiment
+	FMT, internal/goexperiment, golang.org/x/sys/cpu
 	< internal/buildcfg;
 
 	# The vast majority of standard library packages should not be resorting to regexp.
@@ -501,12 +503,16 @@ var depsRules = `
 	crypto/internal/fips140deps/time, errors, math/bits, sync/atomic, unsafe
 	< crypto/internal/entropy/v1.0.0;
 
+	errors, internal/bytealg, sync, syscall
+	< crypto/internal/entropy/scratch;
+
 	STR, hash,
 	crypto/internal/impl,
 	crypto/internal/entropy,
 	crypto/internal/randutil,
 	crypto/internal/constanttime,
 	crypto/internal/entropy/v1.0.0,
+	crypto/internal/entropy/scratch,
 	crypto/internal/fips140deps/byteorder,
 	crypto/internal/fips140deps/cpu,
 	crypto/internal/fips140deps/godebug
@@ -514,10 +520,10 @@ var depsRules = `
 	< crypto/internal/fips140/alias
 	< crypto/internal/fips140/subtle
 	< crypto/internal/fips140/sha256
-	< crypto/internal/fips140/sha512
-	< crypto/internal/fips140/sha3
 	< crypto/internal/fips140/hmac
 	< crypto/internal/fips140/check
+	< crypto/internal/fips140/sha512
+	< crypto/internal/fips140/sha3
 	< crypto/internal/fips140/pbkdf2
 	< crypto/internal/fips140/aes
 	< crypto/internal/fips140/drbg
@@ -551,11 +557,11 @@ var depsRules = `
 	crypto/internal/boring/sig,
 	crypto/internal/boring/syso,
 	crypto/internal/boring/bcache
+	< crypto/internal/fips140hash
 	< crypto/internal/fips140only
 	< crypto
 	< crypto/subtle
 	< crypto/sha3
-	< crypto/internal/fips140hash
 	< crypto/cipher
 	< crypto/internal/boring
 	< crypto/boring
@@ -628,6 +634,7 @@ var depsRules = `
 	< crypto/x509/internal/macos
 	< crypto/x509/pkix
 	< crypto/x509
+	< crypto/internal/upki
 	< crypto/tls;
 
 	# crypto-aware packages
@@ -638,112 +645,52 @@ var depsRules = `
 	hash/maphash, container/heap, go/constant, go/parser, internal/buildcfg, internal/goversion, internal/types/errors
 	< go/types;
 
-	# x/tools
-	# These are the only allowed dependencies of gcexportdata. Any change here
-	# must be mirrored in x/tools/go/gcexportdata/deps_test.go.
-	FMT, STR, crypto/md5, encoding/binary, encoding/json, go/build, go/token, go/types
-	< golang.org/x/tools/go/types/objectpath,
-	  golang.org/x/tools/internal/pkgbits
-	< golang.org/x/tools/internal/gcimporter
-	< golang.org/x/tools/go/gcexportdata;
+	encoding/binary, go/types
+	< go/types/exportdata;
 
-	# x/tools analysis passes and unitchecker, for cmd/vet and cmd/fix
-	# (via internal/analysis/...). Generated from the import graph;
-	# order within x/tools is by depth.
-	archive/zip, bufio, bytes, cmp,
-	crypto/md5, crypto/sha256, embed, encoding/binary,
-	encoding/gob, encoding/json, errors, flag,
-	fmt, go/ast, go/build, go/build/constraint,
-	go/constant, go/format, go/parser, go/printer,
-	go/scanner, go/token, go/types, hash/maphash,
-	io, iter, log, maps,
-	math, math/big, net/url, os,
-	os/exec, path, path/filepath, reflect,
-	regexp, runtime, slices, sort,
-	strconv, strings, sync, time,
-	unicode, unicode/utf8, unsafe, golang.org/x/tools/go/gcexportdata,
-	golang.org/x/tools/go/types/objectpath, golang.org/x/tools/internal/gcimporter, golang.org/x/tools/internal/pkgbits
-	< golang.org/x/tools/go/analysis,
-	  golang.org/x/tools/go/ast/astutil,
-	  golang.org/x/tools/go/ast/edge,
-	  golang.org/x/tools/go/cfg,
-	  golang.org/x/tools/internal/astutil/free,
-	  golang.org/x/tools/internal/diff/lcs,
-	  golang.org/x/tools/internal/fmtstr,
-	  golang.org/x/tools/internal/moreiters,
-	  golang.org/x/tools/internal/moremaps,
-	  golang.org/x/tools/internal/packagepath,
-	  golang.org/x/tools/internal/stdlib,
-	  golang.org/x/tools/internal/versions
-	< golang.org/x/tools/go/analysis/internal/analysisflags,
-	  golang.org/x/tools/go/ast/inspector,
-	  golang.org/x/tools/internal/analysis/analyzerutil,
-	  golang.org/x/tools/internal/diff,
-	  golang.org/x/tools/internal/facts,
-	  golang.org/x/tools/internal/typeparams
-	< golang.org/x/tools/go/analysis/passes/asmdecl,
-	  golang.org/x/tools/go/analysis/passes/buildtag,
-	  golang.org/x/tools/go/analysis/passes/directive,
-	  golang.org/x/tools/go/analysis/passes/framepointer,
-	  golang.org/x/tools/go/analysis/passes/inspect,
-	  golang.org/x/tools/internal/analysis/driverutil,
-	  golang.org/x/tools/internal/cursorutil,
-	  golang.org/x/tools/internal/typesinternal
-	< golang.org/x/tools/go/analysis/passes/cgocall,
-	  golang.org/x/tools/go/analysis/passes/composite,
-	  golang.org/x/tools/go/analysis/passes/httpresponse,
-	  golang.org/x/tools/go/analysis/passes/ifaceassert,
-	  golang.org/x/tools/go/analysis/passes/nilfunc,
-	  golang.org/x/tools/go/analysis/passes/sigchanyzer,
-	  golang.org/x/tools/go/analysis/passes/stdmethods,
-	  golang.org/x/tools/go/analysis/passes/stdversion,
-	  golang.org/x/tools/go/analysis/passes/structtag,
-	  golang.org/x/tools/go/analysis/passes/unsafeptr,
-	  golang.org/x/tools/go/analysis/unitchecker,
-	  golang.org/x/tools/go/types/typeutil,
-	  golang.org/x/tools/internal/astutil
-	< golang.org/x/tools/go/analysis/passes/appends,
-	  golang.org/x/tools/go/analysis/passes/atomic,
-	  golang.org/x/tools/go/analysis/passes/bools,
-	  golang.org/x/tools/go/analysis/passes/copylock,
-	  golang.org/x/tools/go/analysis/passes/ctrlflow,
-	  golang.org/x/tools/go/analysis/passes/defers,
-	  golang.org/x/tools/go/analysis/passes/internal/gofixdirective,
-	  golang.org/x/tools/go/analysis/passes/loopclosure,
-	  golang.org/x/tools/go/analysis/passes/shift,
-	  golang.org/x/tools/go/analysis/passes/slog,
-	  golang.org/x/tools/go/analysis/passes/testinggoroutine,
-	  golang.org/x/tools/go/analysis/passes/tests,
-	  golang.org/x/tools/go/analysis/passes/timeformat,
-	  golang.org/x/tools/go/analysis/passes/unmarshal,
-	  golang.org/x/tools/go/analysis/passes/unusedresult,
-	  golang.org/x/tools/go/analysis/passes/waitgroup,
-	  golang.org/x/tools/internal/typesinternal/typeindex,
-	  golang.org/x/tools/refactor/satisfy
-	< golang.org/x/tools/go/analysis/passes/lostcancel,
-	  golang.org/x/tools/go/analysis/passes/printf,
-	  golang.org/x/tools/internal/analysis/typeindex,
-	  golang.org/x/tools/internal/refactor
-	< golang.org/x/tools/go/analysis/passes/assign,
-	  golang.org/x/tools/go/analysis/passes/errorsas,
-	  golang.org/x/tools/go/analysis/passes/hostport,
-	  golang.org/x/tools/go/analysis/passes/modernize,
-	  golang.org/x/tools/go/analysis/passes/scannererr,
-	  golang.org/x/tools/go/analysis/passes/sqlrowserr,
-	  golang.org/x/tools/go/analysis/passes/unreachable,
-	  golang.org/x/tools/internal/analysis/intconv,
-	  golang.org/x/tools/internal/refactor/inline
-	< golang.org/x/tools/go/analysis/passes/inline,
-	  golang.org/x/tools/go/analysis/passes/stringintconv
-	< golang.org/x/tools/go/analysis/suite/fix,
-	  golang.org/x/tools/go/analysis/suite/vet
-	< internal/analysis/suite/fix, internal/analysis/suite/vet, internal/analysis/unitchecker;
+	FMT, go/types
+	< go/types/internal/validate;
+
+	FMT, OS, encoding/json, go/types, go/types/internal/validate, math/rand
+	< go/types/internal/contraire;
+
+	FMT, flag, go/types, time
+	< go/analysis;
+
+	# x/tools
+	# These are the only allowed dependencies of x/tools/internal/exportdata.
+	# Any change here must be mirrored in x/tools/deps_test.go.
+	FMT, STR, crypto/md5, encoding/binary, encoding/json, go/analysis, go/build, go/token, go/types
+	< golang.org/x/tools/go/types/objectpath
+	< golang.org/x/tools/internal/exportdata;
+
+	# The vendored golang.org/x/tools analysis framework (passes and
+	# unitchecker), for cmd/vet and cmd/fix (via internal/analysis/...).
+	# Its packages that have no rule of their own form a single node,
+	# golang.org/x/tools/... (see TestDependencies): imports among them
+	# are x/tools' business; only their imports of other packages, and
+	# their importers, are policy.
+	FMT, archive/zip, crypto/sha256, encoding/gob, flag, go/format, log,
+	golang.org/x/tools/internal/exportdata
+	< golang.org/x/tools/...
+	< internal/analysis/fipsdit, internal/analysis/suite/fix, internal/analysis/suite/vet, internal/analysis/unitchecker;
+
+	# The protocol between the go command and go test's analysis tool.
+	# The go command imports it, so it must not depend on the analysis
+	# framework, or go/types.
+	FMT, encoding/binary, encoding/json
+	< internal/analysis/gotestchecker/protocol;
+
+	go/types !< internal/analysis/gotestchecker/protocol;
+
+	FMT, encoding/binary
+	< internal/analysis/gotestchecker/fob;
 
 	# go/importer
 	DEBUG, crypto/sha256, go/build, go/types, text/scanner
 	< internal/exportdata, internal/pkgbits;
 
-	golang.org/x/tools/go/gcexportdata, internal/exportdata, internal/pkgbits
+	go/types/exportdata, internal/exportdata, internal/pkgbits
 	< go/internal/gcimporter;
 
 	internal/exportdata, internal/pkgbits
@@ -817,6 +764,15 @@ var depsRules = `
 	OS, compress/gzip, internal/lazyregexp
 	< internal/profile;
 
+	# The driver for analysis in go test, which builds analysis tools
+	# containing the vet suite.
+	golang.org/x/tools/..., golang.org/x/tools/go/types/objectpath,
+	go/types/exportdata, runtime/debug, runtime/pprof,
+	internal/profile,
+	internal/analysis/gotestchecker/fob,
+	internal/analysis/gotestchecker/protocol
+	< internal/analysis/gotestchecker;
+
 	html, internal/profile, net/http, runtime/pprof, runtime/trace
 	< net/http/pprof;
 
@@ -840,7 +796,7 @@ var depsRules = `
 	FMT, DEBUG, flag, runtime/trace, internal/sysinfo, math/rand
 	< testing;
 
-	testing, math
+	testing, math, math/rand/v2
 	< simd/archsimd/internal/test_helpers, simd/internal/test_helpers;
 
 	log/slog, testing
@@ -1043,6 +999,19 @@ func TestDependencies(t *testing.T) {
 	sawImport := map[string]map[string]bool{} // from package => to package => true
 	policy := depsPolicy(t)
 
+	// The vendored golang.org/x/tools packages that have no rule of
+	// their own form a single node (see depsRules).
+	defined := make(map[string]bool)
+	for _, n := range policy.Nodes {
+		defined[n] = true
+	}
+	node := func(pkg string) string {
+		if strings.HasPrefix(pkg, "golang.org/x/tools/") && !defined[pkg] {
+			return "golang.org/x/tools/..."
+		}
+		return pkg
+	}
+
 	for _, pkg := range all {
 		imports, err := findImports(pkg)
 		if err != nil {
@@ -1055,7 +1024,11 @@ func TestDependencies(t *testing.T) {
 		var bad []string
 		for _, imp := range imports {
 			sawImport[pkg][imp] = true
-			if !policy.HasEdge(pkg, imp) {
+			from, to := node(pkg), node(imp)
+			if from == to {
+				continue // within golang.org/x/tools/...
+			}
+			if !policy.HasEdge(from, to) {
 				bad = append(bad, imp)
 			}
 		}

@@ -366,7 +366,7 @@ func TestExportedSymbols(t *testing.T) {
 
 	createHeadersOnce(t)
 
-	runCC(t, "-I", installdir, "-o", cmd, "main0.c", libgoname)
+	runCC(t, "-I", installdir, "-o", cmd+exeSuffix, "main0.c", libgoname)
 
 	defer os.Remove(bin)
 
@@ -513,9 +513,9 @@ func TestExportedSymbolsWithDynamicLoad(t *testing.T) {
 	createHeadersOnce(t)
 
 	if GOOS != "freebsd" {
-		runCC(t, "-o", cmd, "main1.c", "-ldl")
+		runCC(t, "-o", cmd+exeSuffix, "main1.c", "-ldl")
 	} else {
-		runCC(t, "-o", cmd, "main1.c")
+		runCC(t, "-o", cmd+exeSuffix, "main1.c")
 	}
 
 	defer os.Remove(bin)
@@ -555,7 +555,7 @@ func TestUnexportedSymbols(t *testing.T) {
 		linkFlags = ""
 	}
 
-	runCC(t, "-o", cmd, "main2.c", linkFlags, libname)
+	runCC(t, "-o", cmd+exeSuffix, "main2.c", linkFlags, libname)
 
 	defer os.Remove(libname)
 	defer os.Remove(bin)
@@ -588,7 +588,7 @@ func TestMainExportedOnAndroid(t *testing.T) {
 
 	createHeadersOnce(t)
 
-	runCC(t, "-o", cmd, "main3.c", "-ldl")
+	runCC(t, "-o", cmd+exeSuffix, "main3.c", "-ldl")
 
 	defer os.Remove(bin)
 
@@ -616,9 +616,9 @@ func testSignalHandlers(t *testing.T, pkgname, cfile, cmd string) {
 		"-o", libname, pkgname,
 	)
 	if GOOS != "freebsd" {
-		runCC(t, "-pthread", "-o", cmd, cfile, "-ldl")
+		runCC(t, "-pthread", "-o", cmd+exeSuffix, cfile, "-ldl")
 	} else {
-		runCC(t, "-pthread", "-o", cmd, cfile)
+		runCC(t, "-pthread", "-o", cmd+exeSuffix, cfile)
 	}
 
 	bin := cmdToRun(cmd)

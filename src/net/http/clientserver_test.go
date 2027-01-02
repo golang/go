@@ -57,15 +57,6 @@ type (
 	testSkipMode []testMode // default, minus these
 )
 
-// http3SkippedMode is a convenient alias for []testMode{http1Mode, http2Mode},
-// which was the default test mode used by run{Synctest,NoSynctest} prior to HTTP/3
-// development.
-// As we work on getting net/http tests to pass for our x/net HTTP/3
-// implementation, tests that still use http3SkippedMode are essentially a list
-// of TODOs on what work needs to be done for our HTTP/3 implementation to
-// reach basic feature parity with our HTTP/1 and HTTP/2 implementations
-var http3SkippedMode = []testMode{http1Mode, http2Mode}
-
 func (m testMode) Scheme() string {
 	switch m {
 	case http1Mode, http2UnencryptedMode:
@@ -155,6 +146,9 @@ type clientServerTest struct {
 }
 
 func (t *clientServerTest) close() {
+	if c, ok := t.h.(interface{ Cleanup() }); ok {
+		c.Cleanup()
+	}
 	t.tr.CloseIdleConnections()
 	t.ts.Close()
 }
@@ -173,10 +167,7 @@ func (t *clientServerTest) getURL(u string) string {
 }
 
 func (t *clientServerTest) scheme() string {
-	if t.h2 {
-		return "https"
-	}
-	return "http"
+	return t.mode.Scheme()
 }
 
 var optQuietLog = func(ts *httptest.Server) {
@@ -237,6 +228,9 @@ func newClientServerTest(t testing.TB, mode testMode, h Handler, opts ...any) *c
 		}
 		if fakeNet {
 			pnet := nettest.NewPacketNet()
+			t.Cleanup(func() {
+				pnet.Close()
+			})
 			srvAddr := net.UDPAddrFromAddrPort(netip.MustParseAddrPort("192.0.2.1:1000"))
 			var cliPort atomic.Uint32
 			cliPort.Store(10000)
@@ -321,11 +315,14 @@ func newClientServerTest(t testing.TB, mode testMode, h Handler, opts ...any) *c
 		if err := http3.RegisterTransport(tr, http3TransportOpts); err != nil {
 			t.Fatal(err)
 		}
-		tr.SetHTTP3DialAddrForTesting(func(addr string) string {
+		t.Cleanup(func() {
+			tr.HTTP3Transport().Close()
+		})
+		tr.AddHTTP3TestDialHook(func(addr string) (string, error) {
 			if fakeNet || addr == "example.com:443" || strings.HasSuffix(addr, ".example.com:443") {
-				return cst.ts.Listener.Addr().String()
+				return cst.ts.Listener.Addr().String(), nil
 			}
-			return addr
+			return addr, nil
 		})
 	default:
 		t.Fatalf("unknown test mode %v", mode)
@@ -406,6 +403,30 @@ func (cst *clientServerTest) dialNettest() (net.Conn, *nettest.Conn) {
 		return tlsConn, tlsConn.NetConn().(*nettest.Conn)
 	}
 	return conn, conn.(*nettest.Conn)
+}
+
+func (cst *clientServerTest) setDialHook(f func() error) {
+	if cst.mode == http3Mode {
+		cst.tr.AddHTTP3TestDialHook(func(addr string) (string, error) {
+			return addr, f()
+		})
+		return
+	}
+	for _, dialPtr := range []*func(context.Context, string, string) (net.Conn, error){
+		&cst.tr.DialContext,
+		&cst.tr.DialTLSContext,
+	} {
+		dial := *dialPtr
+		if dial == nil {
+			continue
+		}
+		*dialPtr = func(ctx context.Context, network, address string) (net.Conn, error) {
+			if err := f(); err != nil {
+				return nil, err
+			}
+			return dial(ctx, network, address)
+		}
+	}
 }
 
 func (cst *clientServerTest) setDialNettestHook(f func(*nettest.Conn)) {
@@ -881,15 +902,14 @@ func h12requestContentLength(t *testing.T, bodyfn func() io.Reader, wantLen int6
 	}.run(t)
 }
 
-// Tests that closing the Request.Cancel channel also while still
-// reading the response body. Issue 13159.
+// Tests canceling a request while still reading the response body. Issue 13159.
 func TestCancelRequestMidBody(t *testing.T) {
-	runSynctest(t, testCancelRequestMidBody, http3SkippedMode)
+	runCancelTest(t, testCancelRequestMidBody)
 }
-func testCancelRequestMidBody(t *testing.T, mode testMode) {
+func testCancelRequestMidBody(t *testing.T, test cancelTest) {
 	unblock := make(chan bool)
 	didFlush := make(chan bool, 1)
-	cst := newClientServerTest(t, mode, HandlerFunc(func(w ResponseWriter, r *Request) {
+	cst := newClientServerTest(t, test.mode, HandlerFunc(func(w ResponseWriter, r *Request) {
 		io.WriteString(w, "Hello")
 		w.(Flusher).Flush()
 		didFlush <- true
@@ -899,8 +919,7 @@ func testCancelRequestMidBody(t *testing.T, mode testMode) {
 	defer close(unblock)
 
 	req, _ := NewRequest("GET", cst.ts.URL, nil)
-	cancel := make(chan struct{})
-	req.Cancel = cancel
+	req = test.newReq(req)
 
 	res, err := cst.c.Do(req)
 	if err != nil {
@@ -918,16 +937,14 @@ func testCancelRequestMidBody(t *testing.T, mode testMode) {
 	}
 	firstRead = firstRead[:n]
 
-	close(cancel)
+	test.cancel(cst.tr, req)
 
 	rest, err := io.ReadAll(res.Body)
 	all := string(firstRead) + string(rest)
 	if all != "Hello" {
 		t.Errorf("Read %q (%q + %q); want Hello", all, firstRead, rest)
 	}
-	if err != ExportErrRequestCanceled {
-		t.Errorf("ReadAll error = %v; want %v", err, ExportErrRequestCanceled)
-	}
+	test.checkErr("ReadAll", err)
 }
 
 // Tests that clients can send trailers to a server and that the server can read them.
@@ -1398,7 +1415,7 @@ func testTransportGCRequest(t *testing.T, mode testMode, body bool) {
 }
 
 func TestTransportRejectsInvalidHeaders(t *testing.T) {
-	runSynctest(t, testTransportRejectsInvalidHeaders, http3SkippedMode)
+	runSynctest(t, testTransportRejectsInvalidHeaders)
 }
 func testTransportRejectsInvalidHeaders(t *testing.T, mode testMode) {
 	cst := newClientServerTest(t, mode, HandlerFunc(func(w ResponseWriter, r *Request) {
@@ -1713,6 +1730,7 @@ func testWriteHeader0(t *testing.T, mode testMode) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer res.Body.Close()
 	if res.StatusCode != 503 {
 		t.Errorf("Response: %v %q; want 503", res.StatusCode, res.Status)
 	}
@@ -1779,7 +1797,7 @@ func testWriteHeaderAfterWrite(t *testing.T, mode testMode, hijack bool) {
 }
 
 func TestBidiStreamReverseProxy(t *testing.T) {
-	runSynctest(t, testBidiStreamReverseProxy, []testMode{http2Mode})
+	runSynctest(t, testBidiStreamReverseProxy, []testMode{http2Mode, http3Mode})
 }
 func testBidiStreamReverseProxy(t *testing.T, mode testMode) {
 	backend := newClientServerTest(t, mode, HandlerFunc(func(w ResponseWriter, r *Request) {

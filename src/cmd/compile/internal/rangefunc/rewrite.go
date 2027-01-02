@@ -551,10 +551,11 @@ recover:
 		runtime.gorecoverat(#recover)
 	})
 
-The token is the panic itself, or nil if a recover in the body would not
-take effect. Unlike the frame it stands for, it does not move when the
-stack grows, so the body can hold onto it. gorecoverat recovers that panic
-if it is still the one being processed.
+The token is a heap-allocated identity for the panic, or nil if a recover
+in the body would not take effect. Unlike the frame it stands for, or the
+stack-allocated panic itself, it does not move when the stack is copied,
+so the body can hold onto it even if it escapes to the heap. gorecoverat
+recovers that panic if it is still the one being processed.
 */
 package rangefunc
 
@@ -1069,6 +1070,13 @@ func (r *rewriter) computeBranchNext() {
 	forStack = append(forStack, nil)
 	syntax.Inspect(r.body, func(n syntax.Node) bool {
 		if n != nil {
+			if lit, ok := n.(*syntax.FuncLit); ok && !r.rangefuncBodyClosures[lit] {
+				// Labels in a function literal are in a different scope
+				// and cannot be the target of a branch in this function.
+				// (Function literals generated for range-over-func loop
+				// bodies hold this function's statements and are visited.)
+				return false
+			}
 			stack = append(stack, n)
 			if nfor, ok := forRangeFunc(n); ok {
 				forStack = append(forStack, nfor)
@@ -1076,15 +1084,7 @@ func (r *rewriter) computeBranchNext() {
 			if n, ok := n.(*syntax.LabeledStmt); ok {
 				l := n.Label.Value
 				labels = append(labels, l)
-				f := forStack[len(forStack)-1]
-				if _, existed := r.labelLoop[l]; existed {
-					// The typechecker has already validated that labels are unique within this scope.
-					// If a duplicate label 'X' is encountered, it must reside in a nested scope
-					// (e.g., inside a function literal). Because nested labels do not affect
-					// the current control flow analysis, they can be safely ignored.
-				} else {
-					r.labelLoop[l] = f
-				}
+				r.labelLoop[l] = forStack[len(forStack)-1]
 			}
 		} else {
 			n := stack[len(stack)-1]
@@ -1115,11 +1115,11 @@ func (r *rewriter) endLoop(loop *forLoop) {
 	nfor := loop.nfor
 	start, end := nfor.Pos(), nfor.Body.Rbrace // start, end position of for loop
 	rclause := nfor.Init.(*syntax.RangeClause)
-	rfunc := types2.CoreType(rclause.X.GetTypeInfo().Type).(*types2.Signature) // type of X - func(func(...)bool)
+	rfunc := types2.CommonUnderlying(rclause.X.GetTypeInfo().Type).(*types2.Signature) // type of X - func(func(...)bool)
 	if rfunc.Params().Len() != 1 {
 		base.Fatalf("invalid typecheck of range func")
 	}
-	ftyp := types2.CoreType(rfunc.Params().At(0).Type()).(*types2.Signature) // func(...) bool
+	ftyp := types2.CommonUnderlying(rfunc.Params().At(0).Type()).(*types2.Signature) // func(...) bool
 	if ftyp.Results().Len() != 1 {
 		base.Fatalf("invalid typecheck of range func")
 	}
@@ -1479,7 +1479,7 @@ func forRangeFunc(n syntax.Node) (*syntax.ForStmt, bool) {
 	if !ok {
 		return nil, false
 	}
-	_, ok = types2.CoreType(nrange.X.GetTypeInfo().Type).(*types2.Signature)
+	_, ok = types2.CommonUnderlying(nrange.X.GetTypeInfo().Type).(*types2.Signature)
 	if !ok {
 		return nil, false
 	}

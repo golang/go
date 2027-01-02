@@ -59,6 +59,7 @@ const (
 	_SIGTERM    = 0xf
 	_SIGEMT     = 0x7
 	_SIGWAITING = 0x27
+	_SIGDANGER  = 0x21
 
 	_FPE_INTDIV = 0x14
 	_FPE_INTOVF = 0x15

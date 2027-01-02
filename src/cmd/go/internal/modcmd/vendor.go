@@ -9,7 +9,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"go/build"
 	"io"
 	"io/fs"
 	"os"
@@ -19,6 +18,7 @@ import (
 	"strings"
 
 	"cmd/go/internal/base"
+	"cmd/go/internal/build"
 	"cmd/go/internal/cfg"
 	"cmd/go/internal/fsys"
 	"cmd/go/internal/gover"
@@ -26,6 +26,7 @@ import (
 	"cmd/go/internal/load"
 	"cmd/go/internal/modload"
 	"cmd/go/internal/str"
+	"cmd/go/internal/vetfile"
 
 	"golang.org/x/mod/module"
 )
@@ -351,6 +352,7 @@ func vendorPkg(s *modload.Loader, vdir, pkg string) {
 			if err != nil {
 				return err
 			}
+			defer r.Close()
 			if err := os.MkdirAll(filepath.Dir(embedDst), 0777); err != nil {
 				return err
 			}
@@ -359,9 +361,9 @@ func vendorPkg(s *modload.Loader, vdir, pkg string) {
 				return err
 			}
 			if _, err := io.Copy(w, r); err != nil {
+				w.Close()
 				return err
 			}
-			r.Close()
 			return w.Close()
 		}()
 		if err != nil {
@@ -423,6 +425,12 @@ var metaPrefixes = []string{
 // matchMetadata reports whether info is a metadata file.
 func matchMetadata(dir string, info fs.DirEntry) bool {
 	name := info.Name()
+
+	// go.vet file? (see [vetfile.EnclosingDirs])
+	if cfg.Experiment.VetFiles && name == vetfile.Name {
+		return true
+	}
+
 	for _, p := range metaPrefixes {
 		if strings.HasPrefix(name, p) {
 			return true

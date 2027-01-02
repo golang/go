@@ -4,13 +4,19 @@
 
 package main
 
-import "fmt"
+import (
+	"fmt"
+	"internal/cpu"
+)
 
 func init() {
 	register("CheckAVX", CheckAVX)
 }
 
 func CheckAVX() {
+	// Report the detected feature first, since checkAVX crashes with
+	// SIGILL if AVX isn't actually available.
+	fmt.Println("HasAVX:", cpu.X86.HasAVX)
 	checkAVX()
 	fmt.Println("OK")
 }

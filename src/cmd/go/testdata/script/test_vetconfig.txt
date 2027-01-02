@@ -1,0 +1,71 @@
+# Tests of the hidden go test -debug-vetconfig flag, which describes
+# go test's analysis.
+
+[short] skip 'builds and runs an analysis tool'
+
+env GOEXPERIMENT=vetfiles
+
+# -debug-vetconfig prints the tree of enabled analyzers, grouped by
+# declaration, without building or running the tests. go test's default
+# checks are declared by GOROOT/src/go.vet, for all packages, and by
+# "importers" declarations in other go.vet files of std.
+go test -debug-vetconfig ./a
+! stdout .
+stderr '^vet config: 11 analyzers enabled by 4 declarations:$'
+stderr 'src[/\\]go.vet:\d+:1: internal/analysis/suite/vet.Suite\[bools,buildtag,directive,ifaceassert,nilfunc,stdversion,stringintconv,tests\] for all packages$'
+stderr '^    bools -> inspect$'
+stderr 'fmt[/\\]go.vet:\d+:1: internal/analysis/suite/vet.Suite\[printf\] for importers\(fmt\)$'
+stderr '^    printf -> inspect$'
+
+# It works even if the test does not compile.
+go test -debug-vetconfig ./bad
+stderr '^vet config: \d+ analyzers enabled by'
+! stderr 'undefined'
+
+# The packages of the Go distribution get the whole vet suite, from
+# GOROOT/src/go.vet, except unsafeptr and unreachable.
+go test -debug-vetconfig encoding/binary
+stderr 'src[/\\]go.vet:\d+:1: internal/analysis/suite/vet.Suite\[\*\] for std/...$'
+stderr '^    copylocks -> inspect$'
+! stderr 'unsafeptr|unreachable'
+
+# An explicit -vet flag selects, by name, among the analyzers enabled
+# by go.vet files, for std and user packages alike; it enables none.
+go test -debug-vetconfig -vet=copylocks encoding/binary ./a
+stderr '^vet config: 1 analyzer enabled by 1 declaration:$'
+stderr 'src[/\\]go.vet:\d+:1: internal/analysis/suite/vet.Suite\[\*\] for std/...$'
+stderr '^    copylocks$'
+! stderr 'printf|unreachable'
+
+# With -vet=off, nothing is vetted.
+go test -debug-vetconfig -vet=off ./a
+stderr '^vet config: no packages are vetted$'
+
+-- go.mod --
+module example.com/m
+
+go 1.26
+-- lib/lib.go --
+package lib
+
+import "fmt"
+
+func F() string { return fmt.Sprint(1) }
+-- a/a.go --
+package a
+
+import "example.com/m/lib"
+
+func G() string { return lib.F() }
+-- bad/bad_test.go --
+package bad
+
+import "testing"
+
+func Test(t *testing.T) { undefined() }
+-- a/a_test.go --
+package a
+
+import "testing"
+
+func Test(t *testing.T) {}

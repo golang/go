@@ -72,6 +72,7 @@ var nextPrevTests = []struct {
 	{mustIP("::%x"), mustIP("::1%x"), Addr{}},
 	{mustIP("::1"), mustIP("::2"), mustIP("::")},
 	{mustIP("ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff"), Addr{}, mustIP("ffff:ffff:ffff:ffff:ffff:ffff:ffff:fffe")},
+	{Addr{}, Addr{}, Addr{}},
 }
 
 func TestIPNextPrev(t *testing.T) {

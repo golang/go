@@ -2,23 +2,33 @@
 // Use of this source code is governed by a BSD-style
 // license that can be found in the LICENSE file.
 
-//go:build goexperiment.simd && (amd64 || wasm || arm64)
+//go:build goexperiment.simdstable && (amd64 || wasm || wasm32 || arm64)
 
 package simd_test
 
 import (
-	"runtime"
 	"simd/archsimd"
 	"testing"
 )
 
-// This is a subset of the tests in unary_test.go, but notice also
-// that amd64 does not support OnesCount for 128-bit vectors except
-// on AVX512.
+// This is a subset of the tests in unary_test.go.
 
 func TestCeil(t *testing.T) {
 	testFloat32x4Unary(t, archsimd.Float32x4.Ceil, ceilSlice[float32])
 	testFloat64x2Unary(t, archsimd.Float64x2.Ceil, ceilSlice[float64])
+}
+
+func TestHiToLo(t *testing.T) {
+	testInt8x16Unary(t, archsimd.Int8x16.HiToLo, hiToLoSlice[int8])
+	testInt16x8Unary(t, archsimd.Int16x8.HiToLo, hiToLoSlice[int16])
+	testInt32x4Unary(t, archsimd.Int32x4.HiToLo, hiToLoSlice[int32])
+	testInt64x2Unary(t, archsimd.Int64x2.HiToLo, hiToLoSlice[int64])
+	testUint8x16Unary(t, archsimd.Uint8x16.HiToLo, hiToLoSlice[uint8])
+	testUint16x8Unary(t, archsimd.Uint16x8.HiToLo, hiToLoSlice[uint16])
+	testUint32x4Unary(t, archsimd.Uint32x4.HiToLo, hiToLoSlice[uint32])
+	testUint64x2Unary(t, archsimd.Uint64x2.HiToLo, hiToLoSlice[uint64])
+	testFloat32x4Unary(t, archsimd.Float32x4.HiToLo, hiToLoSlice[float32])
+	testFloat64x2Unary(t, archsimd.Float64x2.HiToLo, hiToLoSlice[float64])
 }
 
 func TestFloor(t *testing.T) {
@@ -63,8 +73,5 @@ func TestNeg(t *testing.T) {
 
 func TestOnesCount(t *testing.T) {
 	testInt8x16Unary(t, archsimd.Int8x16.OnesCount, map1[int8](onesCount))
-	if runtime.GOARCH == "amd64" && !archsimd.X86.AVX512BITALG() {
-		t.Skip("OnesCount on 128-bit Uint8x16 vectors on amd64 requires AVX512BITALG")
-	}
 	testUint8x16Unary(t, archsimd.Uint8x16.OnesCount, map1[uint8](onesCount))
 }

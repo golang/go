@@ -23,6 +23,7 @@ import (
 	"syscall"
 	"testing"
 	"unsafe"
+	"weak"
 )
 
 type DLL struct {
@@ -770,6 +771,7 @@ func TestSyscallN(t *testing.T) {
 	if _, err := exec.LookPath("gcc"); err != nil {
 		t.Skip("skipping test: gcc is missing")
 	}
+	t.Parallel()
 
 	var nargs = 64
 	if testing.Short() {
@@ -821,6 +823,32 @@ func TestSyscallN(t *testing.T) {
 				t.Errorf("got %d want 1 (err=%v)", r, err)
 			}
 		})
+	}
+}
+
+// TestSyscallNArgsAlive checks that the argument array passed to
+// SyscallN stays alive during the call. The garbage collector may
+// run while the goroutine is in the call, before asmstdcall has read
+// the arguments. See go.dev/issue/83418.
+func TestSyscallNArgsAlive(t *testing.T) {
+	var (
+		w     weak.Pointer[[4]uintptr]
+		freed bool
+	)
+	cb := syscall.NewCallback(func(a, b, c uintptr) uintptr {
+		runtime.GC()
+		freed = w.Value() == nil
+		return 0
+	})
+	// Allocate at least 16 bytes, so that args does not come from the
+	// tiny allocator. On 386, a [3]uintptr would, and the garbage
+	// collector keeps each P's current tiny block alive, so the test
+	// could pass without the fix.
+	args := new([4]uintptr)
+	w = weak.Make(args)
+	syscall.SyscallN(cb, args[:3]...)
+	if freed {
+		t.Fatal("SyscallN argument array was freed during the call")
 	}
 }
 

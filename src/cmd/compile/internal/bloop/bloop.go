@@ -255,8 +255,12 @@ func preserveCallArgs(curFn *ir.Func, call *ir.CallExpr) ir.Node {
 		}
 	}
 	if len(argTmps) > 0 {
-		argTmps = append(argTmps, call)
-		return keepAliveAt(curFn, names, ir.NewBlockStmt(call.Pos(), argTmps))
+		// Preserve any init statements attached to call (such as a function
+		// value or interface receiver hoisted by typecheck.RewriteNonNameCall)
+		// before evaluating the argument temporaries.
+		stmts := append(ir.TakeInit(call), argTmps...)
+		stmts = append(stmts, call)
+		return keepAliveAt(curFn, names, ir.NewBlockStmt(call.Pos(), stmts))
 	}
 	return keepAliveAt(curFn, names, call)
 }

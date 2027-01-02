@@ -599,6 +599,14 @@ func readDirectoryEnd(r io.ReaderAt, size int64) (dir *directoryEnd, baseOffset 
 
 	baseOffset = directoryEndOffset - int64(d.directorySize) - int64(d.directoryOffset)
 
+	// The central directory must end at or before the directory end
+	// record. If it doesn't, baseOffset is negative, which would make
+	// every file header offset negative and surface as a read error
+	// from the underlying ReaderAt instead of ErrFormat.
+	if baseOffset < 0 {
+		return nil, 0, ErrFormat
+	}
+
 	// Make sure directoryOffset points to somewhere in our file.
 	if o := baseOffset + int64(d.directoryOffset); o < 0 || o >= size {
 		return nil, 0, ErrFormat

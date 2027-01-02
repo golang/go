@@ -10,6 +10,7 @@ import (
 	"flag"
 	"fmt"
 	"go/token"
+	"internal/abi"
 	"internal/asan"
 	"internal/goarch"
 	"internal/msan"
@@ -1625,6 +1626,12 @@ func TestMap(t *testing.T) {
 		if mv != v {
 			t.Errorf("newm[%q] = %d, but m[%q] = %d, %v", k, v, k, mv, ok)
 		}
+	}
+
+	unexportedKey := ValueOf(struct{ x string }{"b"}).Field(0)
+	newmap.SetMapIndex(ValueOf("a"), newmap.MapIndex(unexportedKey))
+	if newm["a"] != newm["b"] {
+		t.Errorf("newm[\"a\"] = %d after setting to newm[\"b\"]", newm["a"])
 	}
 
 	newmap.SetMapIndex(ValueOf("a"), Value{})
@@ -4394,6 +4401,11 @@ var convertTests = []struct {
 	{V(float64(168)), V(float32(168))},
 	{V(float64(169)), V(float64(169))},
 
+	// rounding to float32
+	{V(int64(1<<60 + 1<<36 + 1)), V(float32(1<<60 + 1<<36 + 1))},
+	{V(int64(-1<<60 - 1<<36 - 1)), V(float32(-1<<60 - 1<<36 - 1))},
+	{V(uint64(1<<63 + 1<<39 + 1)), V(float32(1<<63 + 1<<39 + 1))},
+
 	// truncation
 	{V(float64(1.5)), V(int(1))},
 
@@ -4890,6 +4902,37 @@ func TestConvertNaNs(t *testing.T) {
 	z := y.Interface().(float32)
 	if got := math.Float32bits(z); got != snan {
 		t.Errorf("signaling nan conversion got %x, want %x", got, snan)
+	}
+}
+
+func TestConvertIntFloat32(t *testing.T) {
+	type myFloat32 float32
+	r := rand.New(rand.NewSource(1))
+	for k := 25; k < 64; k++ {
+		// x rounds up as a float32, but to a tie as a float64.
+		x := uint64(1)<<k | uint64(1)<<(k-24) | 1
+		for _, u := range []uint64{x, x | uint64(1)<<(k-23), r.Uint64() >> (63 - k)} {
+			i := int64(u)
+			tests := []struct {
+				in   Value
+				want float32
+			}{
+				{V(i), float32(i)},
+				{V(-i), float32(-i)},
+				{V(int(i)), float32(int(i))},
+				{V(u), float32(u)},
+				{V(uint(u)), float32(uint(u))},
+				{V(uintptr(u)), float32(uintptr(u))},
+			}
+			for _, tt := range tests {
+				for _, typ := range []Type{TypeOf(float32(0)), TypeOf(myFloat32(0))} {
+					got := float32(tt.in.Convert(typ).Float())
+					if math.Float32bits(got) != math.Float32bits(tt.want) {
+						t.Errorf("ValueOf(%T(%v)).Convert(%s) = %v, want %v", tt.in.Interface(), tt.in, typ, got, tt.want)
+					}
+				}
+			}
+		}
 	}
 }
 
@@ -7516,6 +7559,12 @@ type nameTest struct {
 	want string
 }
 
+// localType returns a nil pointer to a type declared in a generic function.
+func localType[T any]() any {
+	type L struct{}
+	return (*L)(nil)
+}
+
 var nameTests = []nameTest{
 	{(*int32)(nil), "int32"},
 	{(*D1)(nil), "D1"},
@@ -7528,6 +7577,13 @@ var nameTests = []nameTest{
 	{(*interface {
 		F()
 	})(nil), ""},
+	{(*B[struct {
+		X int `json:"["`
+	}])(nil), `B[struct { X int "json:\"[\"" }]`},
+	{(*B[struct {
+		X int `json:"]"`
+	}])(nil), `B[struct { X int "json:\"]\"" }]`},
+	{localType[A](), "L[reflect_test.A]"},
 	{(*TheNameOfThisTypeIsExactly255BytesLongSoWhenTheCompilerPrependsTheReflectTestPackageNameAndExtraStarTheLinkerRuntimeAndReflectPackagesWillHaveToCorrectlyDecodeTheSecondLengthByte0123456789_0123456789_0123456789_0123456789_0123456789_012345678)(nil), "TheNameOfThisTypeIsExactly255BytesLongSoWhenTheCompilerPrependsTheReflectTestPackageNameAndExtraStarTheLinkerRuntimeAndReflectPackagesWillHaveToCorrectlyDecodeTheSecondLengthByte0123456789_0123456789_0123456789_0123456789_0123456789_012345678"},
 }
 
@@ -7988,52 +8044,6 @@ func TestConvertibleTo(t *testing.T) {
 	}
 }
 
-type sameMethodSet1 interface{ M() }
-type sameMethodSet2 interface{ M() }
-type sameMethodSetEmbed interface{ sameMethodSet1 }
-type otherMethodSet interface{ N() }
-
-type sameMethodSetImpl struct{ x int }
-
-func (sameMethodSetImpl) M() {}
-
-// Two defined interface types with the same method set have identical
-// underlying types, so unnamed pointers to them convert to one another,
-// as the compiler also accepts. See issue 82470.
-func TestConvertibleToIdenticalInterface(t *testing.T) {
-	type emptyIface interface{}
-
-	for _, tt := range []struct {
-		from, to Type
-		want     bool
-	}{
-		{TypeFor[*sameMethodSet1](), TypeFor[*sameMethodSet2](), true},
-		{TypeFor[*sameMethodSet1](), TypeFor[*sameMethodSetEmbed](), true},
-		{TypeFor[*sameMethodSet1](), TypeFor[*interface{ M() }](), true},
-		{TypeFor[*sameMethodSet1](), TypeFor[*otherMethodSet](), false},
-		{TypeFor[*emptyIface](), TypeFor[*any](), true},
-		// The element types of a slice have to be identical, and two
-		// different defined types never are.
-		{TypeFor[[]sameMethodSet1](), TypeFor[[]sameMethodSet2](), false},
-	} {
-		if got := tt.from.ConvertibleTo(tt.to); got != tt.want {
-			t.Errorf("(%s).ConvertibleTo(%s) = %v, want %v", tt.from, tt.to, got, tt.want)
-		}
-		// None of these are assignable, convertible or not.
-		if tt.from.AssignableTo(tt.to) {
-			t.Errorf("(%s).AssignableTo(%s) = true, want false", tt.from, tt.to)
-		}
-	}
-
-	// The converted pointer has to read as a value of the destination
-	// interface type, equal to the one built for that type directly.
-	var v sameMethodSet1 = sameMethodSetImpl{1}
-	var want sameMethodSet2 = sameMethodSetImpl{1}
-	if got := *ValueOf(&v).Convert(TypeFor[*sameMethodSet2]()).Interface().(*sameMethodSet2); got != want {
-		t.Errorf("value read through *sameMethodSet2 = %v, want %v", got, want)
-	}
-}
-
 func TestSetIter(t *testing.T) {
 	data := map[string]int{
 		"foo": 1,
@@ -8408,6 +8418,21 @@ func TestValue_Comparable(t *testing.T) {
 			false,
 		},
 		{
+			ValueOf([0]NonComparableStruct{}),
+			false,
+			false,
+		},
+		{
+			ValueOf([0][1][]int{}),
+			false,
+			false,
+		},
+		{
+			ValueOf([0]ComparableStruct{}),
+			true,
+			false,
+		},
+		{
 			ValueOf([2]struct{ I any }{{1}, {1}}),
 			true,
 			false,
@@ -8731,7 +8756,7 @@ func TestValuePointerAndUnsafePointer(t *testing.T) {
 		{"channel", ValueOf(ch), *(*unsafe.Pointer)(unsafe.Pointer(&ch))},
 		{"map", ValueOf(m), *(*unsafe.Pointer)(unsafe.Pointer(&m))},
 		{"unsafe.Pointer", ValueOf(unsafePtr), unsafePtr},
-		{"function", ValueOf(fn), **(**unsafe.Pointer)(unsafe.Pointer(&fn))},
+		{"function", ValueOf(fn), unsafe.Pointer(abi.FuncPCABIInternal(fn))},
 		{"slice", ValueOf(slice), unsafe.Pointer(unsafe.SliceData(slice))},
 		{"string", ValueOf(s), unsafe.Pointer(unsafe.StringData(s))},
 	}

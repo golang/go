@@ -13,6 +13,8 @@ import (
 
 	"cmd/compile/internal/rttype"
 	"cmd/compile/internal/ssa"
+	"cmd/compile/internal/ssa/ssaop"
+	"cmd/compile/internal/types"
 )
 
 // We generate memmove for copy(x[1:], x[:]), however we may change it to OpMove,
@@ -43,6 +45,20 @@ func TestSubFlags(t *testing.T) {
 	}
 	if !ssa.SubFlags32(0, 1).Ult() {
 		t.Errorf("subFlags32(0,1).ult() returned false")
+	}
+}
+
+func TestNoovFlags(t *testing.T) {
+	numbers := []int64{0, 1, -1, math.MaxInt64, math.MinInt64}
+	for _, x := range numbers {
+		for _, y := range numbers {
+			fc, z := ssa.AddFlags64(x, y), x+y
+			got := [4]bool{fc.LtNoov(), fc.LeNoov(), fc.GtNoov(), fc.GeNoov()}
+			want := [4]bool{z < 0, z <= 0, z > 0, z >= 0}
+			if got != want {
+				t.Errorf("AddFlags64(%d, %d) LtNoov, LeNoov, GtNoov, GeNoov = %v, want %v", x, y, got, want)
+			}
+		}
 	}
 }
 
@@ -359,5 +375,38 @@ func TestDisjointTypesRun(t *testing.T) {
 	r := foo(i, &f)
 	if r != 0 {
 		t.Errorf("disjointTypes gives an incorrect answer that leads to an incorrect optimization.")
+	}
+}
+
+// SUBW(x, 0) sign-extends the low word. Folding it across a select
+// would truncate x when the other arm is selected. See issue 83608.
+func TestRISCV64ConditionalSubtract(t *testing.T) {
+	c := testConfigArch(t, "riscv64")
+	i64 := c.config.Types.Int64
+	for _, tc := range []struct {
+		sub     ssaop.Op
+		yes, no string
+		want    ssaop.Op
+	}{
+		{ssaop.OpRISCV64SUBW, "x", "sub", ssaop.OpRISCV64OR},
+		{ssaop.OpRISCV64SUBW, "sub", "x", ssaop.OpRISCV64OR},
+		{ssaop.OpRISCV64SUB, "x", "sub", ssaop.OpRISCV64SUB},
+		{ssaop.OpRISCV64SUB, "sub", "x", ssaop.OpRISCV64SUB},
+	} {
+		f := c.Fun("entry", Bloc("entry",
+			Valu("x", ssaop.OpArg, i64, 0, nil),
+			Valu("y", ssaop.OpArg, i64, 0, nil),
+			Valu("cond", ssaop.OpArg, i64, 0, nil),
+			Valu("sub", tc.sub, i64, 0, nil, "x", "y"),
+			Valu("yes", ssaop.OpRISCV64CZEROEQZ, i64, 0, nil, tc.yes, "cond"),
+			Valu("no", ssaop.OpRISCV64CZERONEZ, i64, 0, nil, tc.no, "cond"),
+			Valu("select", ssaop.OpRISCV64OR, i64, 0, nil, "yes", "no"),
+			Valu("mem", ssaop.OpInitMem, types.TypeMem, 0, nil),
+			Exit("mem")))
+		v := f.values["select"]
+		c.config.LowerValue(v)
+		if v.Op != tc.want {
+			t.Errorf("%s, selecting %s or %s: got %s, want %s", tc.sub, tc.yes, tc.no, v.Op, tc.want)
+		}
 	}
 }

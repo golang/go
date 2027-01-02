@@ -62,7 +62,7 @@ func pedanticReadAll(r io.Reader) (b []byte, err error) {
 }
 
 func TestClient(t *testing.T) {
-	runSynctest(t, testClient, []testMode{http1Mode, https1Mode, http2UnencryptedMode, http2Mode})
+	runSynctest(t, testClient, testAddMode{https1Mode, http2UnencryptedMode})
 }
 func testClient(t *testing.T, mode testMode) {
 	ts := newClientServerTest(t, mode, robotsTxtHandler).ts
@@ -482,6 +482,7 @@ func testRedirectsByMethod(t *testing.T, mode testMode, method string, table []r
 		if err != nil {
 			t.Fatal(err)
 		}
+		res.Body.Close()
 		if res.StatusCode != tt.want {
 			t.Errorf("POST %s: status code = %d; want %d", tt.suffix, res.StatusCode, tt.want)
 		}
@@ -950,9 +951,11 @@ func testClientWithCorrectTLSServerName(t *testing.T, mode testMode) {
 
 	c := ts.Client()
 	c.Transport.(*Transport).TLSClientConfig.ServerName = serverName
-	if _, err := c.Get("https://" + serverName); err != nil {
+	resp, err := c.Get("https://" + serverName)
+	if err != nil {
 		t.Fatalf("expected successful TLS connection, got error: %v", err)
 	}
+	resp.Body.Close()
 }
 
 func TestClientWithIncorrectTLSServerName(t *testing.T) {
@@ -990,7 +993,7 @@ func testClientWithIncorrectTLSServerName(t *testing.T, mode testMode) {
 //
 // The httptest.Server has a cert with "example.com" as its name.
 func TestTransportUsesTLSConfigServerName(t *testing.T) {
-	runSynctest(t, testTransportUsesTLSConfigServerName, []testMode{https1Mode, http2Mode})
+	runSynctest(t, testTransportUsesTLSConfigServerName, []testMode{https1Mode, http2Mode, http3Mode})
 }
 func testTransportUsesTLSConfigServerName(t *testing.T, mode testMode) {
 	ts := newClientServerTest(t, mode, HandlerFunc(func(w ResponseWriter, r *Request) {
@@ -1332,12 +1335,17 @@ func testClientTimeout_Headers(t *testing.T, mode testMode) {
 
 // Issue 16094: if Client.Timeout is set but not hit, a Timeout error shouldn't be
 // returned.
-func TestClientTimeoutCancel(t *testing.T) { runSynctest(t, testClientTimeoutCancel, http3SkippedMode) }
-func testClientTimeoutCancel(t *testing.T, mode testMode) {
+func TestClientTimeoutCancel(t *testing.T) {
+	// This test has never worked with Transport.CancelRequest,
+	// because when Client.Timeout is set the Client makes a copy of the *Request
+	// to apply the timeout. CancelRequest on the original *Request won't find the
+	// request that was actually sent.
+	runCancelTest(t, testClientTimeoutCancel, optNoTransportCancel)
+}
+func testClientTimeoutCancel(t *testing.T, test cancelTest) {
 	testDone := make(chan struct{})
-	ctx, cancel := context.WithCancel(context.Background())
 
-	cst := newClientServerTest(t, mode, HandlerFunc(func(w ResponseWriter, r *Request) {
+	cst := newClientServerTest(t, test.mode, HandlerFunc(func(w ResponseWriter, r *Request) {
 		w.(Flusher).Flush()
 		<-testDone
 	}))
@@ -1345,16 +1353,15 @@ func testClientTimeoutCancel(t *testing.T, mode testMode) {
 
 	cst.c.Timeout = 1 * time.Hour
 	req, _ := NewRequest("GET", cst.ts.URL, nil)
-	req.Cancel = ctx.Done()
+	req = test.newReq(req)
 	res, err := cst.c.Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}
-	cancel()
+	defer res.Body.Close()
+	test.cancel(cst.tr, req)
 	_, err = io.Copy(io.Discard, res.Body)
-	if err != ExportErrRequestCanceled {
-		t.Fatalf("error = %v; want errRequestCanceled", err)
-	}
+	test.checkErr("io.Copy", err)
 }
 
 // Issue 49366: if Client.Timeout is set but not hit, no error should be returned.

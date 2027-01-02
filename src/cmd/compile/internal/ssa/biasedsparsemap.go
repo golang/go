@@ -95,7 +95,7 @@ func (s *BiasedSparseMap) remove(x uint) {
 	if int(x) < s.first || int(x) >= s.cap() {
 		return
 	}
-	s.s.remove(ID(int(x) - s.first))
+	s.s.Remove(ID(int(x) - s.first))
 }
 
 func (s *BiasedSparseMap) clear() {

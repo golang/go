@@ -303,6 +303,48 @@ func f(a int, s string) S {
 	}
 }
 
+func TestCheckExprScopeTree(t *testing.T) {
+	const src = `package p
+var x int
+var _ = func() int {
+	if x > 0 {
+		return x
+	}
+	return 1
+}
+`
+	fset := token.NewFileSet()
+	f := mustParse(fset, src)
+	pkg, err := new(Config).Check("p", fset, []*ast.File{f}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lit := f.Decls[1].(*ast.GenDecl).Specs[0].(*ast.ValueSpec).Values[0]
+
+	want := numScopes(pkg.Scope())
+	for _, pos := range []token.Pos{nopos, lit.Pos()} {
+		info := &Info{Types: make(map[ast.Expr]TypeAndValue)}
+		if err := CheckExpr(fset, pkg, pos, lit, info); err != nil {
+			t.Fatal(err)
+		}
+		if got := info.TypeOf(lit).String(); got != "func() int" {
+			t.Errorf("pos %d: got type %s, want func() int", pos, got)
+		}
+		if got := numScopes(pkg.Scope()); got != want {
+			t.Errorf("pos %d: package has %d scopes, want %d", pos, got, want)
+		}
+	}
+}
+
+// numScopes returns the number of scopes in the scope tree rooted at s.
+func numScopes(s *Scope) int {
+	n := 1
+	for i := range s.NumChildren() {
+		n += numScopes(s.Child(i))
+	}
+	return n
+}
+
 func TestIssue65898(t *testing.T) {
 	t.Parallel()
 	const src = `

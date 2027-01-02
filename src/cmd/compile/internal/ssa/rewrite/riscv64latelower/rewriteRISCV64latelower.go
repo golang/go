@@ -17,6 +17,8 @@ func RewriteValue(v *ssa.Value) bool {
 		return rewriteValue_OpRISCV64NOT(v)
 	case ssaop.OpRISCV64OR:
 		return rewriteValue_OpRISCV64OR(v)
+	case ssaop.OpRISCV64ORI:
+		return rewriteValue_OpRISCV64ORI(v)
 	case ssaop.OpRISCV64SLLI:
 		return rewriteValue_OpRISCV64SLLI(v)
 	case ssaop.OpRISCV64SNEZ:
@@ -27,6 +29,8 @@ func RewriteValue(v *ssa.Value) bool {
 		return rewriteValue_OpRISCV64SRLI(v)
 	case ssaop.OpRISCV64XOR:
 		return rewriteValue_OpRISCV64XOR(v)
+	case ssaop.OpRISCV64XORI:
+		return rewriteValue_OpRISCV64XORI(v)
 	}
 	return false
 }
@@ -107,6 +111,7 @@ func rewriteValue_OpRISCV64NOT(v *ssa.Value) bool {
 func rewriteValue_OpRISCV64OR(v *ssa.Value) bool {
 	v_1 := v.Args[1]
 	v_0 := v.Args[0]
+	b := v.Block
 	// match: (OR x (NOT y))
 	// result: (ORN x y)
 	for {
@@ -121,6 +126,125 @@ func rewriteValue_OpRISCV64OR(v *ssa.Value) bool {
 			return true
 		}
 		break
+	}
+	// match: (OR (SLL (MOVDconst [1]) x) y)
+	// cond: buildcfg.GORISCV64 >= 23
+	// result: (BSET y x)
+	for {
+		for _i0 := 0; _i0 <= 1; _i0, v_0, v_1 = _i0+1, v_1, v_0 {
+			if v_0.Op != ssaop.OpRISCV64SLL {
+				continue
+			}
+			x := v_0.Args[1]
+			v_0_0 := v_0.Args[0]
+			if v_0_0.Op != ssaop.OpRISCV64MOVDconst || ssa.AuxIntToInt64(v_0_0.AuxInt) != 1 {
+				continue
+			}
+			y := v_1
+			if !(buildcfg.GORISCV64 >= 23) {
+				continue
+			}
+			v.Reset(ssaop.OpRISCV64BSET)
+			v.AddArg2(y, x)
+			return true
+		}
+		break
+	}
+	// match: (OR (SLLW <t> (MOVDconst [1]) x) y)
+	// cond: buildcfg.GORISCV64 >= 23
+	// result: (BSET y (ANDI <t> [31] x))
+	for {
+		for _i0 := 0; _i0 <= 1; _i0, v_0, v_1 = _i0+1, v_1, v_0 {
+			if v_0.Op != ssaop.OpRISCV64SLLW {
+				continue
+			}
+			t := v_0.Type
+			x := v_0.Args[1]
+			v_0_0 := v_0.Args[0]
+			if v_0_0.Op != ssaop.OpRISCV64MOVDconst || ssa.AuxIntToInt64(v_0_0.AuxInt) != 1 {
+				continue
+			}
+			y := v_1
+			if !(buildcfg.GORISCV64 >= 23) {
+				continue
+			}
+			v.Reset(ssaop.OpRISCV64BSET)
+			v0 := b.NewValue0(v.Pos, ssaop.OpRISCV64ANDI, t)
+			v0.AuxInt = ssa.Int64ToAuxInt(31)
+			v0.AddArg(x)
+			v.AddArg2(y, v0)
+			return true
+		}
+		break
+	}
+	// match: (OR (MOVDconst [c]) x)
+	// cond: ssa.IsPowerOfTwo(uint64(c)) && buildcfg.GORISCV64 >= 23
+	// result: (BSETI [ssa.Log64u(uint64(c))] x)
+	for {
+		for _i0 := 0; _i0 <= 1; _i0, v_0, v_1 = _i0+1, v_1, v_0 {
+			if v_0.Op != ssaop.OpRISCV64MOVDconst {
+				continue
+			}
+			c := ssa.AuxIntToInt64(v_0.AuxInt)
+			x := v_1
+			if !(ssa.IsPowerOfTwo(uint64(c)) && buildcfg.GORISCV64 >= 23) {
+				continue
+			}
+			v.Reset(ssaop.OpRISCV64BSETI)
+			v.AuxInt = ssa.Int64ToAuxInt(ssa.Log64u(uint64(c)))
+			v.AddArg(x)
+			return true
+		}
+		break
+	}
+	return false
+}
+func rewriteValue_OpRISCV64ORI(v *ssa.Value) bool {
+	v_0 := v.Args[0]
+	// match: (ORI <t> [c] x)
+	// cond: t.Size() == 2 && !ssa.Is12Bit(c) && ssa.IsPowerOfTwo(uint16(c)) && buildcfg.GORISCV64 >= 23
+	// result: (BSETI [ssa.Log16u(uint16(c))] x)
+	for {
+		t := v.Type
+		c := ssa.AuxIntToInt64(v.AuxInt)
+		x := v_0
+		if !(t.Size() == 2 && !ssa.Is12Bit(c) && ssa.IsPowerOfTwo(uint16(c)) && buildcfg.GORISCV64 >= 23) {
+			break
+		}
+		v.Reset(ssaop.OpRISCV64BSETI)
+		v.AuxInt = ssa.Int64ToAuxInt(ssa.Log16u(uint16(c)))
+		v.AddArg(x)
+		return true
+	}
+	// match: (ORI <t> [c] x)
+	// cond: t.Size() == 4 && !ssa.Is12Bit(c) && ssa.IsPowerOfTwo(uint32(c)) && buildcfg.GORISCV64 >= 23
+	// result: (BSETI [ssa.Log32u(uint32(c))] x)
+	for {
+		t := v.Type
+		c := ssa.AuxIntToInt64(v.AuxInt)
+		x := v_0
+		if !(t.Size() == 4 && !ssa.Is12Bit(c) && ssa.IsPowerOfTwo(uint32(c)) && buildcfg.GORISCV64 >= 23) {
+			break
+		}
+		v.Reset(ssaop.OpRISCV64BSETI)
+		v.AuxInt = ssa.Int64ToAuxInt(ssa.Log32u(uint32(c)))
+		v.AddArg(x)
+		return true
+	}
+	// match: (ORI <t> [c] x)
+	// cond: t.Size() == 8 && !ssa.Is12Bit(c) && ssa.IsPowerOfTwo(uint64(c)) && buildcfg.GORISCV64 >= 23
+	// result: (BSETI [ssa.Log64u(uint64(c))] x)
+	for {
+		t := v.Type
+		c := ssa.AuxIntToInt64(v.AuxInt)
+		x := v_0
+		if !(t.Size() == 8 && !ssa.Is12Bit(c) && ssa.IsPowerOfTwo(uint64(c)) && buildcfg.GORISCV64 >= 23) {
+			break
+		}
+		v.Reset(ssaop.OpRISCV64BSETI)
+		v.AuxInt = ssa.Int64ToAuxInt(ssa.Log64u(uint64(c)))
+		v.AddArg(x)
+		return true
 	}
 	return false
 }
@@ -195,7 +319,11 @@ func rewriteValue_OpRISCV64SLLI(v *ssa.Value) bool {
 			break
 		}
 		x := v_0
-		v.CopyOf(x)
+		r := x
+		if v.Type.IsInteger() && v.Type.Size() > r.Type.Size() {
+			v.Fatalf("rewrite result not wide enough. Need %d bytes but result is only %d bytes. Rewrite result: %v", v.Type.Size(), r.Type.Size(), r.LongString())
+		}
+		v.CopyOf(r)
 		return true
 	}
 	return false
@@ -226,7 +354,11 @@ func rewriteValue_OpRISCV64SNEZ(v *ssa.Value) bool {
 		if x.Op != ssaop.OpRISCV64BEXTI {
 			break
 		}
-		v.CopyOf(x)
+		r := x
+		if v.Type.IsInteger() && v.Type.Size() > r.Type.Size() {
+			v.Fatalf("rewrite result not wide enough. Need %d bytes but result is only %d bytes. Rewrite result: %v", v.Type.Size(), r.Type.Size(), r.LongString())
+		}
+		v.CopyOf(r)
 		return true
 	}
 	return false
@@ -302,7 +434,11 @@ func rewriteValue_OpRISCV64SRAI(v *ssa.Value) bool {
 			break
 		}
 		x := v_0
-		v.CopyOf(x)
+		r := x
+		if v.Type.IsInteger() && v.Type.Size() > r.Type.Size() {
+			v.Fatalf("rewrite result not wide enough. Need %d bytes but result is only %d bytes. Rewrite result: %v", v.Type.Size(), r.Type.Size(), r.LongString())
+		}
+		v.CopyOf(r)
 		return true
 	}
 	return false
@@ -378,7 +514,11 @@ func rewriteValue_OpRISCV64SRLI(v *ssa.Value) bool {
 			break
 		}
 		x := v_0
-		v.CopyOf(x)
+		r := x
+		if v.Type.IsInteger() && v.Type.Size() > r.Type.Size() {
+			v.Fatalf("rewrite result not wide enough. Need %d bytes but result is only %d bytes. Rewrite result: %v", v.Type.Size(), r.Type.Size(), r.LongString())
+		}
+		v.CopyOf(r)
 		return true
 	}
 	return false
@@ -386,6 +526,7 @@ func rewriteValue_OpRISCV64SRLI(v *ssa.Value) bool {
 func rewriteValue_OpRISCV64XOR(v *ssa.Value) bool {
 	v_1 := v.Args[1]
 	v_0 := v.Args[0]
+	b := v.Block
 	// match: (XOR x (NOT y))
 	// result: (XNOR x y)
 	for {
@@ -400,6 +541,125 @@ func rewriteValue_OpRISCV64XOR(v *ssa.Value) bool {
 			return true
 		}
 		break
+	}
+	// match: (XOR (SLL (MOVDconst [1]) x) y)
+	// cond: buildcfg.GORISCV64 >= 23
+	// result: (BINV y x)
+	for {
+		for _i0 := 0; _i0 <= 1; _i0, v_0, v_1 = _i0+1, v_1, v_0 {
+			if v_0.Op != ssaop.OpRISCV64SLL {
+				continue
+			}
+			x := v_0.Args[1]
+			v_0_0 := v_0.Args[0]
+			if v_0_0.Op != ssaop.OpRISCV64MOVDconst || ssa.AuxIntToInt64(v_0_0.AuxInt) != 1 {
+				continue
+			}
+			y := v_1
+			if !(buildcfg.GORISCV64 >= 23) {
+				continue
+			}
+			v.Reset(ssaop.OpRISCV64BINV)
+			v.AddArg2(y, x)
+			return true
+		}
+		break
+	}
+	// match: (XOR (SLLW <t> (MOVDconst [1]) x) y)
+	// cond: buildcfg.GORISCV64 >= 23
+	// result: (BINV y (ANDI <t> [31] x))
+	for {
+		for _i0 := 0; _i0 <= 1; _i0, v_0, v_1 = _i0+1, v_1, v_0 {
+			if v_0.Op != ssaop.OpRISCV64SLLW {
+				continue
+			}
+			t := v_0.Type
+			x := v_0.Args[1]
+			v_0_0 := v_0.Args[0]
+			if v_0_0.Op != ssaop.OpRISCV64MOVDconst || ssa.AuxIntToInt64(v_0_0.AuxInt) != 1 {
+				continue
+			}
+			y := v_1
+			if !(buildcfg.GORISCV64 >= 23) {
+				continue
+			}
+			v.Reset(ssaop.OpRISCV64BINV)
+			v0 := b.NewValue0(v.Pos, ssaop.OpRISCV64ANDI, t)
+			v0.AuxInt = ssa.Int64ToAuxInt(31)
+			v0.AddArg(x)
+			v.AddArg2(y, v0)
+			return true
+		}
+		break
+	}
+	// match: (XOR (MOVDconst [c]) x)
+	// cond: ssa.IsPowerOfTwo(uint64(c)) && buildcfg.GORISCV64 >= 23
+	// result: (BINVI [ssa.Log64u(uint64(c))] x)
+	for {
+		for _i0 := 0; _i0 <= 1; _i0, v_0, v_1 = _i0+1, v_1, v_0 {
+			if v_0.Op != ssaop.OpRISCV64MOVDconst {
+				continue
+			}
+			c := ssa.AuxIntToInt64(v_0.AuxInt)
+			x := v_1
+			if !(ssa.IsPowerOfTwo(uint64(c)) && buildcfg.GORISCV64 >= 23) {
+				continue
+			}
+			v.Reset(ssaop.OpRISCV64BINVI)
+			v.AuxInt = ssa.Int64ToAuxInt(ssa.Log64u(uint64(c)))
+			v.AddArg(x)
+			return true
+		}
+		break
+	}
+	return false
+}
+func rewriteValue_OpRISCV64XORI(v *ssa.Value) bool {
+	v_0 := v.Args[0]
+	// match: (XORI <t> [c] x)
+	// cond: t.Size() == 2 && !ssa.Is12Bit(c) && ssa.IsPowerOfTwo(uint16(c)) && buildcfg.GORISCV64 >= 23
+	// result: (BINVI [ssa.Log16u(uint16(c))] x)
+	for {
+		t := v.Type
+		c := ssa.AuxIntToInt64(v.AuxInt)
+		x := v_0
+		if !(t.Size() == 2 && !ssa.Is12Bit(c) && ssa.IsPowerOfTwo(uint16(c)) && buildcfg.GORISCV64 >= 23) {
+			break
+		}
+		v.Reset(ssaop.OpRISCV64BINVI)
+		v.AuxInt = ssa.Int64ToAuxInt(ssa.Log16u(uint16(c)))
+		v.AddArg(x)
+		return true
+	}
+	// match: (XORI <t> [c] x)
+	// cond: t.Size() == 4 && !ssa.Is12Bit(c) && ssa.IsPowerOfTwo(uint32(c)) && buildcfg.GORISCV64 >= 23
+	// result: (BINVI [ssa.Log32u(uint32(c))] x)
+	for {
+		t := v.Type
+		c := ssa.AuxIntToInt64(v.AuxInt)
+		x := v_0
+		if !(t.Size() == 4 && !ssa.Is12Bit(c) && ssa.IsPowerOfTwo(uint32(c)) && buildcfg.GORISCV64 >= 23) {
+			break
+		}
+		v.Reset(ssaop.OpRISCV64BINVI)
+		v.AuxInt = ssa.Int64ToAuxInt(ssa.Log32u(uint32(c)))
+		v.AddArg(x)
+		return true
+	}
+	// match: (XORI <t> [c] x)
+	// cond: t.Size() == 8 && !ssa.Is12Bit(c) && ssa.IsPowerOfTwo(uint64(c)) && buildcfg.GORISCV64 >= 23
+	// result: (BINVI [ssa.Log64u(uint64(c))] x)
+	for {
+		t := v.Type
+		c := ssa.AuxIntToInt64(v.AuxInt)
+		x := v_0
+		if !(t.Size() == 8 && !ssa.Is12Bit(c) && ssa.IsPowerOfTwo(uint64(c)) && buildcfg.GORISCV64 >= 23) {
+			break
+		}
+		v.Reset(ssaop.OpRISCV64BINVI)
+		v.AuxInt = ssa.Int64ToAuxInt(ssa.Log64u(uint64(c)))
+		v.AddArg(x)
+		return true
 	}
 	return false
 }

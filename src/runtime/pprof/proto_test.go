@@ -77,12 +77,20 @@ func TestConvertCPUProfileNoSamples(t *testing.T) {
 }
 
 //go:noinline
-func f1() { f1() }
+func f1() {
+	// On Wasm, each call advances the PC by 1; two calls give at
+	// least PCs 0..2 so f1+2 symbolizes.
+	f1()
+	f1()
+}
 
 //go:noinline
 func f2() {
+	// On Wasm, each call advances the PC by 1; three calls give at
+	// least PCs 0..3 so f2+3 symbolizes.
 	f2()
-	f2() // Keep f2+3 within the symbolized PCs on WebAssembly.
+	f2()
+	f2()
 }
 
 // testPCs returns two PCs and two corresponding memory mappings
@@ -149,8 +157,28 @@ func testPCs(t *testing.T) (addr1, addr2 uint64, map1, map2 *profile.Mapping) {
 		// will be fully symbolized.
 		fake := &profile.Mapping{ID: 1, HasFunctions: true}
 		map1, map2 = fake, fake
+		// The tests use PCs up to f1+2 and f2+3. On Wasm, PCs do not
+		// count bytes, so f1 and f2 have only a few PCs; a change in
+		// PC numbering can push f1+2 or f2+3 past the line table.
+		checkTestPCs(t, addr1, 2, "runtime/pprof.f1")
+		checkTestPCs(t, addr2, 3, "runtime/pprof.f2")
 	}
 	return
+}
+
+// checkTestPCs checks that the PCs addr through addr+n symbolize to
+// function name with line info.
+func checkTestPCs(t *testing.T, addr uint64, n uint64, name string) {
+	t.Helper()
+	for pc := addr; pc <= addr+n; pc++ {
+		f := runtime.FuncForPC(uintptr(pc))
+		if f == nil || f.Name() != name {
+			t.Fatalf("PC %#x (%s+%d) is not in %s; add calls to %s", pc, name, pc-addr, name, name)
+		}
+		if _, line := f.FileLine(uintptr(pc)); line == 0 {
+			t.Fatalf("PC %#x (%s+%d) has no line info; add calls to %s", pc, name, pc-addr, name)
+		}
+	}
 }
 
 func TestConvertCPUProfile(t *testing.T) {

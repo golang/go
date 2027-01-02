@@ -121,8 +121,8 @@ type Checker struct {
 	objMap  map[Object]*declInfo   // maps package-level objects and (non-interface) methods to declaration info
 	objList []Object               // source-ordered keys of objMap
 	impMap  map[importKey]*Package // maps (import path, source directory) to (complete or fake) package
-	// see TODO in validtype.go
-	// valids  instanceLookup      // valid *Named (incl. instantiated) types per the validType check
+	// TODO(gri) should this be extended to also track known invalid types?
+	boundedTypes instanceLookup // bounded *Named (incl. instantiated) types per the isBoundedType check
 
 	// pkgPathMap maps package names to the set of distinct import paths we've
 	// seen for that name, anywhere in the import graph. It is used for
@@ -141,7 +141,6 @@ type Checker struct {
 	versions      map[*syntax.PosBase]string // maps files to version strings (each file has an entry); shared with Info.FileVersions if present; may be unaltered Config.GoVersion
 	imports       []*PkgName                 // list of imported packages
 	dotImportMap  map[dotImportKey]*PkgName  // maps dot-imported objects to the package they were dot-imported through
-	brokenAliases map[*TypeName]bool         // set of aliases with broken (not yet determined) types
 	unionTypeSets map[*Union]*_TypeSet       // computed type sets for union types
 	usedVars      map[*Var]bool              // set of used variables
 	usedPkgNames  map[*PkgName]bool          // set of used package names
@@ -472,7 +471,6 @@ func (check *Checker) checkFiles(files []*syntax.File) {
 	check.dotImportMap = nil
 	check.pkgPathMap = nil
 	check.seenPkgMap = nil
-	check.brokenAliases = nil
 	check.unionTypeSets = nil
 	check.usedVars = nil
 	check.usedPkgNames = nil

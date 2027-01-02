@@ -1,0 +1,283 @@
+runtime.wasmTestCallee
+	TEXT	runtime.wasmTestCallee(SB), NOSPLIT, $0-0
+	FUNCDATA	$5, runtime.wasmTestCallee.arginfo0(SB)
+	FUNCDATA	$0, runtime.wasmTestCallee.args_stackmap(SB)
+	Get	SP
+	I32Const	$8
+	I32Add
+	Set	SP
+	I32Const	$0
+	Return
+	UNDEF
+runtime.wasmTestDeferReturn
+	TEXT	runtime.wasmTestDeferReturn(SB), $16-0
+	Block
+	Block
+	Block
+	Block
+	Get	PC_B
+	BrTable
+	End
+	Get	SP
+	Get	g
+	I32WrapI64
+	I32Load	$16
+	I32LeU
+	If
+	Get	SP
+	I32Const	$8
+	I32Sub
+	Set	SP
+	Get	SP
+	I64Const	$runtime.wasmTestDeferReturn(SB)
+	I64Store	$0
+	I32Const	$0
+	Call	runtime.morestack_noctxt(SB)
+	BrIf	$3
+	End
+	Get	SP
+	I32Const	$16
+	I32Sub
+	Set	SP
+	FUNCDATA	$5, runtime.wasmTestDeferReturn.arginfo0(SB)
+	FUNCDATA	$0, runtime.wasmTestDeferReturn.args_stackmap(SB)
+	Get	SP
+	I32Const	$8
+	I32Sub
+	Set	SP
+	Get	SP
+	I64Const	$runtime.wasmTestDeferReturn+2(SB)
+	I64Store	$0
+	I32Const	$0
+	Call	runtime.wasmTestCallee(SB)
+	BrIf	$2
+	End
+	Get	SP
+	I32Const	$8
+	I32Sub
+	Set	SP
+	Get	SP
+	I64Const	$runtime.wasmTestDeferReturn+3(SB)
+	I64Store	$0
+	I32Const	$0
+	Call	runtime.deferreturn(SB)
+	BrIf	$1
+	End
+	Get	SP
+	I32Const	$16
+	I32Add
+	Set	SP
+	Get	SP
+	I32Const	$8
+	I32Add
+	Set	SP
+	I32Const	$0
+	Return
+	UNDEF
+	End
+	I32Const	$1
+runtime.wasmTestLargeFrame
+	TEXT	runtime.wasmTestLargeFrame(SB), $1024-0
+	Block
+	Block
+	Block
+	Get	PC_B
+	BrTable
+	End
+	Get	SP
+	Get	g
+	I32WrapI64
+	I32Load	$16
+	I32Const	$896
+	I32Add
+	I32LeU
+	If
+	Get	SP
+	I32Const	$8
+	I32Sub
+	Set	SP
+	Get	SP
+	I64Const	$runtime.wasmTestLargeFrame(SB)
+	I64Store	$0
+	I32Const	$0
+	Call	runtime.morestack_noctxt(SB)
+	BrIf	$2
+	End
+	Get	SP
+	I32Const	$1024
+	I32Sub
+	Set	SP
+	FUNCDATA	$5, runtime.wasmTestLargeFrame.arginfo0(SB)
+	FUNCDATA	$0, runtime.wasmTestLargeFrame.args_stackmap(SB)
+	Get	SP
+	I32Const	$8
+	I32Sub
+	Set	SP
+	Get	SP
+	I64Const	$runtime.wasmTestLargeFrame+2(SB)
+	I64Store	$0
+	I32Const	$0
+	Call	runtime.wasmTestCallee(SB)
+	BrIf	$1
+	End
+	Get	SP
+	I32Const	$1024
+	I32Add
+	Set	SP
+	Get	SP
+	I32Const	$8
+	I32Add
+	Set	SP
+	I32Const	$0
+	Return
+	UNDEF
+	End
+	I32Const	$1
+runtime.wasmTestNeedCtxt
+	TEXT	runtime.wasmTestNeedCtxt(SB), NEEDCTXT, $16-0
+	Block
+	Block
+	Block
+	Get	PC_B
+	BrTable
+	End
+	Get	SP
+	Get	g
+	I32WrapI64
+	I32Load	$16
+	I32LeU
+	If
+	Get	SP
+	I32Const	$8
+	I32Sub
+	Set	SP
+	Get	SP
+	I64Const	$runtime.wasmTestNeedCtxt(SB)
+	I64Store	$0
+	I32Const	$0
+	Call	runtime.morestack(SB)
+	BrIf	$2
+	End
+	Get	SP
+	I32Const	$16
+	I32Sub
+	Set	SP
+	FUNCDATA	$5, runtime.wasmTestNeedCtxt.arginfo0(SB)
+	FUNCDATA	$0, runtime.wasmTestNeedCtxt.args_stackmap(SB)
+	Get	SP
+	I32Const	$8
+	I32Sub
+	Set	SP
+	Get	SP
+	I64Const	$runtime.wasmTestNeedCtxt+2(SB)
+	I64Store	$0
+	I32Const	$0
+	Call	runtime.wasmTestCallee(SB)
+	BrIf	$1
+	End
+	Get	SP
+	I32Const	$16
+	I32Add
+	Set	SP
+	Get	SP
+	I32Const	$8
+	I32Add
+	Set	SP
+	I32Const	$0
+	Return
+	UNDEF
+	End
+	I32Const	$1
+runtime.wasmTestNoSplit
+	TEXT	runtime.wasmTestNoSplit(SB), NOSPLIT, $16-0
+	Block
+	Block
+	Block
+	Get	PC_B
+	BrTable
+	End
+	Get	SP
+	I32Const	$16
+	I32Sub
+	Set	SP
+	FUNCDATA	$5, runtime.wasmTestNoSplit.arginfo0(SB)
+	FUNCDATA	$0, runtime.wasmTestNoSplit.args_stackmap(SB)
+	Get	SP
+	I32Const	$8
+	I32Sub
+	Set	SP
+	Get	SP
+	I64Const	$runtime.wasmTestNoSplit+2(SB)
+	I64Store	$0
+	I32Const	$0
+	Call	runtime.wasmTestCallee(SB)
+	BrIf	$1
+	End
+	Get	SP
+	I32Const	$16
+	I32Add
+	Set	SP
+	Get	SP
+	I32Const	$8
+	I32Add
+	Set	SP
+	I32Const	$0
+	Return
+	UNDEF
+	End
+	I32Const	$1
+runtime.wasmTestSmallFrame
+	TEXT	runtime.wasmTestSmallFrame(SB), $16-0
+	Block
+	Block
+	Block
+	Get	PC_B
+	BrTable
+	End
+	Get	SP
+	Get	g
+	I32WrapI64
+	I32Load	$16
+	I32LeU
+	If
+	Get	SP
+	I32Const	$8
+	I32Sub
+	Set	SP
+	Get	SP
+	I64Const	$runtime.wasmTestSmallFrame(SB)
+	I64Store	$0
+	I32Const	$0
+	Call	runtime.morestack_noctxt(SB)
+	BrIf	$2
+	End
+	Get	SP
+	I32Const	$16
+	I32Sub
+	Set	SP
+	FUNCDATA	$5, runtime.wasmTestSmallFrame.arginfo0(SB)
+	FUNCDATA	$0, runtime.wasmTestSmallFrame.args_stackmap(SB)
+	Get	SP
+	I32Const	$8
+	I32Sub
+	Set	SP
+	Get	SP
+	I64Const	$runtime.wasmTestSmallFrame+2(SB)
+	I64Store	$0
+	I32Const	$0
+	Call	runtime.wasmTestCallee(SB)
+	BrIf	$1
+	End
+	Get	SP
+	I32Const	$16
+	I32Add
+	Set	SP
+	Get	SP
+	I32Const	$8
+	I32Add
+	Set	SP
+	I32Const	$0
+	Return
+	UNDEF
+	End
+	I32Const	$1

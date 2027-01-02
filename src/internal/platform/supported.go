@@ -62,9 +62,10 @@ func ASanSupported(goos, goarch string) bool {
 // -asan, or GOEXPERIMENT=boringcrypto.
 // There is a copy of this function in cmd/dist/test.go.
 func FIPS140Supported(goos, goarch string) bool {
-	// Keep this in sync with crypto/internal/fips140.Supported.
+	// Keep this in sync with crypto/internal/fips140.go:Supported.
+	// Keep this in sync with cmd/dist/test.go:fips140Supported.
 	switch {
-	case goarch == "wasm",
+	case goarch == "wasm", goarch == "wasm32",
 		goos == "windows" && goarch == "386",
 		goos == "openbsd",
 		goos == "aix":
@@ -137,6 +138,21 @@ func MustLinkExternal(goos, goarch string, withCgo bool) bool {
 	return false
 }
 
+// MustLinkExternalWithoutHostObj reports whether goos/goarch requires
+// external linking for a cgo program that has no C host objects, such as a
+// program that uses the pure Go runtime/cgo (GOEXPERIMENT=runtimecgopurego)
+// and only cgo bindings (CGO_ENABLED=bindings).
+//
+// It differs from MustLinkExternal(goos, goarch, true), which describes
+// programs with C host objects, only on android/arm64, where the internal
+// linker can link such a program.
+func MustLinkExternalWithoutHostObj(goos, goarch string) bool {
+	if goos == "android" && goarch == "arm64" {
+		return false
+	}
+	return MustLinkExternal(goos, goarch, true)
+}
+
 // BuildModeSupported reports whether goos/goarch supports the given build mode
 // using the given compiler.
 // There is a copy of this function in cmd/dist/test.go.
@@ -183,7 +199,7 @@ func BuildModeSupported(compiler, buildmode, goos, goarch string) bool {
 			"freebsd/amd64",
 			"darwin/amd64", "darwin/arm64",
 			"windows/amd64", "windows/386", "windows/arm64",
-			"wasip1/wasm":
+			"wasip1/wasm", "wasip1/wasm32":
 			return true
 		}
 		return false
@@ -234,7 +250,6 @@ func InternalLinkPIESupported(goos, goarch string) bool {
 	switch goos + "/" + goarch {
 	case "android/arm64",
 		"darwin/amd64", "darwin/arm64",
-		"freebsd/amd64",
 		"linux/amd64", "linux/arm64", "linux/loong64", "linux/ppc64", "linux/ppc64le", "linux/s390x",
 		"windows/386", "windows/amd64", "windows/arm64":
 		return true
