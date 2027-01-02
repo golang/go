@@ -28,7 +28,7 @@ func three() *Float {
 // rounding mode, and z's accuracy reports the result's error relative
 // to the exact square root.
 //
-// The function panics if z < 0. The value of z is undefined in that
+// The function panics if x < 0. The value of z is undefined in that
 // case.
 func (z *Float) Sqrt(x *Float) *Float {
 	if debugFloat {
@@ -52,157 +52,141 @@ func (z *Float) Sqrt(x *Float) *Float {
 		return z
 	}
 
-	// MantExp sets the argument's precision and rounding mode to the
-	// receiver's, and when z.prec > x.prec this will lower z.prec.
-	// Restore the precision after the MantExp call; the rounding mode
-	// is restored before the final rounding in sqrtRound.
-	prec, mode := z.prec, z.mode
-	b := x.MantExp(z)
-	z.prec, z.mode = prec, ToNearestEven
-
-	// Compute √(z·2**b) as
-	//   √( z)·2**(½b)     if b is even
-	//   √(2z)·2**(⌊½b⌋)   if b > 0 is odd
-	//   √(½z)·2**(⌈½b⌉)   if b < 0 is odd
-	switch b % 2 {
-	case 0:
-		// nothing to do
-	case 1:
-		z.exp++
-	case -1:
-		z.exp--
+	// Work with a separate mantissa so that x.MantExp doesn't change
+	// z's precision or rounding mode, even when z == x.
+	var m Float
+	b := int64(x.MantExp(&m))
+	// Make the exponent even, keeping 1/4 <= m < 1 and 1/2 <= √m < 1.
+	if b&1 != 0 {
+		m.exp--
+		b++
 	}
-	// 0.25 <= z < 2.0
-	u := new(Float).Set(z)
 
-	// Solving 1/x² - z = 0 avoids Quo calls and is faster, especially
-	// for high precisions.
-	z.sqrtInverse(z)
-
-	// z is within one ulp of √u; round it according to mode.
-	z.mode = mode
-	z.sqrtRound(u)
-
-	// re-attach halved exponent
-	acc := z.acc
-	z.SetMantExp(z, b/2)
-	z.acc = acc
+	// Compute at least one extra bit (the rounding bit). The remainder
+	// supplies the sticky bit for the final rounding.
+	prec, mode := z.prec, z.mode
+	var sbit uint
+	var ok bool
+	// Allow room for the rounding bit, guard bits and exact products.
+	if prec < MaxPrec/2-sqrtGuardBits {
+		z.prec, z.mode = prec+1, ToZero
+		sbit, ok = z.sqrtInverse(&m)
+		z.prec, z.mode = prec, mode
+	}
+	if !ok {
+		sbit = z.sqrtInt(&m)
+	}
+	z.neg = false
+	z.setExpAndRound(b/2, sbit)
 	return z
 }
 
-// sqrtRound sets z to √x rounded according to z's precision and rounding
-// mode, and sets z's accuracy. z must be within one ulp of √x, and x must
-// be finite and > 0.
-func (z *Float) sqrtRound(x *Float) {
-	prec := uint(z.prec)
+const sqrtGuardBits = 32
 
-	// cmp compares r² with x. r has at most prec+1 bits, so the
-	// product is exact.
-	cmp := func(r *Float) int {
-		return new(Float).SetPrec(2*prec+2).Mul(r, r).Cmp(x)
-	}
-
-	// step sets r to the next float of precision prec above (dir > 0)
-	// or below (dir < 0) r.
-	one := new(Float).SetInt64(1)
-	step := func(r *Float, dir int) {
-		e := int(r.exp) - int(prec)
-		if dir < 0 && r.MinPrec() == 1 {
-			e-- // the floats below a power of two are closer
-		}
-		d := new(Float).SetMantExp(one, e)
-		if dir < 0 {
-			d.Neg(d)
-		}
-		r.Add(r, d)
-	}
-
-	// Make z the largest float <= √x and t the smallest float > √x.
-	for cmp(z) > 0 {
-		step(z, -1)
-	}
-	t := new(Float).Set(z)
-	step(t, 1)
-	for cmp(t) <= 0 {
-		z.Set(t)
-		step(t, 1)
-	}
-	if cmp(z) == 0 {
-		z.acc = Exact
-		return
-	}
-	// z < √x < t
-
-	up := false
-	switch z.mode {
-	case ToZero, ToNegativeInf:
-		// z
-	case AwayFromZero, ToPositiveInf:
-		up = true
-	default:
-		// ToNearestEven, ToNearestAway: compare √x with the midpoint
-		m := new(Float).SetPrec(prec+1).Add(z, t)
-		m.exp--
-		switch cmp(m) {
-		case -1:
-			up = true
-		case 0:
-			// z and t have mantissas of different parity
-			up = z.mode == ToNearestAway || z.mant.bit(uint(len(z.mant)*_W-int(prec))) != 0
-		}
-	}
-	if up {
-		z.Set(t)
-		z.acc = Above
-	} else {
-		z.acc = Below
-	}
-}
-
-// Compute √x (to z.prec precision) by solving
+// sqrtInverse computes √x rounded down to z.prec bits and returns 1
+// if inexact. If the estimate is too far off, it returns ok == false.
+// It requires 1/4 <= x < 1 and z.mode == ToZero.
+// Avoid division by solving
 //
 //	1/t² - x = 0
 //
 // for t (using Newton's method), and then inverting.
-func (z *Float) sqrtInverse(x *Float) {
+func (z *Float) sqrtInverse(x *Float) (sbit uint, ok bool) {
 	// let
 	//   f(t) = 1/t² - x
 	// then
 	//   g(t) = f(t)/f'(t) = -½t(1 - xt²)
 	// and the next guess is given by
 	//   t2 = t - g(t) = ½t(3 - xt²)
-	u := newFloat(z.prec)
-	v := newFloat(z.prec)
+	// Reuse the temporary mantissas for the final square and correction.
+	stk := getStack()
+	defer stk.free()
+	n := int(z.prec/_W) + 1
+	u := &Float{mant: stk.nat(2*n + 2)}
+	v := &Float{mant: stk.nat(2*n + 2)}
 	three := three()
 	ng := func(t *Float) *Float {
 		u.prec = t.prec
 		v.prec = t.prec
 		u.Mul(t, t)     // u = t²
-		u.Mul(x, u)     //   = xt²
-		v.Sub(three, u) // v = 3 - xt²
-		u.Mul(t, v)     // u = t(3 - xt²)
-		u.exp--         //   = ½t(3 - xt²)
-		return t.Set(u)
+		v.Mul(x, u)     // v = xt²
+		u.Sub(three, v) // u = 3 - xt²
+		v.Mul(t, u)     // v = t(3 - xt²)
+		v.exp--         //   = ½t(3 - xt²)
+		return t.Set(v)
 	}
 
 	xf, _ := x.Float64()
-	sqi := newFloat(z.prec)
+	sqi := &Float{mant: stk.nat(2*n + 2)}
 	sqi.SetFloat64(1 / math.Sqrt(xf))
-	for prec := z.prec + 32; sqi.prec < prec; {
-		sqi.prec *= 2
+	for prec := z.prec + sqrtGuardBits; sqi.prec < prec; {
+		// Leave room for rounding errors in each Newton step.
+		sqi.prec = min(2*sqi.prec-4, prec)
 		sqi = ng(sqi)
 	}
 	// sqi = 1/√x
 
-	// x/√x = √x
+	// Truncate x/√x, then check the approximation by squaring it
+	// exactly. Reuse u for the square and v for the adjacent float.
 	z.Mul(x, sqi)
+	u.prec = MaxPrec
+	v.prec = z.prec
+	// √x has exponent 0, so its last bit has weight 2**-z.prec.
+	ulp := &Float{prec: 1, form: finite, mant: nat{1 << (_W - 1)}, exp: 1 - int32(z.prec)}
+	// Accept the estimate only if it and its neighbor bracket √x.
+	// An unusually poor estimate must not lead to a linear search.
+	cmp := u.Mul(z, z).Cmp(x)
+	if cmp == 0 {
+		return 0, true
+	}
+	if cmp > 0 {
+		v.Sub(z, ulp)
+	} else {
+		v.Add(z, ulp)
+	}
+	switch u.Mul(v, v).Cmp(x) {
+	case cmp:
+		return 0, false // both on the same side
+	case 0:
+		z.Set(v)
+		return 0, true
+	case -1:
+		z.Set(v) // v is the lower neighbor
+	}
+	return 1, true
 }
 
-// newFloat returns a new *Float with space for twice the given
-// precision.
-func newFloat(prec2 uint32) *Float {
-	z := new(Float)
-	// nat.make ensures the slice length is > 0
-	z.mant = z.mant.make(int(prec2/_W) * 2)
-	return z
+// sqrtInt computes √m by integer square root when the approximation
+// didn't bracket it or the working precision wouldn't fit in a Float.
+func (z *Float) sqrtInt(m *Float) uint {
+	// Keep enough whole words to include the rounding bit. Scaling
+	// m by 2**(2*n*_W) gives a square root with exactly n words.
+	// Dropping the fractional part before taking the integer square
+	// root cannot change its floor, but can affect the sticky bit.
+	stk := getStack()
+	defer stk.free()
+	n := int(z.prec/_W) + 1
+	// First try an exact root without padding a small input to
+	// a potentially much larger result precision.
+	for k := min(n, len(m.mant)); ; k = n {
+		a := stk.nat(2 * k)
+		var sbit uint
+		if d := len(a) - len(m.mant); d >= 0 {
+			clear(a[:d])
+			copy(a[d:], m.mant)
+		} else {
+			sbit = m.mant.sticky(uint(-d) * _W)
+			copy(a, m.mant[-d:])
+		}
+		if m.exp < 0 && rshVU(a, a, 1) != 0 {
+			sbit = 1
+		}
+		z.mant = z.mant.sqrt(stk, a)
+		if sbit == 0 && stk.nat(2*k).sqr(stk, z.mant).cmp(a) == 0 {
+			return 0
+		}
+		if k == n {
+			return 1
+		}
+	}
 }

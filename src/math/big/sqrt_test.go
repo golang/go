@@ -211,13 +211,135 @@ func TestFloatSqrtDirected(t *testing.T) {
 	}
 }
 
+func TestFloatSqrtBoundary(t *testing.T) {
+	// Inputs on either side of 1 round to the same float64 estimate.
+	// Even a bit far beyond the result precision can affect rounding.
+	one := NewFloat(1)
+	eps := NewFloat(0x1p-300)
+	below := new(Float).SetPrec(301).Sub(one, eps)
+	above := new(Float).SetPrec(301).Add(one, eps)
+	for _, p := range []uint{1, 2, 31, 32, 63, 64, 127, 128} {
+		prev := new(Float).SetPrec(p).Sub(one, NewFloat(math.Ldexp(1, -int(p))))
+		next := new(Float).SetPrec(p).Add(one, NewFloat(math.Ldexp(2, -int(p))))
+		for _, test := range []struct {
+			x    *Float
+			mode RoundingMode
+			want *Float
+			acc  Accuracy
+		}{
+			{below, ToZero, prev, Below},
+			{below, ToNearestEven, one, Above},
+			{above, ToNearestEven, one, Below},
+			{above, ToPositiveInf, next, Above},
+		} {
+			z := new(Float).SetPrec(p).SetMode(test.mode).Sqrt(test.x)
+			if z.Cmp(test.want) != 0 || z.Acc() != test.acc {
+				t.Errorf("prec %d, %s: Sqrt(%b) = %b (%s); want %b (%s)", p, test.mode, test.x, z, z.Acc(), test.want, test.acc)
+			}
+		}
+	}
+}
+
+func TestFloatSqrtAlias(t *testing.T) {
+	for _, mode := range allModes {
+		x := new(Float).SetPrec(2).SetMode(mode).SetInt64(3)
+		want, acc := NewFloat(1.5), Below
+		if mode == ToPositiveInf || mode == AwayFromZero {
+			want, acc = NewFloat(2), Above
+		}
+		for _, z := range []*Float{new(Float).SetMode(mode), x} {
+			z.Sqrt(x)
+			if z.Cmp(want) != 0 || z.Acc() != acc || z.Mode() != mode || z.Prec() != 2 {
+				t.Errorf("%s: Sqrt(3) = %g (%s, %s, prec %d); want %g (%s, %s, prec 2)", mode, z, z.Acc(), z.Mode(), z.Prec(), want, acc, mode)
+			}
+		}
+	}
+}
+
+func TestFloatSqrtExponentLimits(t *testing.T) {
+	// Both squares are exact. Making MaxExp even requires an extra bit.
+	for _, test := range []struct {
+		mant float64
+		exp  int
+		root float64
+		rexp int
+	}{
+		{0.5, MaxExp, 0.5, MaxExp/2 + 1},
+		{0.5625, MinExp, 0.75, MinExp / 2},
+	} {
+		x := new(Float).SetMantExp(NewFloat(test.mant), test.exp)
+		want := new(Float).SetMantExp(NewFloat(test.root), test.rexp)
+		if z := new(Float).Sqrt(x); z.Cmp(want) != 0 || z.Acc() != Exact {
+			t.Errorf("Sqrt(%b) = %b (%s); want %b (Exact)", x, z, z.Acc(), want)
+		}
+	}
+}
+
+func TestFloatSqrtMidpoint(t *testing.T) {
+	// At 3 bits, 1.375 is halfway between 1.25 (odd) and 1.5 (even).
+	// At the next midpoint, a distant sticky bit must break the tie.
+	mid := NewFloat(1.375 * 1.375)
+	next := NewFloat(1.625 * 1.625)
+	carry := NewFloat(1.75 * 1.75) // rounding up to 2 changes the exponent
+	eps := NewFloat(0x1p-300)
+	for _, test := range []struct {
+		prec uint
+		x    *Float
+		want float64
+		acc  Accuracy
+	}{
+		{2, new(Float).SetPrec(303).Sub(carry, eps), 1.5, Below},
+		{2, carry, 2, Above},
+		{2, new(Float).SetPrec(303).Add(carry, eps), 2, Above},
+		{3, new(Float).SetPrec(303).Sub(mid, eps), 1.25, Below},
+		{3, mid, 1.5, Above},
+		{3, new(Float).SetPrec(303).Add(mid, eps), 1.5, Above},
+		{3, new(Float).SetPrec(303).Add(next, eps), 1.75, Above},
+	} {
+		for _, mode := range []RoundingMode{ToNearestEven, ToNearestAway} {
+			z := new(Float).SetPrec(test.prec).SetMode(mode).Sqrt(test.x)
+			if z.Cmp(NewFloat(test.want)) != 0 || z.Acc() != test.acc {
+				t.Errorf("%s: Sqrt(%b) = %g (%s); want %g (%s)", mode, test.x, z, z.Acc(), test.want, test.acc)
+			}
+		}
+	}
+}
+
+func TestFloatSqrtNewton(t *testing.T) {
+	// This seed can lose many low bits when the working precision
+	// doubles. Check the result near the doubling boundaries against
+	// an integer square root. 1/2 < √x < 1, so the ulp is 2**-p.
+	x := NewFloat(0x1.fffffffffffffp-1)
+	for _, p := range []uint{3358, 3359, 3360, 6751, 13535} {
+		n, _ := new(Float).SetMantExp(x, int(2*p)).Int(nil)
+		want := new(Float).SetInt(n.Sqrt(n))
+		want.SetMantExp(want, -int(p))
+		z := new(Float).SetPrec(p).SetMode(ToZero).Sqrt(x)
+		if z.Cmp(want) != 0 || z.Acc() != Below {
+			t.Errorf("prec %d: incorrect truncated square root or accuracy %s", p, z.Acc())
+		}
+	}
+}
+
+func TestFloatSqrtLargePrec(t *testing.T) {
+	// Exact roots need only a short mantissa, even at MaxPrec.
+	for _, p := range []uint{MaxPrec/2 - 32, MaxPrec / 2, MaxPrec/2 + 1, MaxPrec - 32, MaxPrec} {
+		for _, root := range []float64{1, 3} {
+			z := new(Float).SetPrec(p).Sqrt(NewFloat(root * root))
+			if z.Prec() != p || z.Cmp(NewFloat(root)) != 0 || z.Acc() != Exact {
+				t.Errorf("prec %d: want exact root %g", p, root)
+			}
+		}
+	}
+}
+
 func TestFloatSqrtSpecial(t *testing.T) {
 	for _, test := range []struct {
 		x    *Float
 		want *Float
 	}{
 		{NewFloat(+0), NewFloat(+0)},
-		{NewFloat(-0), NewFloat(-0)},
+		{NewFloat(math.Copysign(0, -1)), NewFloat(math.Copysign(0, -1))},
 		{NewFloat(math.Inf(+1)), NewFloat(math.Inf(+1))},
 	} {
 		got := new(Float).Sqrt(test.x)

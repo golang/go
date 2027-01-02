@@ -14,6 +14,27 @@ import (
 	"testing"
 )
 
+func TestSqrtStart(t *testing.T) {
+	// Exercise bit lengths near 2**32 without allocating the mantissas.
+	const n = 1 << 32 / _W
+	for _, test := range []struct {
+		words int
+		top   Word
+		index int
+		bit   uint
+	}{
+		{n, 1 << (_W - 3), n/2 - 1, _W - 1},
+		{n, 1 << (_W - 2), n / 2, 0},
+		{n, 1 << (_W - 1), n / 2, 0},
+		{n + 1, 1, n / 2, 1},
+		{2 * n, 1 << (_W - 1), n, 0},
+	} {
+		if i, bit := sqrtStart(test.words, test.top); i != test.index || bit != test.bit {
+			t.Errorf("sqrtStart(%d, %#x) = (%d, %d); want (%d, %d)", test.words, test.top, i, bit, test.index, test.bit)
+		}
+	}
+}
+
 var cmpTests = []struct {
 	x, y nat
 	r    int

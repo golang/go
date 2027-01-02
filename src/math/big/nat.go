@@ -1090,6 +1090,15 @@ func (z nat) setBytes(buf []byte) nat {
 	return z.norm()
 }
 
+// sqrtStart returns the word index and bit offset of the initial estimate
+// 2**⌈bitLen(x)/2⌉ for a nonzero x with n words and leading word top.
+// The bit length of a scaled Float mantissa may overflow int on 32-bit systems.
+func sqrtStart(n int, top Word) (int, uint) {
+	b := uint64(n-1)*_W + uint64(bits.Len(uint(top)))
+	shift := (b + 1) / 2
+	return int(shift / _W), uint(shift % _W)
+}
+
 // sqrt sets z = ⌊√x⌋
 // The caller may pass stk == nil to request that sqrt obtain and release one itself.
 func (z nat) sqrt(stk *stack, x nat) nat {
@@ -1111,9 +1120,10 @@ func (z nat) sqrt(stk *stack, x nat) nat {
 	// If x is one less than a perfect square, the sequence oscillates between the correct z and z+1;
 	// otherwise it converges to the correct z and stays there.
 	var z1, z2 nat
-	z1 = z
-	z1 = z1.setUint64(1)
-	z1 = z1.lsh(z1, uint(x.bitLen()+1)/2) // must be ≥ √x
+	i, bit := sqrtStart(len(x), x[len(x)-1])
+	z1 = z.make(i + 1)
+	clear(z1[:i])
+	z1[i] = 1 << bit
 	for n := 0; ; n++ {
 		z2, _ = z2.div(stk, nil, x, z1)
 		z2 = z2.add(z2, z1)
