@@ -54,13 +54,14 @@ var List = []OSArch{
 	{"plan9", "arm"},
 	{"solaris", "amd64"},
 	{"wasip1", "wasm"},
+	{"wasip1", "wasm32"},
 	{"windows", "386"},
 	{"windows", "amd64"},
 	{"windows", "arm64"},
 }
 
 var distInfo = map[OSArch]osArchInfo{
-	{"aix", "ppc64"}:       {CgoSupported: true},
+	{"aix", "ppc64"}:       {CgoSupported: true, Broken: true},
 	{"android", "386"}:     {CgoSupported: true},
 	{"android", "amd64"}:   {CgoSupported: true},
 	{"android", "arm"}:     {CgoSupported: true},
@@ -106,6 +107,7 @@ var distInfo = map[OSArch]osArchInfo{
 	{"plan9", "arm"}:       {},
 	{"solaris", "amd64"}:   {CgoSupported: true},
 	{"wasip1", "wasm"}:     {},
+	{"wasip1", "wasm32"}:   {},
 	{"windows", "386"}:     {CgoSupported: true, FirstClass: true},
 	{"windows", "amd64"}:   {CgoSupported: true, FirstClass: true},
 	{"windows", "arm64"}:   {CgoSupported: true},

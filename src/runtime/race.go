@@ -15,7 +15,7 @@ import (
 
 func RaceRead(addr unsafe.Pointer)
 
-//go:linkname race_Read internal/race.Read
+//go:linknamestd race_Read internal/race.Read
 //go:nosplit
 func race_Read(addr unsafe.Pointer) {
 	RaceRead(addr)
@@ -23,7 +23,7 @@ func race_Read(addr unsafe.Pointer) {
 
 func RaceWrite(addr unsafe.Pointer)
 
-//go:linkname race_Write internal/race.Write
+//go:linknamestd race_Write internal/race.Write
 //go:nosplit
 func race_Write(addr unsafe.Pointer) {
 	RaceWrite(addr)
@@ -31,7 +31,7 @@ func race_Write(addr unsafe.Pointer) {
 
 func RaceReadRange(addr unsafe.Pointer, len int)
 
-//go:linkname race_ReadRange internal/race.ReadRange
+//go:linknamestd race_ReadRange internal/race.ReadRange
 //go:nosplit
 func race_ReadRange(addr unsafe.Pointer, len int) {
 	RaceReadRange(addr, len)
@@ -39,7 +39,7 @@ func race_ReadRange(addr unsafe.Pointer, len int) {
 
 func RaceWriteRange(addr unsafe.Pointer, len int)
 
-//go:linkname race_WriteRange internal/race.WriteRange
+//go:linknamestd race_WriteRange internal/race.WriteRange
 //go:nosplit
 func race_WriteRange(addr unsafe.Pointer, len int) {
 	RaceWriteRange(addr, len)
@@ -51,7 +51,7 @@ func RaceErrors() int {
 	return int(n)
 }
 
-//go:linkname race_Errors internal/race.Errors
+//go:linknamestd race_Errors internal/race.Errors
 //go:nosplit
 func race_Errors() int {
 	return RaceErrors()
@@ -71,7 +71,7 @@ func RaceAcquire(addr unsafe.Pointer) {
 	raceacquire(addr)
 }
 
-//go:linkname race_Acquire internal/race.Acquire
+//go:linknamestd race_Acquire internal/race.Acquire
 //go:nosplit
 func race_Acquire(addr unsafe.Pointer) {
 	RaceAcquire(addr)
@@ -88,7 +88,7 @@ func RaceRelease(addr unsafe.Pointer) {
 	racerelease(addr)
 }
 
-//go:linkname race_Release internal/race.Release
+//go:linknamestd race_Release internal/race.Release
 //go:nosplit
 func race_Release(addr unsafe.Pointer) {
 	RaceRelease(addr)
@@ -105,7 +105,7 @@ func RaceReleaseMerge(addr unsafe.Pointer) {
 	racereleasemerge(addr)
 }
 
-//go:linkname race_ReleaseMerge internal/race.ReleaseMerge
+//go:linknamestd race_ReleaseMerge internal/race.ReleaseMerge
 //go:nosplit
 func race_ReleaseMerge(addr unsafe.Pointer) {
 	RaceReleaseMerge(addr)
@@ -125,7 +125,7 @@ func RaceDisable() {
 	gp.raceignore++
 }
 
-//go:linkname race_Disable internal/race.Disable
+//go:linknamestd race_Disable internal/race.Disable
 //go:nosplit
 func race_Disable() {
 	RaceDisable()
@@ -142,7 +142,7 @@ func RaceEnable() {
 	}
 }
 
-//go:linkname race_Enable internal/race.Enable
+//go:linknamestd race_Enable internal/race.Enable
 //go:nosplit
 func race_Enable() {
 	RaceEnable()
@@ -168,7 +168,7 @@ func raceReadObjectPC(t *_type, addr unsafe.Pointer, callerpc, pc uintptr) {
 	}
 }
 
-//go:linkname race_ReadObjectPC internal/race.ReadObjectPC
+//go:linknamestd race_ReadObjectPC internal/race.ReadObjectPC
 func race_ReadObjectPC(t *abi.Type, addr unsafe.Pointer, callerpc, pc uintptr) {
 	raceReadObjectPC(t, addr, callerpc, pc)
 }
@@ -186,7 +186,7 @@ func raceWriteObjectPC(t *_type, addr unsafe.Pointer, callerpc, pc uintptr) {
 	}
 }
 
-//go:linkname race_WriteObjectPC internal/race.WriteObjectPC
+//go:linknamestd race_WriteObjectPC internal/race.WriteObjectPC
 func race_WriteObjectPC(t *abi.Type, addr unsafe.Pointer, callerpc, pc uintptr) {
 	raceWriteObjectPC(t, addr, callerpc, pc)
 }
@@ -197,12 +197,12 @@ func racereadpc(addr unsafe.Pointer, callpc, pc uintptr)
 //go:noescape
 func racewritepc(addr unsafe.Pointer, callpc, pc uintptr)
 
-//go:linkname race_ReadPC internal/race.ReadPC
+//go:linknamestd race_ReadPC internal/race.ReadPC
 func race_ReadPC(addr unsafe.Pointer, callerpc, pc uintptr) {
 	racereadpc(addr, callerpc, pc)
 }
 
-//go:linkname race_WritePC internal/race.WritePC
+//go:linknamestd race_WritePC internal/race.WritePC
 func race_WritePC(addr unsafe.Pointer, callerpc, pc uintptr) {
 	racewritepc(addr, callerpc, pc)
 }
@@ -506,10 +506,6 @@ func racefini() {
 	// Tell the scheduler we entering external code.
 	entersyscall()
 
-	// We're entering external code that may call ExitProcess on
-	// Windows.
-	osPreemptExtEnter(getg().m)
-
 	racecall(&__tsan_fini, 0, 0, 0, 0)
 }
 
@@ -681,101 +677,101 @@ func racefingo() {
 // implemented in assembly in this package but declared in another
 // package.
 
-//go:linkname abigen_sync_atomic_LoadInt32 sync/atomic.LoadInt32
+//go:linknamestd abigen_sync_atomic_LoadInt32 sync/atomic.LoadInt32
 func abigen_sync_atomic_LoadInt32(addr *int32) (val int32)
 
-//go:linkname abigen_sync_atomic_LoadInt64 sync/atomic.LoadInt64
+//go:linknamestd abigen_sync_atomic_LoadInt64 sync/atomic.LoadInt64
 func abigen_sync_atomic_LoadInt64(addr *int64) (val int64)
 
-//go:linkname abigen_sync_atomic_LoadUint32 sync/atomic.LoadUint32
+//go:linknamestd abigen_sync_atomic_LoadUint32 sync/atomic.LoadUint32
 func abigen_sync_atomic_LoadUint32(addr *uint32) (val uint32)
 
-//go:linkname abigen_sync_atomic_LoadUint64 sync/atomic.LoadUint64
+//go:linknamestd abigen_sync_atomic_LoadUint64 sync/atomic.LoadUint64
 func abigen_sync_atomic_LoadUint64(addr *uint64) (val uint64)
 
-//go:linkname abigen_sync_atomic_LoadUintptr sync/atomic.LoadUintptr
+//go:linknamestd abigen_sync_atomic_LoadUintptr sync/atomic.LoadUintptr
 func abigen_sync_atomic_LoadUintptr(addr *uintptr) (val uintptr)
 
-//go:linkname abigen_sync_atomic_LoadPointer sync/atomic.LoadPointer
+//go:linknamestd abigen_sync_atomic_LoadPointer sync/atomic.LoadPointer
 func abigen_sync_atomic_LoadPointer(addr *unsafe.Pointer) (val unsafe.Pointer)
 
-//go:linkname abigen_sync_atomic_StoreInt32 sync/atomic.StoreInt32
+//go:linknamestd abigen_sync_atomic_StoreInt32 sync/atomic.StoreInt32
 func abigen_sync_atomic_StoreInt32(addr *int32, val int32)
 
-//go:linkname abigen_sync_atomic_StoreInt64 sync/atomic.StoreInt64
+//go:linknamestd abigen_sync_atomic_StoreInt64 sync/atomic.StoreInt64
 func abigen_sync_atomic_StoreInt64(addr *int64, val int64)
 
-//go:linkname abigen_sync_atomic_StoreUint32 sync/atomic.StoreUint32
+//go:linknamestd abigen_sync_atomic_StoreUint32 sync/atomic.StoreUint32
 func abigen_sync_atomic_StoreUint32(addr *uint32, val uint32)
 
-//go:linkname abigen_sync_atomic_StoreUint64 sync/atomic.StoreUint64
+//go:linknamestd abigen_sync_atomic_StoreUint64 sync/atomic.StoreUint64
 func abigen_sync_atomic_StoreUint64(addr *uint64, val uint64)
 
-//go:linkname abigen_sync_atomic_SwapInt32 sync/atomic.SwapInt32
+//go:linknamestd abigen_sync_atomic_SwapInt32 sync/atomic.SwapInt32
 func abigen_sync_atomic_SwapInt32(addr *int32, new int32) (old int32)
 
-//go:linkname abigen_sync_atomic_SwapInt64 sync/atomic.SwapInt64
+//go:linknamestd abigen_sync_atomic_SwapInt64 sync/atomic.SwapInt64
 func abigen_sync_atomic_SwapInt64(addr *int64, new int64) (old int64)
 
-//go:linkname abigen_sync_atomic_SwapUint32 sync/atomic.SwapUint32
+//go:linknamestd abigen_sync_atomic_SwapUint32 sync/atomic.SwapUint32
 func abigen_sync_atomic_SwapUint32(addr *uint32, new uint32) (old uint32)
 
-//go:linkname abigen_sync_atomic_SwapUint64 sync/atomic.SwapUint64
+//go:linknamestd abigen_sync_atomic_SwapUint64 sync/atomic.SwapUint64
 func abigen_sync_atomic_SwapUint64(addr *uint64, new uint64) (old uint64)
 
-//go:linkname abigen_sync_atomic_AddInt32 sync/atomic.AddInt32
+//go:linknamestd abigen_sync_atomic_AddInt32 sync/atomic.AddInt32
 func abigen_sync_atomic_AddInt32(addr *int32, delta int32) (new int32)
 
-//go:linkname abigen_sync_atomic_AddUint32 sync/atomic.AddUint32
+//go:linknamestd abigen_sync_atomic_AddUint32 sync/atomic.AddUint32
 func abigen_sync_atomic_AddUint32(addr *uint32, delta uint32) (new uint32)
 
-//go:linkname abigen_sync_atomic_AddInt64 sync/atomic.AddInt64
+//go:linknamestd abigen_sync_atomic_AddInt64 sync/atomic.AddInt64
 func abigen_sync_atomic_AddInt64(addr *int64, delta int64) (new int64)
 
-//go:linkname abigen_sync_atomic_AddUint64 sync/atomic.AddUint64
+//go:linknamestd abigen_sync_atomic_AddUint64 sync/atomic.AddUint64
 func abigen_sync_atomic_AddUint64(addr *uint64, delta uint64) (new uint64)
 
-//go:linkname abigen_sync_atomic_AddUintptr sync/atomic.AddUintptr
+//go:linknamestd abigen_sync_atomic_AddUintptr sync/atomic.AddUintptr
 func abigen_sync_atomic_AddUintptr(addr *uintptr, delta uintptr) (new uintptr)
 
-//go:linkname abigen_sync_atomic_AndInt32 sync/atomic.AndInt32
+//go:linknamestd abigen_sync_atomic_AndInt32 sync/atomic.AndInt32
 func abigen_sync_atomic_AndInt32(addr *int32, mask int32) (old int32)
 
-//go:linkname abigen_sync_atomic_AndUint32 sync/atomic.AndUint32
+//go:linknamestd abigen_sync_atomic_AndUint32 sync/atomic.AndUint32
 func abigen_sync_atomic_AndUint32(addr *uint32, mask uint32) (old uint32)
 
-//go:linkname abigen_sync_atomic_AndInt64 sync/atomic.AndInt64
+//go:linknamestd abigen_sync_atomic_AndInt64 sync/atomic.AndInt64
 func abigen_sync_atomic_AndInt64(addr *int64, mask int64) (old int64)
 
-//go:linkname abigen_sync_atomic_AndUint64 sync/atomic.AndUint64
+//go:linknamestd abigen_sync_atomic_AndUint64 sync/atomic.AndUint64
 func abigen_sync_atomic_AndUint64(addr *uint64, mask uint64) (old uint64)
 
-//go:linkname abigen_sync_atomic_AndUintptr sync/atomic.AndUintptr
+//go:linknamestd abigen_sync_atomic_AndUintptr sync/atomic.AndUintptr
 func abigen_sync_atomic_AndUintptr(addr *uintptr, mask uintptr) (old uintptr)
 
-//go:linkname abigen_sync_atomic_OrInt32 sync/atomic.OrInt32
+//go:linknamestd abigen_sync_atomic_OrInt32 sync/atomic.OrInt32
 func abigen_sync_atomic_OrInt32(addr *int32, mask int32) (old int32)
 
-//go:linkname abigen_sync_atomic_OrUint32 sync/atomic.OrUint32
+//go:linknamestd abigen_sync_atomic_OrUint32 sync/atomic.OrUint32
 func abigen_sync_atomic_OrUint32(addr *uint32, mask uint32) (old uint32)
 
-//go:linkname abigen_sync_atomic_OrInt64 sync/atomic.OrInt64
+//go:linknamestd abigen_sync_atomic_OrInt64 sync/atomic.OrInt64
 func abigen_sync_atomic_OrInt64(addr *int64, mask int64) (old int64)
 
-//go:linkname abigen_sync_atomic_OrUint64 sync/atomic.OrUint64
+//go:linknamestd abigen_sync_atomic_OrUint64 sync/atomic.OrUint64
 func abigen_sync_atomic_OrUint64(addr *uint64, mask uint64) (old uint64)
 
-//go:linkname abigen_sync_atomic_OrUintptr sync/atomic.OrUintptr
+//go:linknamestd abigen_sync_atomic_OrUintptr sync/atomic.OrUintptr
 func abigen_sync_atomic_OrUintptr(addr *uintptr, mask uintptr) (old uintptr)
 
-//go:linkname abigen_sync_atomic_CompareAndSwapInt32 sync/atomic.CompareAndSwapInt32
+//go:linknamestd abigen_sync_atomic_CompareAndSwapInt32 sync/atomic.CompareAndSwapInt32
 func abigen_sync_atomic_CompareAndSwapInt32(addr *int32, old, new int32) (swapped bool)
 
-//go:linkname abigen_sync_atomic_CompareAndSwapInt64 sync/atomic.CompareAndSwapInt64
+//go:linknamestd abigen_sync_atomic_CompareAndSwapInt64 sync/atomic.CompareAndSwapInt64
 func abigen_sync_atomic_CompareAndSwapInt64(addr *int64, old, new int64) (swapped bool)
 
-//go:linkname abigen_sync_atomic_CompareAndSwapUint32 sync/atomic.CompareAndSwapUint32
+//go:linknamestd abigen_sync_atomic_CompareAndSwapUint32 sync/atomic.CompareAndSwapUint32
 func abigen_sync_atomic_CompareAndSwapUint32(addr *uint32, old, new uint32) (swapped bool)
 
-//go:linkname abigen_sync_atomic_CompareAndSwapUint64 sync/atomic.CompareAndSwapUint64
+//go:linknamestd abigen_sync_atomic_CompareAndSwapUint64 sync/atomic.CompareAndSwapUint64
 func abigen_sync_atomic_CompareAndSwapUint64(addr *uint64, old, new uint64) (swapped bool)

@@ -12,8 +12,8 @@ import (
 
 const Enabled = true
 
-//go:linkname Read runtime.asanread
+//go:linknamestd Read runtime.asanread
 func Read(addr unsafe.Pointer, len uintptr)
 
-//go:linkname Write runtime.asanwrite
+//go:linknamestd Write runtime.asanwrite
 func Write(addr unsafe.Pointer, len uintptr)

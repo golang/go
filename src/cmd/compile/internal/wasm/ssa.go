@@ -16,6 +16,8 @@ import (
 	"cmd/compile/internal/types"
 	"cmd/internal/obj"
 	"cmd/internal/obj/wasm"
+	"internal/abi"
+	"internal/buildcfg"
 )
 
 /*
@@ -50,8 +52,10 @@ import (
    are call sites.
 
    Sometimes we encode the function ID and block ID separately. When
-   recorded together as a single integer, we use the value 1<<63+F<<16+B.
-   (We also set the highest bit so a PC is distinct from a data address.)
+   recorded together as a single integer, wasm uses 1<<63+F<<16+B.
+   wasm32 instead uses a dense 32-bit logical PC token and carries F in
+   the high word of its 8-byte continuation slot. It recovers B by
+   subtracting the function entry PC from the logical PC.
 
    Threads:
 
@@ -133,7 +137,11 @@ import (
 */
 
 func Init(arch *ssagen.ArchInfo) {
-	arch.LinkArch = &wasm.Linkwasm
+	if buildcfg.GOARCH == "wasm32" {
+		arch.LinkArch = &wasm.Linkwasm32
+	} else {
+		arch.LinkArch = &wasm.Linkwasm
+	}
 	arch.REGSP = wasm.REG_SP
 	arch.MAXWIDTH = 1 << 50
 
@@ -141,6 +149,7 @@ func Init(arch *ssagen.ArchInfo) {
 	arch.Ginsnop = ginsnop
 
 	arch.SSAMarkMoves = ssaMarkMoves
+	arch.SSAGenBlockStart = ssaGenBlockStart
 	arch.SSAGenValue = ssaGenValue
 	arch.SSAGenBlock = ssaGenBlock
 }
@@ -149,14 +158,20 @@ func zeroRange(pp *objw.Progs, p *obj.Prog, off, cnt int64, state *uint32) *obj.
 	if cnt == 0 {
 		return p
 	}
-	if cnt%8 != 0 {
+	if cnt%int64(types.PtrSize) != 0 {
 		base.Fatalf("zerorange count not a multiple of widthptr %d", cnt)
 	}
 
-	for i := int64(0); i < cnt; i += 8 {
+	i := int64(0)
+	for ; i+8 <= cnt; i += 8 {
 		p = pp.Append(p, wasm.AGet, obj.TYPE_REG, wasm.REG_SP, 0, 0, 0, 0)
 		p = pp.Append(p, wasm.AI64Const, obj.TYPE_CONST, 0, 0, 0, 0, 0)
 		p = pp.Append(p, wasm.AI64Store, 0, 0, 0, obj.TYPE_CONST, 0, off+i)
+	}
+	if i < cnt {
+		p = pp.Append(p, wasm.AGet, obj.TYPE_REG, wasm.REG_SP, 0, 0, 0, 0)
+		p = pp.Append(p, wasm.AI32Const, obj.TYPE_CONST, 0, 0, 0, 0, 0)
+		p = pp.Append(p, wasm.AI32Store, 0, 0, 0, obj.TYPE_CONST, 0, off+i)
 	}
 
 	return p
@@ -169,7 +184,27 @@ func ginsnop(pp *objw.Progs) *obj.Prog {
 func ssaMarkMoves(s *ssagen.State, b *ssa.Block) {
 }
 
+func ssaGenBlockStart(s *ssagen.State, b *ssa.Block) {
+	if ws := b.Func.WasmStructure; ws != nil && b == b.Func.Blocks[0] && len(ws.Prologue) > 0 {
+		genStructured(s, b, ws.Prologue)
+		// The prologue does not advance the PC, and it hides the first
+		// body instruction from genssa's inlined-entry check (issue 58300).
+		// Advance the PC with a NOP at the function's own position so PC 0
+		// does not take an inlined callee's position.
+		p := s.Prog(obj.ANOP)
+		p.Pos = s.FuncInfo().Text.Pos.WithNotStmt()
+	}
+}
+
 func ssaGenBlock(s *ssagen.State, b, next *ssa.Block) {
+	if ws := b.Func.WasmStructure; ws != nil {
+		genStructuredBlock(s, b, ws)
+		if s.OnWasmStackSkipped != 0 {
+			panic("wasm: bad stack")
+		}
+		return
+	}
+
 	switch b.Kind {
 	case block.BlockPlain, block.BlockDefer:
 		if next != b.Succs[0].Block() {
@@ -226,8 +261,18 @@ func ssaGenValue(s *ssagen.State, v *ssa.Value) {
 			// deferreturn calls using the address in
 			// _func.deferreturn. Hence, the call to
 			// deferreturn must itself be a resumption
-			// point so it gets a target PC.
-			s.Prog(wasm.ARESUMEPOINT)
+			// point so it gets a target PC. Under structured
+			// control flow, nothing jumps to it (a recovered
+			// panic runs a copy of the exit sequence instead),
+			// and a resume point cannot be inside a block.
+			// Emit a NOP so the call still gets its own
+			// non-zero PC for _func.deferreturn, which
+			// runtime.recovery requires.
+			if v.Block.Func.WasmStructure != nil {
+				s.Prog(obj.ANOP)
+			} else {
+				s.Prog(wasm.ARESUMEPOINT)
+			}
 		}
 		if v.Op == ssaop.OpWasmLoweredClosureCall {
 			getValue64(s, v.Args[1])
@@ -251,6 +296,26 @@ func ssaGenValue(s *ssagen.State, v *ssa.Value) {
 			}
 		}
 
+	case ssaop.OpWasmLoweredPanicExtend:
+		// Pass the high word, low word, and bound in stack slots that
+		// runtime.panicExtend copies to registers 0, 1, and 2 of the
+		// save area consumed by runtime.panicBounds32X.
+		for i, arg := range v.Args[:3] {
+			getReg(s, wasm.REG_SP)
+			getValue32(s, arg)
+			p := s.Prog(wasm.AI32Store)
+			p.To = obj.Addr{Type: obj.TYPE_CONST, Offset: int64(i * 4)}
+		}
+		s.UseArgs(3 * 4)
+		code, signed := ssa.BoundsKind(v.AuxInt).Code()
+		const hiReg, loReg, boundReg = 0, 1, 2
+		c := abi.BoundsEncode(code, signed, true, true, hiReg<<2|loReg, boundReg)
+		p := s.Prog(obj.APCDATA)
+		p.From.SetConst(abi.PCDATA_PanicBounds)
+		p.To.SetConst(int64(c))
+		p = s.Prog(obj.ACALL)
+		p.To = obj.Addr{Type: obj.TYPE_MEM, Name: obj.NAME_EXTERN, Sym: ir.Syms.PanicExtend}
+
 	case ssaop.OpWasmLoweredMove:
 		getValue32(s, v.Args[0])
 		getValue32(s, v.Args[1])
@@ -264,8 +329,13 @@ func ssaGenValue(s *ssagen.State, v *ssa.Value) {
 		s.Prog(wasm.AMemoryFill)
 
 	case ssaop.OpWasmLoweredNilCheck:
-		getValue64(s, v.Args[0])
-		s.Prog(wasm.AI64Eqz)
+		if types.PtrSize == 4 {
+			getValue32(s, v.Args[0])
+			s.Prog(wasm.AI32Eqz)
+		} else {
+			getValue64(s, v.Args[0])
+			s.Prog(wasm.AI64Eqz)
+		}
 		s.Prog(wasm.AIf)
 		p := s.Prog(wasm.ACALLNORESUME)
 		p.To = obj.Addr{Type: obj.TYPE_MEM, Name: obj.NAME_EXTERN, Sym: ir.Syms.SigPanic}
@@ -284,12 +354,26 @@ func ssaGenValue(s *ssagen.State, v *ssa.Value) {
 		setReg(s, v.Reg0()) // move result from wasm stack to register local
 
 	case ssaop.OpWasmI64Store8, ssaop.OpWasmI64Store16, ssaop.OpWasmI64Store32, ssaop.OpWasmI64Store, ssaop.OpWasmF32Store, ssaop.OpWasmF64Store:
+		if to, ok := stackAddr(s, v.Args[0], v.AuxInt); ok {
+			getReg(s, wasm.REG_SP)
+			getValue64(s, v.Args[1])
+			p := s.Prog(v.Op.Asm())
+			p.To = to
+			break
+		}
 		getValue32(s, v.Args[0])
 		getValue64(s, v.Args[1])
 		p := s.Prog(v.Op.Asm())
 		p.To = obj.Addr{Type: obj.TYPE_CONST, Offset: v.AuxInt}
 
 	case ssaop.OpWasmV128Store:
+		if to, ok := stackAddr(s, v.Args[0], v.AuxInt); ok {
+			getReg(s, wasm.REG_SP)
+			getValue128(s, v.Args[1])
+			p := s.Prog(v.Op.Asm())
+			p.To = to
+			break
+		}
 		getValue32(s, v.Args[0])
 		getValue128(s, v.Args[1])
 		p := s.Prog(v.Op.Asm())
@@ -332,7 +416,12 @@ func ssaGenValueOnStack(s *ssagen.State, v *ssa.Value, extend bool) {
 		getReg(s, wasm.REG_CTXT)
 
 	case ssaop.OpWasmLoweredGetCallerPC:
-		p := s.Prog(wasm.AI64Load)
+		load := wasm.AI64Load
+		if types.PtrSize == 4 {
+			// The high word of a wasm32 continuation is a function handle.
+			load = wasm.AI64Load32U
+		}
+		p := s.Prog(load)
 		// Caller PC is stored 8 bytes below first parameter.
 		p.From = obj.Addr{
 			Type:   obj.TYPE_MEM,
@@ -400,6 +489,11 @@ func ssaGenValueOnStack(s *ssagen.State, v *ssa.Value, extend bool) {
 
 	case ssaop.OpWasmI64Load8U, ssaop.OpWasmI64Load8S, ssaop.OpWasmI64Load16U, ssaop.OpWasmI64Load16S,
 		ssaop.OpWasmI64Load32U, ssaop.OpWasmI64Load32S, ssaop.OpWasmI64Load, ssaop.OpWasmF32Load, ssaop.OpWasmF64Load, ssaop.OpWasmV128Load:
+		if from, ok := stackAddr(s, v.Args[0], v.AuxInt); ok {
+			p := s.Prog(v.Op.Asm())
+			p.From = from
+			break
+		}
 		getValue32(s, v.Args[0])
 		p := s.Prog(v.Op.Asm())
 		p.From = obj.Addr{Type: obj.TYPE_CONST, Offset: v.AuxInt}
@@ -422,8 +516,8 @@ func ssaGenValueOnStack(s *ssagen.State, v *ssa.Value, extend bool) {
 		}
 
 	case ssaop.OpWasmI64Add, ssaop.OpWasmI64Sub, ssaop.OpWasmI64Mul, ssaop.OpWasmI64DivU, ssaop.OpWasmI64RemS, ssaop.OpWasmI64RemU, ssaop.OpWasmI64And, ssaop.OpWasmI64Or, ssaop.OpWasmI64Xor, ssaop.OpWasmI64Shl, ssaop.OpWasmI64ShrS, ssaop.OpWasmI64ShrU, ssaop.OpWasmI64Rotl,
-		ssaop.OpWasmF32Add, ssaop.OpWasmF32Sub, ssaop.OpWasmF32Mul, ssaop.OpWasmF32Div, ssaop.OpWasmF32Copysign,
-		ssaop.OpWasmF64Add, ssaop.OpWasmF64Sub, ssaop.OpWasmF64Mul, ssaop.OpWasmF64Div, ssaop.OpWasmF64Copysign:
+		ssaop.OpWasmF32Add, ssaop.OpWasmF32Sub, ssaop.OpWasmF32Mul, ssaop.OpWasmF32Div, ssaop.OpWasmF32Min, ssaop.OpWasmF32Max, ssaop.OpWasmF32Copysign,
+		ssaop.OpWasmF64Add, ssaop.OpWasmF64Sub, ssaop.OpWasmF64Mul, ssaop.OpWasmF64Div, ssaop.OpWasmF64Min, ssaop.OpWasmF64Max, ssaop.OpWasmF64Copysign:
 		getValue64(s, v.Args[0])
 		getValue64(s, v.Args[1])
 		s.Prog(v.Op.Asm())
@@ -505,6 +599,18 @@ func isAlready32(v *ssa.Value) bool {
 	default:
 		return false
 	}
+}
+
+// stackAddr returns the operand of a load or store at v+off and true,
+// or false if v is not an offset from SP whose generation was delayed.
+func stackAddr(s *ssagen.State, v *ssa.Value, off int64) (obj.Addr, bool) {
+	if !v.OnWasmStack || v.Op != ssaop.OpWasmLoweredAddr || v.Args[0].Op != ssaop.OpSP {
+		return obj.Addr{}, false
+	}
+	s.OnWasmStackSkipped--
+	a := obj.Addr{Type: obj.TYPE_MEM, Reg: wasm.REG_SP}
+	ssagen.AddAux2(&a, v, v.AuxInt+off)
+	return a, true
 }
 
 func getValue32(s *ssagen.State, v *ssa.Value) {

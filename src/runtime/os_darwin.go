@@ -6,6 +6,7 @@ package runtime
 
 import (
 	"internal/abi"
+	"internal/goexperiment"
 	"internal/stringslite"
 	"unsafe"
 )
@@ -164,12 +165,12 @@ func sysctlbynameBytes(name, out []byte) int32 {
 	return ret
 }
 
-//go:linkname internal_cpu_sysctlbynameInt32 internal/cpu.sysctlbynameInt32
+//go:linknamestd internal_cpu_sysctlbynameInt32 internal/cpu.sysctlbynameInt32
 func internal_cpu_sysctlbynameInt32(name []byte) (int32, int32) {
 	return sysctlbynameInt32(name)
 }
 
-//go:linkname internal_cpu_sysctlbynameBytes internal/cpu.sysctlbynameBytes
+//go:linknamestd internal_cpu_sysctlbynameBytes internal/cpu.sysctlbynameBytes
 func internal_cpu_sysctlbynameBytes(name, out []byte) int32 {
 	return sysctlbynameBytes(name, out)
 }
@@ -402,7 +403,7 @@ func setsig(i uint32, fn uintptr) {
 	}
 	sa.sa_mask = ^uint32(0)
 	if fn == abi.FuncPCABIInternal(sighandler) { // abi.FuncPCABIInternal(sighandler) matches the callers in signal_unix.go
-		if iscgo {
+		if iscgo && (!goexperiment.RuntimeCgoPurego || _cgo_callers != nil) {
 			fn = abi.FuncPCABI0(cgoSigtramp)
 		} else {
 			fn = abi.FuncPCABI0(sigtramp)
@@ -471,7 +472,7 @@ func validSIGPROF(mp *m, c *sigctxt) bool {
 	return true
 }
 
-//go:linkname executablePath os.executablePath
+//go:linknamestd executablePath os.executablePath
 var executablePath string
 
 func sysargs(argc int32, argv **byte) {

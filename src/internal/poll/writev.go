@@ -37,6 +37,7 @@ func (fd *FD) Writev(v *[][]byte) (int64, error) {
 
 	var n int64
 	var err error
+	var try int
 	for len(*v) > 0 {
 		iovecs = iovecs[:0]
 		for _, chunk := range *v {
@@ -75,7 +76,8 @@ func (fd *FD) Writev(v *[][]byte) (int64, error) {
 				continue
 			}
 			if err == syscall.EAGAIN {
-				if err = fd.pd.waitWrite(fd.isFile); err == nil {
+				if err = fd.waitWrite(try); err == nil {
+					try++
 					continue
 				}
 			}

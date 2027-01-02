@@ -20,7 +20,7 @@ import (
 // registerLoadFromEmbeddedTZData is called by the time/tzdata package,
 // if it is imported.
 //
-//go:linkname registerLoadFromEmbeddedTZData
+//go:linknamestd registerLoadFromEmbeddedTZData
 func registerLoadFromEmbeddedTZData(f func(string) (string, error)) {
 	loadFromEmbeddedTZData = f
 }

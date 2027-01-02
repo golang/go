@@ -218,7 +218,7 @@ func div7_int16u(i int16) int16 {
 	// 386: -"SUBL"
 	// arm64: "MOVD [$]37450,"
 	// arm64: "MULW"
-	// arm64: "UBFX [$]18, R[0-9]+, [$]14,"
+	// arm64: "LSR [$]18,"
 	// arm64: -"SUB"
 	// wasm: "I64Const [$]37450"
 	// wasm: -"I64Sub"
@@ -264,7 +264,7 @@ func div7_uint8(i uint8) uint8 {
 	// 386: "SHRL [$]11,"
 	// arm64: "MOVD [$]293,"
 	// arm64: "MULW"
-	// arm64: "UBFX [$]11, R[0-9]+, [$]21,"
+	// arm64: "LSR [$]11,"
 	// wasm: "I64Const [$]293"
 	return i / 7
 }
@@ -969,7 +969,7 @@ func div_divis6_uint8(i uint8) (uint8, bool) {
 	// 386: -"RO[RL]"
 	// arm64: "MOVD [$]342,"
 	// arm64: "MULW"
-	// arm64: "UBFX [$]11, R[0-9]+, [$]21,"
+	// arm64: "LSR [$]11,"
 	// arm64: "CSET EQ"
 	// arm64: -"RO[RL]"
 	return i / 6, i%6 == 0
@@ -982,7 +982,7 @@ func div_ndivis6_uint8(i uint8) (uint8, bool) {
 	// 386: -"RO[RL]"
 	// arm64: "MOVD [$]342,"
 	// arm64: "MULW"
-	// arm64: "UBFX [$]11, R[0-9]+, [$]21,"
+	// arm64: "LSR [$]11,"
 	// arm64: "CSET NE"
 	// arm64: -"RO[RL]"
 	return i / 6, i%6 != 0

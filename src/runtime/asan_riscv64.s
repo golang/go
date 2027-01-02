@@ -90,6 +90,7 @@ TEXT	asancall<>(SB), NOSPLIT, $0-0
 	MOV	(g_sched+gobuf_sp)(X22), X2
 
 call:
+	AND	$~15, X2	// Align SP to 16 bytes per C ABI
 	JALR	RA, X14
 	MOV	X8, X2
 	RET

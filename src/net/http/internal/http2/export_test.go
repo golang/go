@@ -101,9 +101,7 @@ func (sc *serverConn) TestStreamState(id uint32) streamState {
 // TestServeParked reports whether the connection's serve goroutine has
 // exited because the connection is idle. See serverConn.serveLoop.
 func (sc *serverConn) TestServeParked() bool {
-	sc.parkMu.Lock()
-	defer sc.parkMu.Unlock()
-	return sc.parked
+	return sc.parkState.Load()&parkedBit != 0
 }
 
 func (sc *serverConn) StartGracefulShutdown() { sc.startGracefulShutdown() }
@@ -116,8 +114,8 @@ func (sc *serverConn) TestFramerMaxHeaderStringLen() int {
 	return sc.framer.maxHeaderStringLen()
 }
 
-func (t *Transport) TestNewClientConn(c net.Conn, singleUse bool, internalStateHook func()) (*ClientConn, error) {
-	return t.newClientConn(c, singleUse, internalStateHook)
+func (t *Transport) TestNewClientConn(c net.Conn, internalStateHook func() error) (*ClientConn, error) {
+	return t.newClientConn(c, internalStateHook)
 }
 
 func (t *Transport) TestSetNewClientConnHook(f func(*ClientConn)) {
@@ -128,6 +126,11 @@ func (t *Transport) TestSetNewClientConnHook(f func(*ClientConn)) {
 
 func (cc *ClientConn) TestNetConn() net.Conn     { return cc.tconn }
 func (cc *ClientConn) TestSetNetConn(c net.Conn) { cc.tconn = c }
+func (cc *ClientConn) TestSetNextStreamID(id uint32) {
+	cc.mu.Lock()
+	defer cc.mu.Unlock()
+	cc.nextStreamID = id
+}
 
 func (cc *ClientConn) TestRoundTrip(req *ClientRequest, f func(stremaID uint32)) (*ClientResponse, error) {
 	return cc.roundTrip(req, func(cs *clientStream) {

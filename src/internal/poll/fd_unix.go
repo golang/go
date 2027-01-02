@@ -10,8 +10,10 @@ import (
 	"internal/strconv"
 	"internal/syscall/unix"
 	"io"
+	"runtime"
 	"sync/atomic"
 	"syscall"
+	"time"
 )
 
 // FD is a file descriptor. The net and os packages use this type as a
@@ -45,6 +47,10 @@ type FD struct {
 
 	// Whether this is a file rather than a network socket.
 	isFile bool
+
+	// Whether this is a socket that had no local port when net.FileConn
+	// or net.FilePacketConn wrapped it. See waitWrite.
+	Unbound bool
 }
 
 // Init initializes the FD. The Sysfd field should already be set.
@@ -299,12 +305,12 @@ func (fd *FD) ReadMsg(p []byte, oob []byte, flags int) (int, int, int, syscall.S
 			if err == syscall.EINTR {
 				continue
 			}
-			// TODO(dfc) should n and oobn be set to 0
 			if err == syscall.EAGAIN && fd.pd.pollable() {
 				if err = fd.pd.waitRead(fd.isFile); err == nil {
 					continue
 				}
 			}
+			n = 0
 		}
 		err = fd.eofError(n, err)
 		return n, oobn, sysflags, sa, err
@@ -326,12 +332,12 @@ func (fd *FD) ReadMsgInet4(p []byte, oob []byte, flags int, sa4 *syscall.Sockadd
 			if err == syscall.EINTR {
 				continue
 			}
-			// TODO(dfc) should n and oobn be set to 0
 			if err == syscall.EAGAIN && fd.pd.pollable() {
 				if err = fd.pd.waitRead(fd.isFile); err == nil {
 					continue
 				}
 			}
+			n = 0
 		}
 		err = fd.eofError(n, err)
 		return n, oobn, sysflags, err
@@ -353,12 +359,12 @@ func (fd *FD) ReadMsgInet6(p []byte, oob []byte, flags int, sa6 *syscall.Sockadd
 			if err == syscall.EINTR {
 				continue
 			}
-			// TODO(dfc) should n and oobn be set to 0
 			if err == syscall.EAGAIN && fd.pd.pollable() {
 				if err = fd.pd.waitRead(fd.isFile); err == nil {
 					continue
 				}
 			}
+			n = 0
 		}
 		err = fd.eofError(n, err)
 		return n, oobn, sysflags, err
@@ -374,7 +380,7 @@ func (fd *FD) Write(p []byte) (int, error) {
 	if err := fd.pd.prepareWrite(fd.isFile); err != nil {
 		return 0, err
 	}
-	var nn int
+	var nn, try int
 	for {
 		max := len(p)
 		if fd.IsStream && max-nn > maxRW {
@@ -396,7 +402,8 @@ func (fd *FD) Write(p []byte) (int, error) {
 			return nn, err
 		}
 		if err == syscall.EAGAIN && fd.pd.pollable() {
-			if err = fd.pd.waitWrite(fd.isFile); err == nil {
+			if err = fd.waitWrite(try); err == nil {
+				try++
 				continue
 			}
 		}
@@ -452,13 +459,15 @@ func (fd *FD) WriteToInet4(p []byte, sa *syscall.SockaddrInet4) (int, error) {
 	if err := fd.pd.prepareWrite(fd.isFile); err != nil {
 		return 0, err
 	}
+	var try int
 	for {
 		err := unix.SendtoInet4(fd.Sysfd, p, 0, sa)
 		if err == syscall.EINTR {
 			continue
 		}
 		if err == syscall.EAGAIN && fd.pd.pollable() {
-			if err = fd.pd.waitWrite(fd.isFile); err == nil {
+			if err = fd.waitWrite(try); err == nil {
+				try++
 				continue
 			}
 		}
@@ -478,13 +487,15 @@ func (fd *FD) WriteToInet6(p []byte, sa *syscall.SockaddrInet6) (int, error) {
 	if err := fd.pd.prepareWrite(fd.isFile); err != nil {
 		return 0, err
 	}
+	var try int
 	for {
 		err := unix.SendtoInet6(fd.Sysfd, p, 0, sa)
 		if err == syscall.EINTR {
 			continue
 		}
 		if err == syscall.EAGAIN && fd.pd.pollable() {
-			if err = fd.pd.waitWrite(fd.isFile); err == nil {
+			if err = fd.waitWrite(try); err == nil {
+				try++
 				continue
 			}
 		}
@@ -504,13 +515,15 @@ func (fd *FD) WriteTo(p []byte, sa syscall.Sockaddr) (int, error) {
 	if err := fd.pd.prepareWrite(fd.isFile); err != nil {
 		return 0, err
 	}
+	var try int
 	for {
 		err := syscall.Sendto(fd.Sysfd, p, 0, sa)
 		if err == syscall.EINTR {
 			continue
 		}
 		if err == syscall.EAGAIN && fd.pd.pollable() {
-			if err = fd.pd.waitWrite(fd.isFile); err == nil {
+			if err = fd.waitWrite(try); err == nil {
+				try++
 				continue
 			}
 		}
@@ -530,13 +543,15 @@ func (fd *FD) WriteMsg(p []byte, oob []byte, sa syscall.Sockaddr) (int, int, err
 	if err := fd.pd.prepareWrite(fd.isFile); err != nil {
 		return 0, 0, err
 	}
+	var try int
 	for {
 		n, err := syscall.SendmsgN(fd.Sysfd, p, oob, sa, 0)
 		if err == syscall.EINTR {
 			continue
 		}
 		if err == syscall.EAGAIN && fd.pd.pollable() {
-			if err = fd.pd.waitWrite(fd.isFile); err == nil {
+			if err = fd.waitWrite(try); err == nil {
+				try++
 				continue
 			}
 		}
@@ -556,13 +571,15 @@ func (fd *FD) WriteMsgInet4(p []byte, oob []byte, sa *syscall.SockaddrInet4) (in
 	if err := fd.pd.prepareWrite(fd.isFile); err != nil {
 		return 0, 0, err
 	}
+	var try int
 	for {
 		n, err := unix.SendmsgNInet4(fd.Sysfd, p, oob, sa, 0)
 		if err == syscall.EINTR {
 			continue
 		}
 		if err == syscall.EAGAIN && fd.pd.pollable() {
-			if err = fd.pd.waitWrite(fd.isFile); err == nil {
+			if err = fd.waitWrite(try); err == nil {
+				try++
 				continue
 			}
 		}
@@ -582,13 +599,15 @@ func (fd *FD) WriteMsgInet6(p []byte, oob []byte, sa *syscall.SockaddrInet6) (in
 	if err := fd.pd.prepareWrite(fd.isFile); err != nil {
 		return 0, 0, err
 	}
+	var try int
 	for {
 		n, err := unix.SendmsgNInet6(fd.Sysfd, p, oob, sa, 0)
 		if err == syscall.EINTR {
 			continue
 		}
 		if err == syscall.EAGAIN && fd.pd.pollable() {
-			if err = fd.pd.waitWrite(fd.isFile); err == nil {
+			if err = fd.waitWrite(try); err == nil {
+				try++
 				continue
 			}
 		}
@@ -694,6 +713,20 @@ func (fd *FD) WaitWrite() error {
 	return fd.pd.waitWrite(fd.isFile)
 }
 
+// waitWrite waits for fd to become writable on the given try.
+// Datagram sockets may become writable without notifying the poller
+// when Darwin's firewall drops buffered data or an ephemeral port becomes
+// available. Limit the wait to 1ms, doubling each try up to 128ms,
+// so the caller can retry.
+// See https://github.com/golang/go/issues/73919.
+func (fd *FD) waitWrite(try int) error {
+	if fd.IsStream || fd.isFile || (runtime.GOOS != "darwin" && runtime.GOOS != "ios" && !fd.Unbound) {
+		return fd.pd.waitWrite(fd.isFile)
+	}
+	backoff := time.Millisecond << min(try, 7)
+	return fd.pd.waitWriteTimeout(fd.isFile, int64(backoff))
+}
+
 // WriteOnce is for testing only. It makes a single write call.
 func (fd *FD) WriteOnce(p []byte) (int, error) {
 	if err := fd.writeLock(); err != nil {
@@ -731,11 +764,11 @@ func (fd *FD) RawWrite(f func(uintptr) bool) error {
 	if err := fd.pd.prepareWrite(fd.isFile); err != nil {
 		return err
 	}
-	for {
+	for try := 0; ; try++ {
 		if f(uintptr(fd.Sysfd)) {
 			return nil
 		}
-		if err := fd.pd.waitWrite(fd.isFile); err != nil {
+		if err := fd.waitWrite(try); err != nil {
 			return err
 		}
 	}

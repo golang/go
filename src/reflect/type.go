@@ -17,7 +17,9 @@ package reflect
 
 import (
 	"internal/abi"
+	"internal/bytealg"
 	"internal/goarch"
+	"internal/runtime/sys"
 	"iter"
 	"runtime"
 	"strconv"
@@ -332,8 +334,9 @@ const (
 //go:fix inline
 const Ptr = Pointer
 
-// uncommonType is present only for defined types or types with methods
-// (if T is a defined type, the uncommonTypes for T and *T have methods).
+// uncommonType is present only for defined types, types with methods
+// (if T is a defined type, the uncommonTypes for T and *T have methods),
+// and types with uncommon flags (e.g., abi.UFlagNotInHeap).
 // When present, the uncommonType struct immediately follows the
 // abi.Type struct in memory.
 // The abi.TFlagUncommon indicates the presence of uncommonType.
@@ -667,7 +670,7 @@ func (t *rtype) Method(i int) (m Method) {
 	}
 	mt := FuncOf(in, out, ft.IsVariadic())
 	m.Type = mt
-	tfn := t.textOff(p.Tfn)
+	tfn := funcHandle(uintptr(t.textOff(p.Tfn)))
 	fn := unsafe.Pointer(&tfn)
 	m.Func = Value{&mt.(*rtype).t, fn, fl}
 
@@ -676,35 +679,58 @@ func (t *rtype) Method(i int) (m Method) {
 }
 
 func (t *rtype) MethodByName(name string) (m Method, ok bool) {
+	if i := t.methodIndex(name); i >= 0 {
+		return t.Method(i), true
+	}
+	return Method{}, false
+}
+
+// methodIndex returns the index of the method with the given name in t's
+// method set, or -1.
+func (t *rtype) methodIndex(name string) int {
 	if t.Kind() == Interface {
 		tt := (*interfaceType)(unsafe.Pointer(t))
-		return tt.MethodByName(name)
+		for i := range tt.Methods {
+			if tt.nameOff(tt.Methods[i].Name).Name() == name {
+				return i
+			}
+		}
+		return -1
 	}
 	ut := t.uncommon()
 	if ut == nil {
-		return Method{}, false
+		return -1
 	}
 
 	methods := ut.ExportedMethods()
 
-	// We are looking for the first index i where the string becomes >= s.
-	// This is a copy of sort.Search, with f(h) replaced by (t.nameOff(methods[h].name).name() >= name).
+	// We are looking for the first index i where the method name becomes
+	// >= name. This is a copy of sort.Find, with cmp(h) replaced by
+	// comparing the name of method h against name.
+	//
+	// Invariant: cmp(i-1) < 0, cmp(j) >= 0,
+	// and found == (j < len(methods) && cmp(j) == 0).
 	i, j := 0, len(methods)
+	// found only goes from false to true: j only decreases, and the methods
+	// are sorted by name, so a method below one whose name compares equal
+	// cannot compare greater.
+	found := false
 	for i < j {
 		h := int(uint(i+j) >> 1) // avoid overflow when computing h
 		// i ≤ h < j
-		if !(t.nameOff(methods[h].Name).Name() >= name) {
-			i = h + 1 // preserves f(i-1) == false
+		if c := bytealg.CompareString(t.nameOff(methods[h].Name).Name(), name); c < 0 {
+			i = h + 1 // preserves cmp(i-1) < 0
 		} else {
-			j = h // preserves f(j) == true
+			j = h // preserves cmp(j) >= 0
+			found = c == 0
 		}
 	}
-	// i == j, f(i-1) == false, and f(j) (= f(i)) == true  =>  answer is i.
-	if i < len(methods) && name == t.nameOff(methods[i].Name).Name() {
-		return t.Method(i), true
+	// i == j, cmp(i-1) < 0, and cmp(j) (= cmp(i)) >= 0  =>  answer is i,
+	// and found reports whether methods[i] is the method we want.
+	if found {
+		return i
 	}
-
-	return Method{}, false
+	return -1
 }
 
 func (t *rtype) PkgPath() string {
@@ -727,18 +753,16 @@ func (t *rtype) Name() string {
 		return ""
 	}
 	s := t.String()
-	i := len(s) - 1
-	sqBrackets := 0
-	for i >= 0 && (s[i] != '.' || sqBrackets != 0) {
-		switch s[i] {
-		case ']':
-			sqBrackets++
-		case '[':
-			sqBrackets--
+	nameStart := 0
+	// s is pkg.Name, optionally followed by type arguments in brackets.
+	// Type arguments can contain any text (such as struct tags), so
+	// look for the package qualifier only before the first '['.
+	for i := 0; i < len(s) && s[i] != '['; i++ {
+		if s[i] == '.' {
+			nameStart = i + 1
 		}
-		i--
 	}
-	return s[i+1:]
+	return s[nameStart:]
 }
 
 func nameFor(t *abi.Type) string {
@@ -903,8 +927,10 @@ func (t *rtype) OverflowUint(x uint64) bool {
 
 func (t *rtype) CanSeq() bool {
 	switch t.Kind() {
-	case Int8, Int16, Int32, Int64, Int, Uint8, Uint16, Uint32, Uint64, Uint, Uintptr, Array, Slice, Chan, String, Map:
+	case Int8, Int16, Int32, Int64, Int, Uint8, Uint16, Uint32, Uint64, Uint, Uintptr, Array, Slice, String, Map:
 		return true
+	case Chan:
+		return t.ChanDir() != SendDir
 	case Func:
 		return canRangeFunc(&t.t, 1)
 	case Pointer:
@@ -1206,7 +1232,7 @@ func (t *structType) Field(i int) (f StructField) {
 // defined in the runtime package in read-only memory.
 // staticuint64s[0] == 0, staticuint64s[1] == 1, and so forth.
 //
-//go:linkname getStaticuint64s runtime.getStaticuint64s
+//go:linknamestd getStaticuint64s runtime.getStaticuint64s
 func getStaticuint64s() *[256]uint64
 
 // TODO(gri): Should there be an error/bool indicator if the index
@@ -1421,9 +1447,14 @@ func (t *rtype) ptrTo() *abi.Type {
 		return &pi.(*ptrType).Type
 	}
 
-	// Create a new ptrType starting with the description
-	// of an *unsafe.Pointer.
+	// Create a new ptrType starting with the description of a pointer
+	// type the compiler made: *unsafe.Pointer, or, for a not-in-heap
+	// element, a pointer to a not-in-heap type, which the compiler lays
+	// out differently (it is not a GC pointer and is not direct-iface).
 	var iptr any = (*unsafe.Pointer)(nil)
+	if at.NotInHeap() {
+		iptr = (*sys.NotInHeap)(nil)
+	}
 	prototype := *(**ptrType)(unsafe.Pointer(&iptr))
 	pp := *prototype
 
@@ -1833,6 +1864,10 @@ func ChanOf(dir ChanDir, t Type) Type {
 	if typ.Size_ >= 1<<16 {
 		panic("reflect.ChanOf: element size too large")
 	}
+	// A channel allocates its elements. Check before looking in
+	// known types, so that no channel type with such an element
+	// type is usable, whether or not it is linked into the binary.
+	mustBeAllocatable("ChanOf of type", typ)
 
 	// Look in known types.
 	var s string
@@ -2147,8 +2182,13 @@ func SliceOf(t Type) Type {
 		}
 	}
 
-	// Make a slice type.
+	// Make a slice type, starting with the description of a slice type
+	// the compiler made. The data pointer of a slice of a not-in-heap
+	// type is not a GC pointer.
 	var islice any = ([]unsafe.Pointer)(nil)
+	if typ.NotInHeap() {
+		islice = ([]sys.NotInHeap)(nil)
+	}
 	prototype := *(**sliceType)(unsafe.Pointer(&islice))
 	slice := *prototype
 	slice.TFlag = 0
@@ -2174,6 +2214,11 @@ var structLookupCache struct {
 
 type structTypeUncommon struct {
 	structType
+	u uncommonType
+}
+
+type arrayTypeUncommon struct {
+	arrayType
 	u uncommonType
 }
 
@@ -2259,6 +2304,7 @@ func StructOf(fields []StructField) Type {
 		size       uintptr
 		typalign   uint8
 		comparable = true
+		notInHeap  = false
 		methods    []abi.Method
 
 		fs   = make([]structField, len(fields))
@@ -2281,6 +2327,10 @@ func StructOf(fields []StructField) Type {
 		}
 		f, fpkgpath := runtimeStructField(field)
 		ft := f.Typ
+		if ft.NotInHeap() {
+			// A struct with a not-in-heap field is not-in-heap.
+			notInHeap = true
+		}
 		if fpkgpath != "" {
 			if pkgpath == "" {
 				pkgpath = fpkgpath
@@ -2470,6 +2520,9 @@ func StructOf(fields []StructField) Type {
 	ut.Mcount = uint16(len(methods))
 	ut.Xcount = ut.Mcount
 	ut.Moff = uint32(unsafe.Sizeof(uncommonType{}))
+	if notInHeap {
+		ut.Flags |= abi.UFlagNotInHeap
+	}
 
 	if len(fs) > 0 {
 		repr = append(repr, ' ')
@@ -2547,7 +2600,9 @@ func StructOf(fields []StructField) Type {
 	typ.Align_ = typalign
 	typ.FieldAlign_ = typalign
 	typ.PtrToThis = 0
-	if len(methods) > 0 {
+	if len(methods) > 0 || notInHeap {
+		// The uncommonType is always allocated, but is only
+		// marked present if it holds something.
 		typ.TFlag |= abi.TFlagUncommon
 	}
 
@@ -2679,8 +2734,22 @@ func ArrayOf(length int, elem Type) Type {
 	// Make an array type.
 	var iarray any = [1]unsafe.Pointer{}
 	prototype := *(**arrayType)(unsafe.Pointer(&iarray))
-	array := *prototype
-	array.TFlag = typ.TFlag & abi.TFlagRegularMemory
+	// An array of a not-in-heap type is not-in-heap, whatever its
+	// length. That is recorded in an uncommonType, which follows
+	// the arrayType in memory.
+	tflag := typ.TFlag & abi.TFlagRegularMemory
+	var array *arrayType
+	if typ.NotInHeap() {
+		t := new(arrayTypeUncommon)
+		t.u.Moff = uint32(unsafe.Sizeof(uncommonType{}))
+		t.u.Flags = abi.UFlagNotInHeap
+		array = &t.arrayType
+		tflag |= abi.TFlagUncommon
+	} else {
+		array = new(arrayType)
+	}
+	*array = *prototype
+	array.TFlag = tflag
 	array.Str = resolveReflectName(newName(s, "", false, false))
 	array.Hash = fnv1(typ.Hash, '[')
 	for n := uint32(length); n > 0; n >>= 8 {

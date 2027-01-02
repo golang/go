@@ -13,7 +13,7 @@ import (
 	"unsafe"
 )
 
-//go:linkname time_runtimeNow time.runtimeNow
+//go:linknamestd time_runtimeNow time.runtimeNow
 func time_runtimeNow() (sec int64, nsec int32, mono int64) {
 	if bubble := getg().bubble; bubble != nil {
 		sec = bubble.now / (1000 * 1000 * 1000)
@@ -29,13 +29,13 @@ func time_runtimeNow() (sec int64, nsec int32, mono int64) {
 	return time_now()
 }
 
-//go:linkname crypto_internal_fips140deps_time_monoTime crypto/internal/fips140deps/time.monoTime
+//go:linknamestd crypto_internal_fips140deps_time_monoTime crypto/internal/fips140deps/time.monoTime
 func crypto_internal_fips140deps_time_monoTime() (mono int64) {
 	_, _, mono = time_now()
 	return mono
 }
 
-//go:linkname time_runtimeNano time.runtimeNano
+//go:linknamestd time_runtimeNano time.runtimeNano
 func time_runtimeNano() int64 {
 	gp := getg()
 	if gp.bubble != nil {
@@ -44,7 +44,7 @@ func time_runtimeNano() int64 {
 	return nanotime()
 }
 
-//go:linkname time_runtimeIsBubbled time.runtimeIsBubbled
+//go:linknamestd time_runtimeIsBubbled time.runtimeIsBubbled
 func time_runtimeIsBubbled() bool {
 	return getg().bubble != nil
 }
@@ -331,6 +331,8 @@ const verifyTimers = false
 
 // timeSleep puts the current goroutine to sleep for at least ns nanoseconds.
 //
+// linkname (not linknamestd) for runtime/secret.TestCore's test program.
+//
 //go:linkname timeSleep time.Sleep
 func timeSleep(ns int64) {
 	if ns <= 0 {
@@ -383,14 +385,14 @@ func resetForSleep(gp *g, _ unsafe.Pointer) bool {
 // The runtime state is inaccessible to package time.
 type timeTimer struct {
 	c    unsafe.Pointer // <-chan time.Time
-	self *timeTimer // pointer to self, used by time to detect bad initialization
+	self *timeTimer     // pointer to self, used by time to detect bad initialization
 	timer
 }
 
 // newTimer allocates and returns a new time.Timer or time.Ticker (same layout)
 // with the given parameters.
 //
-//go:linkname newTimer time.newTimer
+//go:linknamestd newTimer time.newTimer
 func newTimer(when, period int64, f func(arg any, seq uintptr, delay int64), arg any, c *hchan) *timeTimer {
 	t := new(timeTimer)
 	t.timer.init(nil, nil)
@@ -417,7 +419,7 @@ func newTimer(when, period int64, f func(arg any, seq uintptr, delay int64), arg
 // stopTimer stops a timer.
 // It reports whether t was stopped before being run.
 //
-//go:linkname stopTimer time.stopTimer
+//go:linknamestd stopTimer time.stopTimer
 func stopTimer(t *timeTimer) bool {
 	if t.isFake && getg().bubble == nil {
 		fatal("stop of synctest timer from outside bubble")
@@ -429,7 +431,7 @@ func stopTimer(t *timeTimer) bool {
 //
 // Reports whether the timer was modified before it was run.
 //
-//go:linkname resetTimer time.resetTimer
+//go:linknamestd resetTimer time.resetTimer
 func resetTimer(t *timeTimer, when, period int64) bool {
 	if raceenabled {
 		racerelease(unsafe.Pointer(&t.timer))
@@ -1255,10 +1257,6 @@ func (ts *timers) verify() {
 			throw("bad timer heap")
 		}
 	}
-	if n := int(ts.len.Load()); len(ts.heap) != n {
-		println("timer heap len", len(ts.heap), "!= atomic len", n)
-		throw("bad timer heap len")
-	}
 }
 
 // updateMinWhenHeap sets ts.minWhenHeap to ts.heap[0].when.
@@ -1421,13 +1419,19 @@ func (t *timer) maybeRunChan(c *hchan) {
 	}
 
 	t.lock()
-	now := nanotime()
+	if t.state&timerHeaped != 0 || t.when == 0 {
+		t.trace("maybeRunChan-")
+		t.unlock()
+		return
+	}
+	var now int64
 	if t.isFake {
 		now = getg().bubble.now
+	} else {
+		now = nanotime()
 	}
-	if t.state&timerHeaped != 0 || t.when == 0 || t.when > now {
+	if t.when > now {
 		t.trace("maybeRunChan-")
-		// Timer in the heap, or not running at all, or not triggered.
 		t.unlock()
 		return
 	}

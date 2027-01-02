@@ -764,6 +764,9 @@ func TestFloatUint64(t *testing.T) {
 		{"1e-1000", 0, Below},
 		{"1", 1, Exact},
 		{"1.000000000000000000001", 1, Below},
+		{"1.25", 1, Below},
+		{"1.5", 1, Below},
+		{"2.5", 2, Below},
 		{"12345.0", 12345, Exact},
 		{"12345.000000000000000000001", 12345, Below},
 		{"18446744073709551615", 18446744073709551615, Exact},
@@ -1160,6 +1163,35 @@ func TestFloatAbs(t *testing.T) {
 		if !alike(a, p) {
 			t.Errorf("-%s: got %s; want %s", test, a.Text('g', 10), test)
 		}
+	}
+}
+
+func TestFloatNegAbsRounding(t *testing.T) {
+	// 1 + 2**-10 rounds to 1 or 1.125 with 4 bits of precision.
+	x := new(Float).SetPrec(64).SetFloat64(1 + 1.0/1024)
+	for _, test := range []struct {
+		mode   RoundingMode
+		neg    float64 // Neg(x) and Sub(0, x)
+		negAcc Accuracy
+		abs    float64 // Abs(-x)
+		absAcc Accuracy
+	}{
+		{ToNearestEven, -1, Above, 1, Below},
+		{ToNearestAway, -1, Above, 1, Below},
+		{ToZero, -1, Above, 1, Below},
+		{AwayFromZero, -1.125, Below, 1.125, Above},
+		{ToNegativeInf, -1.125, Below, 1, Below},
+		{ToPositiveInf, -1, Above, 1.125, Above},
+	} {
+		check := func(op string, z *Float, want float64, wantAcc Accuracy) {
+			if got, _ := z.Float64(); got != want || z.Acc() != wantAcc {
+				t.Errorf("%s: %s = %g (%s); want %g (%s)", test.mode, op, got, z.Acc(), want, wantAcc)
+			}
+		}
+		z := new(Float).SetPrec(4).SetMode(test.mode)
+		check("Neg(x)", z.Neg(x), test.neg, test.negAcc)
+		check("Sub(0, x)", z.Sub(new(Float), x), test.neg, test.negAcc)
+		check("Abs(-x)", z.Abs(new(Float).Neg(x)), test.abs, test.absAcc)
 	}
 }
 
@@ -1850,6 +1882,60 @@ func BenchmarkFloatSub(b *testing.B) {
 			b.ReportAllocs()
 			for i := 0; i < b.N; i++ {
 				z.Sub(x, y)
+			}
+		})
+	}
+}
+
+func TestFloat64AtExponentLimits(t *testing.T) {
+	for _, test := range []struct {
+		str   string
+		value float64
+		acc   Accuracy
+	}{
+		{"0", 0, Exact},
+		{"0x1p214748364", math.Inf(+1), Above},
+		{"0x1p-214748364", 0, Below},
+		{"0x1p2147483646", math.Inf(+1), Above},
+		{"0x1p-2147483649", 0, Below},
+		{"-0x1p-2147483649", math.Copysign(0, -1), Above},
+	} {
+		t.Run(test.str, func(t *testing.T) {
+			f, ok := new(Float).SetString(test.str)
+			if !ok {
+				t.Fatal("SetString failed")
+			}
+			val, acc := f.Float64()
+			gv, wv := math.Float64bits(val), math.Float64bits(test.value)
+			if gv != wv || acc != test.acc {
+				t.Fatalf("Float64(%s) = (%v, %v); want (%v, %v)", test.str, val, acc, test.value, test.acc)
+			}
+		})
+	}
+}
+
+func TestFloat32AtExponentLimits(t *testing.T) {
+	for _, test := range []struct {
+		str   string
+		value float32
+		acc   Accuracy
+	}{
+		{"0", 0, Exact},
+		{"0x1p214748364", float32(math.Inf(+1)), Above},
+		{"0x1p-214748364", 0, Below},
+		{"0x1p2147483646", float32(math.Inf(+1)), Above},
+		{"0x1p-2147483649", 0, Below},
+		{"-0x1p-2147483649", float32(math.Copysign(0, -1)), Above},
+	} {
+		t.Run(test.str, func(t *testing.T) {
+			f, ok := new(Float).SetString(test.str)
+			if !ok {
+				t.Fatal("SetString failed")
+			}
+			val, acc := f.Float32()
+			gv, wv := math.Float32bits(val), math.Float32bits(test.value)
+			if gv != wv || acc != test.acc {
+				t.Fatalf("Float32(%s) = (%v, %v); want (%v, %v)", test.str, val, acc, test.value, test.acc)
 			}
 		})
 	}

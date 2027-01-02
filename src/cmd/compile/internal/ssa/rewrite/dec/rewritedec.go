@@ -55,7 +55,11 @@ func rewriteValue_OpArrayMake1(v *ssa.Value) bool {
 		if !(x.Type.IsPtrShaped()) {
 			break
 		}
-		v.CopyOf(x)
+		r := x
+		if v.Type.IsInteger() && v.Type.Size() > r.Type.Size() {
+			v.Fatalf("rewrite result not wide enough. Need %d bytes but result is only %d bytes. Rewrite result: %v", v.Type.Size(), r.Type.Size(), r.LongString())
+		}
+		v.CopyOf(r)
 		return true
 	}
 	return false
@@ -74,7 +78,11 @@ func rewriteValue_OpArraySelect(v *ssa.Value) bool {
 		if !(x.Type.IsPtrShaped()) {
 			break
 		}
-		v.CopyOf(x)
+		r := x
+		if v.Type.IsInteger() && v.Type.Size() > r.Type.Size() {
+			v.Fatalf("rewrite result not wide enough. Need %d bytes but result is only %d bytes. Rewrite result: %v", v.Type.Size(), r.Type.Size(), r.LongString())
+		}
+		v.CopyOf(r)
 		return true
 	}
 	// match: (ArraySelect (ArrayMake1 x))
@@ -84,7 +92,11 @@ func rewriteValue_OpArraySelect(v *ssa.Value) bool {
 			break
 		}
 		x := v_0.Args[0]
-		v.CopyOf(x)
+		r := x
+		if v.Type.IsInteger() && v.Type.Size() > r.Type.Size() {
+			v.Fatalf("rewrite result not wide enough. Need %d bytes but result is only %d bytes. Rewrite result: %v", v.Type.Size(), r.Type.Size(), r.LongString())
+		}
+		v.CopyOf(r)
 		return true
 	}
 	// match: (ArraySelect [0] (IData x))
@@ -131,7 +143,11 @@ func rewriteValue_OpComplexImag(v *ssa.Value) bool {
 			break
 		}
 		imag := v_0.Args[1]
-		v.CopyOf(imag)
+		r := imag
+		if v.Type.IsInteger() && v.Type.Size() > r.Type.Size() {
+			v.Fatalf("rewrite result not wide enough. Need %d bytes but result is only %d bytes. Rewrite result: %v", v.Type.Size(), r.Type.Size(), r.LongString())
+		}
+		v.CopyOf(r)
 		return true
 	}
 	// match: (ComplexImag x:(Load <t> ptr mem))
@@ -193,7 +209,11 @@ func rewriteValue_OpComplexReal(v *ssa.Value) bool {
 			break
 		}
 		real := v_0.Args[0]
-		v.CopyOf(real)
+		r := real
+		if v.Type.IsInteger() && v.Type.Size() > r.Type.Size() {
+			v.Fatalf("rewrite result not wide enough. Need %d bytes but result is only %d bytes. Rewrite result: %v", v.Type.Size(), r.Type.Size(), r.LongString())
+		}
+		v.CopyOf(r)
 		return true
 	}
 	// match: (ComplexReal x:(Load <t> ptr mem))
@@ -254,7 +274,11 @@ func rewriteValue_OpIData(v *ssa.Value) bool {
 		if !(data.Op != ssaop.OpStructMake && data.Op != ssaop.OpArrayMake1) {
 			break
 		}
-		v.CopyOf(data)
+		r := data
+		if v.Type.IsInteger() && v.Type.Size() > r.Type.Size() {
+			v.Fatalf("rewrite result not wide enough. Need %d bytes but result is only %d bytes. Rewrite result: %v", v.Type.Size(), r.Type.Size(), r.LongString())
+		}
+		v.CopyOf(r)
 		return true
 	}
 	// match: (IData x:(Load <t> ptr mem))
@@ -291,7 +315,11 @@ func rewriteValue_OpIMake(v *ssa.Value) bool {
 		if v_1.Op != ssaop.OpStructMake {
 			break
 		}
-		v.CopyOf(ssa.ImakeOfStructMake(v))
+		r := ssa.ImakeOfStructMake(v)
+		if v.Type.IsInteger() && v.Type.Size() > r.Type.Size() {
+			v.Fatalf("rewrite result not wide enough. Need %d bytes but result is only %d bytes. Rewrite result: %v", v.Type.Size(), r.Type.Size(), r.LongString())
+		}
+		v.CopyOf(r)
 		return true
 	}
 	// match: (IMake _typ (ArrayMake1 val))
@@ -319,7 +347,11 @@ func rewriteValue_OpITab(v *ssa.Value) bool {
 			break
 		}
 		itab := v_0.Args[0]
-		v.CopyOf(itab)
+		r := itab
+		if v.Type.IsInteger() && v.Type.Size() > r.Type.Size() {
+			v.Fatalf("rewrite result not wide enough. Need %d bytes but result is only %d bytes. Rewrite result: %v", v.Type.Size(), r.Type.Size(), r.LongString())
+		}
+		v.CopyOf(r)
 		return true
 	}
 	// match: (ITab x:(Load <t> ptr mem))
@@ -474,7 +506,11 @@ func rewriteValue_OpSliceCap(v *ssa.Value) bool {
 			break
 		}
 		cap := v_0.Args[2]
-		v.CopyOf(cap)
+		r := cap
+		if v.Type.IsInteger() && v.Type.Size() > r.Type.Size() {
+			v.Fatalf("rewrite result not wide enough. Need %d bytes but result is only %d bytes. Rewrite result: %v", v.Type.Size(), r.Type.Size(), r.LongString())
+		}
+		v.CopyOf(r)
 		return true
 	}
 	// match: (SliceCap x:(Load <t> ptr mem))
@@ -514,7 +550,11 @@ func rewriteValue_OpSliceLen(v *ssa.Value) bool {
 			break
 		}
 		len := v_0.Args[1]
-		v.CopyOf(len)
+		r := len
+		if v.Type.IsInteger() && v.Type.Size() > r.Type.Size() {
+			v.Fatalf("rewrite result not wide enough. Need %d bytes but result is only %d bytes. Rewrite result: %v", v.Type.Size(), r.Type.Size(), r.LongString())
+		}
+		v.CopyOf(r)
 		return true
 	}
 	// match: (SliceLen x:(Load <t> ptr mem))
@@ -552,7 +592,11 @@ func rewriteValue_OpSlicePtr(v *ssa.Value) bool {
 			break
 		}
 		ptr := v_0.Args[0]
-		v.CopyOf(ptr)
+		r := ptr
+		if v.Type.IsInteger() && v.Type.Size() > r.Type.Size() {
+			v.Fatalf("rewrite result not wide enough. Need %d bytes but result is only %d bytes. Rewrite result: %v", v.Type.Size(), r.Type.Size(), r.LongString())
+		}
+		v.CopyOf(r)
 		return true
 	}
 	// match: (SlicePtr x:(Load <t> ptr mem))
@@ -586,7 +630,11 @@ func rewriteValue_OpSlicePtrUnchecked(v *ssa.Value) bool {
 			break
 		}
 		ptr := v_0.Args[0]
-		v.CopyOf(ptr)
+		r := ptr
+		if v.Type.IsInteger() && v.Type.Size() > r.Type.Size() {
+			v.Fatalf("rewrite result not wide enough. Need %d bytes but result is only %d bytes. Rewrite result: %v", v.Type.Size(), r.Type.Size(), r.LongString())
+		}
+		v.CopyOf(r)
 		return true
 	}
 	return false
@@ -607,7 +655,11 @@ func rewriteValue_OpStore(v *ssa.Value) bool {
 		if !(t.Size() == 0) {
 			break
 		}
-		v.CopyOf(mem)
+		r := mem
+		if v.Type.IsInteger() && v.Type.Size() > r.Type.Size() {
+			v.Fatalf("rewrite result not wide enough. Need %d bytes but result is only %d bytes. Rewrite result: %v", v.Type.Size(), r.Type.Size(), r.LongString())
+		}
+		v.CopyOf(r)
 		return true
 	}
 	// match: (Store {t} dst (ComplexMake real imag) mem)
@@ -739,7 +791,11 @@ func rewriteValue_OpStore(v *ssa.Value) bool {
 		if v_1.Op != ssaop.OpStructMake {
 			break
 		}
-		v.CopyOf(ssa.RewriteStructStore(v))
+		r := ssa.RewriteStructStore(v)
+		if v.Type.IsInteger() && v.Type.Size() > r.Type.Size() {
+			v.Fatalf("rewrite result not wide enough. Need %d bytes but result is only %d bytes. Rewrite result: %v", v.Type.Size(), r.Type.Size(), r.LongString())
+		}
+		v.CopyOf(r)
 		return true
 	}
 	// match: (Store dst (ArrayMake1 e) mem)
@@ -770,7 +826,11 @@ func rewriteValue_OpStringLen(v *ssa.Value) bool {
 			break
 		}
 		len := v_0.Args[1]
-		v.CopyOf(len)
+		r := len
+		if v.Type.IsInteger() && v.Type.Size() > r.Type.Size() {
+			v.Fatalf("rewrite result not wide enough. Need %d bytes but result is only %d bytes. Rewrite result: %v", v.Type.Size(), r.Type.Size(), r.LongString())
+		}
+		v.CopyOf(r)
 		return true
 	}
 	// match: (StringLen x:(Load <t> ptr mem))
@@ -809,7 +869,11 @@ func rewriteValue_OpStringPtr(v *ssa.Value) bool {
 			break
 		}
 		ptr := v_0.Args[0]
-		v.CopyOf(ptr)
+		r := ptr
+		if v.Type.IsInteger() && v.Type.Size() > r.Type.Size() {
+			v.Fatalf("rewrite result not wide enough. Need %d bytes but result is only %d bytes. Rewrite result: %v", v.Type.Size(), r.Type.Size(), r.LongString())
+		}
+		v.CopyOf(r)
 		return true
 	}
 	// match: (StringPtr x:(Load <t> ptr mem))
@@ -846,7 +910,11 @@ func rewriteValue_OpStructMake(v *ssa.Value) bool {
 		if !(x.Type.IsPtrShaped()) {
 			break
 		}
-		v.CopyOf(x)
+		r := x
+		if v.Type.IsInteger() && v.Type.Size() > r.Type.Size() {
+			v.Fatalf("rewrite result not wide enough. Need %d bytes but result is only %d bytes. Rewrite result: %v", v.Type.Size(), r.Type.Size(), r.LongString())
+		}
+		v.CopyOf(r)
 		return true
 	}
 	return false
@@ -890,7 +958,11 @@ func rewriteValue_OpStructSelect(v *ssa.Value) bool {
 		if x.Op != ssaop.OpStructMake {
 			break
 		}
-		v.CopyOf(x.Args[i])
+		r := x.Args[i]
+		if v.Type.IsInteger() && v.Type.Size() > r.Type.Size() {
+			v.Fatalf("rewrite result not wide enough. Need %d bytes but result is only %d bytes. Rewrite result: %v", v.Type.Size(), r.Type.Size(), r.LongString())
+		}
+		v.CopyOf(r)
 		return true
 	}
 	// match: (StructSelect x)
@@ -901,7 +973,11 @@ func rewriteValue_OpStructSelect(v *ssa.Value) bool {
 		if !(x.Type.IsPtrShaped()) {
 			break
 		}
-		v.CopyOf(x)
+		r := x
+		if v.Type.IsInteger() && v.Type.Size() > r.Type.Size() {
+			v.Fatalf("rewrite result not wide enough. Need %d bytes but result is only %d bytes. Rewrite result: %v", v.Type.Size(), r.Type.Size(), r.LongString())
+		}
+		v.CopyOf(r)
 		return true
 	}
 	// match: (StructSelect [i] x:(Load <t> ptr mem))

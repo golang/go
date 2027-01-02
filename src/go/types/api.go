@@ -189,7 +189,7 @@ type Config struct {
 }
 
 // Linkname for use from srcimporter.
-//go:linkname srcimporter_setUsesCgo
+//go:linknamestd srcimporter_setUsesCgo
 
 func srcimporter_setUsesCgo(conf *Config) {
 	conf.go115UsesCgo = true
@@ -201,8 +201,7 @@ func srcimporter_setUsesCgo(conf *Config) {
 // be incomplete.
 type Info struct {
 	// Types maps expressions to their types, and for constant
-	// expressions, also their values. Invalid expressions are
-	// omitted.
+	// expressions, also their values.
 	//
 	// For (possibly parenthesized) identifiers denoting built-in
 	// functions, the recorded signatures are call-site specific:

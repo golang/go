@@ -519,7 +519,7 @@ func (z *Float) setBits64(neg bool, x uint64) *Float {
 	// x != 0
 	z.form = finite
 	s := bits.LeadingZeros64(x)
-	z.mant = z.mant.setUint64(x << uint(s))
+	z.mant = z.mant.setUint64(x << s)
 	z.exp = int32(64 - s) // always fits
 	if z.prec < 64 {
 		z.round(0)
@@ -653,13 +653,20 @@ func (z *Float) SetInf(signbit bool) *Float {
 // mode; and z's accuracy reports the result error relative to the
 // exact (not rounded) result.
 func (z *Float) Set(x *Float) *Float {
+	return z.set(x, x.neg)
+}
+
+// set sets z to the (possibly rounded) value of x with sign neg and
+// returns z. The sign is set before rounding so that the rounding mode
+// applies to the result.
+func (z *Float) set(x *Float, neg bool) *Float {
 	if debugFloat {
 		x.validate()
 	}
 	z.acc = Exact
+	z.neg = neg
 	if z != x {
 		z.form = x.form
-		z.neg = x.neg
 		if x.form == finite {
 			z.exp = x.exp
 			z.mant = z.mant.set(x.mant)
@@ -756,8 +763,8 @@ func (x *Float) Uint64() (uint64, Accuracy) {
 		// 1 <= x < Inf
 		if x.exp <= 64 {
 			// u = trunc(x) fits into a uint64
-			u := msb64(x.mant) >> (64 - uint32(x.exp))
-			if x.MinPrec() <= 64 {
+			u := msb64(x.mant) >> (64 - x.exp)
+			if x.MinPrec() <= uint(x.exp) {
 				return u, Exact
 			}
 			return u, Below // x truncated
@@ -801,7 +808,7 @@ func (x *Float) Int64() (int64, Accuracy) {
 		// 1 <= |x| < +Inf
 		if x.exp <= 63 {
 			// i = trunc(x) fits into an int64 (excluding math.MinInt64)
-			i := int64(msb64(x.mant) >> (64 - uint32(x.exp)))
+			i := int64(msb64(x.mant) >> (64 - x.exp))
 			if x.neg {
 				i = -i
 			}
@@ -858,7 +865,7 @@ func (x *Float) Float32() (float32, Accuracy) {
 		)
 
 		// Float mantissa m is 0.5 <= m < 1.0; compute exponent e for float32 mantissa.
-		e := x.exp - 1 // exponent for normal mantissa m with 1.0 <= m < 2.0
+		e := int64(x.exp) - 1 // exponent for normal mantissa m with 1.0 <= m < 2.0 (use int64 to avoid overflow).
 
 		// Compute precision p for float32 mantissa.
 		// If the exponent is too small, we have a denormal number before
@@ -899,7 +906,7 @@ func (x *Float) Float32() (float32, Accuracy) {
 		var r Float
 		r.prec = uint32(p)
 		r.Set(x)
-		e = r.exp - 1
+		e = int64(r.exp) - 1
 
 		// Rounding may have caused r to overflow to ±Inf
 		// (rounding never causes underflows to 0).
@@ -927,7 +934,7 @@ func (x *Float) Float32() (float32, Accuracy) {
 			// and we have eliminated p <= 0 early, we know p > 0.
 			// bexp == 0 for denormals
 			p = mbits + 1 - emin + int(e)
-			mant = msb32(r.mant) >> uint(fbits-p)
+			mant = msb32(r.mant) >> (fbits - p)
 		} else {
 			// normal number: emin <= e <= emax
 			bexp = uint32(e+bias) << mbits
@@ -978,7 +985,7 @@ func (x *Float) Float64() (float64, Accuracy) {
 		)
 
 		// Float mantissa m is 0.5 <= m < 1.0; compute exponent e for float64 mantissa.
-		e := x.exp - 1 // exponent for normal mantissa m with 1.0 <= m < 2.0
+		e := int64(x.exp) - 1 // exponent for normal mantissa m with 1.0 <= m < 2.0; (use int64 to avoid overflow).
 
 		// Compute precision p for float64 mantissa.
 		// If the exponent is too small, we have a denormal number before
@@ -1019,7 +1026,7 @@ func (x *Float) Float64() (float64, Accuracy) {
 		var r Float
 		r.prec = uint32(p)
 		r.Set(x)
-		e = r.exp - 1
+		e = int64(r.exp) - 1
 
 		// Rounding may have caused r to overflow to ±Inf
 		// (rounding never causes underflows to 0).
@@ -1047,7 +1054,7 @@ func (x *Float) Float64() (float64, Accuracy) {
 			// and we have eliminated p <= 0 early, we know p > 0.
 			// bexp == 0 for denormals
 			p = mbits + 1 - emin + int(e)
-			mant = msb64(r.mant) >> uint(fbits-p)
+			mant = msb64(r.mant) >> (fbits - p)
 		} else {
 			// normal number: emin <= e <= emax
 			bexp = uint64(e+bias) << mbits
@@ -1180,17 +1187,13 @@ func (x *Float) Rat(z *Rat) (*Rat, Accuracy) {
 // Abs sets z to the (possibly rounded) value |x| (the absolute value of x)
 // and returns z.
 func (z *Float) Abs(x *Float) *Float {
-	z.Set(x)
-	z.neg = false
-	return z
+	return z.set(x, false)
 }
 
 // Neg sets z to the (possibly rounded) value of x with its sign negated,
 // and returns z.
 func (z *Float) Neg(x *Float) *Float {
-	z.Set(x)
-	z.neg = !z.neg
-	return z
+	return z.set(x, !x.neg)
 }
 
 func validateBinaryOperands(x, y *Float) {

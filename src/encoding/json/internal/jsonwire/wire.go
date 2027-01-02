@@ -128,20 +128,25 @@ var ErrInvalidUTF8 = errors.New("invalid UTF-8")
 
 func NewInvalidCharacterError[Bytes ~[]byte | ~string](prefix Bytes, where string) error {
 	_, n := utf8.DecodeRune([]byte(prefix))
-	return &InvalidTextError{"character", string(prefix[:n]), where}
+	truncated := !utf8.FullRune([]byte(prefix))
+	return &InvalidTextError{"character", string(prefix[:n]), where, truncated}
 }
 
 func NewInvalidEscapeSequenceError[Bytes ~[]byte | ~string](what Bytes) error {
 	if len(what) > 6 {
-		return &InvalidTextError{"surrogate pair", string(what), "in string"}
+		return &InvalidTextError{"surrogate pair", string(what), "in string", false}
 	}
-	return &InvalidTextError{"escape sequence", string(what), "in string"}
+	return &InvalidTextError{"escape sequence", string(what), "in string", false}
 }
 
 type InvalidTextError struct {
 	Label string // e.g., "character" | "escape sequence" | "surrogate pair"
 	What  string // raw invalid text
 	Where string // e.g., "in string" | "at start of value"
+
+	// Truncated reports whether What is a UTF-8 character
+	// truncated by the end of the input.
+	Truncated bool
 }
 
 func (e *InvalidTextError) Error() string {

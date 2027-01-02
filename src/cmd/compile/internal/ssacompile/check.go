@@ -159,6 +159,12 @@ func checkFunc(f *ssa.Func) {
 					f.Fatalf("bad uint8 AuxInt value for %v, saw %d but need %d", v, v.AuxInt, int64(int8(v.AuxInt)))
 				}
 				canHaveAuxInt = true
+			case ssaop.AuxTypeUInt32:
+				// Cast to int32 due to requirement of AuxInt, check its comment for details.
+				if v.AuxInt != int64(int32(v.AuxInt)) {
+					f.Fatalf("bad uint32 AuxInt value for %v, saw %d but need %d", v, v.AuxInt, int64(int32(v.AuxInt)))
+				}
+				canHaveAuxInt = true
 			case ssaop.AuxTypeFloat32:
 				canHaveAuxInt = true
 				if math.IsNaN(v.AuxFloat()) {
@@ -247,6 +253,10 @@ func checkFunc(f *ssa.Func) {
 					// For non-Phi ops, memory args must be last, if present
 					if arg.Type.IsMemory() && i != len(v.Args)-1 {
 						f.Fatalf("value %s has non-final memory arg (%d < %d)", v.LongString(), i, len(v.Args)-1)
+					}
+					// After scheduling, args from the same block must come before v
+					if f.Scheduled && arg.Block == b && !valueMark[arg.ID] {
+						f.Fatalf("arg %d of value %s is not defined before it, arg=%s", i, v.LongString(), arg.LongString())
 					}
 				}
 			}

@@ -256,6 +256,8 @@ func genpltstub(ctxt *ld.Link, ldr *loader.Loader, r loader.Reloc, ri int, s loa
 		}
 		if nop != OP_NOP {
 			ldr.Errorf(s, "Symbol %s is missing toc restoration slot at offset %d", ldr.SymName(s), r.Off()+4)
+			// Avoid rewriting an invalid slot.
+			return stub.Sym(), firstUse
 		}
 		ctxt.Arch.ByteOrder.PutUint32(p[r.Off()+4:], OP_TOCRESTORE)
 	}
@@ -825,40 +827,11 @@ func addelfdynrel(target *ld.Target, ldr *loader.Loader, syms *ld.ArchSyms, s lo
 			// linking, in which case the relocation will be
 			// prepared in the 'reloc' phase and passed to the
 			// external linker in the 'asmb' phase.
-			if t := ldr.SymType(s); !t.IsDATA() && !t.IsRODATA() {
+			if t := ldr.SymType(s); !t.IsDATA() && !t.IsNOPTRDATA() && !t.IsRODATA() {
 				break
 			}
 		}
-		// Generate R_PPC64_RELATIVE relocations for best
-		// efficiency in the dynamic linker.
-		//
-		// As noted above, symbol addresses have not been
-		// assigned yet, so we can't generate the final reloc
-		// entry yet. We ultimately want:
-		//
-		// r_offset = s + r.Off
-		// r_info = R_PPC64_RELATIVE
-		// r_addend = targ + r.Add
-		//
-		// The dynamic linker will set *offset = base address +
-		// addend.
-		//
-		// AddAddrPlus is used for r_offset and r_addend to
-		// generate new R_ADDR relocations that will update
-		// these fields in the 'reloc' phase.
-		rela := ldr.MakeSymbolUpdater(syms.Rela)
-		rela.AddAddrPlus(target.Arch, s, int64(r.Off()))
-		if r.Siz() == 8 {
-			rela.AddUint64(target.Arch, elf.R_INFO(0, uint32(elf.R_PPC64_RELATIVE)))
-		} else {
-			ldr.Errorf(s, "unexpected relocation for dynamic symbol %s", ldr.SymName(targ))
-		}
-		rela.AddAddrPlus(target.Arch, targ, r.Add())
-
-		// Not mark r done here. So we still apply it statically,
-		// so in the file content we'll also have the right offset
-		// to the relocation target. So it can be examined statically
-		// (e.g. go version).
+		ld.ElfAddDynAddrReloc(target, ldr, syms, s, r, rIdx, uint32(elf.R_PPC64_ADDR64), uint32(elf.R_PPC64_RELATIVE))
 		return true
 	}
 
@@ -1224,6 +1197,7 @@ func trampoline(ctxt *ld.Link, ldr *loader.Loader, ri int, rs, s loader.Sym) {
 				trampb := ldr.MakeSymbolUpdater(tramp)
 				ctxt.AddTramp(trampb, ldr.SymType(s))
 				gentramp(ctxt, ldr, trampb, rs, r.Add())
+				ctxt.AddDwarfDirectTrampoline(tramp, rs, r.Add(), ldr.SymUnit(s))
 			}
 			sb := ldr.MakeSymbolUpdater(s)
 			relocs := sb.Relocs()
@@ -1257,7 +1231,23 @@ func gentramp(ctxt *ld.Link, ldr *loader.Loader, tramp *loader.SymbolBuilder, ta
 		o1 = uint32(OP_ADDIS_R12_R2) // addis r12,  r2, toctargetaddr hi
 		o2 = uint32(OP_LD_R12_R12)   // ld    r12, r12, toctargetaddr lo
 
-		toctramp := ldr.CreateSymForUpdate("TOC."+ldr.SymName(tramp.Sym()), 0)
+		// Trampolines to the ABI0 and ABIInternal versions of a
+		// function (such as an ABI wrapper and the function it wraps)
+		// have the same name, as do trampolines to same-named static
+		// functions in different files. Give each trampoline its own
+		// TOC entry, keyed by the trampoline's version and named
+		// distinctly for non-ABIInternal trampolines so the external
+		// linker doesn't merge them. Otherwise one trampoline jumps
+		// to the other's target, which for an ABI wrapper and the
+		// function it wraps is an infinite loop.
+		tocName := "TOC." + ldr.SymName(tramp.Sym())
+		switch v := ldr.SymVersion(tramp.Sym()); {
+		case v >= sym.SymVerStatic:
+			tocName += fmt.Sprintf(".static%d", v)
+		case v != sym.SymVerABIInternal:
+			tocName += fmt.Sprintf(".abi%d", v)
+		}
+		toctramp := ldr.CreateSymForUpdate(tocName, ldr.SymVersion(tramp.Sym()))
 		toctramp.SetType(sym.SXCOFFTOC)
 		toctramp.AddAddrPlus(ctxt.Arch, target, offset)
 

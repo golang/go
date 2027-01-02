@@ -6,6 +6,7 @@ package main
 
 import (
 	"log"
+	"maps"
 	"slices"
 	"strings"
 )
@@ -28,50 +29,50 @@ var genericOps = []opData{
 	// 2-input arithmetic
 	// Types must be consistent with Go typing. Add, for example, must take two values
 	// of the same type and produces that same type.
-	{name: "Add8", argLength: 2, commutative: true}, // arg0 + arg1
-	{name: "Add16", argLength: 2, commutative: true},
-	{name: "Add32", argLength: 2, commutative: true},
-	{name: "Add64", argLength: 2, commutative: true},
+	{name: "Add8", argLength: 2, commutative: true, earlyOk: true}, // arg0 + arg1
+	{name: "Add16", argLength: 2, commutative: true, earlyOk: true},
+	{name: "Add32", argLength: 2, commutative: true, earlyOk: true},
+	{name: "Add64", argLength: 2, commutative: true, earlyOk: true},
 	{name: "AddPtr", argLength: 2}, // For address calculations.  arg0 is a pointer and arg1 is an int.
-	{name: "Add32F", argLength: 2, commutative: true},
-	{name: "Add64F", argLength: 2, commutative: true},
+	{name: "Add32F", argLength: 2, commutative: true, earlyOk: true},
+	{name: "Add64F", argLength: 2, commutative: true, earlyOk: true},
 
-	{name: "Sub8", argLength: 2}, // arg0 - arg1
-	{name: "Sub16", argLength: 2},
-	{name: "Sub32", argLength: 2},
-	{name: "Sub64", argLength: 2},
+	{name: "Sub8", argLength: 2, earlyOk: true}, // arg0 - arg1
+	{name: "Sub16", argLength: 2, earlyOk: true},
+	{name: "Sub32", argLength: 2, earlyOk: true},
+	{name: "Sub64", argLength: 2, earlyOk: true},
 	{name: "SubPtr", argLength: 2},
-	{name: "Sub32F", argLength: 2},
-	{name: "Sub64F", argLength: 2},
+	{name: "Sub32F", argLength: 2, earlyOk: true},
+	{name: "Sub64F", argLength: 2, earlyOk: true},
 
-	{name: "Mul8", argLength: 2, commutative: true}, // arg0 * arg1
-	{name: "Mul16", argLength: 2, commutative: true},
-	{name: "Mul32", argLength: 2, commutative: true},
-	{name: "Mul64", argLength: 2, commutative: true},
-	{name: "Mul32F", argLength: 2, commutative: true},
-	{name: "Mul64F", argLength: 2, commutative: true},
+	{name: "Mul8", argLength: 2, commutative: true, earlyOk: true}, // arg0 * arg1
+	{name: "Mul16", argLength: 2, commutative: true, earlyOk: true},
+	{name: "Mul32", argLength: 2, commutative: true, earlyOk: true},
+	{name: "Mul64", argLength: 2, commutative: true, earlyOk: true},
+	{name: "Mul32F", argLength: 2, commutative: true, earlyOk: true},
+	{name: "Mul64F", argLength: 2, commutative: true, earlyOk: true},
 
 	{name: "Div32F", argLength: 2}, // arg0 / arg1
 	{name: "Div64F", argLength: 2},
 
-	{name: "Hmul32", argLength: 2, commutative: true},
-	{name: "Hmul32u", argLength: 2, commutative: true},
-	{name: "Hmul64", argLength: 2, commutative: true},
-	{name: "Hmul64u", argLength: 2, commutative: true},
+	{name: "Hmul32", argLength: 2, commutative: true, earlyOk: true},
+	{name: "Hmul32u", argLength: 2, commutative: true, earlyOk: true},
+	{name: "Hmul64", argLength: 2, commutative: true, earlyOk: true},
+	{name: "Hmul64u", argLength: 2, commutative: true, earlyOk: true},
 
-	{name: "Mul32uhilo", argLength: 2, typ: "(UInt32,UInt32)", commutative: true}, // arg0 * arg1, returns (hi, lo)
-	{name: "Mul64uhilo", argLength: 2, typ: "(UInt64,UInt64)", commutative: true}, // arg0 * arg1, returns (hi, lo)
+	{name: "Mul32uhilo", argLength: 2, typ: "(UInt32,UInt32)", commutative: true, earlyOk: true}, // arg0 * arg1, returns (hi, lo)
+	{name: "Mul64uhilo", argLength: 2, typ: "(UInt64,UInt64)", commutative: true, earlyOk: true}, // arg0 * arg1, returns (hi, lo)
 
-	{name: "Mul32uover", argLength: 2, typ: "(UInt32,Bool)", commutative: true}, // Let x = arg0*arg1 (full 32x32-> 64 unsigned multiply), returns (uint32(x), (uint32(x) != x))
-	{name: "Mul64uover", argLength: 2, typ: "(UInt64,Bool)", commutative: true}, // Let x = arg0*arg1 (full 64x64->128 unsigned multiply), returns (uint64(x), (uint64(x) != x))
+	{name: "Mul32uover", argLength: 2, typ: "(UInt32,Bool)", commutative: true, earlyOk: true}, // Let x = arg0*arg1 (full 32x32-> 64 unsigned multiply), returns (uint32(x), (uint32(x) != x))
+	{name: "Mul64uover", argLength: 2, typ: "(UInt64,Bool)", commutative: true, earlyOk: true}, // Let x = arg0*arg1 (full 64x64->128 unsigned multiply), returns (uint64(x), (uint64(x) != x))
 
 	// Weird special instructions for use in the strength reduction of divides.
 	// These ops compute unsigned (arg0 + arg1) / 2, correct to all
 	// 32/64 bits, even when the intermediate result of the add has 33/65 bits.
 	// These ops can assume arg0 >= arg1.
 	// Note: these ops aren't commutative!
-	{name: "Avg32u", argLength: 2, typ: "UInt32"}, // 32-bit platforms only
-	{name: "Avg64u", argLength: 2, typ: "UInt64"}, // 64-bit platforms only
+	{name: "Avg32u", argLength: 2, typ: "UInt32", earlyOk: true}, // 32-bit platforms only
+	{name: "Avg64u", argLength: 2, typ: "UInt64", earlyOk: true}, // 64-bit platforms only
 
 	// For Div16, Div32 and Div64, AuxInt non-zero means that the divisor has been proved to be not -1
 	// or that the dividend is not the most negative value.
@@ -95,144 +96,144 @@ var genericOps = []opData{
 	{name: "Mod64", argLength: 2, aux: "Bool"},
 	{name: "Mod64u", argLength: 2},
 
-	{name: "And8", argLength: 2, commutative: true}, // arg0 & arg1
-	{name: "And16", argLength: 2, commutative: true},
-	{name: "And32", argLength: 2, commutative: true},
-	{name: "And64", argLength: 2, commutative: true},
+	{name: "And8", argLength: 2, commutative: true, earlyOk: true}, // arg0 & arg1
+	{name: "And16", argLength: 2, commutative: true, earlyOk: true},
+	{name: "And32", argLength: 2, commutative: true, earlyOk: true},
+	{name: "And64", argLength: 2, commutative: true, earlyOk: true},
 
-	{name: "Or8", argLength: 2, commutative: true}, // arg0 | arg1
-	{name: "Or16", argLength: 2, commutative: true},
-	{name: "Or32", argLength: 2, commutative: true},
-	{name: "Or64", argLength: 2, commutative: true},
+	{name: "Or8", argLength: 2, commutative: true, earlyOk: true}, // arg0 | arg1
+	{name: "Or16", argLength: 2, commutative: true, earlyOk: true},
+	{name: "Or32", argLength: 2, commutative: true, earlyOk: true},
+	{name: "Or64", argLength: 2, commutative: true, earlyOk: true},
 
-	{name: "Xor8", argLength: 2, commutative: true}, // arg0 ^ arg1
-	{name: "Xor16", argLength: 2, commutative: true},
-	{name: "Xor32", argLength: 2, commutative: true},
-	{name: "Xor64", argLength: 2, commutative: true},
+	{name: "Xor8", argLength: 2, commutative: true, earlyOk: true}, // arg0 ^ arg1
+	{name: "Xor16", argLength: 2, commutative: true, earlyOk: true},
+	{name: "Xor32", argLength: 2, commutative: true, earlyOk: true},
+	{name: "Xor64", argLength: 2, commutative: true, earlyOk: true},
 
 	// For shifts, AxB means the shifted value has A bits and the shift amount has B bits.
 	// Shift amounts are considered unsigned.
 	// If arg1 is known to be nonnegative and less than the number of bits in arg0,
 	// then auxInt may be set to 1.
 	// This enables better code generation on some platforms.
-	{name: "Lsh8x8", argLength: 2, aux: "Bool"}, // arg0 << arg1
-	{name: "Lsh8x16", argLength: 2, aux: "Bool"},
-	{name: "Lsh8x32", argLength: 2, aux: "Bool"},
-	{name: "Lsh8x64", argLength: 2, aux: "Bool"},
-	{name: "Lsh16x8", argLength: 2, aux: "Bool"},
-	{name: "Lsh16x16", argLength: 2, aux: "Bool"},
-	{name: "Lsh16x32", argLength: 2, aux: "Bool"},
-	{name: "Lsh16x64", argLength: 2, aux: "Bool"},
-	{name: "Lsh32x8", argLength: 2, aux: "Bool"},
-	{name: "Lsh32x16", argLength: 2, aux: "Bool"},
-	{name: "Lsh32x32", argLength: 2, aux: "Bool"},
-	{name: "Lsh32x64", argLength: 2, aux: "Bool"},
-	{name: "Lsh64x8", argLength: 2, aux: "Bool"},
-	{name: "Lsh64x16", argLength: 2, aux: "Bool"},
-	{name: "Lsh64x32", argLength: 2, aux: "Bool"},
-	{name: "Lsh64x64", argLength: 2, aux: "Bool"},
+	{name: "Lsh8x8", argLength: 2, aux: "Bool", earlyOk: true}, // arg0 << arg1
+	{name: "Lsh8x16", argLength: 2, aux: "Bool", earlyOk: true},
+	{name: "Lsh8x32", argLength: 2, aux: "Bool", earlyOk: true},
+	{name: "Lsh8x64", argLength: 2, aux: "Bool", earlyOk: true},
+	{name: "Lsh16x8", argLength: 2, aux: "Bool", earlyOk: true},
+	{name: "Lsh16x16", argLength: 2, aux: "Bool", earlyOk: true},
+	{name: "Lsh16x32", argLength: 2, aux: "Bool", earlyOk: true},
+	{name: "Lsh16x64", argLength: 2, aux: "Bool", earlyOk: true},
+	{name: "Lsh32x8", argLength: 2, aux: "Bool", earlyOk: true},
+	{name: "Lsh32x16", argLength: 2, aux: "Bool", earlyOk: true},
+	{name: "Lsh32x32", argLength: 2, aux: "Bool", earlyOk: true},
+	{name: "Lsh32x64", argLength: 2, aux: "Bool", earlyOk: true},
+	{name: "Lsh64x8", argLength: 2, aux: "Bool", earlyOk: true},
+	{name: "Lsh64x16", argLength: 2, aux: "Bool", earlyOk: true},
+	{name: "Lsh64x32", argLength: 2, aux: "Bool", earlyOk: true},
+	{name: "Lsh64x64", argLength: 2, aux: "Bool", earlyOk: true},
 
-	{name: "Rsh8x8", argLength: 2, aux: "Bool"}, // arg0 >> arg1, signed
-	{name: "Rsh8x16", argLength: 2, aux: "Bool"},
-	{name: "Rsh8x32", argLength: 2, aux: "Bool"},
-	{name: "Rsh8x64", argLength: 2, aux: "Bool"},
-	{name: "Rsh16x8", argLength: 2, aux: "Bool"},
-	{name: "Rsh16x16", argLength: 2, aux: "Bool"},
-	{name: "Rsh16x32", argLength: 2, aux: "Bool"},
-	{name: "Rsh16x64", argLength: 2, aux: "Bool"},
-	{name: "Rsh32x8", argLength: 2, aux: "Bool"},
-	{name: "Rsh32x16", argLength: 2, aux: "Bool"},
-	{name: "Rsh32x32", argLength: 2, aux: "Bool"},
-	{name: "Rsh32x64", argLength: 2, aux: "Bool"},
-	{name: "Rsh64x8", argLength: 2, aux: "Bool"},
-	{name: "Rsh64x16", argLength: 2, aux: "Bool"},
-	{name: "Rsh64x32", argLength: 2, aux: "Bool"},
-	{name: "Rsh64x64", argLength: 2, aux: "Bool"},
+	{name: "Rsh8x8", argLength: 2, aux: "Bool", earlyOk: true}, // arg0 >> arg1, signed
+	{name: "Rsh8x16", argLength: 2, aux: "Bool", earlyOk: true},
+	{name: "Rsh8x32", argLength: 2, aux: "Bool", earlyOk: true},
+	{name: "Rsh8x64", argLength: 2, aux: "Bool", earlyOk: true},
+	{name: "Rsh16x8", argLength: 2, aux: "Bool", earlyOk: true},
+	{name: "Rsh16x16", argLength: 2, aux: "Bool", earlyOk: true},
+	{name: "Rsh16x32", argLength: 2, aux: "Bool", earlyOk: true},
+	{name: "Rsh16x64", argLength: 2, aux: "Bool", earlyOk: true},
+	{name: "Rsh32x8", argLength: 2, aux: "Bool", earlyOk: true},
+	{name: "Rsh32x16", argLength: 2, aux: "Bool", earlyOk: true},
+	{name: "Rsh32x32", argLength: 2, aux: "Bool", earlyOk: true},
+	{name: "Rsh32x64", argLength: 2, aux: "Bool", earlyOk: true},
+	{name: "Rsh64x8", argLength: 2, aux: "Bool", earlyOk: true},
+	{name: "Rsh64x16", argLength: 2, aux: "Bool", earlyOk: true},
+	{name: "Rsh64x32", argLength: 2, aux: "Bool", earlyOk: true},
+	{name: "Rsh64x64", argLength: 2, aux: "Bool", earlyOk: true},
 
-	{name: "Rsh8Ux8", argLength: 2, aux: "Bool"}, // arg0 >> arg1, unsigned
-	{name: "Rsh8Ux16", argLength: 2, aux: "Bool"},
-	{name: "Rsh8Ux32", argLength: 2, aux: "Bool"},
-	{name: "Rsh8Ux64", argLength: 2, aux: "Bool"},
-	{name: "Rsh16Ux8", argLength: 2, aux: "Bool"},
-	{name: "Rsh16Ux16", argLength: 2, aux: "Bool"},
-	{name: "Rsh16Ux32", argLength: 2, aux: "Bool"},
-	{name: "Rsh16Ux64", argLength: 2, aux: "Bool"},
-	{name: "Rsh32Ux8", argLength: 2, aux: "Bool"},
-	{name: "Rsh32Ux16", argLength: 2, aux: "Bool"},
-	{name: "Rsh32Ux32", argLength: 2, aux: "Bool"},
-	{name: "Rsh32Ux64", argLength: 2, aux: "Bool"},
-	{name: "Rsh64Ux8", argLength: 2, aux: "Bool"},
-	{name: "Rsh64Ux16", argLength: 2, aux: "Bool"},
-	{name: "Rsh64Ux32", argLength: 2, aux: "Bool"},
-	{name: "Rsh64Ux64", argLength: 2, aux: "Bool"},
+	{name: "Rsh8Ux8", argLength: 2, aux: "Bool", earlyOk: true}, // arg0 >> arg1, unsigned
+	{name: "Rsh8Ux16", argLength: 2, aux: "Bool", earlyOk: true},
+	{name: "Rsh8Ux32", argLength: 2, aux: "Bool", earlyOk: true},
+	{name: "Rsh8Ux64", argLength: 2, aux: "Bool", earlyOk: true},
+	{name: "Rsh16Ux8", argLength: 2, aux: "Bool", earlyOk: true},
+	{name: "Rsh16Ux16", argLength: 2, aux: "Bool", earlyOk: true},
+	{name: "Rsh16Ux32", argLength: 2, aux: "Bool", earlyOk: true},
+	{name: "Rsh16Ux64", argLength: 2, aux: "Bool", earlyOk: true},
+	{name: "Rsh32Ux8", argLength: 2, aux: "Bool", earlyOk: true},
+	{name: "Rsh32Ux16", argLength: 2, aux: "Bool", earlyOk: true},
+	{name: "Rsh32Ux32", argLength: 2, aux: "Bool", earlyOk: true},
+	{name: "Rsh32Ux64", argLength: 2, aux: "Bool", earlyOk: true},
+	{name: "Rsh64Ux8", argLength: 2, aux: "Bool", earlyOk: true},
+	{name: "Rsh64Ux16", argLength: 2, aux: "Bool", earlyOk: true},
+	{name: "Rsh64Ux32", argLength: 2, aux: "Bool", earlyOk: true},
+	{name: "Rsh64Ux64", argLength: 2, aux: "Bool", earlyOk: true},
 
 	// 2-input comparisons
-	{name: "Eq8", argLength: 2, commutative: true, typ: "Bool"}, // arg0 == arg1
-	{name: "Eq16", argLength: 2, commutative: true, typ: "Bool"},
-	{name: "Eq32", argLength: 2, commutative: true, typ: "Bool"},
-	{name: "Eq64", argLength: 2, commutative: true, typ: "Bool"},
-	{name: "EqPtr", argLength: 2, commutative: true, typ: "Bool"},
-	{name: "EqInter", argLength: 2, typ: "Bool"}, // arg0 or arg1 is nil; other cases handled by frontend
-	{name: "EqSlice", argLength: 2, typ: "Bool"}, // arg0 or arg1 is nil; other cases handled by frontend
-	{name: "Eq32F", argLength: 2, commutative: true, typ: "Bool"},
-	{name: "Eq64F", argLength: 2, commutative: true, typ: "Bool"},
+	{name: "Eq8", argLength: 2, commutative: true, typ: "Bool", earlyOk: true}, // arg0 == arg1
+	{name: "Eq16", argLength: 2, commutative: true, typ: "Bool", earlyOk: true},
+	{name: "Eq32", argLength: 2, commutative: true, typ: "Bool", earlyOk: true},
+	{name: "Eq64", argLength: 2, commutative: true, typ: "Bool", earlyOk: true},
+	{name: "EqPtr", argLength: 2, commutative: true, typ: "Bool", earlyOk: true},
+	{name: "EqInter", argLength: 2, typ: "Bool", earlyOk: true}, // arg0 or arg1 is nil; other cases handled by frontend
+	{name: "EqSlice", argLength: 2, typ: "Bool", earlyOk: true}, // arg0 or arg1 is nil; other cases handled by frontend
+	{name: "Eq32F", argLength: 2, commutative: true, typ: "Bool", earlyOk: true},
+	{name: "Eq64F", argLength: 2, commutative: true, typ: "Bool", earlyOk: true},
 
-	{name: "Neq8", argLength: 2, commutative: true, typ: "Bool"}, // arg0 != arg1
-	{name: "Neq16", argLength: 2, commutative: true, typ: "Bool"},
-	{name: "Neq32", argLength: 2, commutative: true, typ: "Bool"},
-	{name: "Neq64", argLength: 2, commutative: true, typ: "Bool"},
-	{name: "NeqPtr", argLength: 2, commutative: true, typ: "Bool"},
-	{name: "NeqInter", argLength: 2, typ: "Bool"}, // arg0 or arg1 is nil; other cases handled by frontend
-	{name: "NeqSlice", argLength: 2, typ: "Bool"}, // arg0 or arg1 is nil; other cases handled by frontend
-	{name: "Neq32F", argLength: 2, commutative: true, typ: "Bool"},
-	{name: "Neq64F", argLength: 2, commutative: true, typ: "Bool"},
+	{name: "Neq8", argLength: 2, commutative: true, typ: "Bool", earlyOk: true}, // arg0 != arg1
+	{name: "Neq16", argLength: 2, commutative: true, typ: "Bool", earlyOk: true},
+	{name: "Neq32", argLength: 2, commutative: true, typ: "Bool", earlyOk: true},
+	{name: "Neq64", argLength: 2, commutative: true, typ: "Bool", earlyOk: true},
+	{name: "NeqPtr", argLength: 2, commutative: true, typ: "Bool", earlyOk: true},
+	{name: "NeqInter", argLength: 2, typ: "Bool", earlyOk: true}, // arg0 or arg1 is nil; other cases handled by frontend
+	{name: "NeqSlice", argLength: 2, typ: "Bool", earlyOk: true}, // arg0 or arg1 is nil; other cases handled by frontend
+	{name: "Neq32F", argLength: 2, commutative: true, typ: "Bool", earlyOk: true},
+	{name: "Neq64F", argLength: 2, commutative: true, typ: "Bool", earlyOk: true},
 
-	{name: "Less8", argLength: 2, typ: "Bool"},  // arg0 < arg1, signed
-	{name: "Less8U", argLength: 2, typ: "Bool"}, // arg0 < arg1, unsigned
-	{name: "Less16", argLength: 2, typ: "Bool"},
-	{name: "Less16U", argLength: 2, typ: "Bool"},
-	{name: "Less32", argLength: 2, typ: "Bool"},
-	{name: "Less32U", argLength: 2, typ: "Bool"},
-	{name: "Less64", argLength: 2, typ: "Bool"},
-	{name: "Less64U", argLength: 2, typ: "Bool"},
-	{name: "Less32F", argLength: 2, typ: "Bool"},
-	{name: "Less64F", argLength: 2, typ: "Bool"},
+	{name: "Less8", argLength: 2, typ: "Bool", earlyOk: true},  // arg0 < arg1, signed
+	{name: "Less8U", argLength: 2, typ: "Bool", earlyOk: true}, // arg0 < arg1, unsigned
+	{name: "Less16", argLength: 2, typ: "Bool", earlyOk: true},
+	{name: "Less16U", argLength: 2, typ: "Bool", earlyOk: true},
+	{name: "Less32", argLength: 2, typ: "Bool", earlyOk: true},
+	{name: "Less32U", argLength: 2, typ: "Bool", earlyOk: true},
+	{name: "Less64", argLength: 2, typ: "Bool", earlyOk: true},
+	{name: "Less64U", argLength: 2, typ: "Bool", earlyOk: true},
+	{name: "Less32F", argLength: 2, typ: "Bool", earlyOk: true},
+	{name: "Less64F", argLength: 2, typ: "Bool", earlyOk: true},
 
-	{name: "Leq8", argLength: 2, typ: "Bool"},  // arg0 <= arg1, signed
-	{name: "Leq8U", argLength: 2, typ: "Bool"}, // arg0 <= arg1, unsigned
-	{name: "Leq16", argLength: 2, typ: "Bool"},
-	{name: "Leq16U", argLength: 2, typ: "Bool"},
-	{name: "Leq32", argLength: 2, typ: "Bool"},
-	{name: "Leq32U", argLength: 2, typ: "Bool"},
-	{name: "Leq64", argLength: 2, typ: "Bool"},
-	{name: "Leq64U", argLength: 2, typ: "Bool"},
-	{name: "Leq32F", argLength: 2, typ: "Bool"},
-	{name: "Leq64F", argLength: 2, typ: "Bool"},
+	{name: "Leq8", argLength: 2, typ: "Bool", earlyOk: true},  // arg0 <= arg1, signed
+	{name: "Leq8U", argLength: 2, typ: "Bool", earlyOk: true}, // arg0 <= arg1, unsigned
+	{name: "Leq16", argLength: 2, typ: "Bool", earlyOk: true},
+	{name: "Leq16U", argLength: 2, typ: "Bool", earlyOk: true},
+	{name: "Leq32", argLength: 2, typ: "Bool", earlyOk: true},
+	{name: "Leq32U", argLength: 2, typ: "Bool", earlyOk: true},
+	{name: "Leq64", argLength: 2, typ: "Bool", earlyOk: true},
+	{name: "Leq64U", argLength: 2, typ: "Bool", earlyOk: true},
+	{name: "Leq32F", argLength: 2, typ: "Bool", earlyOk: true},
+	{name: "Leq64F", argLength: 2, typ: "Bool", earlyOk: true},
 
 	// the type of a CondSelect is the same as the type of its first
 	// two arguments, which should be register-width scalars; the third
 	// argument should be a boolean
-	{name: "CondSelect", argLength: 3}, // arg2 ? arg0 : arg1
+	{name: "CondSelect", argLength: 3, earlyOk: true}, // arg2 ? arg0 : arg1
 
 	// boolean ops
-	{name: "AndB", argLength: 2, commutative: true, typ: "Bool"}, // arg0 && arg1 (not shortcircuited)
-	{name: "OrB", argLength: 2, commutative: true, typ: "Bool"},  // arg0 || arg1 (not shortcircuited)
-	{name: "EqB", argLength: 2, commutative: true, typ: "Bool"},  // arg0 == arg1
-	{name: "NeqB", argLength: 2, commutative: true, typ: "Bool"}, // arg0 != arg1
-	{name: "Not", argLength: 1, typ: "Bool"},                     // !arg0, boolean
+	{name: "AndB", argLength: 2, commutative: true, typ: "Bool", earlyOk: true}, // arg0 && arg1 (not shortcircuited)
+	{name: "OrB", argLength: 2, commutative: true, typ: "Bool", earlyOk: true},  // arg0 || arg1 (not shortcircuited)
+	{name: "EqB", argLength: 2, commutative: true, typ: "Bool", earlyOk: true},  // arg0 == arg1
+	{name: "NeqB", argLength: 2, commutative: true, typ: "Bool", earlyOk: true}, // arg0 != arg1
+	{name: "Not", argLength: 1, typ: "Bool", earlyOk: true},                     // !arg0, boolean
 
 	// 1-input ops
-	{name: "Neg8", argLength: 1}, // -arg0
-	{name: "Neg16", argLength: 1},
-	{name: "Neg32", argLength: 1},
-	{name: "Neg64", argLength: 1},
-	{name: "Neg32F", argLength: 1},
-	{name: "Neg64F", argLength: 1},
+	{name: "Neg8", argLength: 1, earlyOk: true}, // -arg0
+	{name: "Neg16", argLength: 1, earlyOk: true},
+	{name: "Neg32", argLength: 1, earlyOk: true},
+	{name: "Neg64", argLength: 1, earlyOk: true},
+	{name: "Neg32F", argLength: 1, earlyOk: true},
+	{name: "Neg64F", argLength: 1, earlyOk: true},
 
-	{name: "Com8", argLength: 1}, // ^arg0
-	{name: "Com16", argLength: 1},
-	{name: "Com32", argLength: 1},
-	{name: "Com64", argLength: 1},
+	{name: "Com8", argLength: 1, earlyOk: true}, // ^arg0
+	{name: "Com16", argLength: 1, earlyOk: true},
+	{name: "Com32", argLength: 1, earlyOk: true},
+	{name: "Com64", argLength: 1, earlyOk: true},
 
 	{name: "Ctz8", argLength: 1},         // Count trailing (low order) zeroes (returns 0-8)
 	{name: "Ctz16", argLength: 1},        // Count trailing (low order) zeroes (returns 0-16)
@@ -266,10 +267,10 @@ var genericOps = []opData{
 	// by the low lg_2(X) bits of arg[1], interpreted as an unsigned value.
 	// Note that this works out regardless of the bit width or signedness of
 	// arg[1]. In particular, RotateLeft by x is the same as RotateRight by -x.
-	{name: "RotateLeft64", argLength: 2},
-	{name: "RotateLeft32", argLength: 2},
-	{name: "RotateLeft16", argLength: 2},
-	{name: "RotateLeft8", argLength: 2},
+	{name: "RotateLeft64", argLength: 2, earlyOk: true},
+	{name: "RotateLeft32", argLength: 2, earlyOk: true},
+	{name: "RotateLeft16", argLength: 2, earlyOk: true},
+	{name: "RotateLeft8", argLength: 2, earlyOk: true},
 
 	// Square root.
 	// Special cases:
@@ -329,7 +330,8 @@ var genericOps = []opData{
 	//
 	// When the multiply is an infinity times a zero, the result is NaN.
 	// See section 7.2 in ieee754.
-	{name: "FMA", argLength: 3}, // compute (a*b)+c without intermediate rounding
+	{name: "FMA", argLength: 3},   // compute (a*b)+c without intermediate rounding (double precision)
+	{name: "FMA32", argLength: 3}, // compute (a*b)+c without intermediate rounding (single precision)
 
 	// Data movement. Max argument length for Phi is indefinite.
 	{name: "Phi", argLength: -1, zeroWidth: true}, // select an argument based on which predecessor block we came from
@@ -346,24 +348,24 @@ var genericOps = []opData{
 
 	// constants. Constant values are stored in the aux or
 	// auxint fields.
-	{name: "ConstBool", aux: "Bool"},     // auxint is 0 for false and 1 for true
-	{name: "ConstString", aux: "String"}, // value is aux.(string)
-	{name: "ConstNil", typ: "BytePtr"},   // nil pointer
-	{name: "Const8", aux: "Int8"},        // auxint is sign-extended 8 bits
-	{name: "Const16", aux: "Int16"},      // auxint is sign-extended 16 bits
-	{name: "Const32", aux: "Int32"},      // auxint is sign-extended 32 bits
+	{name: "ConstBool", aux: "Bool", earlyOk: true},     // auxint is 0 for false and 1 for true
+	{name: "ConstString", aux: "String", earlyOk: true}, // value is aux.(string)
+	{name: "ConstNil", typ: "BytePtr", earlyOk: true},   // nil pointer
+	{name: "Const8", aux: "Int8", earlyOk: true},        // auxint is sign-extended 8 bits
+	{name: "Const16", aux: "Int16", earlyOk: true},      // auxint is sign-extended 16 bits
+	{name: "Const32", aux: "Int32", earlyOk: true},      // auxint is sign-extended 32 bits
 	// Note: ConstX are sign-extended even when the type of the value is unsigned.
 	// For instance, uint8(0xaa) is stored as auxint=0xffffffffffffffaa.
-	{name: "Const64", aux: "Int64"}, // value is auxint
+	{name: "Const64", aux: "Int64", earlyOk: true}, // value is auxint
 	// Note: for both Const32F and Const64F, we disallow encoding NaNs.
 	// Signaling NaNs are tricky because if you do anything with them, they become quiet.
 	// Particularly, converting a 32 bit sNaN to 64 bit and back converts it to a qNaN.
 	// See issue 36399 and 36400.
 	// Encodings of +inf, -inf, and -0 are fine.
-	{name: "Const32F", aux: "Float32"}, // value is math.Float64frombits(uint64(auxint)) and is exactly representable as float 32
-	{name: "Const64F", aux: "Float64"}, // value is math.Float64frombits(uint64(auxint))
-	{name: "ConstInterface"},           // nil interface
-	{name: "ConstSlice"},               // nil slice
+	{name: "Const32F", aux: "Float32", earlyOk: true}, // value is math.Float64frombits(uint64(auxint)) and is exactly representable as float 32
+	{name: "Const64F", aux: "Float64", earlyOk: true}, // value is math.Float64frombits(uint64(auxint))
+	{name: "ConstInterface", earlyOk: true},           // nil interface
+	{name: "ConstSlice", earlyOk: true},               // nil slice
 
 	// Constant-like things
 	{name: "InitMem", zeroWidth: true},                               // memory input to the function.
@@ -379,11 +381,11 @@ var genericOps = []opData{
 	// the Aux field will be a *obj.LSym.
 	// If the variable is a local, the base pointer will be SP and
 	// the Aux field will be a *ir.Name
-	{name: "Addr", argLength: 1, aux: "Sym", symEffect: "Addr"},      // Address of a variable.  Arg0=SB.  Aux identifies the variable.
-	{name: "LocalAddr", argLength: 2, aux: "Sym", symEffect: "Addr"}, // Address of a variable.  Arg0=SP. Arg1=mem. Aux identifies the variable.
+	{name: "Addr", argLength: 1, aux: "Sym", symEffect: "Addr", earlyOk: true},      // Address of a variable.  Arg0=SB.  Aux identifies the variable.
+	{name: "LocalAddr", argLength: 2, aux: "Sym", symEffect: "Addr", earlyOk: true}, // Address of a variable.  Arg0=SP. Arg1=mem. Aux identifies the variable.
 
-	{name: "SP", zeroWidth: true, fixedReg: true},                 // stack pointer
-	{name: "SB", typ: "Uintptr", zeroWidth: true, fixedReg: true}, // static base pointer (a.k.a. globals pointer)
+	{name: "SP", zeroWidth: true, fixedReg: true, earlyOk: true},                 // stack pointer
+	{name: "SB", typ: "Uintptr", zeroWidth: true, fixedReg: true, earlyOk: true}, // static base pointer (a.k.a. globals pointer)
 	{name: "Invalid"}, // unused value
 	{name: "SPanchored", typ: "Uintptr", argLength: 2, zeroWidth: true}, // arg0 = SP, arg1 = mem. Result is identical to arg0, but cannot be scheduled before memory state arg1.
 
@@ -402,6 +404,38 @@ var genericOps = []opData{
 	{name: "StoreMasked16", argLength: 4, typ: "Mem", aux: "Typ"}, // Store arg2 to arg0, arg1=mask of 16-bits, arg3 = memory
 	{name: "StoreMasked32", argLength: 4, typ: "Mem", aux: "Typ"}, // Store arg2 to arg0, arg1=mask of 32-bits, arg3 = memory
 	{name: "StoreMasked64", argLength: 4, typ: "Mem", aux: "Typ"}, // Store arg2 to arg0, arg1=mask of 64-bits, arg3 = memory
+
+	// SIMD vector Masked (zero where mask is false) and IfElse (select arg0 where mask is true, arg2 where false).
+	{name: "Masked8", argLength: 2},
+	{name: "Masked16", argLength: 2},
+	{name: "Masked32", argLength: 2},
+	{name: "Masked64", argLength: 2},
+	{name: "MaskedFloat32", argLength: 2},
+	{name: "MaskedFloat64", argLength: 2},
+	{name: "IfElse8", argLength: 3},
+	{name: "IfElse16", argLength: 3},
+	{name: "IfElse32", argLength: 3},
+	{name: "IfElse64", argLength: 3},
+	{name: "IfElseFloat32", argLength: 3},
+	{name: "IfElseFloat64", argLength: 3},
+
+	// Bitwise operations on 256-bit SIMD masks held in vector registers.
+	// Unlike the integer vector operations, these can use either integer or
+	// floating-point instructions. AndNotMask256 computes arg0 &^ arg1.
+	{name: "AndMask256", argLength: 2, commutative: true},
+	{name: "OrMask256", argLength: 2, commutative: true},
+	{name: "XorMask256", argLength: 2, commutative: true},
+	{name: "AndNotMask256", argLength: 2},
+
+	// Bitwise operations on 512-bit SIMD masks. These lower to the same
+	// instructions as the integer vector operations, but are separate so
+	// that the ternary logic fusion can leave them alone: these masks are
+	// in K registers, so they shouldn't be moved to vectors to fuse their
+	// logic. AndNotMask512 computes arg0 &^ arg1.
+	{name: "AndMask512", argLength: 2, commutative: true},
+	{name: "OrMask512", argLength: 2, commutative: true},
+	{name: "XorMask512", argLength: 2, commutative: true},
+	{name: "AndNotMask512", argLength: 2},
 
 	// Normally we require that the source and destination of Move do not overlap.
 	// There is an exception when we know all the loads will happen before all
@@ -478,40 +512,40 @@ var genericOps = []opData{
 	{name: "TailLECallInter", argLength: -1, aux: "CallOff", call: true}, // late-expanded static tail call function arg0=code pointer, arg1..argN-1 are inputs, argN is mem. auxint = arg size. Result is tuple of result(s), plus mem.
 
 	// Conversions: signed extensions, zero (unsigned) extensions, truncations
-	{name: "SignExt8to16", argLength: 1, typ: "Int16"},
-	{name: "SignExt8to32", argLength: 1, typ: "Int32"},
-	{name: "SignExt8to64", argLength: 1, typ: "Int64"},
-	{name: "SignExt16to32", argLength: 1, typ: "Int32"},
-	{name: "SignExt16to64", argLength: 1, typ: "Int64"},
-	{name: "SignExt32to64", argLength: 1, typ: "Int64"},
-	{name: "ZeroExt8to16", argLength: 1, typ: "UInt16"},
-	{name: "ZeroExt8to32", argLength: 1, typ: "UInt32"},
-	{name: "ZeroExt8to64", argLength: 1, typ: "UInt64"},
-	{name: "ZeroExt16to32", argLength: 1, typ: "UInt32"},
-	{name: "ZeroExt16to64", argLength: 1, typ: "UInt64"},
-	{name: "ZeroExt32to64", argLength: 1, typ: "UInt64"},
-	{name: "Trunc16to8", argLength: 1},
-	{name: "Trunc32to8", argLength: 1},
-	{name: "Trunc32to16", argLength: 1},
-	{name: "Trunc64to8", argLength: 1},
-	{name: "Trunc64to16", argLength: 1},
-	{name: "Trunc64to32", argLength: 1},
+	{name: "SignExt8to16", argLength: 1, typ: "Int16", earlyOk: true},
+	{name: "SignExt8to32", argLength: 1, typ: "Int32", earlyOk: true},
+	{name: "SignExt8to64", argLength: 1, typ: "Int64", earlyOk: true},
+	{name: "SignExt16to32", argLength: 1, typ: "Int32", earlyOk: true},
+	{name: "SignExt16to64", argLength: 1, typ: "Int64", earlyOk: true},
+	{name: "SignExt32to64", argLength: 1, typ: "Int64", earlyOk: true},
+	{name: "ZeroExt8to16", argLength: 1, typ: "UInt16", earlyOk: true},
+	{name: "ZeroExt8to32", argLength: 1, typ: "UInt32", earlyOk: true},
+	{name: "ZeroExt8to64", argLength: 1, typ: "UInt64", earlyOk: true},
+	{name: "ZeroExt16to32", argLength: 1, typ: "UInt32", earlyOk: true},
+	{name: "ZeroExt16to64", argLength: 1, typ: "UInt64", earlyOk: true},
+	{name: "ZeroExt32to64", argLength: 1, typ: "UInt64", earlyOk: true},
+	{name: "Trunc16to8", argLength: 1, earlyOk: true},
+	{name: "Trunc32to8", argLength: 1, earlyOk: true},
+	{name: "Trunc32to16", argLength: 1, earlyOk: true},
+	{name: "Trunc64to8", argLength: 1, earlyOk: true},
+	{name: "Trunc64to16", argLength: 1, earlyOk: true},
+	{name: "Trunc64to32", argLength: 1, earlyOk: true},
 
-	{name: "Cvt32to32F", argLength: 1},
-	{name: "Cvt32to64F", argLength: 1},
-	{name: "Cvt64to32F", argLength: 1},
-	{name: "Cvt64to64F", argLength: 1},
-	{name: "Cvt32Fto32", argLength: 1},
-	{name: "Cvt32Fto64", argLength: 1},
-	{name: "Cvt64Fto32", argLength: 1},
-	{name: "Cvt64Fto64", argLength: 1},
-	{name: "Cvt32Fto64F", argLength: 1},
-	{name: "Cvt64Fto32F", argLength: 1},
-	{name: "CvtBoolToUint8", argLength: 1},
+	{name: "Cvt32to32F", argLength: 1, earlyOk: true},
+	{name: "Cvt32to64F", argLength: 1, earlyOk: true},
+	{name: "Cvt64to32F", argLength: 1, earlyOk: true},
+	{name: "Cvt64to64F", argLength: 1, earlyOk: true},
+	{name: "Cvt32Fto32", argLength: 1, earlyOk: true},
+	{name: "Cvt32Fto64", argLength: 1, earlyOk: true},
+	{name: "Cvt64Fto32", argLength: 1, earlyOk: true},
+	{name: "Cvt64Fto64", argLength: 1, earlyOk: true},
+	{name: "Cvt32Fto64F", argLength: 1, earlyOk: true},
+	{name: "Cvt64Fto32F", argLength: 1, earlyOk: true},
+	{name: "CvtBoolToUint8", argLength: 1, earlyOk: true},
 
 	// Force rounding to precision of type.
-	{name: "Round32F", argLength: 1},
-	{name: "Round64F", argLength: 1},
+	{name: "Round32F", argLength: 1, earlyOk: true},
+	{name: "Round64F", argLength: 1, earlyOk: true},
 
 	// Automatically inserted safety checks
 	{name: "IsNonNil", argLength: 1, typ: "Bool"},        // arg0 != nil
@@ -521,13 +555,13 @@ var genericOps = []opData{
 
 	// Pseudo-ops
 	{name: "GetG", argLength: 1, zeroWidth: true}, // runtime.getg() (read g pointer). arg0=mem
-	{name: "GetClosurePtr"},                       // get closure pointer from dedicated register
-	{name: "GetCallerPC"},                         // for GetCallerPC intrinsic
+	{name: "GetClosurePtr", earlyOk: true},        // get closure pointer from dedicated register
+	{name: "GetCallerPC", earlyOk: true},          // for GetCallerPC intrinsic
 	{name: "GetCallerSP", argLength: 1},           // for GetCallerSP intrinsic. arg0=mem.
 
 	// Indexing operations
-	{name: "PtrIndex", argLength: 2},             // arg0=ptr, arg1=index. Computes ptr+sizeof(*v.type)*index, where index is extended to ptrwidth type
-	{name: "OffPtr", argLength: 1, aux: "Int64"}, // arg0 + auxint (arg0 and result are pointers)
+	{name: "PtrIndex", argLength: 2, earlyOk: true},             // arg0=ptr, arg1=index. Computes ptr+sizeof(*v.type)*index, where index is extended to ptrwidth type
+	{name: "OffPtr", argLength: 1, aux: "Int64", earlyOk: true}, // arg0 + auxint (arg0 and result are pointers)
 
 	// Slices
 	{name: "SliceMake", argLength: 3},                // arg0=ptr, arg1=len, arg2=cap
@@ -582,7 +616,7 @@ var genericOps = []opData{
 
 	// InlMark marks the start of an inlined function body. Its AuxInt field
 	// distinguishes which entry in the local inline tree it is marking.
-	{name: "InlMark", argLength: 1, aux: "Int32", typ: "Void"}, // arg[0]=mem, returns void.
+	{name: "InlMark", argLength: 1, aux: "Int32", typ: "Void", earlyOk: true}, // arg[0]=mem, returns void.
 
 	// Ops for breaking 64-bit operations on 32-bit architectures
 	{name: "Int64Make", argLength: 2, typ: "UInt64"}, // arg0=hi, arg1=lo
@@ -700,7 +734,7 @@ var genericOps = []opData{
 	{name: "MemEq", argLength: 4, commutative: true, typ: "Bool"}, // arg0=ptr0, arg1=ptr1, arg2=size, arg3=memory.
 
 	// Value of a zero-sized type.
-	{name: "Empty", argLength: 0},
+	{name: "Empty", argLength: 0, earlyOk: true},
 
 	// SIMD
 	{name: "ZeroSIMD", argLength: 0}, // zero value of a vector
@@ -736,6 +770,22 @@ var genericOps = []opData{
 	// Returns true if arg0 is all zero.
 	{name: "IsZeroVec", argLength: 1},
 
+	// EqualVec* implement == on SIMD vectors and masks. They report whether
+	// every element of arg0 equals the corresponding element of arg1, as if
+	// the values were structs with one field per element (or one bool per
+	// element, for masks). Integer vectors and the fixed-width masks, which
+	// are vectors whose elements are 0 or -1, compare bitwise. Float vectors
+	// compare their elements as floats.
+	{name: "EqualVec128", argLength: 2, typ: "Bool"},
+	{name: "EqualVec256", argLength: 2, typ: "Bool"},
+	{name: "EqualVec512", argLength: 2, typ: "Bool"},
+	{name: "EqualVecFloat32x4", argLength: 2, typ: "Bool"},
+	{name: "EqualVecFloat32x8", argLength: 2, typ: "Bool"},
+	{name: "EqualVecFloat32x16", argLength: 2, typ: "Bool"},
+	{name: "EqualVecFloat64x2", argLength: 2, typ: "Bool"},
+	{name: "EqualVecFloat64x4", argLength: 2, typ: "Bool"},
+	{name: "EqualVecFloat64x8", argLength: 2, typ: "Bool"},
+
 	// Returns a mask indicating whether arg0's elements are NaN.
 	{name: "IsNaNFloat32x4", argLength: 1},
 	{name: "IsNaNFloat32x8", argLength: 1},
@@ -762,6 +812,126 @@ var genericOps = []opData{
 	{name: "IfElseInt64s", argLength: 3},
 	{name: "IfElseUint64s", argLength: 3},
 	{name: "IfElseFloat64s", argLength: 3},
+
+	// Reinterprets the bits of the input argument as the output value. No conversion is done, as with math.Float32bits.
+	// (U32AsF32 x) = math.Float32frombits(x)
+	// TODO: these ops currently only have lowering rules for amd64, and only generated by mem2reg.
+	// We can implement them in all architecture.
+	// Or alternatively, make them non-lowered and get rid of the architecture specific ops, and
+	// make ssa.go aware of them in all architectures.
+	{name: "I32AsF32", argLength: 1, typ: "Float32"},
+	{name: "F32AsI32", argLength: 1, typ: "Int32"},
+	{name: "I64AsF64", argLength: 1, typ: "Float64"},
+	{name: "F64AsI64", argLength: 1, typ: "Int64"},
+
+	// Broadcast duplicates a scalar to every element of a scalable vector.
+	// arg0 = the scalar.
+	{name: "BroadcastInt8s", argLength: 1},
+	{name: "BroadcastUint8s", argLength: 1},
+	{name: "BroadcastInt16s", argLength: 1},
+	{name: "BroadcastUint16s", argLength: 1},
+	{name: "BroadcastInt32s", argLength: 1},
+	{name: "BroadcastUint32s", argLength: 1},
+	{name: "BroadcastFloat32s", argLength: 1},
+	{name: "BroadcastInt64s", argLength: 1},
+	{name: "BroadcastUint64s", argLength: 1},
+	{name: "BroadcastFloat64s", argLength: 1},
+
+	// Elem returns element arg1 of arg0. arg1 = the index (uint8), which
+	// the caller has checked against the runtime number of elements.
+	{name: "ElemInt8s", argLength: 2},
+	{name: "ElemUint8s", argLength: 2},
+	{name: "ElemInt16s", argLength: 2},
+	{name: "ElemUint16s", argLength: 2},
+	{name: "ElemInt32s", argLength: 2},
+	{name: "ElemUint32s", argLength: 2},
+	{name: "ElemFloat32s", argLength: 2},
+	{name: "ElemInt64s", argLength: 2},
+	{name: "ElemUint64s", argLength: 2},
+	{name: "ElemFloat64s", argLength: 2},
+
+	// AllTrue constructs a scalable predicate with every lane true. Written by
+	// hand: there is no instruction operand to unify on, and the lowering is
+	// the same synthesized PWHILELT the implicitly predicated operations use.
+	{name: "Mask8sAllTrue", argLength: 0},
+	{name: "Mask16sAllTrue", argLength: 0},
+	{name: "Mask32sAllTrue", argLength: 0},
+	{name: "Mask64sAllTrue", argLength: 0},
+
+	// FromCount constructs a scalable predicate whose first arg0 lanes are
+	// true, with the same PWHILELT that AllTrue uses. arg0 = the count (int).
+	{name: "Mask8sFromCount", argLength: 1},
+	{name: "Mask16sFromCount", argLength: 1},
+	{name: "Mask32sFromCount", argLength: 1},
+	{name: "Mask64sFromCount", argLength: 1},
+
+	// First returns a mask with only the first active lane of arg0 active.
+	{name: "Mask8sFirst", argLength: 1},
+	{name: "Mask16sFirst", argLength: 1},
+	{name: "Mask32sFirst", argLength: 1},
+	{name: "Mask64sFirst", argLength: 1},
+
+	// Next returns a mask with only the first active lane of arg0 that follows
+	// the last active lane of arg1 (cursor) active.
+	{name: "Mask8sNext", argLength: 2},
+	{name: "Mask16sNext", argLength: 2},
+	{name: "Mask32sNext", argLength: 2},
+	{name: "Mask64sNext", argLength: 2},
+
+	// All reports whether every lane of arg0 is active.
+	{name: "Mask8sAll", argLength: 1},
+	{name: "Mask16sAll", argLength: 1},
+	{name: "Mask32sAll", argLength: 1},
+	{name: "Mask64sAll", argLength: 1},
+
+	// None reports whether no lane of arg0 is active.
+	{name: "Mask8sNone", argLength: 1},
+	{name: "Mask16sNone", argLength: 1},
+	{name: "Mask32sNone", argLength: 1},
+	{name: "Mask64sNone", argLength: 1},
+
+	// Any reports whether some lane of arg0 is active.
+	{name: "Mask8sAny", argLength: 1},
+	{name: "Mask16sAny", argLength: 1},
+	{name: "Mask32sAny", argLength: 1},
+	{name: "Mask64sAny", argLength: 1},
+
+	// And returns the lanes active in both arg0 and arg1.
+	{name: "Mask8sAnd", argLength: 2, commutative: true},
+	{name: "Mask16sAnd", argLength: 2, commutative: true},
+	{name: "Mask32sAnd", argLength: 2, commutative: true},
+	{name: "Mask64sAnd", argLength: 2, commutative: true},
+
+	// AndNot returns the lanes active in arg0 but not in arg1.
+	{name: "Mask8sAndNot", argLength: 2},
+	{name: "Mask16sAndNot", argLength: 2},
+	{name: "Mask32sAndNot", argLength: 2},
+	{name: "Mask64sAndNot", argLength: 2},
+
+	// Or returns the lanes active in arg0 or arg1.
+	{name: "Mask8sOr", argLength: 2, commutative: true},
+	{name: "Mask16sOr", argLength: 2, commutative: true},
+	{name: "Mask32sOr", argLength: 2, commutative: true},
+	{name: "Mask64sOr", argLength: 2, commutative: true},
+
+	// Xor returns the lanes active in exactly one of arg0 and arg1.
+	{name: "Mask8sXor", argLength: 2, commutative: true},
+	{name: "Mask16sXor", argLength: 2, commutative: true},
+	{name: "Mask32sXor", argLength: 2, commutative: true},
+	{name: "Mask64sXor", argLength: 2, commutative: true},
+
+	// Not returns the lanes inactive in arg0.
+	{name: "Mask8sNot", argLength: 1},
+	{name: "Mask16sNot", argLength: 1},
+	{name: "Mask32sNot", argLength: 1},
+	{name: "Mask64sNot", argLength: 1},
+
+	// TrailingZeros returns the number of low-order inactive lanes of arg0, or
+	// the number of lanes if none is active.
+	{name: "Mask8sTrailingZeros", argLength: 1},
+	{name: "Mask16sTrailingZeros", argLength: 1},
+	{name: "Mask32sTrailingZeros", argLength: 1},
+	{name: "Mask64sTrailingZeros", argLength: 1},
 }
 
 //     kind          controls          successors   implicit exit
@@ -824,13 +994,8 @@ func merge(a, b []opData) []opData {
 }
 
 func moreGenericOps() []opData {
-	var keys []string
-	for k := range additionalGenericOps {
-		keys = append(keys, k)
-	}
-	g := simdGenericOps()
-	slices.SortFunc(g, compareOpData)
-	for _, k := range keys {
+	var g []opData
+	for _, k := range slices.Sorted(maps.Keys(additionalGenericOps)) {
 		s := additionalGenericOps[k]
 		slices.SortFunc(s, compareOpData)
 		g = merge(g, s)
@@ -840,10 +1005,6 @@ func moreGenericOps() []opData {
 
 func genericInit() {
 	genericOps = append(genericOps, moreGenericOps()...)
-	// When adding SIMD for another architecture, it may be useful to temporarily
-	// maintain a separate list of generic operations till that work stabilizes.
-	// For example:
-	// genericOps = append(genericOps, simdGenericOpsWasm()...)
 	archs = append(archs, arch{
 		name:    "generic",
 		ops:     genericOps,

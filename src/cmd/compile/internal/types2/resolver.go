@@ -306,7 +306,7 @@ func (check *Checker) collectObjects() {
 						check.dotImportMap = make(map[dotImportKey]*PkgName)
 					}
 					// merge imported scope with file scope
-					for name, obj := range imp.scope.elems {
+					for name, obj := range imp.scope.objects {
 						// Note: Avoid eager resolve(name, obj) here, so we only
 						// resolve dot-imported objects as needed.
 
@@ -476,7 +476,7 @@ func (check *Checker) collectObjects() {
 
 	// verify that objects in package and file scopes have different names
 	for _, scope := range fileScopes {
-		for name, obj := range scope.elems {
+		for name, obj := range scope.objects {
 			if alt := pkg.scope.Lookup(name); alt != nil {
 				obj = resolve(name, obj)
 				err := check.newError(DuplicateDecl)
@@ -544,27 +544,24 @@ func (check *Checker) unpackRecv(rtyp syntax.Expr, unpackParams bool) (ptr bool,
 	}
 
 	// unpack type parameters, if any
-	if ptyp, _ := base.(*syntax.IndexExpr); ptyp != nil {
-		base = ptyp.X
-		if unpackParams {
-			for _, arg := range syntax.UnpackListExpr(ptyp.Index) {
-				var par *syntax.Name
-				switch arg := arg.(type) {
-				case *syntax.Name:
-					par = arg
-				case *syntax.BadExpr:
-					// ignore - error already reported by parser
-				case nil:
-					check.error(ptyp, InvalidSyntaxTree, "parameterized receiver contains nil parameters")
-				default:
-					check.errorf(arg, BadDecl, "receiver type parameter %s must be an identifier", arg)
-				}
-				if par == nil {
-					par = syntax.NewName(arg.Pos(), "_")
-				}
-				tparams = append(tparams, par)
+	if pbase, params := unpackIndexExpr(base, unpackParams); pbase != nil {
+		base = pbase
+		for _, arg := range params {
+			var par *syntax.Name
+			switch arg := arg.(type) {
+			case *syntax.Name:
+				par = arg
+			case *syntax.BadExpr:
+				// ignore - error already reported by parser
+			case nil:
+				check.error(base, InvalidSyntaxTree, "parameterized receiver contains nil parameters")
+			default:
+				check.errorf(arg, BadDecl, "receiver type parameter %s must be an identifier", arg)
 			}
-
+			if par == nil {
+				par = newIdent(arg.Pos(), "_")
+			}
+			tparams = append(tparams, par)
 		}
 	}
 

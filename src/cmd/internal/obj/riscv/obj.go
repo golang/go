@@ -671,15 +671,51 @@ func preprocess(ctxt *obj.Link, cursym *obj.LSym, newprog obj.ProgAlloc) {
 	const callTrampSize = 8 // 2 machine instructions.
 	maxTrampSize := int64(callCount * callTrampSize)
 
-	// Compute instruction addresses.  Once we do that, we need to check for
-	// overextended jumps and branches.  Within each iteration, Pc differences
-	// are always lower bounds (since the program gets monotonically longer,
-	// a fixed point will be reached).  No attempt to handle functions > 2GiB.
+	// Compute instruction addresses, checking for overextended jumps and branches.
+	// Compressed control transfer instructions may allow for reduced text size,
+	// hence this is handled first. Overextended jumps or branches will result in
+	// additional instructions being required. Eventually a fixed point will be
+	// reached. No attempt is made to handle functions > 2GiB.
 	for {
 		big, rescan := false, false
 		maxPC := setPCs(cursym.Func().Text, 0, ctxt.CompressInstructions)
 		if maxPC+maxTrampSize > (1 << 20) {
 			big = true
+		}
+
+		if ctxt.CompressInstructions {
+			for p := cursym.Func().Text; p != nil; p = p.Link {
+				switch p.As {
+				case ABEQ, ABNE, ABEQZ, ABNEZ:
+					if p.To.Type != obj.TYPE_BRANCH {
+						ctxt.Diag("%v: instruction with branch-like opcode lacks destination", p)
+						break
+					}
+					offset := p.To.Target().Pc - p.Pc
+					if offset != p.To.Offset {
+						p.To.Offset = offset
+						rescan = true
+					}
+
+				case AJAL:
+					// Linker will handle the intersymbol case and trampolines.
+					if p.To.Target() == nil {
+						break
+					}
+					offset := p.To.Target().Pc - p.Pc
+					if offset != p.To.Offset {
+						p.To.Offset = offset
+						rescan = true
+					}
+				}
+			}
+
+			if ctxt.Errors > 0 {
+				return
+			}
+			if rescan {
+				continue
+			}
 		}
 
 		for p := cursym.Func().Text; p != nil; p = p.Link {
@@ -1043,8 +1079,11 @@ func splitTwo12BitImmediate(imm int64) (off, base int64, ok bool) {
 
 // Split32BitImmediate splits a signed 32-bit immediate into a signed 20-bit
 // upper immediate and a signed 12-bit lower immediate to be added to the upper
-// result. For example, high may be used in LUI and low in a following ADDI to
+// result. For example, high may be used in LUI and low in a following ADDIW to
 // generate a full 32-bit constant.
+//
+// For imm in [0x7ffff800, 0x7fffffff], high wraps around to -0x80000, so low
+// must be added using 32-bit arithmetic, as ADDIW does.
 func Split32BitImmediate(imm int64) (low, high int64, err error) {
 	if err := immIFits(imm, 32); err != nil {
 		return 0, 0, err
@@ -1061,11 +1100,6 @@ func Split32BitImmediate(imm int64) (low, high int64, err error) {
 	//
 	// If that will result in a negative 12 bit number, add 1 to
 	// our upper bits to adjust for the borrow.
-	//
-	// It is not possible for this increment to overflow. To
-	// overflow, the 20 top bits would be 1, and the sign bit for
-	// the low 12 bits would be set, in which case the entire 32
-	// bit pattern fits in a 12 bit signed value.
 	if imm&(1<<11) != 0 {
 		high++
 	}
@@ -2591,6 +2625,32 @@ var instructions = [ALAST & obj.AMask]instructionData{
 	// 22.7: Double-Precision Floating-Point Classify Instruction
 	AFCLASSD & obj.AMask: {enc: rFIEncoding},
 
+	// 26: "Zfa" Extension for Additional Floating-Point Instructions
+	// 26.1: Load-Immediate Instructions
+	AFLIS & obj.AMask: {enc: rIFEncoding},
+	AFLID & obj.AMask: {enc: rIFEncoding},
+
+	// 26.2: Minimum and Maximum Instructions
+	AFMAXMS & obj.AMask: {enc: rFFFEncoding},
+	AFMINMS & obj.AMask: {enc: rFFFEncoding},
+	AFMAXMD & obj.AMask: {enc: rFFFEncoding},
+	AFMINMD & obj.AMask: {enc: rFFFEncoding},
+
+	// 26.3: Round-to-Integer Instructions
+	AFROUNDS & obj.AMask:   {enc: rFFEncoding},
+	AFROUNDNXS & obj.AMask: {enc: rFFEncoding},
+	AFROUNDD & obj.AMask:   {enc: rFFEncoding},
+	AFROUNDNXD & obj.AMask: {enc: rFFEncoding},
+
+	// 26.4: Modular Convert-to-Integer Instruction
+	AFCVTMODWD & obj.AMask: {enc: rFIEncoding},
+
+	// 26.6: Comparison Instructions
+	AFLEQS & obj.AMask: {enc: rFFIEncoding},
+	AFLTQS & obj.AMask: {enc: rFFIEncoding},
+	AFLEQD & obj.AMask: {enc: rFFIEncoding},
+	AFLTQD & obj.AMask: {enc: rFFIEncoding},
+
 	//
 	// "C" Extension for Compressed Instructions, Version 2.0
 	//
@@ -3700,9 +3760,28 @@ func (ins *instruction) compress() {
 			ins.as, ins.rd, ins.rs1, ins.rs2 = ACFSD, obj.REG_NONE, ins.rd, ins.rs1
 		}
 
+	case AJAL:
+		if ins.rd == REG_ZERO && ins.imm != 0 && isScaledImmI(ins.imm, 12, 2) {
+			ins.as, ins.rd = ACJ, obj.REG_NONE
+		}
+
 	case AJALR:
 		if ins.rd == REG_ZERO && ins.rs1 == REG_LR && ins.imm == 0 {
 			ins.as, ins.rd = ACJR, obj.REG_NONE
+		}
+
+	case ABEQ:
+		if ins.rs1 == REG_X0 && isIntPrimeReg(ins.rs2) && ins.imm != 0 && isScaledImmI(ins.imm, 9, 2) {
+			ins.as, ins.rs1, ins.rs2 = ACBEQZ, ins.rs2, obj.REG_NONE
+		} else if isIntPrimeReg(ins.rs1) && ins.rs2 == REG_X0 && ins.imm != 0 && isScaledImmI(ins.imm, 9, 2) {
+			ins.as, ins.rs2 = ACBEQZ, obj.REG_NONE
+		}
+
+	case ABNE:
+		if ins.rs1 == REG_X0 && isIntPrimeReg(ins.rs2) && ins.imm != 0 && isScaledImmI(ins.imm, 9, 2) {
+			ins.as, ins.rs1, ins.rs2 = ACBNEZ, ins.rs2, obj.REG_NONE
+		} else if isIntPrimeReg(ins.rs1) && ins.rs2 == REG_X0 && ins.imm != 0 && isScaledImmI(ins.imm, 9, 2) {
+			ins.as, ins.rs2 = ACBNEZ, obj.REG_NONE
 		}
 
 	case AADDI:
@@ -3929,6 +4008,12 @@ func instructionsForLoad(p *obj.Prog, as obj.As, rs int16) []*instruction {
 	// <load> $low, TMP, TO
 	insLUI := &instruction{as: ALUI, rd: REG_TMP, imm: high}
 	insADD := &instruction{as: AADD, rd: REG_TMP, rs1: REG_TMP, rs2: ins.rs1}
+	// Complete a wrapped offset with 32-bit arithmetic before adding the base.
+	if ins.imm > 0 && high < 0 {
+		insADDIW := &instruction{as: AADDIW, rd: REG_TMP, rs1: REG_TMP, imm: low}
+		ins.rs1, ins.imm = REG_TMP, 0
+		return []*instruction{insLUI, insADDIW, insADD, ins}
+	}
 	ins.rs1, ins.imm = REG_TMP, low
 
 	return []*instruction{insLUI, insADD, ins}
@@ -3982,6 +4067,12 @@ func instructionsForStore(p *obj.Prog, as obj.As, rd int16) []*instruction {
 	// <store> $low, REG, TMP
 	insLUI := &instruction{as: ALUI, rd: REG_TMP, imm: high}
 	insADD := &instruction{as: AADD, rd: REG_TMP, rs1: REG_TMP, rs2: ins.rd}
+	// Complete a wrapped offset with 32-bit arithmetic before adding the base.
+	if ins.imm > 0 && high < 0 {
+		insADDIW := &instruction{as: AADDIW, rd: REG_TMP, rs1: REG_TMP, imm: low}
+		ins.rd, ins.imm = REG_TMP, 0
+		return []*instruction{insLUI, insADDIW, insADD, ins}
+	}
 	ins.rd, ins.imm = REG_TMP, low
 
 	return []*instruction{insLUI, insADD, ins}
@@ -4352,6 +4443,85 @@ func instructionsForRotate(p *obj.Prog, ins *instruction) []*instruction {
 	}
 }
 
+// flisMapping maps a single-precision (float32) immediate to its FLI
+// (load-immediate) encoding for the Zfa extension. The FLI instruction
+// materializes a 32-bit float immediate, so the lookup key is float32, not
+// float64: converting the operand to float64 before the check would change
+// the value (e.g. 1.0000000000000002 rounds to 1.0 as float32), making the
+// mapping in progedit inconsistent with the one used by the encoder.
+var flisMapping = map[float32]uint32{
+	-1.0:                   0,
+	1.1754943508222875e-38: 1,
+	1.52587890625e-05:      2,
+	3.0517578125e-05:       3,
+	0.00390625:             4,
+	0.0078125:              5,
+	0.0625:                 6,
+	0.125:                  7,
+	0.25:                   8,
+	0.3125:                 9,
+	0.375:                  10,
+	0.4375:                 11,
+	0.5:                    12,
+	0.625:                  13,
+	0.75:                   14,
+	0.875:                  15,
+	1.0:                    16,
+	1.25:                   17,
+	1.5:                    18,
+	1.75:                   19,
+	2.0:                    20,
+	2.5:                    21,
+	3.0:                    22,
+	4.0:                    23,
+	8.0:                    24,
+	16.0:                   25,
+	128.0:                  26,
+	256.0:                  27,
+	32768.0:                28,
+	65536.0:                29,
+	float32(math.Inf(1)):   30,
+}
+
+// flidMapping is the double-precision (float64) counterpart of flisMapping,
+// used for the FLID (load-immediate double) instruction. Its tables are the
+// same as flisMapping except for entry 1, the minimum positive normal value,
+// which is the double-precision one (2^-1022) rather than single-precision
+// (2^-126). See RISC-V Zfa spec, section on fli.d.
+var flidMapping = map[float64]uint32{
+	-1.0:                    0,
+	2.2250738585072014e-308: 1,
+	1.52587890625e-05:       2,
+	3.0517578125e-05:        3,
+	0.00390625:              4,
+	0.0078125:               5,
+	0.0625:                  6,
+	0.125:                   7,
+	0.25:                    8,
+	0.3125:                  9,
+	0.375:                   10,
+	0.4375:                  11,
+	0.5:                     12,
+	0.625:                   13,
+	0.75:                    14,
+	0.875:                   15,
+	1.0:                     16,
+	1.25:                    17,
+	1.5:                     18,
+	1.75:                    19,
+	2.0:                     20,
+	2.5:                     21,
+	3.0:                     22,
+	4.0:                     23,
+	8.0:                     24,
+	16.0:                    25,
+	128.0:                   26,
+	256.0:                   27,
+	32768.0:                 28,
+	65536.0:                 29,
+	math.Inf(1):             30,
+}
+
 // instructionsForMinMax returns the machine instructions for an integer minimum or maximum.
 func instructionsForMinMax(p *obj.Prog, ins *instruction) []*instruction {
 	if buildcfg.GORISCV64 >= 22 {
@@ -4391,6 +4561,31 @@ func instructionsForMinMax(p *obj.Prog, ins *instruction) []*instruction {
 		&instruction{as: AAND, rs1: REG_TMP, rs2: ins.rd, rd: ins.rd},
 		&instruction{as: AXOR, rs1: ins.rs1, rs2: ins.rd, rd: ins.rd},
 	}
+}
+
+// checkMaskedVd reports an error if p, a masked vector instruction, writes
+// its destination to V0, which holds the mask. Section 5.3 exempts
+// destinations that are themselves masks or the scalar result of a reduction.
+func checkMaskedVd(p *obj.Prog) {
+	if p.To.Reg != REG_V0 {
+		return
+	}
+	switch p.As {
+	case AVMSEQVV, AVMSEQVX, AVMSEQVI, AVMSNEVV, AVMSNEVX, AVMSNEVI,
+		AVMSLTUVV, AVMSLTUVX, AVMSLTUVI, AVMSLTVV, AVMSLTVX, AVMSLTVI,
+		AVMSLEUVV, AVMSLEUVX, AVMSLEUVI, AVMSLEVV, AVMSLEVX, AVMSLEVI,
+		AVMSGTUVV, AVMSGTUVX, AVMSGTUVI, AVMSGTVV, AVMSGTVX, AVMSGTVI,
+		AVMSGEUVV, AVMSGEUVI, AVMSGEVV, AVMSGEVI,
+		AVMFEQVV, AVMFEQVF, AVMFNEVV, AVMFNEVF, AVMFLTVV, AVMFLTVF,
+		AVMFLEVV, AVMFLEVF, AVMFGTVV, AVMFGTVF, AVMFGEVV, AVMFGEVF,
+		AVMADCVVM, AVMADCVXM, AVMADCVIM, AVMSBCVVM, AVMSBCVXM,
+		AVREDSUMVS, AVREDMAXUVS, AVREDMAXVS, AVREDMINUVS, AVREDMINVS,
+		AVREDANDVS, AVREDORVS, AVREDXORVS, AVWREDSUMUVS, AVWREDSUMVS,
+		AVFREDOSUMVS, AVFREDUSUMVS, AVFREDMAXVS, AVFREDMINVS,
+		AVFWREDOSUMVS, AVFWREDUSUMVS:
+		return
+	}
+	p.Ctxt.Diag("%v: masked instruction cannot write its destination to V0, which holds the mask", p)
 }
 
 // instructionsForProg returns the machine instructions for an *obj.Prog.
@@ -4554,6 +4749,32 @@ func instructionsForProg(p *obj.Prog, compress bool) []*instruction {
 		}
 		ins.rs2 = obj.REG_NONE
 
+	case AFLIS, AFLID:
+		// FLIS materializes a single-precision immediate, so the lookup key is
+		// float32; FLID uses the double-precision value directly. Splitting the
+		// maps keeps the key domain the same as the one used by progedit.
+		var index uint32
+		if p.As == AFLIS {
+			f32 := float32(p.From.Val.(float64))
+			if idx, ok := flisMapping[f32]; ok {
+				index = idx
+			} else {
+				p.Ctxt.Diag("%v: invalid floating point immediate", p)
+				return nil
+			}
+		} else {
+			f64 := p.From.Val.(float64)
+			if idx, ok := flidMapping[f64]; ok {
+				index = idx
+			} else {
+				p.Ctxt.Diag("%v: invalid floating point immediate", p)
+				return nil
+			}
+		}
+		// FLI is encoded like FMV.W.X, so the 5-bit immediate index lives in
+		// the rs2 field.
+		ins.rs2 = REG_ZERO + index
+
 	case AFENCE:
 		ins.rd, ins.rs1, ins.rs2 = REG_ZERO, REG_ZERO, obj.REG_NONE
 		if p.Scond == fenceTsoSuffixBit {
@@ -4584,6 +4805,16 @@ func instructionsForProg(p *obj.Prog, compress bool) []*instruction {
 		// Set the default rounding mode in funct3 to round to zero.
 		if p.Scond&rmSuffixBit == 0 {
 			ins.funct3 = uint32(RM_RTZ)
+		} else {
+			ins.funct3 = uint32(p.Scond &^ rmSuffixBit)
+		}
+
+	case AFROUNDS, AFROUNDNXS, AFROUNDD, AFROUNDNXD:
+		// Zfa fround/froundnx take an explicit rounding mode in the rm field
+		// (bits 14:12). Default to round-to-nearest-even (RNE) when no
+		// rounding-mode suffix is given.
+		if p.Scond&rmSuffixBit == 0 {
+			ins.funct3 = uint32(RM_RNE)
 		} else {
 			ins.funct3 = uint32(p.Scond &^ rmSuffixBit)
 		}
@@ -4714,7 +4945,7 @@ func instructionsForProg(p *obj.Prog, compress bool) []*instruction {
 		}
 		inss = instructionsForRotate(p, ins)
 
-	case ASLLI, ASRLI, ASRAI:
+	case ASLLI, ASRLI, ASRAI, ASLLIUW, ABCLRI, ABEXTI, ABINVI, ABSETI:
 		if ins.imm < 0 || ins.imm > 63 {
 			p.Ctxt.Diag("%v: immediate out of range 0 to 63", p)
 		}
@@ -4794,6 +5025,8 @@ func instructionsForProg(p *obj.Prog, compress bool) []*instruction {
 			ins.funct7 |= 1 // unmasked
 		case ins.rs1 != REG_V0:
 			p.Ctxt.Diag("%v: invalid vector mask register", p)
+		default:
+			checkMaskedVd(p)
 		}
 		ins.rd, ins.rs1, ins.rs2 = uint32(p.To.Reg), uint32(p.From.Reg), obj.REG_NONE
 
@@ -4817,6 +5050,8 @@ func instructionsForProg(p *obj.Prog, compress bool) []*instruction {
 			ins.funct7 |= 1 // unmasked
 		case ins.rs3 != REG_V0:
 			p.Ctxt.Diag("%v: invalid vector mask register", p)
+		default:
+			checkMaskedVd(p)
 		}
 		ins.rs1, ins.rs2, ins.rs3 = ins.rs2, ins.rs1, obj.REG_NONE
 
@@ -4898,6 +5133,8 @@ func instructionsForProg(p *obj.Prog, compress bool) []*instruction {
 			ins.funct7 |= 1 // unmasked
 		case ins.rs3 != REG_V0:
 			p.Ctxt.Diag("%v: invalid vector mask register", p)
+		default:
+			checkMaskedVd(p)
 		}
 		ins.rd, ins.rs1, ins.rs2, ins.rs3 = uint32(p.To.Reg), uint32(p.From.Reg), uint32(p.Reg), obj.REG_NONE
 
@@ -4918,6 +5155,8 @@ func instructionsForProg(p *obj.Prog, compress bool) []*instruction {
 			ins.funct7 |= 1 // unmasked
 		case ins.rs3 != REG_V0:
 			p.Ctxt.Diag("%v: invalid vector mask register", p)
+		default:
+			checkMaskedVd(p)
 		}
 		ins.rd, ins.rs1, ins.rs2, ins.rs3 = uint32(p.To.Reg), uint32(p.Reg), uint32(p.From.Reg), obj.REG_NONE
 
@@ -4930,6 +5169,8 @@ func instructionsForProg(p *obj.Prog, compress bool) []*instruction {
 			ins.funct7 |= 1 // unmasked
 		case ins.rs3 != REG_V0:
 			p.Ctxt.Diag("%v: invalid vector mask register", p)
+		default:
+			checkMaskedVd(p)
 		}
 		ins.rd, ins.rs1, ins.rs2, ins.rs3 = uint32(p.To.Reg), obj.REG_NONE, uint32(p.Reg), obj.REG_NONE
 
@@ -4953,6 +5194,8 @@ func instructionsForProg(p *obj.Prog, compress bool) []*instruction {
 			ins.funct7 |= 1 // unmasked
 		case ins.rs1 != REG_V0:
 			p.Ctxt.Diag("%v: invalid vector mask register", p)
+		default:
+			checkMaskedVd(p)
 		}
 		ins.rs1 = obj.REG_NONE
 
@@ -4980,16 +5223,14 @@ func instructionsForProg(p *obj.Prog, compress bool) []*instruction {
 		ins.funct7 |= 1 // unmasked
 		ins.rd, ins.rs1, ins.rs2 = uint32(p.To.Reg), uint32(p.From.Reg), REG_V0
 
-	case AVADCVIM, AVADCVVM, AVADCVXM, AVSBCVVM, AVSBCVXM:
-		if ins.rd == REG_V0 {
-			p.Ctxt.Diag("%v: invalid destination register V0", p)
-		}
-		fallthrough
-
-	case AVMADCVVM, AVMADCVXM, AVMSBCVVM, AVMSBCVXM, AVMADCVIM, AVMERGEVVM, AVMERGEVXM, AVMERGEVIM, AVFMERGEVFM:
+	case AVADCVIM, AVADCVVM, AVADCVXM, AVSBCVVM, AVSBCVXM,
+		AVMADCVVM, AVMADCVXM, AVMSBCVVM, AVMSBCVXM, AVMADCVIM,
+		AVMERGEVVM, AVMERGEVXM, AVMERGEVIM, AVFMERGEVFM:
+		// Always masked.
 		if ins.rs3 != REG_V0 {
 			p.Ctxt.Diag("%v: invalid vector mask register", p)
 		}
+		checkMaskedVd(p)
 		ins.rd, ins.rs1, ins.rs2, ins.rs3 = uint32(p.To.Reg), uint32(p.From.Reg), uint32(p.Reg), obj.REG_NONE
 
 	case AVMADCVV, AVMADCVX, AVMSBCVV, AVMSBCVX, AVMADCVI:
@@ -5002,6 +5243,8 @@ func instructionsForProg(p *obj.Prog, compress bool) []*instruction {
 			ins.funct7 |= 1 // unmasked
 		case ins.rs1 != REG_V0:
 			p.Ctxt.Diag("%v: invalid vector mask register", p)
+		default:
+			checkMaskedVd(p)
 		}
 		switch ins.as {
 		case AVNEGV:
@@ -5022,6 +5265,8 @@ func instructionsForProg(p *obj.Prog, compress bool) []*instruction {
 			ins.funct7 |= 1 // unmasked
 		case ins.rs1 != REG_V0:
 			p.Ctxt.Diag("%v: invalid vector mask register", p)
+		default:
+			checkMaskedVd(p)
 		}
 		ins.as = AVXORVI
 		ins.rd, ins.rs1, ins.rs2, ins.imm = uint32(p.To.Reg), obj.REG_NONE, uint32(p.From.Reg), -1
@@ -5033,6 +5278,8 @@ func instructionsForProg(p *obj.Prog, compress bool) []*instruction {
 			ins.funct7 |= 1 // unmasked
 		case ins.rs3 != REG_V0:
 			p.Ctxt.Diag("%v: invalid vector mask register", p)
+		default:
+			checkMaskedVd(p)
 		}
 		switch ins.as {
 		case AVMSGTVV:
@@ -5057,6 +5304,8 @@ func instructionsForProg(p *obj.Prog, compress bool) []*instruction {
 			ins.funct7 |= 1 // unmasked
 		case ins.rs3 != REG_V0:
 			p.Ctxt.Diag("%v: invalid vector mask register", p)
+		default:
+			checkMaskedVd(p)
 		}
 		switch ins.as {
 		case AVMSLTVI:
@@ -5077,6 +5326,8 @@ func instructionsForProg(p *obj.Prog, compress bool) []*instruction {
 			ins.funct7 |= 1 // unmasked
 		case ins.rs1 != REG_V0:
 			p.Ctxt.Diag("%v: invalid vector mask register", p)
+		default:
+			checkMaskedVd(p)
 		}
 		switch ins.as {
 		case AVFABSV:
@@ -5111,6 +5362,8 @@ func instructionsForProg(p *obj.Prog, compress bool) []*instruction {
 			ins.funct7 |= 1 // unmasked
 		case ins.rs1 != REG_V0:
 			p.Ctxt.Diag("%v: invalid vector mask register", p)
+		default:
+			checkMaskedVd(p)
 		}
 		ins.rs1 = obj.REG_NONE
 
@@ -5121,6 +5374,8 @@ func instructionsForProg(p *obj.Prog, compress bool) []*instruction {
 			ins.funct7 |= 1 // unmasked
 		case ins.rd != obj.REG_NONE && ins.rs2 != REG_V0:
 			p.Ctxt.Diag("%v: invalid vector mask register", p)
+		default:
+			checkMaskedVd(p)
 		}
 		if ins.rd == obj.REG_NONE {
 			ins.rd = uint32(p.From.Reg)
@@ -5262,7 +5517,8 @@ func isUnsafePoint(p *obj.Prog) bool {
 func ParseSuffix(prog *obj.Prog, cond string) (err error) {
 	cond = strings.TrimPrefix(cond, ".")
 	switch prog.As {
-	case AFCVTWS, AFCVTLS, AFCVTWUS, AFCVTLUS, AFCVTWD, AFCVTLD, AFCVTWUD, AFCVTLUD:
+	case AFCVTWS, AFCVTLS, AFCVTWUS, AFCVTLUS, AFCVTWD, AFCVTLD, AFCVTWUD, AFCVTLUD,
+		AFROUNDS, AFROUNDNXS, AFROUNDD, AFROUNDNXD:
 		prog.Scond, err = rmSuffixEncode(cond)
 	case AFENCE:
 		if cond == "TSO" {

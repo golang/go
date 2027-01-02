@@ -121,7 +121,7 @@ func indirect(a any) any {
 		return a
 	}
 	v := reflect.ValueOf(a)
-	for v.Kind() == reflect.Pointer && !v.IsNil() {
+	for v.Kind() == reflect.Pointer && !v.IsNil() && v.Elem().CanInterface() {
 		v = v.Elem()
 	}
 	return v.Interface()
@@ -140,7 +140,7 @@ func indirectToStringerOrError(a any) any {
 		return nil
 	}
 	v := reflect.ValueOf(a)
-	for !v.Type().Implements(fmtStringerType) && !v.Type().Implements(errorType) && v.Kind() == reflect.Pointer && !v.IsNil() {
+	for !v.Type().Implements(fmtStringerType) && !v.Type().Implements(errorType) && v.Kind() == reflect.Pointer && !v.IsNil() && v.Elem().CanInterface() {
 		v = v.Elem()
 	}
 	return v.Interface()

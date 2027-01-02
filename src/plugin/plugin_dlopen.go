@@ -144,7 +144,7 @@ func lastmoduleinit() (pluginpath string, syms map[string]any, inittasks []*init
 
 // doInit is defined in package runtime.
 //
-//go:linkname doInit runtime.doInit
+//go:linknamestd doInit runtime.doInit
 func doInit(t []*initTask)
 
 type initTask struct {

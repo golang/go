@@ -9,7 +9,7 @@ import (
 	"unsafe"
 )
 
-//go:linkname plugin_lastmoduleinit plugin.lastmoduleinit
+//go:linknamestd plugin_lastmoduleinit plugin.lastmoduleinit
 func plugin_lastmoduleinit() (path string, syms map[string]any, initTasks []*initTask, errstr string) {
 	var md *moduledata
 	for pmd := firstmoduledata.next; pmd != nil; pmd = pmd.next {

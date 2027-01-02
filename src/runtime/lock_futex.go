@@ -138,18 +138,37 @@ func semacreate(mp *m) {}
 //go:nosplit
 func semasleep(ns int64) int32 {
 	mp := getg().m
+	var deadline int64
+	if ns >= 0 {
+		deadline = nanotime() + ns
+	}
 
+	// An M is the sole consumer of its semaphore tokens; go into debt
+	// immediately so semawakeup can detect whether we're sleeping (to avoid the
+	// cost of a futexwakeup otherwise).
 	for v := atomic.Xadd(&mp.waitsema, -1); ; v = atomic.Load(&mp.waitsema) {
 		if int32(v) >= 0 {
-			return 0
+			return 0 // semaphore acquired
 		}
+
 		futexsleep(&mp.waitsema, v, ns)
+
 		if ns >= 0 {
-			if int32(v) >= 0 {
-				return 0
-			} else {
-				return -1
+			ns = deadline - nanotime()
+			if ns <= 0 {
+				break // timed out; no more sleeps
 			}
+		}
+	}
+
+	// Timeout path: we speculatively borrowed a token, try to replace it
+	for {
+		v := atomic.Load(&mp.waitsema)
+		if int32(v) >= 0 {
+			return 0 // semaphore acquired
+		}
+		if atomic.Cas(&mp.waitsema, v, v+1) {
+			return -1
 		}
 	}
 }
@@ -160,4 +179,28 @@ func semawakeup(mp *m) {
 	if v == 0 {
 		futexwakeup(&mp.waitsema, 1)
 	}
+}
+
+// stealRunnextSleep sleeps for up to ns nanoseconds (plus the OS's timer
+// slack), returning early if another thread calls stealRunnextWake. If a
+// stop-the-world is pending, it does not sleep at all.
+//
+//go:systemstack
+func stealRunnextSleep(ns int64) {
+	if !sched.gcwaiting.Load() {
+		futexsleep(sched.gcwaiting.Addr(), 0, ns)
+	}
+}
+
+// stealRunnextWake wakes every (spinning) M that is in stealRunnextSleep. The
+// caller is responsible for setting gcwaiting first.
+func stealRunnextWake() {
+	if sched.nmspinning.Load() == 0 {
+		// Threads only sleep on the gcwaiting word when they're spinning, and
+		// we see here that there are no spinning Ms. Any M that starts spinning
+		// after our load will find gcwaiting set and won't sleep.
+		return
+	}
+	const maxInt32 = 1<<31 - 1 // wake all
+	futexwakeup(sched.gcwaiting.Addr(), maxInt32)
 }
