@@ -153,8 +153,16 @@ func (e *escape) stmt(n ir.Node) {
 		e.assignList([]ir.Node{n.X}, []ir.Node{n.Y}, "assign", n)
 	case ir.OASOP:
 		n := n.(*ir.AssignOpStmt)
-		// TODO(mdempsky): Worry about OLSH/ORSH?
-		e.assignList([]ir.Node{n.X}, []ir.Node{n.Y}, "assign", n)
+		if n.AsOp == ir.OADD && n.X.Type().IsString() {
+			// As with OADDSTR, the concatenation operand does not escape.
+			// Still evaluate and mark the destination as reassigned.
+			ks := e.addrs([]ir.Node{n.X})
+			e.discard(n.Y)
+			e.reassigned(ks, n)
+		} else {
+			// TODO(mdempsky): Worry about OLSH/ORSH?
+			e.assignList([]ir.Node{n.X}, []ir.Node{n.Y}, "assign", n)
+		}
 	case ir.OAS2:
 		n := n.(*ir.AssignListStmt)
 		e.assignList(n.Lhs, n.Rhs, "assign-pair", n)
