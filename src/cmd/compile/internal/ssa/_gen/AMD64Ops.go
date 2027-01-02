@@ -1432,25 +1432,27 @@ func init() {
 		// fault suppression for masked-off elements) and move bits without
 		// interpreting them, so they work for integer vectors, too, but they only
 		// require AVX.
-		{name: "VPMASK32load128", argLength: 3, reg: vloadv, asm: "VMASKMOVPS", aux: "SymOff", faultOnNilArg0: true, symEffect: "Read"},    // load from arg0+auxint+aux, arg1=integer mask, arg2 = mem
-		{name: "VPMASK32store128", argLength: 4, reg: vstorev, asm: "VMASKMOVPS", aux: "SymOff", faultOnNilArg0: true, symEffect: "Write"}, // store, *(arg0+auxint+aux) = arg2, arg1=integer mask, arg3 = mem
-		{name: "VPMASK64load128", argLength: 3, reg: vloadv, asm: "VMASKMOVPD", aux: "SymOff", faultOnNilArg0: true, symEffect: "Read"},    // load from arg0+auxint+aux, arg1=integer mask, arg2 = mem
-		{name: "VPMASK64store128", argLength: 4, reg: vstorev, asm: "VMASKMOVPD", aux: "SymOff", faultOnNilArg0: true, symEffect: "Write"}, // store, *(arg0+auxint+aux) = arg2, arg1=integer mask, arg3 = mem
+		//
+		// Note that masked loads and stores are NOT FaultOnNilArg0 because if they are all masked, they do not fault.
+		{name: "VPMASK32load128", argLength: 3, reg: vloadv, asm: "VMASKMOVPS", aux: "SymOff", symEffect: "Read"},    // load from arg0+auxint+aux, arg1=integer mask, arg2 = mem
+		{name: "VPMASK32store128", argLength: 4, reg: vstorev, asm: "VMASKMOVPS", aux: "SymOff", symEffect: "Write"}, // store, *(arg0+auxint+aux) = arg2, arg1=integer mask, arg3 = mem
+		{name: "VPMASK64load128", argLength: 3, reg: vloadv, asm: "VMASKMOVPD", aux: "SymOff", symEffect: "Read"},    // load from arg0+auxint+aux, arg1=integer mask, arg2 = mem
+		{name: "VPMASK64store128", argLength: 4, reg: vstorev, asm: "VMASKMOVPD", aux: "SymOff", symEffect: "Write"}, // store, *(arg0+auxint+aux) = arg2, arg1=integer mask, arg3 = mem
 
-		{name: "VPMASK32load256", argLength: 3, reg: vloadv, asm: "VMASKMOVPS", aux: "SymOff", faultOnNilArg0: true, symEffect: "Read"},    // load from arg0+auxint+aux, arg1=integer mask, arg2 = mem
-		{name: "VPMASK32store256", argLength: 4, reg: vstorev, asm: "VMASKMOVPS", aux: "SymOff", faultOnNilArg0: true, symEffect: "Write"}, // store, *(arg0+auxint+aux) = arg2, arg1=integer mask, arg3 = mem
-		{name: "VPMASK64load256", argLength: 3, reg: vloadv, asm: "VMASKMOVPD", aux: "SymOff", faultOnNilArg0: true, symEffect: "Read"},    // load from arg0+auxint+aux, arg1=integer mask, arg2 = mem
-		{name: "VPMASK64store256", argLength: 4, reg: vstorev, asm: "VMASKMOVPD", aux: "SymOff", faultOnNilArg0: true, symEffect: "Write"}, // store, *(arg0+auxint+aux) = arg2, arg1=integer mask, arg3 = mem
+		{name: "VPMASK32load256", argLength: 3, reg: vloadv, asm: "VMASKMOVPS", aux: "SymOff", symEffect: "Read"},    // load from arg0+auxint+aux, arg1=integer mask, arg2 = mem
+		{name: "VPMASK32store256", argLength: 4, reg: vstorev, asm: "VMASKMOVPS", aux: "SymOff", symEffect: "Write"}, // store, *(arg0+auxint+aux) = arg2, arg1=integer mask, arg3 = mem
+		{name: "VPMASK64load256", argLength: 3, reg: vloadv, asm: "VMASKMOVPD", aux: "SymOff", symEffect: "Read"},    // load from arg0+auxint+aux, arg1=integer mask, arg2 = mem
+		{name: "VPMASK64store256", argLength: 4, reg: vstorev, asm: "VMASKMOVPD", aux: "SymOff", symEffect: "Write"}, // store, *(arg0+auxint+aux) = arg2, arg1=integer mask, arg3 = mem
 
 		// AVX512 8-64-bit element mask-register masked moves
-		{name: "VPMASK8load512", argLength: 3, reg: wloadk, asm: "VMOVDQU8", aux: "SymOff", faultOnNilArg0: true, symEffect: "Read"},      // load from arg0+auxint+aux, arg1=k mask, arg2 = mem
-		{name: "VPMASK8store512", argLength: 4, reg: wstorek, asm: "VMOVDQU8", aux: "SymOff", faultOnNilArg0: true, symEffect: "Write"},   // store, *(arg0+auxint+aux) = arg2, arg1=k mask, arg3 = mem
-		{name: "VPMASK16load512", argLength: 3, reg: wloadk, asm: "VMOVDQU16", aux: "SymOff", faultOnNilArg0: true, symEffect: "Read"},    // load from arg0+auxint+aux, arg1=k mask, arg2 = mem
-		{name: "VPMASK16store512", argLength: 4, reg: wstorek, asm: "VMOVDQU16", aux: "SymOff", faultOnNilArg0: true, symEffect: "Write"}, // store, *(arg0+auxint+aux) = arg2, arg1=k mask, arg3 = mem
-		{name: "VPMASK32load512", argLength: 3, reg: wloadk, asm: "VMOVDQU32", aux: "SymOff", faultOnNilArg0: true, symEffect: "Read"},    // load from arg0+auxint+aux, arg1=k mask, arg2 = mem
-		{name: "VPMASK32store512", argLength: 4, reg: wstorek, asm: "VMOVDQU32", aux: "SymOff", faultOnNilArg0: true, symEffect: "Write"}, // store, *(arg0+auxint+aux) = arg2, arg1=k mask, arg3 = mem
-		{name: "VPMASK64load512", argLength: 3, reg: wloadk, asm: "VMOVDQU64", aux: "SymOff", faultOnNilArg0: true, symEffect: "Read"},    // load from arg0+auxint+aux, arg1=k mask, arg2 = mem
-		{name: "VPMASK64store512", argLength: 4, reg: wstorek, asm: "VMOVDQU64", aux: "SymOff", faultOnNilArg0: true, symEffect: "Write"}, // store, *(arg0+auxint+aux) = arg2, arg1=k mask, arg3 = mem
+		{name: "VPMASK8load512", argLength: 3, reg: wloadk, asm: "VMOVDQU8", aux: "SymOff", symEffect: "Read"},      // load from arg0+auxint+aux, arg1=k mask, arg2 = mem
+		{name: "VPMASK8store512", argLength: 4, reg: wstorek, asm: "VMOVDQU8", aux: "SymOff", symEffect: "Write"},   // store, *(arg0+auxint+aux) = arg2, arg1=k mask, arg3 = mem
+		{name: "VPMASK16load512", argLength: 3, reg: wloadk, asm: "VMOVDQU16", aux: "SymOff", symEffect: "Read"},    // load from arg0+auxint+aux, arg1=k mask, arg2 = mem
+		{name: "VPMASK16store512", argLength: 4, reg: wstorek, asm: "VMOVDQU16", aux: "SymOff", symEffect: "Write"}, // store, *(arg0+auxint+aux) = arg2, arg1=k mask, arg3 = mem
+		{name: "VPMASK32load512", argLength: 3, reg: wloadk, asm: "VMOVDQU32", aux: "SymOff", symEffect: "Read"},    // load from arg0+auxint+aux, arg1=k mask, arg2 = mem
+		{name: "VPMASK32store512", argLength: 4, reg: wstorek, asm: "VMOVDQU32", aux: "SymOff", symEffect: "Write"}, // store, *(arg0+auxint+aux) = arg2, arg1=k mask, arg3 = mem
+		{name: "VPMASK64load512", argLength: 3, reg: wloadk, asm: "VMOVDQU64", aux: "SymOff", symEffect: "Read"},    // load from arg0+auxint+aux, arg1=k mask, arg2 = mem
+		{name: "VPMASK64store512", argLength: 4, reg: wstorek, asm: "VMOVDQU64", aux: "SymOff", symEffect: "Write"}, // store, *(arg0+auxint+aux) = arg2, arg1=k mask, arg3 = mem
 
 		// AVX512 moves between int-vector and mask registers
 		{name: "VPMOVMToVec8x16", argLength: 1, reg: kv, asm: "VPMOVM2B"},
@@ -1496,6 +1498,13 @@ func init() {
 		{name: "Zero128", argLength: 0, reg: x15only, zeroWidth: true, fixedReg: true},
 		{name: "Zero256", argLength: 0, reg: x15only, zeroWidth: true, fixedReg: true},
 		{name: "Zero512", argLength: 0, reg: x15only, zeroWidth: true, fixedReg: true},
+
+		// Enlarge (arg0 with twice as many elements, upper half
+		// zeroed) when arg0's register is already zero above arg0's
+		// width (see zeroUpperVec), so the result is just arg0's
+		// register viewed at the wider width. Emits no code.
+		{name: "LoweredEnlarge256", argLength: 1, reg: w11, resultInArg0: true, zeroWidth: true, zeroUpperVec: true, typ: "Vec256"},
+		{name: "LoweredEnlarge512", argLength: 1, reg: w11, resultInArg0: true, zeroWidth: true, zeroUpperVec: true, typ: "Vec512"},
 
 		// Move a 32/64 bit float to a 128-bit SIMD register.
 		{name: "VMOVSDf2v", argLength: 1, reg: fpv, asm: "VMOVSD"},
@@ -1603,14 +1612,19 @@ func init() {
 		{name: "JUMPTABLE", controls: 2, aux: "Sym"},
 	}
 
+	simdOps := simdAMD64Ops(v11, v21, v2k, vkv, v2kv, v2kk, v31, v3kv, vgpv, vgp, vfpv, vfpkv,
+		w11, w21, w2k, wkw, w2kw, w2kk, w31, w3kw, wgpw, wgp, wfpw, wfpkw, wkwload, v21load, v31load, v11load,
+		w21load, w31load, w2kload, w2kwload, w11load, w3kwload, w2kkload, v31x0AtIn2, x15)
+	allOps := append(AMD64ops, simdOps...)
+	checkX15NotOverwritten(allOps, x15)
+	markZeroUpperVec(allOps, w)
+
 	archs = append(archs, arch{
-		name:        "AMD64",
-		pkg:         "cmd/internal/obj/x86",
-		genfile:     "../../amd64/ssa.go",
-		genSIMDfile: "../../amd64/simdssa.go",
-		ops: append(AMD64ops, simdAMD64Ops(v11, v21, v2k, vkv, v2kv, v2kk, v31, v3kv, vgpv, vgp, vfpv, vfpkv,
-			w11, w21, w2k, wkw, w2kw, w2kk, w31, w3kw, wgpw, wgp, wfpw, wfpkw, wkwload, v21load, v31load, v11load,
-			w21load, w31load, w2kload, w2kwload, w11load, w3kwload, w2kkload, v31x0AtIn2)...), // AMD64ops,
+		name:               "AMD64",
+		pkg:                "cmd/internal/obj/x86",
+		genfile:            "../../amd64/ssa.go",
+		genSIMDfile:        "../../amd64/simdssa.go",
+		ops:                allOps,
 		blocks:             AMD64blocks,
 		regnames:           regNamesAMD64,
 		ParamIntRegNames:   "AX BX CX DI SI R8 R9 R10 R11",
@@ -1623,4 +1637,53 @@ func init() {
 		framepointerreg:    int8(num["BP"]),
 		linkreg:            -1, // not used
 	})
+}
+
+// checkX15NotOverwritten panics if any op in ops could write to X15, which
+// must always hold zero. An op could write to X15 if it:
+//
+//   - overwrites its first input (resultInArg0 or clobbersArg0) and permits
+//     that input to be in X15,
+//   - permits an output to be in X15, unless it's zero-width (such as
+//     Zero128), so it doesn't actually write the register, or
+//   - clobbers X15.
+func checkX15NotOverwritten(ops []opData, x15 regMask) {
+	for _, op := range ops {
+		if op.resultInArg0 || op.reg.clobbersArg0 {
+			if len(op.reg.inputs) > 0 && op.reg.inputs[0].intersects(x15) {
+				panic("op " + op.name + " overwrites its first input, but permits it in X15")
+			}
+		}
+		if !op.zeroWidth {
+			for _, out := range op.reg.outputs {
+				if out.intersects(x15) {
+					panic("op " + op.name + " permits an output in X15")
+				}
+			}
+		}
+		if op.reg.clobbers.intersects(x15) {
+			panic("op " + op.name + " clobbers X15")
+		}
+	}
+}
+
+// markZeroUpperVec sets zeroUpperVec on each op in ops that writes a
+// register in vregs with a VEX- or EVEX-encoded instruction.
+//
+// A VEX- or EVEX-encoded instruction zeroes its destination vector register
+// above the width it writes, up to the maximum vector length. Legacy SSE
+// instructions, such as MOVUPS and the SHA extensions, instead leave the
+// upper bits unchanged. Every VEX and EVEX vector mnemonic begins with "V",
+// and no legacy SSE one does. This ignores ops that don't output a register
+// in vregs.
+func markZeroUpperVec(ops []opData, vregs regMask) {
+	for i := range ops {
+		op := &ops[i]
+		if !strings.HasPrefix(op.asm, "V") || len(op.reg.outputs) == 0 {
+			continue
+		}
+		if op.reg.outputs[0].intersects(vregs) {
+			op.zeroUpperVec = true
+		}
+	}
 }

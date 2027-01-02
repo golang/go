@@ -25,7 +25,8 @@ func quoteWith(s string, quote byte, ASCIIonly, graphicOnly bool) string {
 }
 
 func quoteRuneWith(r rune, quote byte, ASCIIonly, graphicOnly bool) string {
-	return string(appendQuotedRuneWith(nil, r, quote, ASCIIonly, graphicOnly))
+	// A quoted rune is at most two quotes, a backslash, 'U', and eight hex digits.
+	return string(appendQuotedRuneWith(make([]byte, 0, 12), r, quote, ASCIIonly, graphicOnly))
 }
 
 func appendQuotedWith(buf []byte, s string, quote byte, ASCIIonly, graphicOnly bool) []byte {
@@ -579,8 +580,8 @@ func IsGraphic(r rune) bool {
 // from IsGraphic allows quoteWith to avoid two calls to IsPrint.
 // Should be called only if IsPrint fails.
 func isInGraphicList(r rune) bool {
-	// We know r must fit in 16 bits - see makeisprint.go.
-	if r > 0xFFFF {
+	// The graphic list contains only 16-bit code points (see makeisprint.go).
+	if uint32(r) > 0xFFFF {
 		return false
 	}
 	_, found := bsearch(isGraphic, uint16(r))

@@ -3264,3 +3264,50 @@ func TestSystemVerifyInvalidUTF8DNSName(t *testing.T) {
 		t.Errorf("Verify with invalid UTF-8 DNSName: got error %v, want HostnameError", err)
 	}
 }
+
+func TestPoliciesValidAnyPolicyMapping(t *testing.T) {
+	// RFC 5280, Section 6.1.4 (a): a policyMappings extension that maps to or
+	// from anyPolicy makes the path invalid, also when an earlier certificate
+	// inhibited policy mapping or when the valid policy graph is empty.
+	oid1 := mustNewOIDFromInts([]uint64{1, 2, 3, 4, 1})
+	oid2 := mustNewOIDFromInts([]uint64{1, 2, 3, 4, 2})
+	tests := []struct {
+		name          string
+		upperPolicies []OID
+		inhibitZero   bool
+		mapping       PolicyMapping
+		valid         bool
+	}{
+		{"from anyPolicy", []OID{anyPolicyOID}, false, PolicyMapping{anyPolicyOID, oid1}, false},
+		{"from anyPolicy, mapping inhibited", []OID{anyPolicyOID}, true, PolicyMapping{anyPolicyOID, oid1}, false},
+		{"to anyPolicy, mapping inhibited", []OID{anyPolicyOID}, true, PolicyMapping{oid1, anyPolicyOID}, false},
+		{"from anyPolicy, no policies", nil, false, PolicyMapping{anyPolicyOID, oid1}, false},
+		{"no anyPolicy, mapping inhibited", []OID{anyPolicyOID}, true, PolicyMapping{oid1, oid2}, true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			root := &Certificate{RawIssuer: []byte("root"), RawSubject: []byte("root")}
+			upper := &Certificate{
+				RawIssuer:                []byte("root"),
+				RawSubject:               []byte("upper"),
+				Policies:                 tc.upperPolicies,
+				InhibitPolicyMappingZero: tc.inhibitZero,
+			}
+			lower := &Certificate{
+				RawIssuer:      []byte("upper"),
+				RawSubject:     []byte("lower"),
+				Policies:       []OID{anyPolicyOID},
+				PolicyMappings: []PolicyMapping{tc.mapping},
+			}
+			leaf := &Certificate{
+				RawIssuer:  []byte("lower"),
+				RawSubject: []byte("leaf"),
+				Policies:   []OID{oid1},
+			}
+			valid := policiesValid([]*Certificate{leaf, lower, upper, root}, VerifyOptions{})
+			if valid != tc.valid {
+				t.Errorf("policiesValid: got %t, want %t", valid, tc.valid)
+			}
+		})
+	}
+}

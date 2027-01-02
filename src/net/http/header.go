@@ -231,4 +231,3 @@ func (h Header) writeSubset(w io.Writer, exclude map[string]bool, trace *httptra
 // If s contains a space or invalid header field bytes, it is
 // returned without modifications.
 func CanonicalHeaderKey(s string) string { return textproto.CanonicalMIMEHeaderKey(s) }
-

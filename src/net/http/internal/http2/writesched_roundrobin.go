@@ -77,6 +77,8 @@ func (ws *roundRobinWriteScheduler) CloseStream(streamID uint32) {
 
 func (ws *roundRobinWriteScheduler) AdjustStream(streamID uint32, priority PriorityParam) {}
 
+func (ws *roundRobinWriteScheduler) Unblock(streamID uint32) {}
+
 func (ws *roundRobinWriteScheduler) Push(wr FrameWriteRequest) {
 	if wr.isControl() {
 		ws.control.push(wr)

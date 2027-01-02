@@ -238,6 +238,7 @@ func TestNonblockRecvRace(t *testing.T) {
 // is always ready for receiving, so the select in the second goroutine must
 // always receive from one or the other. It must never execute the default case.
 func TestNonblockSelectRace(t *testing.T) {
+	t.Parallel()
 	n := 100000
 	if testing.Short() {
 		n = 1000
@@ -270,6 +271,7 @@ func TestNonblockSelectRace(t *testing.T) {
 
 // Same as TestNonblockSelectRace, but close(c2) replaces c2 <- 1.
 func TestNonblockSelectRace2(t *testing.T) {
+	t.Parallel()
 	n := 100000
 	if testing.Short() {
 		n = 1000
@@ -542,6 +544,7 @@ func TestPseudoRandomSend(t *testing.T) {
 }
 
 func TestMultiConsumer(t *testing.T) {
+	t.Parallel()
 	const nwork = 23
 	const niter = 271828
 
@@ -632,7 +635,7 @@ func TestNoShrinkStackWhileParking(t *testing.T) {
 		testenv.SkipFlaky(t, 51482)
 	}
 
-	// The goal of this test is to trigger a "racy sudog adjustment"
+	// The goal of this test is to trigger a "racy waitingG adjustment"
 	// throw. Basically, there's a window between when a goroutine
 	// becomes available for preemption for stack scanning (and thus,
 	// stack shrinking) but before the goroutine has fully parked on a
@@ -684,6 +687,32 @@ func TestNoShrinkStackWhileParking(t *testing.T) {
 		runtime.GC()
 		<-done
 		<-done
+	}
+}
+
+func TestShrinkStackDuringNilSelect(t *testing.T) {
+	// A select with only nil channels holds no channel locks, so it
+	// can be asked to shrink its stack right before it parks.
+	for range 10 {
+		c := make(chan *runtime.G)
+		var start atomic.Bool
+		go func() {
+			c <- runtime.Getg()
+			for !start.Load() {
+				runtime.Gosched()
+			}
+			stackGrowthRecursive(20) // make the stack big enough to shrink
+			var c1, c2 chan int
+			select {
+			case <-c1:
+			case <-c2:
+			}
+		}()
+		gp := <-c
+		start.Store(true)
+		for range 100_000 {
+			runtime.PreemptShrink(gp)
+		}
 	}
 }
 

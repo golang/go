@@ -77,6 +77,25 @@ func SubSaturated[E Ints | Uints, W Width](x, y Vec[E, W]) (z Vec[E, W]) {
 	return map2[E, W, E, W](x, y, func(x, y E) E { return subSaturated(x, y) })
 }
 
+// AddOddSubEven adds the odd-indexed elements of x and y and subtracts the
+// even-indexed elements of y from those of x.
+//
+//	z[2*i+1] = x[2*i+1] + y[2*i+1] // Add odd
+//	z[2*i] = x[2*i] - y[2*i]       // Subtract even
+//
+//specgen:experiment
+func AddOddSubEven[E Nums, W Width](x, y Vec[E, W]) (z Vec[E, W]) {
+	z = makeVec[E, W]()
+	for i := range z {
+		if i%2 == 0 {
+			z[i] = x[i] - y[i]
+		} else {
+			z[i] = x[i] + y[i]
+		}
+	}
+	return z
+}
+
 // Average returns the elementwise average of x and y, rounded toward +∞.
 //
 //	z[i] = (x[i] + y[i] + 1) / 2
@@ -287,7 +306,7 @@ func Mul[E Elt, W Width](x, y Vec[E, W]) (z Vec[E, W]) {
 	})
 }
 
-// MulWidenLo multiplies corresponding elements in the lower half of x and y,
+// MulWiden multiplies corresponding elements in the lower half of x and y,
 // returning a vector of half as many elements, each with twice the input
 // element size.
 //
@@ -298,7 +317,7 @@ func Mul[E Elt, W Width](x, y Vec[E, W]) (z Vec[E, W]) {
 //
 //specgen:commutative
 //specgen:require z={xB}{xN*2}x{xL/2}
-func MulWidenLo[E Ints | Uints, W Width, zE Ints | Uints](x, y Vec[E, W]) (z Vec[zE, W]) {
+func MulWiden[E Ints | Uints, W Width, zE Ints | Uints](x, y Vec[E, W]) (z Vec[zE, W]) {
 	z = makeVec[zE, W]()
 	for i := range z {
 		z[i] = zE(x[i]) * zE(y[i])
@@ -306,25 +325,40 @@ func MulWidenLo[E Ints | Uints, W Width, zE Ints | Uints](x, y Vec[E, W]) (z Vec
 	return z
 }
 
-// MulWidenHi multiplies corresponding elements in the upper half of x and y,
+// TODO: Should this just be a peephole with some fixed permute? E.g.,
+// x.EvenToLo().MulWiden(y.EvenToLo())?
+
+// MulWidenEven multiplies corresponding even-indexed elements of x and y,
 // returning a vector of half as many elements, each with twice the input
 // element size.
 //
-//	z[i] = {{.zE}}(x[{{lanes .z "z"}}+i]) * {{.zE}}(y[{{lanes .z "z"}}+i])
+//	z[i] = {{.zE}}(x[2*i]) * {{.zE}}(y[2*i])
 //
 // The doubled element width is sufficient to hold every product without
 // overflow.
 //
-//specgen:experiment
 //specgen:commutative
 //specgen:require z={xB}{xN*2}x{xL/2}
-func MulWidenHi[E Ints | Uints, W Width, zE Ints | Uints](x, y Vec[E, W]) (z Vec[zE, W]) {
+//specgen:experiment
+func MulWidenEven[E Ints | Uints, W Width, zE Ints | Uints](x, y Vec[E, W]) (z Vec[zE, W]) {
 	z = makeVec[zE, W]()
-	half := z.len()
 	for i := range z {
-		z[i] = zE(x[half+i]) * zE(y[half+i])
+		z[i] = zE(x[2*i]) * zE(y[2*i])
 	}
 	return z
+}
+
+// MulHigh multiplies corresponding elements of x and y and returns the high
+// half of each double-width product.
+//
+//	z[i] = (x[i] * y[i]) >> {{.xN}}
+//
+// The product is computed exactly, so no bits are lost before the shift.
+//
+//specgen:commutative
+//specgen:experiment
+func MulHigh[E Ints | Uints, W Width](x, y Vec[E, W]) (z Vec[E, W]) {
+	return map2[E, W, E, W](x, y, mulHigh[E])
 }
 
 // MulAddInts returns x * y + z elementwise.
@@ -361,13 +395,7 @@ func MulAddFloats[E Floats, W Width](x, y, z Vec[E, W]) (w Vec[Variation[E], W])
 	// guarantee the right result, we have to do it ourself.
 	w = makeVec[Variation[E], W]()
 	for i := range x {
-		var fused E
-		switch xi := any(x[i]).(type) {
-		case float32:
-			fused = E(math.FMA32(xi, float32(y[i]), float32(z[i])))
-		case float64:
-			fused = E(math.FMA(xi, float64(y[i]), float64(z[i])))
-		}
+		fused := fma(x[i], y[i], z[i])
 		// The explicit conversion prevents the Go compiler from fusing the
 		// multiply and add.
 		unfused := E(x[i]*y[i]) + z[i]
@@ -380,6 +408,71 @@ func MulAddFloats[E Floats, W Width](x, y, z Vec[E, W]) (w Vec[Variation[E], W])
 		})
 	}
 	return w
+}
+
+// MulAddEvenSubOdd returns x * y + z for the even-indexed elements and
+// x * y - z for the odd-indexed elements.
+//
+//	w[2*i] = x[2*i] * y[2*i] + z[2*i]         // Add even
+//	w[2*i+1] = x[2*i+1] * y[2*i+1] - z[2*i+1] // Subtract odd
+//
+// This performs a fused multiply-add, computing each result with a single
+// rounding rather than two and no intermediate overflow.
+//
+//specgen:experiment
+func MulAddEvenSubOdd[E Floats, W Width](x, y, z Vec[E, W]) (w Vec[E, W]) {
+	w = makeVec[E, W]()
+	for i := range w {
+		if i%2 == 0 {
+			w[i] = fma(x[i], y[i], z[i])
+		} else {
+			w[i] = fma(x[i], y[i], -z[i])
+		}
+	}
+	return w
+}
+
+// MulAddOddSubEven returns x * y + z for the odd-indexed elements and
+// x * y - z for the even-indexed elements.
+//
+//	w[2*i+1] = x[2*i+1] * y[2*i+1] + z[2*i+1] // Add odd
+//	w[2*i] = x[2*i] * y[2*i] - z[2*i]         // Subtract even
+//
+// This performs a fused multiply-add, computing each result with a single
+// rounding rather than two and no intermediate overflow.
+//
+//specgen:experiment
+func MulAddOddSubEven[E Floats, W Width](x, y, z Vec[E, W]) (w Vec[E, W]) {
+	w = makeVec[E, W]()
+	for i := range w {
+		if i%2 == 0 {
+			w[i] = fma(x[i], y[i], -z[i])
+		} else {
+			w[i] = fma(x[i], y[i], z[i])
+		}
+	}
+	return w
+}
+
+// MulSign returns x multiplied by the sign of y (-1, 0 or 1), elementwise.
+//
+//	z[i] = x[i] * sign(y[i])
+//
+// That is, z[i] is -x[i] where y[i] is negative, 0 where y[i] is 0, and x[i]
+// where y[i] is positive. The negation wraps, so the most negative value stays
+// as it is.
+//
+//specgen:experiment
+func MulSign[E Ints, W Width](x, y Vec[E, W]) (z Vec[E, W]) {
+	return map2[E, W, E, W](x, y, func(x, y E) E {
+		switch {
+		case y < 0:
+			return -x
+		case y == 0:
+			return 0
+		}
+		return x
+	})
 }
 
 // Neg returns the elementwise negation of x.
@@ -406,4 +499,37 @@ func Sqrt[E Floats, W Width](x Vec[E, W]) (z Vec[E, W]) {
 	return map1[E, W, E, W](x, func(x E) E {
 		return E(math.Sqrt(float64(x)))
 	})
+}
+
+// SumOf8AbsDiff computes the absolute difference of corresponding elements of
+// x and y, and sums each group of 8 adjacent differences, returning a vector
+// of one eighth as many elements, each with eight times the input element
+// size.
+//
+//	w[i] = abs(x[i] - y[i])
+//	z[j] = w[8*j] + w[8*j+1] + ... + w[8*j+7]
+//
+// Neither the differences nor the sums can overflow.
+//
+//specgen:commutative
+//specgen:require z=Uint64x{xL/8}
+func SumOf8AbsDiff[E int8 | uint8, W Width, zE Uints](x, y Vec[E, W]) (z Vec[zE, W]) {
+	// Only AMD64 implements this (VPSADBW), and only for uint8. It generalizes
+	// naturally to int8: the absolute difference of two int8s always fits in a
+	// uint8, so the result is unsigned either way.
+	//
+	// The "8" in the name is the group size, which is what limits this to
+	// 8-bit elements: a group of 8 wider elements wouldn't fit in any element
+	// type.
+	z = makeVec[zE, W]()
+	for j := range z {
+		for i := 8 * j; i < 8*j+8; i++ {
+			lo, hi := min(x[i], y[i]), max(x[i], y[i])
+			// hi >= lo, so this is exact even if E is signed: the
+			// conversions sign-extend, and the subtraction wraps back
+			// into range.
+			z[j] += zE(hi) - zE(lo)
+		}
+	}
+	return z
 }

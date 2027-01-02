@@ -2825,6 +2825,19 @@ func TestJ1(t *testing.T) {
 			t.Errorf("J1(%g) = %g, want %g", vfj0SC[i], f, j1SC[i])
 		}
 	}
+
+	// https://go.dev/issue/82101
+	for _, x := range []float64{SmallestNonzeroFloat64, 1e-30, 1e-9, 1.0 / (1 << 27), 1e-4, 1, 2.5, 1e10} {
+		if f, g := J1(-x), -J1(x); !alike(f, g) {
+			t.Errorf("J1(%g) = %g, want %g", -x, f, g)
+		}
+		if f, g := Jn(1, -x), -J1(x); !alike(f, g) {
+			t.Errorf("Jn(1, %g) = %g, want %g", -x, f, g)
+		}
+		if f, g := Jn(-1, x), -J1(x); !alike(f, g) {
+			t.Errorf("Jn(-1, %g) = %g, want %g", x, f, g)
+		}
+	}
 }
 
 func TestJn(t *testing.T) {
@@ -3146,6 +3159,27 @@ func TestSinh(t *testing.T) {
 	for i := 0; i < len(vfsinhSC); i++ {
 		if f := Sinh(vfsinhSC[i]); !alike(sinhSC[i], f) {
 			t.Errorf("Sinh(%g) = %g, want %g", vfsinhSC[i], f, sinhSC[i])
+		}
+	}
+}
+
+func TestSinhCoshOverflow(t *testing.T) {
+	for _, tt := range []struct {
+		x, want float64
+	}{
+		{709.5, 0x1.81e9b4b52d0c9p+1022},
+		{710, 0x1.3e21a464507f9p+1023},
+		// Adjacent float64 inputs on either side of overflow.
+		{0x1.633ce8fb9f87dp+9, 0x1.ffffffffffd3bp+1023},
+		{0x1.633ce8fb9f87ep+9, Inf(1)},
+	} {
+		for _, x := range []float64{tt.x, -tt.x} {
+			if got, want := Sinh(x), Copysign(tt.want, x); !close(got, want) {
+				t.Errorf("Sinh(%g) = %g, want %g", x, got, want)
+			}
+			if got := Cosh(x); !close(got, tt.want) {
+				t.Errorf("Cosh(%g) = %g, want %g", x, got, tt.want)
+			}
 		}
 	}
 }

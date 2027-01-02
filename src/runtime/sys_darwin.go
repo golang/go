@@ -20,7 +20,7 @@ type libcCallInfo struct {
 
 // syscall_syscalln is a wrapper around the libc call with variable arguments.
 //
-//go:linkname syscall_syscalln syscall.syscalln
+//go:linknamestd syscall_syscalln syscall.syscalln
 //go:nosplit
 //go:uintptrkeepalive
 func syscall_syscalln(fn uintptr, args ...uintptr) (r1, r2, err uintptr) {
@@ -35,7 +35,7 @@ func syscall_syscalln(fn uintptr, args ...uintptr) (r1, r2, err uintptr) {
 // The syscall is executed on the current goroutine thread rather than on a
 // dedicated syscall thread.
 //
-//go:linkname syscall_rawsyscalln syscall.rawsyscalln
+//go:linknamestd syscall_rawsyscalln syscall.rawsyscalln
 //go:nosplit
 //go:uintptrkeepalive
 func syscall_rawsyscalln(fn uintptr, args ...uintptr) (r1, r2, err uintptr) {
@@ -54,7 +54,7 @@ func syscallN_trampoline()
 
 // crypto_x509_syscall is used in crypto/x509/internal/macos to call into Security.framework and CF.
 
-//go:linkname crypto_x509_syscall crypto/x509/internal/macos.syscall
+//go:linknamestd crypto_x509_syscall crypto/x509/internal/macos.syscall
 //go:nosplit
 func crypto_x509_syscall(fn, a1, a2, a3, a4, a5 uintptr, f1 float64) (r1 uintptr) {
 	args := struct {
@@ -244,7 +244,7 @@ func close_trampoline()
 //
 //go:nosplit
 //go:cgo_unsafe_args
-//go:linkname exit
+//go:linknamestd exit
 func exit(code int32) {
 	libcCall(unsafe.Pointer(abi.FuncPCABI0(exit_trampoline)), unsafe.Pointer(&code))
 }
@@ -525,7 +525,7 @@ func issetugid_trampoline()
 // profiling system and is only exported to runtime/pprof. It is restricted
 // to obtaining mappings for the current process.
 //
-//go:linkname mach_vm_region runtime/pprof.mach_vm_region
+//go:linknamestd mach_vm_region runtime/pprof.mach_vm_region
 func mach_vm_region(address, region_size *uint64, info unsafe.Pointer) int32 {
 	// kern_return_t mach_vm_region(
 	// 	vm_map_read_t target_task,
@@ -556,7 +556,21 @@ func mach_vm_region(address, region_size *uint64, info unsafe.Pointer) int32 {
 }
 func mach_vm_region_trampoline()
 
-//go:linkname proc_regionfilename runtime/pprof.proc_regionfilename
+func task_info(flavor machTaskFlavour, info *machTaskBasicInfo, count machMsgTypeNumber) int32 {
+	args := struct {
+		flavor machTaskFlavour
+		info   *machTaskBasicInfo
+		count  *machMsgTypeNumber
+	}{
+		flavor: flavor,
+		info:   info,
+		count:  &count,
+	}
+	return libcCall(unsafe.Pointer(abi.FuncPCABI0(task_info_trampoline)), unsafe.Pointer(&args))
+}
+func task_info_trampoline()
+
+//go:linknamestd proc_regionfilename runtime/pprof.proc_regionfilename
 func proc_regionfilename(pid int, address uint64, buf *byte, buflen int64) int32 {
 	args := struct {
 		pid     int
@@ -601,6 +615,7 @@ func proc_regionfilename_trampoline()
 //go:cgo_import_dynamic libc_proc_regionfilename proc_regionfilename "/usr/lib/libSystem.B.dylib"
 //go:cgo_import_dynamic libc_mach_task_self_ mach_task_self_ "/usr/lib/libSystem.B.dylib""
 //go:cgo_import_dynamic libc_mach_vm_region mach_vm_region "/usr/lib/libSystem.B.dylib""
+//go:cgo_import_dynamic libc_task_info task_info "/usr/lib/libSystem.B.dylib"
 //go:cgo_import_dynamic libc_mach_timebase_info mach_timebase_info "/usr/lib/libSystem.B.dylib"
 //go:cgo_import_dynamic libc_mach_absolute_time mach_absolute_time "/usr/lib/libSystem.B.dylib"
 //go:cgo_import_dynamic libc_clock_gettime clock_gettime "/usr/lib/libSystem.B.dylib"

@@ -12,7 +12,7 @@ import (
 
 // Functions below pushed from internal/runtime/maps.
 
-//go:linkname mapaccess1_fast64
+//go:linknamestd mapaccess1_fast64
 func mapaccess1_fast64(t *abi.MapType, m *maps.Map, key uint64) unsafe.Pointer
 
 // mapaccess2_fast64 should be an internal detail,
@@ -50,5 +50,5 @@ func mapassign_fast64(t *abi.MapType, m *maps.Map, key uint64) unsafe.Pointer
 //go:linkname mapassign_fast64ptr
 func mapassign_fast64ptr(t *abi.MapType, m *maps.Map, key unsafe.Pointer) unsafe.Pointer
 
-//go:linkname mapdelete_fast64
+//go:linknamestd mapdelete_fast64
 func mapdelete_fast64(t *abi.MapType, m *maps.Map, key uint64)

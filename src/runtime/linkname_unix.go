@@ -9,4 +9,4 @@ package runtime
 import _ "unsafe"
 
 // used in internal/syscall/unix
-//go:linkname fcntl
+//go:linknamestd fcntl

@@ -9,7 +9,7 @@ import (
 	_ "unsafe" // for linkname
 )
 
-//go:linkname executablePath
+//go:linknamestd executablePath
 var executablePath string // set by ../runtime/os_darwin.go
 
 var initCwd, initCwdErr = Getwd()

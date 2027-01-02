@@ -1400,7 +1400,7 @@ func findObject(p, refBase, refOff uintptr) (base uintptr, s *mspan, objIndex ui
 
 // reflect_verifyNotInHeapPtr reports whether converting the not-in-heap pointer into a unsafe.Pointer is ok.
 //
-//go:linkname reflect_verifyNotInHeapPtr reflect.verifyNotInHeapPtr
+//go:linknamestd reflect_verifyNotInHeapPtr reflect.verifyNotInHeapPtr
 func reflect_verifyNotInHeapPtr(p uintptr) bool {
 	// Conversion to a pointer is ok as long as findObject above does not call badPointer.
 	// Since we're already promised that p doesn't point into the heap, just disallow heap
@@ -1517,6 +1517,10 @@ func (s *mspan) countAlloc() int {
 
 // Read the bytes starting at the aligned pointer p into a uintptr.
 // Read is little-endian.
+//
+// nosplit because it is called from nosplit functions (during writer barriers, mostly).
+//
+//go:nosplit
 func readUintptr(p *byte) uintptr {
 	x := *(*uintptr)(unsafe.Pointer(p))
 	if goarch.BigEndian {
@@ -1809,7 +1813,7 @@ func dumpGCProg(p *byte) {
 // reflect_gcbits returns the GC type info for x, for testing.
 // The result is the bitmap entries (0 or 1), one entry per byte.
 //
-//go:linkname reflect_gcbits reflect.gcbits
+//go:linknamestd reflect_gcbits reflect.gcbits
 func reflect_gcbits(x any) []byte {
 	return pointerMask(x)
 }

@@ -36,7 +36,7 @@ func perpetuumMobile() {
 }
 
 func TestStopTheWorldDeadlock(t *testing.T) {
-	if runtime.GOARCH == "wasm" {
+	if runtime.GOARCH == "wasm" || runtime.GOARCH == "wasm32" {
 		t.Skip("no preemption on wasm yet")
 	}
 	if testing.Short() {
@@ -249,7 +249,7 @@ func TestBlockLocked(t *testing.T) {
 }
 
 func TestTimerFairness(t *testing.T) {
-	if runtime.GOARCH == "wasm" {
+	if runtime.GOARCH == "wasm" || runtime.GOARCH == "wasm32" {
 		t.Skip("no preemption on wasm yet")
 	}
 
@@ -279,7 +279,7 @@ func TestTimerFairness(t *testing.T) {
 }
 
 func TestTimerFairness2(t *testing.T) {
-	if runtime.GOARCH == "wasm" {
+	if runtime.GOARCH == "wasm" || runtime.GOARCH == "wasm32" {
 		t.Skip("no preemption on wasm yet")
 	}
 
@@ -317,7 +317,7 @@ var preempt = func() int {
 }
 
 func TestPreemption(t *testing.T) {
-	if runtime.GOARCH == "wasm" {
+	if runtime.GOARCH == "wasm" || runtime.GOARCH == "wasm32" {
 		t.Skip("no preemption on wasm yet")
 	}
 
@@ -343,8 +343,16 @@ func TestPreemption(t *testing.T) {
 	<-c
 }
 
+// After a callback returns to C, a dropped extra M may still hold its P.
+// A preemption request for that P must not carry over to the next callback.
+func TestPreemptDroppedExtraM(t *testing.T) {
+	if runtime.PreemptedDroppedExtraM() {
+		t.Fatal("preemptone marked a dropped extra M's goroutine for preemption")
+	}
+}
+
 func TestPreemptionGC(t *testing.T) {
-	if runtime.GOARCH == "wasm" {
+	if runtime.GOARCH == "wasm" || runtime.GOARCH == "wasm32" {
 		t.Skip("no preemption on wasm yet")
 	}
 
@@ -375,6 +383,7 @@ func TestAsyncPreempt(t *testing.T) {
 	if !runtime.PreemptMSupported {
 		t.Skip("asynchronous preemption not supported on this platform")
 	}
+	t.Parallel()
 	output := runTestProg(t, "testprog", "AsyncPreempt")
 	want := "OK\n"
 	if output != want {
@@ -434,7 +443,7 @@ func TestNumGoroutine(t *testing.T) {
 }
 
 func TestPingPongHog(t *testing.T) {
-	if runtime.GOARCH == "wasm" {
+	if runtime.GOARCH == "wasm" || runtime.GOARCH == "wasm32" {
 		t.Skip("no preemption on wasm yet")
 	}
 	if testing.Short() {
@@ -447,52 +456,97 @@ func TestPingPongHog(t *testing.T) {
 	}
 
 	defer runtime.GOMAXPROCS(runtime.GOMAXPROCS(1))
-	done := make(chan bool)
-	hogChan, lightChan := make(chan bool), make(chan bool)
-	hogCount, lightCount := 0, 0
 
-	run := func(limit int, counter *int, wake chan bool) {
+	// Run two pairs of ping-ponging goroutines on a single P: a "hog" pair
+	// that does heavy work per handoff, and a "light" pair that does light
+	// work per handoff.
+	//
+	// Because each pair hands off the P directly to its buddy
+	// (inheriting the remainder of its time slice),
+	// the light pair should execute many consecutive handoffs
+	// before sysmon preempts it back to the hog pair.
+	const (
+		wantLightRuns  = 3
+		minLightStreak = 20
+	)
+
+	type state struct {
+		id        int32
+		streak    int
+		maxStreak int
+		iters     int
+		count     int
+		wakec     chan struct{}
+	}
+	hog := &state{
+		id:    1,
+		iters: 1e6,
+		wakec: make(chan struct{}),
+	}
+	const lightID = 2
+	light := &state{
+		id:    lightID,
+		iters: 1e3,
+		wakec: make(chan struct{}),
+	}
+
+	var (
+		done      = make(chan struct{}) // closed by a hog
+		lightRuns int                   // only written by a hog
+		lastPair  atomic.Int32
+		wg        sync.WaitGroup
+	)
+
+	run := func(st *state) {
 		for {
 			select {
 			case <-done:
 				return
-
-			case <-wake:
-				for i := 0; i < limit; i++ {
-					*counter++
+			case <-st.wakec:
+				last := lastPair.Swap(st.id)
+				if last == st.id {
+					st.streak++
+					st.maxStreak = max(st.maxStreak, st.streak)
+				} else {
+					if last == lightID {
+						// Stop running after the light goroutines have had
+						// several chances at running.
+						lightRuns++
+						if lightRuns >= wantLightRuns {
+							close(done)
+							return
+						}
+					}
+					st.streak = 0
 				}
-				wake <- true
+				for range st.iters {
+					st.count++
+				}
+				select {
+				case st.wakec <- struct{}{}:
+				case <-done:
+					return
+				}
 			}
 		}
 	}
 
-	// Start two co-scheduled hog goroutines.
-	for i := 0; i < 2; i++ {
-		go run(1e6, &hogCount, hogChan)
+	// Start two co-scheduled hog goroutines and two co-scheduled light goroutines.
+	for range 2 {
+		wg.Go(func() { run(hog) })
+	}
+	for range 2 {
+		wg.Go(func() { run(light) })
 	}
 
-	// Start two co-scheduled light goroutines.
-	for i := 0; i < 2; i++ {
-		go run(1e3, &lightCount, lightChan)
-	}
+	// Start both goroutine pairs and wait for several preemption rounds.
+	hog.wakec <- struct{}{}
+	light.wakec <- struct{}{}
+	wg.Wait()
 
-	// Start goroutine pairs and wait for a few preemption rounds.
-	hogChan <- true
-	lightChan <- true
-	time.Sleep(100 * time.Millisecond)
-	close(done)
-	<-hogChan
-	<-lightChan
-
-	// Check that hogCount and lightCount are within a factor of
-	// 20, which indicates that both pairs of goroutines handed off
-	// the P within a time-slice to their buddy. We can use a
-	// fairly large factor here to make this robust: if the
-	// scheduler isn't working right, the gap should be ~1000X
-	// (was 5, increased to 20, see issue 52207).
-	const factor = 20
-	if hogCount/factor > lightCount || lightCount/factor > hogCount {
-		t.Fatalf("want hogCount/lightCount in [%v, %v]; got %d/%d = %g", 1.0/factor, factor, hogCount, lightCount, float64(hogCount)/float64(lightCount))
+	if light.maxStreak < minLightStreak {
+		t.Fatalf("max consecutive light handoffs = %d, want >= %d (lightruns=%d, hogCount=%d, lightCount=%d)",
+			light.maxStreak, minLightStreak, lightRuns, hog.count, light.count)
 	}
 }
 
@@ -952,7 +1006,7 @@ func TestStealOrder(t *testing.T) {
 }
 
 func TestLockOSThreadNesting(t *testing.T) {
-	if runtime.GOARCH == "wasm" {
+	if runtime.GOARCH == "wasm" || runtime.GOARCH == "wasm32" {
 		t.Skip("no threads on wasm yet")
 	}
 
@@ -1020,6 +1074,7 @@ func TestLockOSThreadAvoidsStatePropagation(t *testing.T) {
 
 func TestLockOSThreadTemplateThreadRace(t *testing.T) {
 	testenv.MustHaveGoRun(t)
+	t.Parallel()
 
 	exe, err := buildTestProg(t, "testprog")
 	if err != nil {
@@ -1064,7 +1119,7 @@ func fakeSyscall(duration time.Duration) {
 
 // Check that a goroutine will be preempted if it is calling short system calls.
 func testPreemptionAfterSyscall(t *testing.T, syscallDuration time.Duration) {
-	if runtime.GOARCH == "wasm" {
+	if runtime.GOARCH == "wasm" || runtime.GOARCH == "wasm32" {
 		t.Skip("no preemption on wasm yet")
 	}
 

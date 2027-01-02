@@ -1,0 +1,95 @@
+# Changing a header file must not reuse cached cgo output or C objects.
+
+[!cgo] skip
+[short] skip 'builds and runs cgo binaries'
+
+env GOCACHE=$WORK/cache
+
+# A header file in the package.
+go run ./h
+stdout '^1 10$'
+cp h/x2.h h/x.h
+go run ./h
+stdout '^2 20$'
+
+# _cgo_export.h, generated from the preamble of a file with //export.
+go run ./e
+stdout '^3$'
+cp e/e2.go.txt e/e.go
+go run ./e
+stdout '^6$'
+
+-- go.mod --
+module example.com/m
+
+go 1.26
+-- h/x.h --
+#define V 1
+int get(void);
+-- h/x2.h --
+#define V 2
+int get(void);
+-- h/f.c --
+#include "x.h"
+int get(void) { return V*10; }
+-- h/m.go --
+package main
+
+// #include "x.h"
+import "C"
+
+import "fmt"
+
+func main() { fmt.Println(C.V, C.get()) }
+-- e/e.go --
+package main
+
+/*
+#define N 2
+typedef struct { long a[N]; } S;
+*/
+import "C"
+
+//export F
+func F(s C.S) C.long {
+	var t C.long
+	for _, v := range s.a {
+		t += v
+	}
+	return t
+}
+-- e/e2.go.txt --
+package main
+
+/*
+#define N 3
+typedef struct { long a[N]; } S;
+*/
+import "C"
+
+//export F
+func F(s C.S) C.long {
+	var t C.long
+	for _, v := range s.a {
+		t += v
+	}
+	return t
+}
+-- e/c.go --
+package main
+
+// long callF(void);
+import "C"
+
+import "fmt"
+
+func main() { fmt.Println(C.callF()) }
+-- e/callf.c --
+#include "_cgo_export.h"
+
+long callF(void) {
+	S s;
+	for (int i = 0; i < (int)(sizeof(s.a)/sizeof(s.a[0])); i++)
+		s.a[i] = i+1;
+	return F(s);
+}

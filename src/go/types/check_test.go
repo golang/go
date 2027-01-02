@@ -39,6 +39,7 @@ import (
 	"go/parser"
 	"go/scanner"
 	"go/token"
+	"go/types/internal/validate"
 	"internal/buildcfg"
 	"internal/testenv"
 	"internal/types/errors"
@@ -209,9 +210,9 @@ func testFiles(t *testing.T, filenames []string, srcs [][]byte, manual bool, opt
 	// errlist holds parse errors from parseFiles (and type-checking errors from
 	// conf.Error when !listErrors); err is the first type-checking error from Check.
 	hasErrors := len(errlist) > 0 || err != nil
-	if errs := checkInvariants(pkg, &info, hasErrors); len(errs) > 0 {
-		for _, err := range errs {
-			t.Errorf("%s: invariant failure: %v", pkgName, err)
+	if vs := validate.CheckInvariants(pkg, &info, hasErrors); len(vs) > 0 {
+		for _, v := range vs {
+			t.Errorf("%s: invariant failure: %v", pkgName, v.Err)
 		}
 	}
 	if listErrors {

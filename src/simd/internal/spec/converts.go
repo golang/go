@@ -12,7 +12,7 @@ import "math"
 // same, so the result has a different number of elements than x. A narrowing
 // conversion stores its results in the low elements of the result and zeroes
 // the rest. A widening conversion converts only the low elements of x and
-// ignores the rest. For fixed-width vectors, this composes with GetLo to
+// ignores the rest. For fixed-width vectors, this composes with Lo to
 // produce a narrower vector, and with HiToLo to convert the high elements.
 // Because the receiver and result types imply the lane counts, the names of
 // these conversions don't include one (ExtendToInt32, not ExtendLo4ToInt32),
@@ -47,8 +47,30 @@ func ConvertFloatToFloat[xE Floats, W Width, zE Floats](x Vec[xE, W]) (z Vec[zE,
 //	z[i] = {{.zE}}(x[i])
 //
 // When a conversion is inexact, this truncates the result (rounds toward zero).
-// If the converted result would be outside the representable range, the result
-// is architecture-dependent.
+//
+// The handling of NaN and values whose truncated result is outside the
+// representable range of {{.zE}} is architecture-dependent. ARM64 and WASM map
+// NaN to 0 and saturate out-of-range values (including ±Inf). AMD64 returns
+// {{if eq .zB "int"}}math.Min{{title .zE}}{{else}}math.Max{{title .zE}}{{end}} (the integer indefinite value) for NaN and all out-of-range
+// values.
+//
+// {{if eq .zB "int"}}
+//
+//	trunc(x)          ARM64/WASM  AMD64
+//	----------------  ----------  --------
+//	NaN               0           Min{{title .zE}}
+//	< Min{{title .zE}}, -Inf  Min{{title .zE}}    Min{{title .zE}}
+//	> Max{{title .zE}}, +Inf  Max{{title .zE}}    Min{{title .zE}}
+//
+// {{else}}
+//
+//	trunc(x)           ARM64/WASM  AMD64
+//	-----------------  ----------  ---------
+//	NaN                0           Max{{title .zE}}
+//	< 0, -Inf          0           Max{{title .zE}}
+//	> Max{{title .zE}}, +Inf  Max{{title .zE}}   Max{{title .zE}}
+//
+// {{end}}
 //
 // {{if lt .zN .xN}}
 // The results are stored in the low {{lanes .x "x"}} elements of z.
@@ -183,20 +205,7 @@ func TruncToZ[xE Ints | Uints, W Width, zE Ints | Uints](x Vec[xE, W]) (z Vec[zE
 
 // SaturateToZ converts each element of x to {{.zE}}, saturating values
 // that are outside the range of {{.zE}}.
-//
-//	z[i] = sat(x[i])
-//
-// The results are stored in the low {{lanes .x "x"}} elements of z.
-// The remaining elements of z are zero.
-//
-//specgen:name SaturateTo{{.zE | title}}
-//specgen:require zB=xB zN<xN
-func SaturateToZ[xE Ints | Uints, W Width, zE Ints | Uints](x Vec[xE, W]) (z Vec[zE, W]) {
-	return map1[xE, W, zE, W](x, saturate[xE, zE])
-}
-
-// SaturateIntToUint converts each element of x to {{.zE}}, saturating values
-// that are outside the range of {{.zE}}. Negative values become 0.
+// {{- if and (eq .xB "int") (eq .zB "uint")}} Negative values become 0.{{end}}
 //
 //	z[i] = sat(x[i])
 //
@@ -205,11 +214,43 @@ func SaturateToZ[xE Ints | Uints, W Width, zE Ints | Uints](x Vec[xE, W]) (z Vec
 //
 //specgen:name SaturateTo{{.zE | title}}
 //specgen:require zN<xN
-func SaturateIntToUint[xE Ints, W Width, zE Uints](x Vec[xE, W]) (z Vec[zE, W]) {
-	// The name and meaning are the same as SaturateToZ: saturate to the
-	// range of the result type. This is split out only because the
-	// constraint language can't express "zB=xB or (xB=int and zB=uint)".
+func SaturateToZ[xE Ints | Uints, W Width, zE Ints | Uints](x Vec[xE, W]) (z Vec[zE, W]) {
+	// No hardware we know of has a saturating uint->int narrowing
+	// (amd64, arm64, and wasm provide at most int->int, uint->uint,
+	// and int->uint), but it's well-defined and easy to cover here,
+	// so spec allows all four combinations.
 	return map1[xE, W, zE, W](x, saturate[xE, zE])
+}
+
+// ConcatSaturateToZ converts each element of x and y to {{.zE}}, saturating
+// values that are outside the range of {{.zE}}, and returns the concatenated
+// result.
+// {{- if and (eq .xB "int") (eq .zB "uint")}} Negative values become 0.{{end}}
+//
+//	z = concat(sat(x[...]), sat(y[...]))
+//
+//specgen:name ConcatSaturateTo{{.zE | title}}
+//specgen:require zN=xN/2
+func ConcatSaturateToZ[xE Ints | Uints, W Width, zE Ints | Uints](x, y Vec[xE, W]) (z Vec[zE, W]) {
+	// As with SaturateToZ, no hardware we know of has a saturating
+	// uint->int narrowing, but it's easy to cover here, so spec allows
+	// all four combinations.
+	z = makeVec[zE, W]()
+	n := x.len()
+	for i := range n {
+		z[i] = saturate[xE, zE](x[i])
+		z[n+i] = saturate[xE, zE](y[i])
+	}
+	return z
+}
+
+// ConcatSaturateToZGrouped divides x, y, and z into groups of 128 bits and
+// performs [ConcatSaturateTo{{.zE | title}}] on each group.
+//
+//specgen:name ConcatSaturateTo{{.zE | title}}Grouped
+//specgen:require zN=xN/2
+func ConcatSaturateToZGrouped[xE Ints | Uints, W Width, zE Ints | Uints](x, y Vec[xE, W]) (z Vec[zE, W]) {
+	return grouped128(ConcatSaturateToZ[xE, Width128, zE], x, y)
 }
 
 // ExtendLo* and ConvertLo* on 128-bit vectors are superseded by ExtendTo* and
@@ -219,9 +260,9 @@ func SaturateIntToUint[xE Ints, W Width, zE Uints](x Vec[xE, W]) (z Vec[zE, W]) 
 // the wrappers are deleted.
 //
 // ExtendLoLToZWiden describes the ExtendLo* conversions from a 128-bit vector
-// to a wider vector, which amd64 provides because each is a single instruction.
-// They have no same-width equivalent: x.ExtendTo*() would need the input in a
-// wider vector.
+// to a wider vector. These are also deprecated wrappers: x.Enlarge() (applied
+// until it reaches the result's width) followed by ExtendTo* has the same
+// meaning, and compiles to the same single instruction.
 
 // ExtendLoLToZ {{if eq .xB "int"}}sign{{else}}zero{{end}}-extends the low {{.zL}} elements of x to {{.zE}}.
 //
@@ -240,6 +281,7 @@ func ExtendLoLToZ[E Ints | Uints, zE Ints | Uints](x Vec[E, Width128]) (z Vec[zE
 //
 //specgen:name ExtendLo{{.zL}}To{{.zE | title}}
 //specgen:require zB=xB zL<xL zW>xW
+//specgen:experiment
 func ExtendLoLToZWiden[E Ints | Uints, zE Ints | Uints, zW FixedWidth](x Vec[E, Width128]) (z Vec[zE, zW]) {
 	return map1[E, Width128, zE, zW](x, func(x E) zE { return zE(x) })
 }

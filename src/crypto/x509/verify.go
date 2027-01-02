@@ -1245,6 +1245,16 @@ func policiesValid(chain []*Certificate, opts VerifyOptions) bool {
 			return false
 		}
 
+		// 6.1.4 (a): anyPolicy must not be mapped, even when policy mapping
+		// is inhibited or the valid policy graph is already empty.
+		if i != 0 {
+			for _, mapping := range cert.PolicyMappings {
+				if mapping.IssuerDomainPolicy.Equal(anyPolicyOID) || mapping.SubjectDomainPolicy.Equal(anyPolicyOID) {
+					return false
+				}
+			}
+		}
+
 		if pg != nil {
 			pg.incrDepth()
 
@@ -1303,10 +1313,6 @@ func policiesValid(chain []*Certificate, opts VerifyOptions) bool {
 
 					for _, mapping := range cert.PolicyMappings {
 						if policyMapping > 0 {
-							if mapping.IssuerDomainPolicy.Equal(anyPolicyOID) || mapping.SubjectDomainPolicy.Equal(anyPolicyOID) {
-								// Invalid mapping
-								return false
-							}
 							mappings[string(mapping.IssuerDomainPolicy.der)] = append(mappings[string(mapping.IssuerDomainPolicy.der)], mapping.SubjectDomainPolicy)
 						} else {
 							// 6.1.4 (b) (3) (i) -- as updated by RFC 9618

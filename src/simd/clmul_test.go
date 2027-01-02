@@ -2,7 +2,7 @@
 // Use of this source code is governed by a BSD-style
 // license that can be found in the LICENSE file.
 
-//go:build goexperiment.simd
+//go:build goexperiment.simdstable
 
 package simd_test
 
@@ -111,14 +111,14 @@ func get(v simd.Uint64s) (lo, hi uint64) {
 // vpsumd3 returns the 128-bit result of
 // clmul(xlo,ylo)^clmul(xhi,yhi)
 // using the supplied simd operation
-// CarrylessMultiplyEven.
+// CarrylessMulEven.
 func vpsumd3(xlo, xhi, ylo, yhi uint64) (lo, hi uint64) {
 	lx := set0(xlo)
 	ly := set0(ylo)
 	hx := set0(xhi)
 	hy := set0(yhi)
 
-	z := (lx.CarrylessMultiplyEven(ly)).Xor(hx.CarrylessMultiplyEven(hy))
+	z := (lx.CarrylessMulEven(ly)).Xor(hx.CarrylessMulEven(hy))
 
 	return get(z)
 }
@@ -128,7 +128,7 @@ func vpsumd3(xlo, xhi, ylo, yhi uint64) (lo, hi uint64) {
 //	clmul(xlo,ylo)^clmul(xhi,yhi)
 //
 // using the supplied simd operation
-// CarrylessMultiplyEven
+// CarrylessMulEven
 func em3(xlo, xhi, ylo, yhi uint64) string {
 	lo, hi := vpsumd3(xlo, xhi, ylo, yhi)
 	return fmt.Sprintf("0x%08x%08x", hi, lo)
@@ -139,14 +139,14 @@ func em3(xlo, xhi, ylo, yhi uint64) string {
 //	clmul(xlo,ylo)^clmul(xhi,yhi)
 //
 // using the supplied simd operation
-// CarrylessMultiplyOdd
+// CarrylessMulOdd
 func em4(xlo, xhi, ylo, yhi uint64) string {
 	lx := set1(xlo)
 	ly := set1(ylo)
 	hx := set1(xhi)
 	hy := set1(yhi)
 
-	z := (lx.CarrylessMultiplyOdd(ly)).Xor(hx.CarrylessMultiplyOdd(hy))
+	z := (lx.CarrylessMulOdd(ly)).Xor(hx.CarrylessMulOdd(hy))
 
 	lo, hi := get(z)
 	return fmt.Sprintf("0x%08x%08x", hi, lo)
@@ -157,9 +157,9 @@ func em4(xlo, xhi, ylo, yhi uint64) string {
 //	clmul(xlo,ylo)^clmul(xhi,yhi)
 //
 // using the supplied simd operation
-// CarrylessMultiplyEvenOdd
+// CarrylessMulEvenOdd
 func em5(xlo, xhi, ylo, yhi uint64) string {
-	z := set0(xlo).CarrylessMultiplyEvenOdd(set1(ylo)).Xor(set0(xhi).CarrylessMultiplyEvenOdd(set1(yhi)))
+	z := set0(xlo).CarrylessMulEvenOdd(set1(ylo)).Xor(set0(xhi).CarrylessMulEvenOdd(set1(yhi)))
 	lo, hi := get(z)
 	return fmt.Sprintf("0x%08x%08x", hi, lo)
 }
@@ -169,9 +169,9 @@ func em5(xlo, xhi, ylo, yhi uint64) string {
 //	clmul(xlo,ylo)^clmul(xhi,yhi)
 //
 // using the supplied simd operation
-// CarrylessMultiplyOddEven
+// CarrylessMulOddEven
 func em6(xlo, xhi, ylo, yhi uint64) string {
-	z := set1(xlo).CarrylessMultiplyOddEven(set0(ylo)).Xor(set1(xhi).CarrylessMultiplyOddEven(set0(yhi)))
+	z := set1(xlo).CarrylessMulOddEven(set0(ylo)).Xor(set1(xhi).CarrylessMulOddEven(set0(yhi)))
 	lo, hi := get(z)
 	return fmt.Sprintf("0x%08x%08x", hi, lo)
 }
@@ -207,9 +207,8 @@ func BenchmarkVpsumdSIMD(b *testing.B) {
 }
 
 func TestClMul(t *testing.T) {
-	t.Log("Vector length:", simd.VectorBitSize())
+	t.Log("Vector length:", simd.VectorBits())
 	t.Log("Emulated:", simd.Emulated())
-	t.Log("HasHWCLMUL:", simd.HasHardwareCarrylessMultiply())
 
 	x := uint64(0x0807060504030201)
 	y := uint64(0x0101010101010101)
@@ -228,10 +227,10 @@ func TestClMul(t *testing.T) {
 
 	f("Simple scalar clmul emulation", em1)
 	f("Clever emulated vector clmul emulation", em2)
-	f("CarrylessMultiplyEven", em3)
-	f("CarrylessMultiplyOdd", em4)
-	f("CarrylessMultiplyEvenOdd", em5)
-	f("CarrylessMultiplyOddEven", em6)
+	f("CarrylessMulEven", em3)
+	f("CarrylessMulOdd", em4)
+	f("CarrylessMulEvenOdd", em5)
+	f("CarrylessMulOddEven", em6)
 
 	for i := range 10000 {
 		a, b, c, d := rand.Uint64(), rand.Uint64(), rand.Uint64(), rand.Uint64()
@@ -251,6 +250,38 @@ func TestClMul(t *testing.T) {
 		}
 	}
 
+	testClMulAllElements(t)
+}
+
+// testClMulAllElements checks the carryless multiply operations on every pair
+// of elements of a vector. The checks above only use elements 0 and 1.
+func testClMulAllElements(t *testing.T) {
+	n := simd.Uint64s{}.Len()
+	xs, ys, zs := make([]uint64, n), make([]uint64, n), make([]uint64, n)
+	// check checks that z is the carryless product of elements xi of each
+	// pair of x and yi of each pair of y.
+	check := func(what string, z simd.Uint64s, xi, yi int) {
+		t.Helper()
+		z.Store(zs)
+		for i := 0; i < n; i += 2 {
+			a, b := xs[i+xi], ys[i+yi]
+			lo, hi := clmul64(a, b)
+			if zs[i] != lo || zs[i+1] != hi {
+				t.Fatalf("%s: elements %d and %d: clmul(%#016x, %#016x) = %#016x_%016x, want %#016x_%016x",
+					what, i, i+1, a, b, zs[i+1], zs[i], hi, lo)
+			}
+		}
+	}
+	for range 1000 {
+		for i := range xs {
+			xs[i], ys[i] = rand.Uint64(), rand.Uint64()
+		}
+		x, y := simd.LoadUint64s(xs), simd.LoadUint64s(ys)
+		check("CarrylessMulEven", x.CarrylessMulEven(y), 0, 0)
+		check("CarrylessMulOdd", x.CarrylessMulOdd(y), 1, 1)
+		check("CarrylessMulEvenOdd", x.CarrylessMulEvenOdd(y), 0, 1)
+		check("CarrylessMulOddEven", x.CarrylessMulOddEven(y), 1, 0)
+	}
 }
 
 // T is a simulated vector type
@@ -282,7 +313,7 @@ func (x T) Or(y T) T {
 
 // MWL returns the 128-bit unsigned product
 // of x[0] times y[0].
-func (x T) MWL(y T) T { // MulWidenLo
+func (x T) MWL(y T) T { // MulWiden
 	hi, lo := bits.Mul64(x.a, y.a)
 	return T{a: lo, b: hi}
 }
@@ -290,7 +321,7 @@ func (x T) MWL(y T) T { // MulWidenLo
 // ClMul is a constant time implementation of carryless
 // multiply low-parts implemented in terms of bitwise
 // And, Or, and Xor, and MWL.
-// MWL is a short name for MulWidenLow.
+// MWL is a short name for MulWiden.
 func (x T) ClMul(y T) T {
 	m1 := newT(0x1084210842108421, 0x2108421084210842)
 	m2 := newT(0x2108421084210842, 0x4210842108421084)

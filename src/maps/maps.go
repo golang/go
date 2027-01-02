@@ -43,7 +43,7 @@ func EqualFunc[M1 ~map[K]V1, M2 ~map[K]V2, K comparable, V1, V2 any](m1 M1, m2 M
 
 // clone is implemented in the runtime package.
 //
-//go:linkname clone maps.clone
+//go:linknamestd clone maps.clone
 func clone(m any) any
 
 // Clone returns a copy of m.  This is a shallow clone:
@@ -59,7 +59,7 @@ func Clone[M ~map[K]V, K comparable, V any](m M) M {
 // grow is implemented in the runtime package. It makes room for n
 // additional entries beyond len(m); n is not a target size.
 //
-//go:linkname grow maps.grow
+//go:linknamestd grow maps.grow
 func grow(m any, n int)
 
 // Copy copies all key/value pairs in src adding them to dst.

@@ -43,6 +43,12 @@ func MapOf(key, elem Type) Type {
 		return mt.(Type)
 	}
 
+	// A map allocates its keys and elements. Check before looking in
+	// known types, so that no map type with such a key or element
+	// type is usable, whether or not it is linked into the binary.
+	mustBeAllocatable("MapOf with key type", ktyp)
+	mustBeAllocatable("MapOf with element type", etyp)
+
 	// Look in known types.
 	s := "map[" + stringFor(ktyp) + "]" + stringFor(etyp)
 	for _, tt := range typesByString(s) {
@@ -186,11 +192,10 @@ func (v Value) MapIndex(key Value) Value {
 
 	// Do not require key to be exported, so that DeepEqual
 	// and other programs can use all the keys returned by
-	// MapKeys as arguments to MapIndex. If either the map
-	// or the key is unexported, though, the result will be
-	// considered unexported. This is consistent with the
-	// behavior for structs, which allow read but not write
-	// of unexported fields.
+	// MapKeys as arguments to MapIndex. The returned value is
+	// unexported only if the map itself is unexported.
+	// This is consistent with the behavior for structs,
+	// which allow read but not write of unexported fields.
 
 	var e unsafe.Pointer
 	if (tt.Key == stringType || key.kind() == String) && tt.Key == key.typ() && tt.Elem.Size() <= abi.MapMaxElemBytes {
@@ -210,8 +215,7 @@ func (v Value) MapIndex(key Value) Value {
 		return Value{}
 	}
 	typ := tt.Elem
-	fl := (v.flag | key.flag).ro()
-	fl |= flag(typ.Kind())
+	fl := flag(typ.Kind()) | v.flag.ro()
 	return copyVal(typ, fl, e)
 }
 

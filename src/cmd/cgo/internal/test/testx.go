@@ -40,7 +40,7 @@ long long twoSleep(int);
 
 // issue 3775
 void lockOSThreadC(void);
-int usleep(unsigned usec);
+void cgoSleep(unsigned int milliseconds);
 
 // issue 4054 part 2 - part 1 in test.go
 typedef enum {
@@ -376,7 +376,7 @@ func test3775(t *testing.T) {
 func lockOSThreadCallback() {
 	runtime.LockOSThread()
 	runtime.UnlockOSThread()
-	go C.usleep(10000)
+	go C.cgoSleep(10)
 	runtime.Gosched()
 }
 

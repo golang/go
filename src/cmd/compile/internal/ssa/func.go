@@ -56,6 +56,11 @@ type Func struct {
 	IsPgoHot    bool
 	DeferReturn *Block // avoid creating more than one deferreturn if there's multiple calls to deferproc-etc.
 
+	// WasmStructure is the function's Wasm structured control flow, set by
+	// the "wasm structure" pass under GOARCH=wasm with GOWASM=stackswitch,
+	// or nil if the function keeps the dispatch loop.
+	WasmStructure *WasmStructure
+
 	// when register allocation is done, maps value ids to locations
 	RegAlloc []Location
 

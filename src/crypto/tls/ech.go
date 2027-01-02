@@ -6,15 +6,24 @@ package tls
 
 import (
 	"bytes"
+	"crypto/ecdh"
 	"crypto/hpke"
 	"errors"
 	"fmt"
+	"io"
 	"net/netip"
 	"slices"
 	"strings"
 
 	"golang.org/x/crypto/cryptobyte"
 )
+
+// echAEADTagLen is the AEAD tag length used to size HPKE ciphertexts in the
+// outer encrypted_client_hello extension. All HPKE AEADs supported by
+// crypto/hpke (AES-128-GCM, AES-256-GCM, ChaCha20Poly1305) use a 16 byte tag.
+// If support is added for an AEAD with a different tag length this constant
+// must also be replaced with a per-AEAD constant.
+const echAEADTagLen = 16
 
 type echCipher struct {
 	KDFID  uint16
@@ -166,6 +175,9 @@ func pickECHConfig(list []echConfig) (*echConfig, hpke.PublicKey, hpke.KDF, hpke
 			}
 		}
 		if unsupportedExt {
+			continue
+		}
+		if !kexPolicyAllowsKEM(ec.KemID) {
 			continue
 		}
 		kem, err := hpke.NewKEM(ec.KemID)
@@ -434,6 +446,16 @@ func generateOuterECHExt(id uint8, kdfID, aeadID uint16, encodedKey []byte, payl
 }
 
 func computeAndUpdateOuterECHExtension(outer, inner *clientHelloMsg, ech *echClientContext, useKey bool) error {
+	// The outer hello must not offer the inner hello's PSK as otherwise an
+	// on-path attacker could splice the identity into hellos with guessed
+	// SNIs and use the server's accept/reject behavior as an oracle
+	// (CVE-2026-42505, see #79282).
+	//
+	// For that reason we clear it here, crucially before the outer hello is
+	// marshaled below as the HPKE AAD, so the AAD and the wire bytes agree.
+	outer.pskIdentities = nil
+	outer.pskBinders = nil
+
 	var encapKey []byte
 	if useKey {
 		encapKey = ech.encapsulatedKey
@@ -442,10 +464,7 @@ func computeAndUpdateOuterECHExtension(outer, inner *clientHelloMsg, ech *echCli
 	if err != nil {
 		return err
 	}
-	// NOTE: the tag lengths for all of the supported AEADs are the same (16
-	// bytes), so we have hardcoded it here. If we add support for another AEAD
-	// with a different tag length, we will need to change this.
-	encryptedLen := len(encodedInner) + 16 // AEAD tag length
+	encryptedLen := len(encodedInner) + echAEADTagLen
 	outer.encryptedClientHello, err = generateOuterECHExt(ech.config.ConfigID, ech.kdfID, ech.aeadID, encapKey, make([]byte, encryptedLen))
 	if err != nil {
 		return err
@@ -601,6 +620,11 @@ func (c *Conn) processECHClientHello(outer *clientHelloMsg, echKeys []EncryptedC
 		if skip {
 			continue
 		}
+		// Don't decrypt with keys disallowed by the tlskex GODEBUG setting,
+		// rejecting ECH if the client used one of them.
+		if !kexPolicyAllowsKEM(config.KemID) {
+			continue
+		}
 		// RFC 9849, Section 7.1 requires trying the next config if the
 		// offered cipher suite is not supported by this config.
 		if !slices.Contains(config.SymmetricCipherSuite, echCiphersuite) {
@@ -663,6 +687,59 @@ func (c *Conn) processECHClientHello(outer *clientHelloMsg, echKeys []EncryptedC
 	return outer, nil, nil
 }
 
+// newGreaseECHExtension builds a GREASE'd encrypted_client_hello extension.
+//
+// This extension is placed in the outer ClientHello derived from hello, as
+// specified in RFC 9849, Section 6.2.
+func newGreaseECHExtension(rand io.Reader, hello *clientHelloMsg, fips140Restrictions bool) ([]byte, error) {
+	const echGreaseMaxNameLength = 128
+
+	kdfID := hpke.HKDFSHA256().ID()
+	aeads := []hpke.AEAD{
+		hpke.AES128GCM(),
+		hpke.AES256GCM(),
+		hpke.ChaCha20Poly1305(),
+	}
+	if fips140Restrictions {
+		aeads = aeads[:2]
+	}
+
+	var b [2]byte
+	if _, err := io.ReadFull(rand, b[:]); err != nil {
+		return nil, err
+	}
+	aeadID := aeads[int(b[0])%len(aeads)].ID()
+	configID := b[1]
+
+	// For ECH GREASE we only need an encoded ephemeral pubkey to encap to.
+	// We generate a throw-away key pair for this purpose.
+	curve := ecdh.X25519()
+	if fips140Restrictions {
+		curve = ecdh.P256()
+	}
+	priv, err := curve.GenerateKey(rand)
+	if err != nil {
+		return nil, err
+	}
+	enc := priv.PublicKey().Bytes()
+
+	// Size the payload to L+echAEADTagLen, where L is the size of the
+	// EncodedClientHelloInner the client would produce if greasing matched a
+	// real ECH config with echGreaseMaxNameLength.
+	inner := hello.clone()
+	inner.encryptedClientHello = []byte{byte(innerECHExt)}
+	encoded, err := encodeInnerClientHello(inner, echGreaseMaxNameLength)
+	if err != nil {
+		return nil, err
+	}
+	payload := make([]byte, len(encoded)+echAEADTagLen)
+	if _, err := io.ReadFull(rand, payload); err != nil {
+		return nil, err
+	}
+
+	return generateOuterECHExt(configID, kdfID, aeadID, enc, payload)
+}
+
 func buildRetryConfigList(keys []EncryptedClientHelloKey) ([]byte, error) {
 	var atLeastOneRetryConfig bool
 	var retryBuilder cryptobyte.Builder
@@ -670,6 +747,14 @@ func buildRetryConfigList(keys []EncryptedClientHelloKey) ([]byte, error) {
 		for _, c := range keys {
 			if !c.SendAsRetry {
 				continue
+			}
+			if kexPolicy != "all" {
+				// Don't advertise configs with a KEM disallowed by the tlskex
+				// GODEBUG setting, or that can't be parsed to tell.
+				skip, config, err := parseECHConfig(c.Config)
+				if err != nil || !skip && !kexPolicyAllowsKEM(config.KemID) {
+					continue
+				}
 			}
 			atLeastOneRetryConfig = true
 			b.AddBytes(c.Config)

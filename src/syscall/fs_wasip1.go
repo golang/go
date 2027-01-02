@@ -27,7 +27,6 @@ func init() {
 	SetNonblock(2, true)
 }
 
-type uintptr32 = uint32
 type size = uint32
 type fdflags = uint32
 type filesize = uint64
@@ -42,7 +41,7 @@ type fstflags = uint32
 
 type iovec struct {
 	_      structs.HostLayout
-	buf    uintptr32
+	buf    wasiPtr
 	bufLen size
 }
 
@@ -292,7 +291,7 @@ func fd_fdstat_get(fd int32, buf *fdstat) Errno
 func fd_fdstat_set_flags(fd int32, flags fdflags) Errno
 
 // fd_fdstat_get_flags is accessed from internal/syscall/unix
-//go:linkname fd_fdstat_get_flags
+//go:linknamestd fd_fdstat_get_flags
 
 func fd_fdstat_get_flags(fd int) (uint32, error) {
 	var stat fdstat
@@ -301,7 +300,7 @@ func fd_fdstat_get_flags(fd int) (uint32, error) {
 }
 
 // fd_fdstat_get_type is accessed from net
-//go:linkname fd_fdstat_get_type
+//go:linknamestd fd_fdstat_get_type
 
 func fd_fdstat_get_type(fd int) (uint8, error) {
 	var stat fdstat
@@ -892,7 +891,7 @@ func Fsync(fd int) error {
 
 func makeIOVec(b []byte) *iovec {
 	return &iovec{
-		buf:    uintptr32(uintptr(unsafe.Pointer(unsafe.SliceData(b)))),
+		buf:    makeWASIPtr(unsafe.SliceData(b)),
 		bufLen: size(len(b)),
 	}
 }

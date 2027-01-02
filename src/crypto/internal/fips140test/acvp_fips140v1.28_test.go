@@ -72,6 +72,16 @@ func init() {
 
 	// KTS-IFC with keyGenerationMethods=rsakpg2-crt (random exponent, CRT format).
 	// Previous version used rsakpg1-basic (fixed exponent, basic format).
+	commands["KTS-IFC/SHA2-224/initiator"] = cmdKtsIfcInitiatorRandExpAft(func() hash.Hash { return sha256.New224() })
+	commands["KTS-IFC/SHA2-256/initiator"] = cmdKtsIfcInitiatorRandExpAft(func() hash.Hash { return sha256.New() })
+	commands["KTS-IFC/SHA2-384/initiator"] = cmdKtsIfcInitiatorRandExpAft(func() hash.Hash { return sha512.New384() })
+	commands["KTS-IFC/SHA2-512/initiator"] = cmdKtsIfcInitiatorRandExpAft(func() hash.Hash { return sha512.New() })
+	commands["KTS-IFC/SHA2-512/224/initiator"] = cmdKtsIfcInitiatorRandExpAft(func() hash.Hash { return sha512.New512_224() })
+	commands["KTS-IFC/SHA2-512/256/initiator"] = cmdKtsIfcInitiatorRandExpAft(func() hash.Hash { return sha512.New512_256() })
+	commands["KTS-IFC/SHA3-224/initiator"] = cmdKtsIfcInitiatorRandExpAft(func() hash.Hash { return sha3.New224() })
+	commands["KTS-IFC/SHA3-256/initiator"] = cmdKtsIfcInitiatorRandExpAft(func() hash.Hash { return sha3.New256() })
+	commands["KTS-IFC/SHA3-384/initiator"] = cmdKtsIfcInitiatorRandExpAft(func() hash.Hash { return sha3.New384() })
+	commands["KTS-IFC/SHA3-512/initiator"] = cmdKtsIfcInitiatorRandExpAft(func() hash.Hash { return sha3.New512() })
 	commands["KTS-IFC/SHA2-224/responder/crt"] = cmdKtsIfcResponderRandExpCrtAft(func() hash.Hash { return sha256.New224() })
 	commands["KTS-IFC/SHA2-256/responder/crt"] = cmdKtsIfcResponderRandExpCrtAft(func() hash.Hash { return sha256.New() })
 	commands["KTS-IFC/SHA2-384/responder/crt"] = cmdKtsIfcResponderRandExpCrtAft(func() hash.Hash { return sha512.New384() })
@@ -106,12 +116,15 @@ func cmdRsaKeyGenCrtAft() command {
 }
 
 func cmdRsaSigGenSaltLenAft(hashFunc func() hash.Hash, hashName string, pss bool) command {
+	requiredArgs := 2 // Modulus bit-size, message
+	if pss {
+		requiredArgs = 3 // Modulus bit-size, message, saltLen
+	}
 	return command{
-		requiredArgs: 3, // Modulus bit-size, message, saltLen
+		requiredArgs: requiredArgs,
 		handler: func(args [][]byte) ([][]byte, error) {
 			bitSize := binary.LittleEndian.Uint32(args[0])
 			msg := args[1]
-			saltLen := binary.LittleEndian.Uint32(args[2])
 
 			key, err := getRSAKey((int)(bitSize))
 			if err != nil {
@@ -129,6 +142,7 @@ func cmdRsaSigGenSaltLenAft(hashFunc func() hash.Hash, hashName string, pss bool
 					return nil, fmt.Errorf("signing RSA message: %w", err)
 				}
 			} else {
+				saltLen := binary.LittleEndian.Uint32(args[2])
 				sig, err = rsa.SignPSS(rand.Reader, key, hashFunc(), digest, (int)(saltLen))
 				if err != nil {
 					return nil, fmt.Errorf("signing RSA message: %w", err)
@@ -195,6 +209,55 @@ func cmdRsaSigVerRandExpAft(hashFunc func() hash.Hash, hashName string, pss bool
 			}
 
 			return [][]byte{{1}}, nil
+		},
+	}
+}
+
+func cmdKtsIfcInitiatorRandExpAft(h func() hash.Hash) command {
+	return command{
+		requiredArgs: 3, // output bytes, n bytes, e bytes
+		handler: func(args [][]byte) ([][]byte, error) {
+			outputBytes := binary.LittleEndian.Uint32(args[0])
+			nBytes := args[1]
+			eBytes := args[2]
+
+			n, err := bigmod.NewModulus(nBytes)
+			if err != nil {
+				return nil, fmt.Errorf("invalid RSA modulus: %w", err)
+			}
+
+			dkm := make([]byte, outputBytes)
+			if _, err := rand.Read(dkm); err != nil {
+				return nil, fmt.Errorf("failed to generate random DKM: %v", err)
+			}
+
+			var iutC []byte
+			if len(eBytes) < 32/8 || (len(eBytes) == 32/8 && eBytes[0] < 0x80) {
+				// Exponent fits in an int32, use standard PublicKey.
+				paddedE := make([]byte, 4)
+				copy(paddedE[4-len(eBytes):], eBytes)
+				e := int(binary.BigEndian.Uint32(paddedE))
+
+				pub := &rsa.PublicKey{
+					N: n,
+					E: e,
+				}
+
+				iutC, err = rsa.EncryptOAEP(h(), h(), rand.Reader, pub, dkm, nil)
+			} else {
+				// Large exponent, use TestingOnlyLargeExponentPublicKey.
+				pub := &rsa.TestingOnlyLargeExponentPublicKey{
+					N: n,
+					E: eBytes,
+				}
+
+				iutC, err = rsa.TestingOnlyLargeExponentEncryptOAEP(h(), h(), rand.Reader, pub, dkm, nil)
+			}
+			if err != nil {
+				return nil, fmt.Errorf("OAEP encryption failed: %v", err)
+			}
+
+			return [][]byte{iutC, dkm}, nil
 		},
 	}
 }

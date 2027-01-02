@@ -246,31 +246,31 @@ type HTTP2Config struct {
 	// MaxDecoderHeaderTableSize optionally specifies an upper limit for the
 	// size of the header compression table used for decoding headers sent
 	// by the peer.
-	// A valid value is less than 4MiB.
+	// A valid value is less than 2GiB.
 	// If zero or invalid, a default value is used.
 	MaxDecoderHeaderTableSize int
 
 	// MaxEncoderHeaderTableSize optionally specifies an upper limit for the
 	// header compression table used for sending headers to the peer.
-	// A valid value is less than 4MiB.
+	// A valid value is less than 2GiB.
 	// If zero or invalid, a default value is used.
 	MaxEncoderHeaderTableSize int
 
 	// MaxReadFrameSize optionally specifies the largest frame
 	// this endpoint is willing to read.
-	// A valid value is between 16KiB and 16MiB, inclusive.
+	// A valid value is at least 16KiB and less than 16MiB.
 	// If zero or invalid, a default value is used.
 	MaxReadFrameSize int
 
 	// MaxReceiveBufferPerConnection is the maximum size of the
 	// flow control window for data received on a connection.
-	// A valid value is at least 64KiB and less than 4MiB.
+	// A valid value is at least 64KiB and less than 2GiB.
 	// If invalid, a default value is used.
 	MaxReceiveBufferPerConnection int
 
 	// MaxReceiveBufferPerStream is the maximum size of
 	// the flow control window for data received on a stream (request).
-	// A valid value is less than 4MiB.
+	// A valid value is less than 2GiB.
 	// If zero or invalid, a default value is used.
 	MaxReceiveBufferPerStream int
 

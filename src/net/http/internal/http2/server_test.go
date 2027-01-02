@@ -5640,6 +5640,82 @@ func testServerRFC9218PriorityAware(t *testing.T) {
 	}
 }
 
+func TestServerRFC9218PriorityFlowControl(t *testing.T) {
+	synctest.Test(t, testServerRFC9218PriorityFlowControl)
+}
+func testServerRFC9218PriorityFlowControl(t *testing.T) {
+	st := newServerTester(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/b" {
+			w.Write(bytes.Repeat([]byte("b"), InitialWindowSize))
+			return
+		}
+		w.Write([]byte("aaa"))
+	}, func(s *http.Server) {
+		s.Protocols = protocols("h2c")
+	})
+	defer st.Close()
+	st.greet()
+
+	st.writeSettings(Setting{SettingInitialWindowSize, 0})
+	st.wantSettingsAck()
+
+	open := func(id uint32, path, priority string) {
+		st.writeHeaders(HeadersFrameParam{
+			StreamID:      id,
+			BlockFragment: st.encodeHeader(":path", path, "priority", priority),
+			EndStream:     true,
+			EndHeaders:    true,
+		})
+		st.wantFrameType(FrameHeaders)
+		st.wantIdle()
+	}
+	open(1, "/a", "u=0")
+	open(3, "/b", "u=7")
+
+	// Flow credits: conn=InitialWindowSize, stream 1=0 (3 bytes queued), stream 3=0 (InitialWindowSize bytes queued).
+
+	// Give stream 3 an additional 1 credit, allowing it to write 1 byte.
+	st.writeWindowUpdate(3, 1)
+	st.wantData(wantData{data: []byte("b")})
+	st.wantIdle()
+	// Flow credits: conn=InitialWindowSize-1, stream 1=0, stream 3=0.
+
+	// Give all streams 1 credit by sending SETTINGS_INITIAL_WINDOW_SIZE,
+	// allowing all streams to write 1 byte in urgency order.
+	st.writeSettings(Setting{SettingInitialWindowSize, 1})
+	st.wantSettingsAck()
+	st.wantData(wantData{data: []byte("a")})
+	st.wantData(wantData{data: []byte("b")})
+	st.wantIdle()
+	// Flow credits: conn=InitialWindowSize-3, stream 1=0 (2 bytes left), stream 3=0 (InitialWindowSize-2 bytes left).
+
+	// Give InitialWindowSize credit to stream 3 while server writes are blocked,
+	// then move stream 3 into the blocked u=0 ring via PRIORITY_UPDATE.
+	// Unblocking writes must still drain the remaining connection window.
+	st.blockServerWrites()
+	st.writeWindowUpdate(3, InitialWindowSize)
+	synctest.Wait()
+	st.writePriorityUpdate(3, "u=0")
+	synctest.Wait()
+	st.unblockServerWrites()
+	st.wantData(wantData{size: InitialWindowSize - 3, multiple: true})
+	st.wantIdle()
+	// Flow credits: conn=0, stream 1=0 (2 bytes left), stream 3=3 (1 byte left).
+
+	// Move stream 3 back to u=7 and give stream 1 credit; both remain blocked
+	// on lacking conn credit.
+	st.writePriorityUpdate(3, "u=7")
+	st.writeWindowUpdate(1, 10)
+	st.wantIdle()
+	// Flow credits: conn=0, stream 1=10 (2 bytes left), stream 3=3 (1 byte left).
+
+	// Connection WINDOW_UPDATE unblocks both streams in urgency order.
+	st.writeWindowUpdate(0, 10)
+	st.wantData(wantData{data: []byte("aa"), endStream: true})
+	st.wantData(wantData{data: []byte("b"), endStream: true, multiple: true})
+	st.wantIdle()
+}
+
 func TestServerInvalidPathHeader(t *testing.T) {
 	synctest.Test(t, testServerInvalidPathHeader)
 }

@@ -82,7 +82,7 @@ and its test source files to identify significant problems. If go vet
 finds any problems, go test reports those and does not run the test
 binary. Only a high-confidence subset of the default go vet checks are
 used. That subset is: atomic, bools, buildtag, directive, errorsas,
-ifaceassert, nilfunc, printf, stdversion, stringintconv, and tests.
+ifaceassert, nilfunc, printf, slog, stdversion, stringintconv, and tests.
 You can see the documentation for these and other vet tests via
 "go doc cmd/vet". To disable the running of go vet, use the -vet=off flag.
 To run all checks, use the -vet=all flag.
@@ -562,6 +562,8 @@ var (
 	testTimeout      time.Duration                     // -timeout flag
 	testV            testVFlag                         // -v flag
 	testVet          = vetFlag{flags: defaultVetFlags} // -vet flag
+	testVetConfig    bool                              // -debug-vetconfig flag
+	testVetProfile   bool                              // -debug-vetprofile flag
 )
 
 type testVFlag struct {
@@ -697,6 +699,7 @@ var defaultVetFlags = []string{
 func runTest(ctx context.Context, cmd *base.Command, args []string) {
 	moduleLoader := modload.NewLoader()
 	pkgArgs, testArgs = testFlags(args)
+	cfg.TestC = testC
 	moduleLoader.InitWorkfile() // The test command does custom flag processing; initialize workspaces after that.
 
 	if cfg.DebugTrace != "" {
@@ -722,8 +725,33 @@ func runTest(ctx context.Context, cmd *base.Command, args []string) {
 	work.VetFlags = testVet.flags
 	work.VetExplicit = testVet.explicit
 	work.VetTool = base.Tool("vet")
+	if testVetConfig && !cfg.Experiment.VetFiles {
+		base.Fatalf("go: -debug-vetconfig requires GOEXPERIMENT=vetfiles")
+	}
+	if testVetProfile && !cfg.Experiment.VetFiles {
+		base.Fatalf("go: -debug-vetprofile requires GOEXPERIMENT=vetfiles")
+	}
+	if testVetConfig && testVetProfile {
+		base.Fatalf("go: cannot use -debug-vetconfig with -debug-vetprofile")
+	}
+	if testVetProfile {
+		// Profile go test's analysis into a fresh directory,
+		// whose name is reported in the summary
+		// (see work.PrintAnalysisProfile).
+		dir, err := os.MkdirTemp("", "go-vetprofile-")
+		if err != nil {
+			base.Fatalf("go: -debug-vetprofile: %v", err)
+		}
+		cfg.DebugVetProfile = dir
+	}
 
 	pkgOpts := load.PackageOpts{ModResolveTests: true}
+	if cfg.Experiment.VetFiles && analysisLinksDeclaredAnalyzers() {
+		// Load the packages of the analyzers declared by go.vet
+		// files along with the packages under test, so that the
+		// analysis tool can be built from the same package graph.
+		pkgOpts.ModVetFileEdges = true
+	}
 	pkgs = load.PackagesAndErrors(moduleLoader, ctx, pkgOpts, pkgArgs)
 	// We *don't* call load.CheckPackageErrors here because we want to report
 	// loading errors as per-package test setup errors later.
@@ -1073,6 +1101,22 @@ func runTest(ctx context.Context, cmd *base.Command, args []string) {
 		prints = append(prints, printTest)
 	}
 
+	// Link the analysis tool, if any packages need it.
+	if cfg.Experiment.VetFiles {
+		buildAnalysisTool(moduleLoader, ctx, b, pkgOpts)
+	}
+
+	// With -debug-vetconfig, build only the analysis tool, query
+	// its metadata, and print the analyzers enabled for each root
+	// package; don't build, analyze, or run the tests.
+	if cfg.Experiment.VetFiles && testVetConfig {
+		if meta := b.AnalysisMetaAction(); meta != nil {
+			b.Do(ctx, meta)
+		}
+		b.PrintVetConfig(os.Stderr)
+		return
+	}
+
 	// Order runs for coordinating start JSON prints via two mechanisms:
 	// 1. Channel locking forces runTest actions to start in-order.
 	// 2. Barrier tasks force runTest actions to be scheduled in-order.
@@ -1134,6 +1178,12 @@ func runTest(ctx context.Context, cmd *base.Command, args []string) {
 	}
 
 	b.Do(ctx, root)
+
+	if cfg.Experiment.VetFiles && cfg.DebugVetProfile != "" {
+		if err := b.PrintAnalysisProfile(os.Stderr, cfg.DebugVetProfile); err != nil {
+			base.Errorf("go: -debug-vetprofile: %v", err)
+		}
+	}
 }
 
 var windowsBadWords = []string{
@@ -1309,7 +1359,22 @@ func builderTest(ld *modload.Loader, b *work.Builder, ctx context.Context, pkgOp
 
 	var vetRunAction *work.Action
 	if testC {
-		printAction = &work.Action{Mode: "test print (nop)", Package: p, Deps: []*work.Action{runAction}} // nop
+		printAction = &work.Action{
+			Mode:       "test print (nop)",
+			Package:    p,
+			Deps:       []*work.Action{runAction},
+			IgnoreFail: true,
+			Actor: work.ActorFunc(func(b *work.Builder, ctx context.Context, a *work.Action) error {
+				if buildAction.Failed == nil {
+					for _, dep := range a.Deps {
+						if dep.Mode == "vet" && dep.Failed != nil {
+							b.ReportDeferredVetError(dep.Failed)
+						}
+					}
+				}
+				return nil
+			}),
+		}
 		vetRunAction = printAction
 	} else {
 		// run test
@@ -1390,13 +1455,15 @@ func addTestVet(ld *modload.Loader, b *work.Builder, p *load.Package, runAction,
 	if testVet.off {
 		return
 	}
+	if cfg.Experiment.VetFiles && !analysisUsesCmdVet() {
+		// Use the analysis driver instead of cmd/vet (see analysis.go).
+		addTestAnalysis(ld, b, p, runAction, installAction)
+		return
+	}
 
-	vet := b.VetAction(ld, work.ModeBuild, work.ModeBuild, false, p)
+	vet := b.VetAction(p, false)
 	runAction.Deps = append(runAction.Deps, vet)
-	// Install will clean the build directory.
-	// Make sure vet runs first.
-	// The install ordering in b.VetAction does not apply here
-	// because we are using a custom installAction (created above).
+	// Make sure vet succeeds before installing the test binary.
 	if installAction != nil {
 		installAction.Deps = append(installAction.Deps, vet)
 	}
@@ -1522,6 +1589,15 @@ func (r *runTestActor) Act(b *work.Builder, ctx context.Context, a *work.Action)
 	close(r.next)
 
 	if a.Failed != nil {
+		if buildAction.Failed == nil {
+			for _, dep := range barrierAction.Deps {
+				if dep.Mode == "vet" && dep.Failed != nil {
+					b.ReportDeferredVetError(dep.Failed)
+				}
+			}
+		} else {
+			a.Failed = buildAction.Failed
+		}
 		// We were unable to build the binary.
 		if json != nil && a.Failed.Package != nil {
 			if gotestjsonbuildtext.Value() == "1" {

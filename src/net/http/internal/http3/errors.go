@@ -4,7 +4,10 @@
 
 package http3
 
-import "fmt"
+import (
+	"context"
+	"fmt"
+)
 
 // http3Error is an HTTP/3 error code.
 type http3Error int
@@ -100,3 +103,11 @@ type connectionError struct {
 
 func (e *connectionError) Error() string { return e.message }
 func (e *connectionError) Unwrap() error { return e.code }
+
+// timeoutError implements net.Error and matches context.DeadlineExceeded.
+type timeoutError string
+
+func (e timeoutError) Error() string     { return string(e) }
+func (e timeoutError) Timeout() bool     { return true }
+func (e timeoutError) Temporary() bool   { return true }
+func (e timeoutError) Is(err error) bool { return err == context.DeadlineExceeded }

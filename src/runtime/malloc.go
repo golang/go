@@ -170,6 +170,7 @@ const (
 	//       */32-bit         32         4MB           1  1024  (4KB)
 	//     */mips(le)         31         4MB           1   512  (2KB)
 	//           wasm         32       512KB           1  8192 (64KB)
+	//         wasm32         32       512KB           1  8192 (32KB)
 	//  openbsd/arm64         39         4MB           1  128K  (1MB)
 
 	// heapArenaBytes is the size of a heap arena. The heap
@@ -195,8 +196,8 @@ const (
 	// constant to compute some other constants).
 	logHeapArenaBytes = (6+20)*(_64bit*(1-goos.IsWindows)*(1-goarch.IsWasm)*(1-goos.IsIos*goarch.IsArm64)*(1-goos.IsOpenbsd*goarch.IsArm64)) +
 		(2+20)*(_64bit*goos.IsWindows+goarch.IsArm64*goos.IsOpenbsd) +
-		(2+20)*(1-_64bit) +
-		(9+10)*goarch.IsWasm +
+		(2+20)*((1-_64bit)*(1-goarch.IsWasm32)) +
+		(9+10)*(goarch.IsWasm|goarch.IsWasm32) +
 		(2+20)*goos.IsIos*goarch.IsArm64
 
 	// heapArenaBitmapWords is the size of each heap arena's bitmap in uintptrs.
@@ -529,6 +530,9 @@ func mallocinit() {
 			topBits := (randHeapAddrBits - logHeapArenaBytes)
 			randHeapBase = nextHeapRandBits(topBits) << (randHeapAddrBits - topBits)
 			randHeapBase = alignUp(randHeapBase, heapArenaBytes)
+			if GOOS == "aix" {
+				randHeapBase += arenaBaseOffset
+			}
 			randHeapBasePrefix = byte(randHeapBase >> (randHeapAddrBits - 8))
 		}
 
@@ -564,7 +568,11 @@ func mallocinit() {
 				}
 			case randomizeHeapBase:
 				prefix := uintptr(randHeapBasePrefix+byte(i)) << (randHeapAddrBits - 8)
-				p = prefix | (randHeapBase & randHeapBasePrefixMask)
+				if GOOS == "aix" {
+					p = arenaBaseOffset + (prefix | ((randHeapBase - arenaBaseOffset) & randHeapBasePrefixMask))
+				} else {
+					p = prefix | (randHeapBase & randHeapBasePrefixMask)
+				}
 			case GOARCH == "arm64" && GOOS == "ios":
 				p = uintptr(i)<<40 | uintptrMask&(0x0013<<28)
 			case GOARCH == "arm64":
@@ -721,7 +729,7 @@ func (h *mheap) sysAlloc(n uintptr, hintList **arenaHint, arenaList *[]arenaIdx)
 		} else {
 			v = sysReserve(unsafe.Pointer(p), n, "heap reservation")
 		}
-		if p == uintptr(v) {
+		if p == uintptr(v) && v != nil {
 			// Success. Update the hint.
 			if !hint.down {
 				p += n
@@ -2086,7 +2094,7 @@ func newobject(typ *_type) unsafe.Pointer {
 	return mallocgc(typ.Size_, typ, true)
 }
 
-//go:linkname maps_newobject internal/runtime/maps.newobject
+//go:linknamestd maps_newobject internal/runtime/maps.newobject
 func maps_newobject(typ *_type) unsafe.Pointer {
 	return newobject(typ)
 }
@@ -2107,7 +2115,7 @@ func reflect_unsafe_New(typ *_type) unsafe.Pointer {
 	return mallocgc(typ.Size_, typ, true)
 }
 
-//go:linkname reflectlite_unsafe_New internal/reflectlite.unsafe_New
+//go:linknamestd reflectlite_unsafe_New internal/reflectlite.unsafe_New
 func reflectlite_unsafe_New(typ *_type) unsafe.Pointer {
 	return mallocgc(typ.Size_, typ, true)
 }
@@ -2155,7 +2163,7 @@ func reflect_unsafe_NewArray(typ *_type, n int) unsafe.Pointer {
 	return newarray(typ, n)
 }
 
-//go:linkname maps_newarray internal/runtime/maps.newarray
+//go:linknamestd maps_newarray internal/runtime/maps.newarray
 func maps_newarray(typ *_type, n int) unsafe.Pointer {
 	return newarray(typ, n)
 }

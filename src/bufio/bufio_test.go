@@ -528,6 +528,25 @@ func TestUnreadRuneError(t *testing.T) {
 	}
 }
 
+// Test that UnreadRune fails after a read that returns no data.
+func TestUnreadRuneAfterEmptyRead(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		read func(*Reader)
+	}{
+		{"Read(nil)", func(r *Reader) { r.Read(nil) }},
+		{"Read at EOF", func(r *Reader) { r.Read(make([]byte, 1)) }},
+		{"ReadSlice at EOF", func(r *Reader) { r.ReadSlice('\n') }},
+	} {
+		r := NewReader(iotest.DataErrReader(strings.NewReader("a")))
+		r.ReadRune() // "a", with io.EOF pending
+		tt.read(r)
+		if r.UnreadRune() == nil {
+			t.Errorf("expected error on UnreadRune after %s", tt.name)
+		}
+	}
+}
+
 func TestUnreadRuneAtEOF(t *testing.T) {
 	// UnreadRune/ReadRune should error at EOF (was a bug; used to panic)
 	r := NewReader(strings.NewReader("x"))
@@ -916,7 +935,7 @@ var testOutput = []byte("0123456789abcdefghijklmnopqrstuvwxy")
 var testInput = []byte("012\n345\n678\n9ab\ncde\nfgh\nijk\nlmn\nopq\nrst\nuvw\nxy")
 var testInputrn = []byte("012\r\n345\r\n678\r\n9ab\r\ncde\r\nfgh\r\nijk\r\nlmn\r\nopq\r\nrst\r\nuvw\r\nxy\r\n\n\r\n")
 
-// TestReader wraps a []byte and returns reads of a specific length.
+// testReader wraps a []byte and returns reads of a specific length.
 type testReader struct {
 	data   []byte
 	stride int
@@ -1039,6 +1058,23 @@ func TestLinesAfterRead(t *testing.T) {
 	line, isPrefix, err := l.ReadLine()
 	if err != io.EOF {
 		t.Errorf("expected EOF from ReadLine, got '%s' %t %s", line, isPrefix, err)
+	}
+}
+
+// Test UnreadByte after ReadLine when "\r\n" straddles the buffer.
+func TestReadLineUnreadByte(t *testing.T) {
+	input := strings.Repeat("a", minReadBufferSize-1) + "\r\nend"
+	r := NewReaderSize(strings.NewReader(input), minReadBufferSize)
+	line, isPrefix, err := r.ReadLine()
+	if want := input[:minReadBufferSize-1]; string(line) != want || !isPrefix || err != nil {
+		t.Fatalf("ReadLine = %q, %v, %v; want %q, true, nil", line, isPrefix, err, want)
+	}
+	if err := r.UnreadByte(); err != nil {
+		t.Fatalf("UnreadByte: %v", err)
+	}
+	rest, err := io.ReadAll(r)
+	if want := "a\r\nend"; string(rest) != want || err != nil {
+		t.Fatalf("rest = %q, %v; want %q, nil", rest, err, want)
 	}
 }
 

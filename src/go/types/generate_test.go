@@ -113,6 +113,7 @@ var filemap = map[string]action{
 	"array.go":          nil,
 	"api_predicates.go": nil,
 	"basic.go":          nil,
+	"boundedtype.go":    func(f *ast.File) { fixTokenPos(f); renameSelectors(f, "Trace->_Trace") },
 	"builtins.go": func(f *ast.File) {
 		renameImportPath(f, `"cmd/compile/internal/syntax"->"go/ast"`)
 		renameIdents(f, "syntax->ast")
@@ -153,8 +154,26 @@ var filemap = map[string]action{
 	"infer.go":        func(f *ast.File) { fixTokenPos(f); fixInferSig(f) },
 	"initorder.go":    nil,
 	// "initorder.go": fixErrErrorfCall, // disabled for now due to unresolved error_ use implications for gopls
-	"instantiate.go":      func(f *ast.File) { fixTokenPos(f); fixCheckErrorfCall(f); fixSprintf(f) },
-	"instantiate_test.go": func(f *ast.File) { renameImportPath(f, `"cmd/compile/internal/types2"->"go/types"`) },
+	"instantiate.go":                       func(f *ast.File) { fixTokenPos(f); fixCheckErrorfCall(f); fixSprintf(f) },
+	"instantiate_test.go":                  func(f *ast.File) { renameImportPath(f, `"cmd/compile/internal/types2"->"go/types"`) },
+	"internal/contraire/alt.go":            nil,
+	"internal/contraire/ast.go":            nil,
+	"internal/contraire/cfg.go":            nil,
+	"internal/contraire/contraire_test.go": nil,
+	"internal/contraire/doc.go":            nil,
+	"internal/contraire/driver.go":         nil,
+	"internal/contraire/gen.go":            nil,
+	"internal/contraire/main.go": func(f *ast.File) {
+		renameImportPath(f, `"cmd/compile/internal/types2/internal/contraire"->"go/types/internal/contraire"`)
+	},
+	"internal/contraire/shared.go": nil,
+	"internal/contraire/vis.go":    nil,
+	"internal/contraire/worker.go": nil,
+	"internal/validate/validate.go": func(f *ast.File) {
+		renameImportPath(f, `"cmd/compile/internal/types2"->"go/types"`)
+		renameSelectorExprs(f, "ident.Value->ident.Name")
+		renameIdents(f, "types2->types")
+	},
 	"literals.go": func(f *ast.File) {
 		insertImportPath(f, `"go/token"`)
 		renameImportPath(f, `"cmd/compile/internal/syntax"->"go/ast"`)
@@ -250,7 +269,6 @@ var filemap = map[string]action{
 		fixGlobalTypVarDecl(f)
 	},
 	"util_test.go": fixTokenPos,
-	"validtype.go": func(f *ast.File) { fixTokenPos(f); renameSelectors(f, "Trace->_Trace") },
 	"version.go":   func(f *ast.File) { renameIdents(f, "poser->positioner") },
 }
 
