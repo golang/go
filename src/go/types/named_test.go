@@ -5,6 +5,7 @@
 package types_test
 
 import (
+	"sync"
 	"testing"
 
 	. "go/types"
@@ -168,5 +169,104 @@ func (T) b() {}
 				}
 			}
 		}
+	}
+}
+
+// TestMethodExpansionNoDeadlock verifies that Named.Method does not deadlock
+// when expanding a generic method whose constraint inspects the receiver's
+// underlying type (or another instantiated type's underlying type), and that
+// concurrent Method calls return canonical *Func objects without racing.
+func TestMethodExpansionNoDeadlock(t *testing.T) {
+	t.Parallel()
+	const src = `
+package p
+
+type G[P any] struct{ x P }
+func (G[P]) M1[Q G[P]]() {}
+func (G[P]) M2[Q interface{ comparable; G[P] }]() {}
+
+type A[P any] struct{ x P }
+type B[P any] struct{ x P }
+func (A[P]) M[Q B[P]]() {}
+func (B[P]) M[Q A[P]]() {}
+type Pair[P any] struct {
+	a *A[P]
+	b *B[P]
+}
+`
+	pkg := mustTypecheck(src, nil, nil)
+	G := pkg.Scope().Lookup("G").Type().(*Named)
+
+	// Calling Method directly after Instantiate (before Underlying is resolved)
+	// must not self-deadlock on Named.mu when subst's interface completion
+	// calls t.Underlying() -> t.resolveUnderlying().
+	inst := mustInstantiate(t, G, Typ[Int]).(*Named)
+	for i := range inst.NumMethods() {
+		m := inst.Method(i)
+		if _, err := Instantiate(nil, m.Type(), []Type{inst}, true); err != nil {
+			t.Errorf("Instantiate(%s.%s, [%s]) failed: %v", inst, m.Name(), inst, err)
+		}
+	}
+
+	// Concurrent Method and Underlying calls on a fresh instance must not race
+	// on inst.ctxt or return distinct *Func objects for the same method index.
+	instConc := mustInstantiate(t, G, Typ[Int]).(*Named)
+	const workers = 4
+	n := instConc.NumMethods()
+	got := make([][]*Func, workers)
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		<-start
+		_ = instConc.Underlying()
+	})
+	for w := range workers {
+		got[w] = make([]*Func, n)
+		wg.Go(func() {
+			<-start
+			for i := range n {
+				// Vary order across workers so different methods expand concurrently.
+				idx := (i + w) % n
+				got[w][idx] = instConc.Method(idx)
+			}
+		})
+	}
+	close(start)
+	wg.Wait()
+	for i := range n {
+		for w := 1; w < workers; w++ {
+			if got[w][i] != got[0][i] {
+				t.Errorf("Method(%d) returned distinct *Func pointers: %p vs %p", i, got[w][i], got[0][i])
+			}
+		}
+	}
+
+	// Mutually referencing instances sharing a Context must not AB/BA deadlock
+	// when expanding their methods concurrently. Extracting a and b from
+	// Pair[int] guarantees they share Pair[int]'s expansion Context while both
+	// still have unresolved underlying types.
+	pair := mustInstantiate(t, pkg.Scope().Lookup("Pair").Type(), Typ[Int]).(*Named)
+	pairStruct := pair.Underlying().(*Struct)
+	a := pairStruct.Field(0).Type().(*Pointer).Elem().(*Named)
+	b := pairStruct.Field(1).Type().(*Pointer).Elem().(*Named)
+	var mA, mB *Func
+	start2 := make(chan struct{})
+	var wg2 sync.WaitGroup
+	wg2.Go(func() {
+		<-start2
+		mA = a.Method(0)
+	})
+	wg2.Go(func() {
+		<-start2
+		mB = b.Method(0)
+	})
+	close(start2)
+	wg2.Wait()
+	// Confirm each method's constraint actually resolved to the other instance.
+	if gotB := mA.Type().(*Signature).TypeParams().At(0).Constraint().Underlying().(*Interface).EmbeddedType(0); gotB != b {
+		t.Errorf("A.M constraint embedded %v (%p), want %v (%p)", gotB, gotB, b, b)
+	}
+	if gotA := mB.Type().(*Signature).TypeParams().At(0).Constraint().Underlying().(*Interface).EmbeddedType(0); gotA != a {
+		t.Errorf("B.M constraint embedded %v (%p), want %v (%p)", gotA, gotA, a, a)
 	}
 }

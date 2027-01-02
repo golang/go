@@ -300,7 +300,7 @@ func Test(t *testing.T, f func(*testing.T)) {
 	}
 }
 
-//go:linkname testingSynctestTest testing/synctest.testingSynctestTest
+//go:linknamestd testingSynctestTest testing/synctest.testingSynctestTest
 func testingSynctestTest(t *testing.T, f func(*testing.T)) (ok, skipped bool)
 
 // Wait blocks until every goroutine within the current bubble,

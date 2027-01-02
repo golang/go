@@ -12,6 +12,7 @@ import (
 	"io"
 	"maps"
 	"regexp"
+	"strings"
 	"text/template"
 	"text/template/parse"
 )
@@ -64,23 +65,26 @@ func evalArgs(args ...any) string {
 
 // funcMap maps command names to functions that render their inputs safe.
 var funcMap = template.FuncMap{
-	"_html_template_attrescaper":      attrEscaper,
-	"_html_template_commentescaper":   commentEscaper,
-	"_html_template_cssescaper":       cssEscaper,
-	"_html_template_cssvaluefilter":   cssValueFilter,
-	"_html_template_htmlnamefilter":   htmlNameFilter,
-	"_html_template_htmlescaper":      htmlEscaper,
-	"_html_template_jsregexpescaper":  jsRegexpEscaper,
-	"_html_template_jsstrescaper":     jsStrEscaper,
-	"_html_template_jstmpllitescaper": jsTmplLitEscaper,
-	"_html_template_jsvalescaper":     jsValEscaper,
-	"_html_template_nospaceescaper":   htmlNospaceEscaper,
-	"_html_template_rcdataescaper":    rcdataEscaper,
-	"_html_template_srcsetescaper":    srcsetFilterAndEscaper,
-	"_html_template_urlescaper":       urlEscaper,
-	"_html_template_urlfilter":        urlFilter,
-	"_html_template_urlnormalizer":    urlNormalizer,
-	"_eval_args_":                     evalArgs,
+	"_html_template_attrescaper":           attrEscaper,
+	"_html_template_commentescaper":        commentEscaper,
+	"_html_template_cssescaper":            cssEscaper,
+	"_html_template_cssvaluefilter":        cssValueFilter,
+	"_html_template_htmlnamefilter":        htmlNameFilter,
+	"_html_template_htmlescaper":           htmlEscaper,
+	"_html_template_jsregexpescaper":       jsRegexpEscaper,
+	"_html_template_jsstrescaper":          jsStrEscaper,
+	"_html_template_jstmpllitescaper":      jsTmplLitEscaper,
+	"_html_template_jsvalescaper":          jsValEscaper,
+	"_html_template_metarefreshfilter":     metaRefreshFilter,
+	"_html_template_metarefreshtimefilter": metaRefreshTimeFilter,
+	"_html_template_metarefreshurlfilter":  metaRefreshURLFilter,
+	"_html_template_nospaceescaper":        htmlNospaceEscaper,
+	"_html_template_rcdataescaper":         rcdataEscaper,
+	"_html_template_srcsetescaper":         srcsetFilterAndEscaper,
+	"_html_template_urlescaper":            urlEscaper,
+	"_html_template_urlfilter":             urlFilter,
+	"_html_template_urlnormalizer":         urlNormalizer,
+	"_eval_args_":                          evalArgs,
 }
 
 // escaper collects type inferences about templates and changes needed to make
@@ -175,7 +179,29 @@ func (e *escaper) escapeAction(c context, n *parse.ActionNode) context {
 		// A local variable assignment, not an interpolation.
 		return c
 	}
+	origState, origAttr := c.state, c.attr
 	c = nudge(c)
+	if origState == stateAttr || origState == stateBeforeValue {
+		switch origAttr {
+		case attrMetaHTTPEquiv:
+			if c.element == elementMetaDynContent {
+				if htmlmetacontenturlescape.Value() != "0" {
+					return context{
+						state: stateError,
+						err:   errorf(ErrAmbigContext, n, n.Line, "http-equiv attribute in <meta> element must precede dynamic content attribute"),
+					}
+				}
+				htmlmetacontenturlescape.IncNonDefault()
+			} else if c.element == elementMeta {
+				c.element = elementMetaRefresh
+			}
+			c.attr = attrNone
+		case attrMetaContent:
+			if c.element == elementMeta {
+				c.element = elementMetaDynContent
+			}
+		}
+	}
 	// Check for disallowed use of predefined escapers in the pipeline.
 	for pos, idNode := range n.Pipe.Cmds {
 		node, ok := idNode.Args[0].(*parse.IdentifierNode)
@@ -205,6 +231,10 @@ func (e *escaper) escapeAction(c context, n *parse.ActionNode) context {
 	case stateError:
 		return c
 	case stateURL, stateCSSDqStr, stateCSSSqStr, stateCSSDqURL, stateCSSSqURL, stateCSSURL:
+		if c.state == stateURL && c.attr == attrMetaRefreshContent && htmlmetacontenturlescape.Value() == "0" {
+			htmlmetacontenturlescape.IncNonDefault()
+			break
+		}
 		switch c.urlPart {
 		case urlPartNone:
 			s = append(s, "_html_template_urlfilter")
@@ -226,16 +256,24 @@ func (e *escaper) escapeAction(c context, n *parse.ActionNode) context {
 		default:
 			panic(c.urlPart.String())
 		}
-	case stateMetaContent:
-		// Handled below in delim check.
-	case stateMetaContentURL:
+	case stateMetaRefreshStart:
+		c.state = stateMetaRefreshDynTime
 		if htmlmetacontenturlescape.Value() != "0" {
-			s = append(s, "_html_template_urlfilter")
+			s = append(s, "_html_template_metarefreshfilter")
 		} else {
-			// We don't have a great place to increment this, since it's hard to
-			// know if we actually escape any urls in _html_template_urlfilter,
-			// since it has no information about what context it is being
-			// executed in etc. This is probably the best we can do.
+			htmlmetacontenturlescape.IncNonDefault()
+		}
+	case stateMetaRefreshTime, stateMetaRefreshDynTime:
+		c.state = stateMetaRefreshDynTime
+		if htmlmetacontenturlescape.Value() != "0" {
+			s = append(s, "_html_template_metarefreshtimefilter")
+		} else {
+			htmlmetacontenturlescape.IncNonDefault()
+		}
+	case stateMetaRefreshTimeWS, stateMetaRefreshSep:
+		if htmlmetacontenturlescape.Value() != "0" {
+			s = append(s, "_html_template_metarefreshurlfilter")
+		} else {
 			htmlmetacontenturlescape.IncNonDefault()
 		}
 	case stateJS:
@@ -458,7 +496,11 @@ func nudge(c context) context {
 		c.state = stateAttrName
 	case stateBeforeValue:
 		// In `<foo bar={{.}}`, the action is an undelimited value.
-		c.state, c.delim, c.attr = attrStartStates[c.attr], delimSpaceOrTagEnd, attrNone
+		attr := attrNone
+		if c.attr == attrMetaRefreshContent {
+			attr = attrMetaRefreshContent
+		}
+		c.state, c.delim, c.attr = attrStartStates[c.attr], delimSpaceOrTagEnd, attr
 	case stateAfterName:
 		// In `<foo bar {{.}}`, the action is an attribute name.
 		c.state, c.attr = stateAttrName, attrNone
@@ -502,6 +544,52 @@ func join(a, b context, node parse.Node, nodeName string) context {
 		return c
 	}
 
+	if isMetaElement(a.element) || isMetaElement(b.element) {
+		c = a
+		c.element = b.element
+		if c.eq(b) {
+			if (a.element == elementMetaDynContent && b.element == elementMetaRefresh) ||
+				(a.element == elementMetaRefresh && b.element == elementMetaDynContent) {
+				if htmlmetacontenturlescape.Value() != "0" {
+					return context{
+						state: stateError,
+						err:   errorf(ErrAmbigContext, node, 0, "http-equiv attribute in <meta> element must precede dynamic content attribute"),
+					}
+				}
+				htmlmetacontenturlescape.IncNonDefault()
+				c.element = elementMetaRefresh
+				return c
+			}
+			if merged, ok := joinMetaElements(a.element, b.element); ok {
+				c.element = merged
+				return c
+			}
+		}
+		if (a.attr == attrMetaHTTPEquiv && a.element == elementMeta && b.attr == attrNone && b.element == elementMetaRefresh) ||
+			(b.attr == attrMetaHTTPEquiv && b.element == elementMeta && a.attr == attrNone && a.element == elementMetaRefresh) {
+			c = a
+			c.element, c.attr = b.element, b.attr
+			if c.eq(b) {
+				c.element, c.attr = elementMetaRefresh, attrNone
+				return c
+			}
+		}
+	}
+
+	if isMetaRefreshPrefixState(a.state) && isMetaRefreshPrefixState(b.state) {
+		c = a
+		c.state = b.state
+		if c.eq(b) {
+			if (a.state == stateMetaRefreshTimeWS || a.state == stateMetaRefreshSep) &&
+				(b.state == stateMetaRefreshTimeWS || b.state == stateMetaRefreshSep) {
+				c.state = stateMetaRefreshTimeWS
+			} else {
+				c.state = stateMetaRefreshDynTime
+			}
+			return c
+		}
+	}
+
 	// Allow a nudged context to join with an unnudged one.
 	// This means that
 	//   <p title={{if .C}}{{.}}{{end}}
@@ -519,12 +607,41 @@ func join(a, b context, node parse.Node, nodeName string) context {
 	}
 }
 
+// joinMetaElements merges two differing element values when at least one is a
+// <meta> element variant. It returns the conservative merged element, or false
+// if the elements are incompatible.
+func joinMetaElements(a, b element) (element, bool) {
+	if a > b {
+		a, b = b, a
+	}
+	switch {
+	case a == elementNone && b == elementMeta:
+		return elementMeta, true
+	case a == elementNone && b == elementMetaDynContent:
+		return elementMetaDynContent, true
+	case a == elementNone && b == elementMetaRefresh:
+		return elementMetaRefresh, true
+	case a == elementMeta && b == elementMetaDynContent:
+		return elementMetaDynContent, true
+	case a == elementMeta && b == elementMetaRefresh:
+		return elementMetaRefresh, true
+	}
+	return elementNone, false
+}
+
 // escapeBranch escapes a branch template node: "if", "range" and "with".
 func (e *escaper) escapeBranch(c context, n *parse.BranchNode, nodeName string) context {
+	cBody := c.clone()
 	if nodeName == "range" {
 		e.rangeContext = &rangeContext{outer: e.rangeContext}
+		if cBody.state == stateMetaRefreshStart {
+			// Inside a range loop, subsequent iterations follow earlier dynamic
+			// output, so escape the body as stateMetaRefreshDynTime from the
+			// first iteration rather than stateMetaRefreshStart.
+			cBody.state = stateMetaRefreshDynTime
+		}
 	}
-	c0 := e.escapeList(c.clone(), n.List)
+	c0 := e.escapeList(cBody, n.List)
 	if nodeName == "range" {
 		if c0.state != stateError {
 			c0 = joinRange(c0, e.rangeContext)
@@ -870,6 +987,23 @@ func contextAfterText(c context, s []byte) (context, int) {
 	}
 	if i == len(s) {
 		// Remain inside the attribute.
+		if c.state == stateAttr && c.attr == attrMetaHTTPEquiv {
+			// A split http-equiv value (containing an action, branch, or
+			// comment) could evaluate to "refresh" at runtime.
+			if c.element == elementMetaDynContent {
+				if htmlmetacontenturlescape.Value() != "0" {
+					return context{
+						state: stateError,
+						err:   errorf(ErrAmbigContext, nil, 0, "http-equiv attribute in <meta> element must precede dynamic content attribute"),
+					}, len(s)
+				}
+				htmlmetacontenturlescape.IncNonDefault()
+			} else if c.element == elementMeta {
+				c.element = elementMetaRefresh
+			}
+			c.attr = attrNone
+			return c, len(s)
+		}
 		// Decode the value so non-HTML rules can easily handle
 		//     <button onclick="alert(&quot;Hi!&quot;)">
 		// without having to entity decode token boundaries.
@@ -885,6 +1019,25 @@ func contextAfterText(c context, s []byte) (context, int) {
 	// If this is a non-JS "type" attribute inside "script" tag, do not treat the contents as JS.
 	if c.state == stateAttr && c.element == elementScript && c.attr == attrScriptType && !isJSType(string(s[:i])) {
 		element = elementNone
+	} else if c.state == stateAttr && c.attr == attrMetaHTTPEquiv {
+		if isRefreshHTTPEquiv(s[:i]) {
+			if c.element == elementMetaDynContent {
+				if htmlmetacontenturlescape.Value() != "0" {
+					return context{
+						state: stateError,
+						err:   errorf(ErrAmbigContext, nil, 0, "http-equiv attribute in <meta> element must precede dynamic content attribute"),
+					}, len(s)
+				}
+				htmlmetacontenturlescape.IncNonDefault()
+			} else {
+				element = elementMetaRefresh
+			}
+		} else {
+			// Per HTML5, only the first http-equiv attribute takes effect.
+			// Ignore subsequent http-equiv attributes and treat content as a
+			// normal attribute.
+			element = elementNone
+		}
 	}
 
 	if c.delim != delimSpaceOrTagEnd {
@@ -894,6 +1047,14 @@ func contextAfterText(c context, s []byte) (context, int) {
 	// On exiting an attribute, we discard all state information
 	// except the state and element.
 	return context{state: stateTag, element: element}, i
+}
+
+// isRefreshHTTPEquiv reports whether the raw HTML attribute value s denotes
+// the "refresh" pragma directive after character reference decoding and
+// trimming surrounding whitespace.
+func isRefreshHTTPEquiv(s []byte) bool {
+	v := strings.TrimSpace(html.UnescapeString(string(s)))
+	return strings.EqualFold(v, "refresh")
 }
 
 // editActionNode records a change to an action pipeline for later commit.

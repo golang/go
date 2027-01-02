@@ -82,6 +82,25 @@
 //
 // means that the body of the loop ran 68453040 times at a speed of 17.8 ns per loop.
 //
+// To also report memory allocations, run the benchmark with the -benchmem flag
+// or call [B.ReportAllocs] inside it:
+//
+//	func BenchmarkSprintf(b *testing.B) {
+//	    b.ReportAllocs()
+//	    for b.Loop() {
+//	        fmt.Sprintf("%d", 42)
+//	    }
+//	}
+//
+// The output
+//
+//	BenchmarkSprintf-8   	54145555	        21.62 ns/op	       2 B/op	       1 allocs/op
+//
+// has two more columns. B/op is the average number of bytes allocated on the heap
+// per iteration, and allocs/op is the average number of heap allocations per
+// iteration. Both are rounded down to an integer. In this example, each iteration
+// allocated 2 bytes in 1 allocation, on average.
+//
 // Only the body of the loop is timed, so benchmarks may do expensive
 // setup before calling b.Loop, which will not be counted toward the
 // benchmark measurement:
@@ -1988,7 +2007,7 @@ func (t *T) Parallel() {
 
 // checkParallel is called by [testing/cryptotest.SetGlobalRandom].
 //
-//go:linkname checkParallel testing.checkParallel
+//go:linknamestd checkParallel testing.checkParallel
 func checkParallel(t *T) {
 	t.checkParallel("cryptotest.SetGlobalRandom")
 }
@@ -2290,7 +2309,7 @@ func (t *T) Run(name string, f func(t *T)) bool {
 // testingSynctestTest runs f within a synctest bubble.
 // It is called by synctest.Test, from within an already-created bubble.
 //
-//go:linkname testingSynctestTest testing/synctest.testingSynctestTest
+//go:linknamestd testingSynctestTest testing/synctest.testingSynctestTest
 func testingSynctestTest(t *T, f func(*T)) (ok, skipped bool) {
 	if t.cleanupStarted.Load() {
 		panic("testing: synctest.Run called during t.Cleanup")

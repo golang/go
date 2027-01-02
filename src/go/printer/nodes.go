@@ -279,7 +279,7 @@ func (p *printer) exprList(prev0 token.Pos, list []ast.Expr, depth int, mode exp
 			p.print(token.COLON, vtab)
 			p.expr(pair.Value)
 		} else {
-			p.expr0(x, depth)
+			p.expr0cc(x, depth, false)
 		}
 
 		if size > 0 {
@@ -370,7 +370,7 @@ func (p *printer) parameters(fields *ast.FieldList, mode paramMode) {
 				p.print(blank)
 			}
 			// parameter type
-			p.expr(stripParensAlways(par.Type))
+			p.expr(stripParens(par.Type))
 			prevLine = parLineEnd
 		}
 
@@ -379,7 +379,7 @@ func (p *printer) parameters(fields *ast.FieldList, mode paramMode) {
 		if closing := p.lineFor(fields.Closing); 0 < prevLine && prevLine < closing {
 			p.print(token.COMMA)
 			p.linebreak(closing, 0, ignore, true)
-		} else if mode == typeTParam && fields.NumFields() == 1 && combinesWithName(stripParensAlways(fields.List[0].Type)) {
+		} else if mode == typeTParam && fields.NumFields() == 1 && combinesWithName(stripParens(fields.List[0].Type)) {
 			// A type parameter list [P T] where the name P and the type expression T syntactically
 			// combine to another valid (value) expression requires a trailing comma, as in [P *T,]
 			// (or an enclosing interface as in [P interface(*T)]), so that the type parameter list
@@ -447,7 +447,7 @@ func (p *printer) signature(sig *ast.FuncType) {
 		p.print(blank)
 		if n == 1 && res.List[0].Names == nil {
 			// single anonymous res; no ()'s
-			p.expr(stripParensAlways(res.List[0].Type))
+			p.expr(stripParens(res.List[0].Type))
 			return
 		}
 		p.parameters(res, funcParam)
@@ -765,7 +765,7 @@ func reduceDepth(depth int) int {
 //  3. If there are no level 4 operators or no level 5 operators, then the
 //     cutoff is 6 (always use spaces) in Normal mode
 //     and 4 (never use spaces) in Compact mode.
-func (p *printer) binaryExpr(x *ast.BinaryExpr, prec1, cutoff, depth int) {
+func (p *printer) binaryExpr(pos token.Pos, x *ast.BinaryExpr, prec1, cutoff, depth int) {
 	prec := x.Op.Precedence()
 	if prec < prec1 {
 		// parenthesis needed
@@ -783,7 +783,7 @@ func (p *printer) binaryExpr(x *ast.BinaryExpr, prec1, cutoff, depth int) {
 
 	ws := indent
 	l := parenIfContinued(x.X, x.Op)
-	p.expr1(l, prec, depth+diffPrec(l, prec))
+	p.expr1(pos, l, prec, depth+diffPrec(l, prec))
 	if printBlank {
 		p.print(blank)
 	}
@@ -802,7 +802,7 @@ func (p *printer) binaryExpr(x *ast.BinaryExpr, prec1, cutoff, depth int) {
 	if printBlank {
 		p.print(blank)
 	}
-	p.expr1(x.Y, prec+1, depth+1)
+	p.expr1(x.Y.Pos(), x.Y, prec+1, depth+1)
 	if ws == ignore {
 		p.print(unindent)
 	}
@@ -813,8 +813,16 @@ func isBinary(expr ast.Expr) bool {
 	return ok
 }
 
-func (p *printer) expr1(expr ast.Expr, prec1, depth int) {
-	p.setPos(expr.Pos())
+func (p *printer) expr1(pos token.Pos, expr ast.Expr, prec1, depth int) {
+	// Set reusePos to false if there are any formatting discrepancies
+	// caused by the fix for go.dev/issue/83351.
+	// This constant can be removed for Go 1.29.
+	const reusePos = true
+	if reusePos {
+		p.setPos(pos)
+	} else {
+		p.setPos(expr.Pos())
+	}
 
 	switch x := expr.(type) {
 	case *ast.BadExpr:
@@ -828,7 +836,7 @@ func (p *printer) expr1(expr ast.Expr, prec1, depth int) {
 			p.internalError("depth < 1:", depth)
 			depth = 1
 		}
-		p.binaryExpr(x, prec1, cutoff(x, depth), depth)
+		p.binaryExpr(pos, x, prec1, cutoff(x, depth), depth)
 
 	case *ast.KeyValueExpr:
 		p.expr(x.Key)
@@ -868,7 +876,7 @@ func (p *printer) expr1(expr ast.Expr, prec1, depth int) {
 				// TODO(gri) Remove this code if it cannot be reached.
 				p.print(blank)
 			}
-			p.expr1(x.X, prec, depth)
+			p.expr1(x.X.Pos(), x.X, prec, depth)
 		}
 
 	case *ast.BasicLit:
@@ -902,10 +910,10 @@ func (p *printer) expr1(expr ast.Expr, prec1, depth int) {
 		}
 
 	case *ast.SelectorExpr:
-		p.selectorExpr(x, depth, false)
+		p.selectorExpr(pos, x, depth, false)
 
 	case *ast.TypeAssertExpr:
-		p.expr1(parenIfContinued(x.X, token.PERIOD), token.HighestPrec, depth)
+		p.expr1(pos, parenIfContinued(x.X, token.PERIOD), token.HighestPrec, depth)
 		p.print(token.PERIOD)
 		p.setPos(x.Lparen)
 		p.print(token.LPAREN)
@@ -919,7 +927,7 @@ func (p *printer) expr1(expr ast.Expr, prec1, depth int) {
 
 	case *ast.IndexExpr:
 		// TODO(gri): should treat[] like parentheses and undo one level of depth
-		p.expr1(parenIfContinued(x.X, token.LBRACK), token.HighestPrec, 1)
+		p.expr1(pos, parenIfContinued(x.X, token.LBRACK), token.HighestPrec, 1)
 		p.setPos(x.Lbrack)
 		p.print(token.LBRACK)
 		p.exprLev++
@@ -931,7 +939,7 @@ func (p *printer) expr1(expr ast.Expr, prec1, depth int) {
 	case *ast.IndexListExpr:
 		// TODO(gri): as for IndexExpr, should treat [] like parentheses and undo
 		// one level of depth
-		p.expr1(parenIfContinued(x.X, token.LBRACK), token.HighestPrec, 1)
+		p.expr1(pos, parenIfContinued(x.X, token.LBRACK), token.HighestPrec, 1)
 		p.setPos(x.Lbrack)
 		p.print(token.LBRACK)
 		p.exprLev++
@@ -942,7 +950,7 @@ func (p *printer) expr1(expr ast.Expr, prec1, depth int) {
 
 	case *ast.SliceExpr:
 		// TODO(gri): should treat[] like parentheses and undo one level of depth
-		p.expr1(parenIfContinued(x.X, token.LBRACK), token.HighestPrec, 1)
+		p.expr1(pos, parenIfContinued(x.X, token.LBRACK), token.HighestPrec, 1)
 		p.setPos(x.Lbrack)
 		p.print(token.LBRACK)
 		p.exprLev++
@@ -1003,7 +1011,7 @@ func (p *printer) expr1(expr ast.Expr, prec1, depth int) {
 		if paren {
 			p.print(token.LPAREN)
 		}
-		wasIndented := p.possibleSelectorExpr(x.Fun, token.HighestPrec, depth)
+		wasIndented := p.possibleSelectorExpr(pos, x.Fun, token.HighestPrec, depth)
 		if paren {
 			p.print(token.RPAREN)
 		}
@@ -1029,19 +1037,9 @@ func (p *printer) expr1(expr ast.Expr, prec1, depth int) {
 		}
 
 	case *ast.CompositeLit:
-		// In a control clause, the opening brace of a composite literal
-		// that starts with a type name is taken for the start of the
-		// statement body. Such a literal must be parenthesized. The parser
-		// requires the parentheses, so they are only missing here if the
-		// AST was created or modified in a different way.
-		paren := p.exprLev < 0 && isTypeName(x.Type)
-		if paren {
-			p.print(token.LPAREN)
-			p.exprLev++
-		}
-		// composite literal elements that are composite literals themselves may have the type omitted
+		// untyped composite literals have no type
 		if x.Type != nil {
-			p.expr1(x.Type, token.HighestPrec, depth)
+			p.expr1(pos, x.Type, token.HighestPrec, depth)
 		}
 		p.level++
 		p.setPos(x.Lbrace)
@@ -1064,10 +1062,6 @@ func (p *printer) expr1(expr ast.Expr, prec1, depth int) {
 		p.setPos(x.Rbrace)
 		p.print(token.RBRACE, mode)
 		p.level--
-		if paren {
-			p.exprLev--
-			p.print(token.RPAREN)
-		}
 
 	case *ast.Ellipsis:
 		p.print(token.ELLIPSIS)
@@ -1182,18 +1176,18 @@ func normalizedNumber(lit *ast.BasicLit) *ast.BasicLit {
 	return &ast.BasicLit{ValuePos: lit.ValuePos, Kind: lit.Kind, Value: x}
 }
 
-func (p *printer) possibleSelectorExpr(expr ast.Expr, prec1, depth int) bool {
+func (p *printer) possibleSelectorExpr(pos token.Pos, expr ast.Expr, prec1, depth int) bool {
 	if x, ok := expr.(*ast.SelectorExpr); ok {
-		return p.selectorExpr(x, depth, true)
+		return p.selectorExpr(pos, x, depth, true)
 	}
-	p.expr1(expr, prec1, depth)
+	p.expr1(pos, expr, prec1, depth)
 	return false
 }
 
 // selectorExpr handles an *ast.SelectorExpr node and reports whether x spans
 // multiple lines.
-func (p *printer) selectorExpr(x *ast.SelectorExpr, depth int, isMethod bool) bool {
-	p.expr1(parenIfContinued(x.X, token.PERIOD), token.HighestPrec, depth)
+func (p *printer) selectorExpr(pos token.Pos, x *ast.SelectorExpr, depth int, isMethod bool) bool {
+	p.expr1(pos, parenIfContinued(x.X, token.PERIOD), token.HighestPrec, depth)
 	p.print(token.PERIOD)
 	if line := p.lineFor(x.Sel.Pos()); p.pos.IsValid() && p.pos.Line < line {
 		p.print(indent, newline)
@@ -1250,7 +1244,7 @@ func continuesResult(x ast.Expr, tok token.Token) bool {
 				// The parser accepts these, but most are not valid Go.
 				return tok == token.LBRACK || tok == token.LPAREN || tok == token.MUL || tok == token.ARROW
 			case n == 1 && res.List[0].Names == nil:
-				x = stripParensAlways(res.List[0].Type)
+				x = stripParens(res.List[0].Type)
 				inResult = true
 			default:
 				// More than one result or a named result; parentheses are always printed.
@@ -1263,12 +1257,51 @@ func continuesResult(x ast.Expr, tok token.Token) bool {
 }
 
 func (p *printer) expr0(x ast.Expr, depth int) {
-	p.expr1(x, token.LowestPrec, depth)
+	p.expr1(x.Pos(), x, token.LowestPrec, depth)
+}
+
+// expr0cc is like expr0 but with special handling if x is in a control clause
+// (header of if, for, or switch statement):
+// - If x is not parenthesized and contains composite literals that require
+// parentheses for disambiguation, x is parenthesized.
+// - If parentheses are not needed and x is not part of a condition (cond not set)
+// existing parentheses are stripped except for the innermost layer (that is the
+// author's intent is preserved).
+// - If parentheses are not needed and x is part of a condition (cond set), all
+// existing parentheses are stripped.
+func (p *printer) expr0cc(x ast.Expr, depth int, cond bool) {
+	if p.exprLev < 0 {
+		// in a control clause
+		px, nx := stripParens1(x)
+		if needsParens(nx) {
+			if px != nil {
+				// parentheses exist, use them
+				p.expr1(px.Pos(), px, token.LowestPrec, depth)
+			} else {
+				// no parentheses, introduce them
+				p.print(token.LPAREN)
+				p.exprLev++
+				p.expr1(nx.Pos(), nx, token.LowestPrec, depth)
+				p.exprLev--
+				p.print(token.RPAREN)
+			}
+			return
+		}
+		// no parentheses needed - strip them if in a condition
+		if cond {
+			p.expr1(nx.Pos(), nx, token.LowestPrec, depth)
+			return
+		}
+		// otherwise handle as usual (fall through)
+	}
+
+	// not in a control clause - no special handling
+	p.expr1(x.Pos(), x, token.LowestPrec, depth)
 }
 
 func (p *printer) expr(x ast.Expr) {
 	const depth = 1
-	p.expr1(x, token.LowestPrec, depth)
+	p.expr1(x.Pos(), x, token.LowestPrec, depth)
 }
 
 // ----------------------------------------------------------------------------
@@ -1337,37 +1370,100 @@ func isTypeName(x ast.Expr) bool {
 	return false
 }
 
-func stripParens(x ast.Expr) ast.Expr {
-	if px, strip := x.(*ast.ParenExpr); strip {
-		// parentheses must not be stripped if there are any
-		// unparenthesized composite literals starting with
-		// a type name
-		ast.Inspect(px.X, func(node ast.Node) bool {
-			switch x := node.(type) {
-			case *ast.ParenExpr:
-				// parentheses protect enclosed composite literals
-				return false
-			case *ast.CompositeLit:
-				if isTypeName(x.Type) {
-					strip = false // do not strip parentheses
-				}
-				return false
-			}
-			// in all other cases, keep inspecting
-			return true
-		})
-		if strip {
-			return stripParens(px.X)
-		}
+// stripParens1 strips all parentheses (if any) around x
+// and returns the innermost parenthesized form of x (if
+// any) and the naked x:
+//
+//	nil	-> nil, nil
+//	x	-> nil, x
+//	(x)	-> (x), x
+//	(((x)))	-> (x), x
+func stripParens1(x ast.Expr) (*ast.ParenExpr, ast.Expr) {
+	var prev *ast.ParenExpr
+	px, ok := x.(*ast.ParenExpr)
+	for ok {
+		prev, x = px, px.X
+		px, ok = x.(*ast.ParenExpr)
 	}
+	return prev, x
+}
+
+// stripParens strips all parentheses (if any) around x
+// and returns the naked x.
+func stripParens(x ast.Expr) ast.Expr {
+	_, x = stripParens1(x)
 	return x
 }
 
-func stripParensAlways(x ast.Expr) ast.Expr {
-	if x, ok := x.(*ast.ParenExpr); ok {
-		return stripParensAlways(x.X)
+// needsParens reports whether x may need parentheses to protect
+// composite literals within x from ambiguity if x is followed by a
+// block.
+// For consistency, and to simplify (source) changes from untyped to
+// typed composite literals, needsParens reports true if an untyped
+// composite literal is found even for cases where no parentheses
+// are required (e.g., in "if x == {} {}").
+func needsParens(x ast.Expr) bool {
+	need := false
+
+	var visit func(node ast.Node) bool
+	visit = func(node ast.Node) bool {
+		if need {
+			// no need to iterate further
+			return false
+		}
+		switch x := node.(type) {
+		case *ast.FuncLit:
+			// no need to look inside signature or body
+			// (parentheses protect composite literals and a single
+			// unparenthesized result cannot be a composite literal)
+			return false
+		case *ast.CompositeLit:
+			need = x.Type == nil || isTypeName(x.Type)
+			return false
+		case *ast.ParenExpr:
+			// parentheses protect composite literals
+			return false
+		case *ast.SelectorExpr:
+			// no need to look at selector, it's just an identifier
+			ast.Inspect(x.X, visit)
+			return false
+		case *ast.IndexExpr:
+			// no need to look at index
+			// (brackets protect composite literals in index)
+			ast.Inspect(x.X, visit)
+			return false
+		case *ast.IndexListExpr:
+			// no need to look at indices
+			// (brackets protect composite literals in indices)
+			ast.Inspect(x.X, visit)
+			return false
+		case *ast.SliceExpr:
+			// no need to look at indices
+			// (brackets protect composite literals in indices)
+			ast.Inspect(x.X, visit)
+			return false
+		case *ast.CallExpr:
+			// no need to look at arguments
+			// (parentheses protect composite literals in arguments)
+			ast.Inspect(x.Fun, visit)
+			return false
+		case *ast.BinaryExpr:
+			// If there are (unprotected) composite literals on the
+			// LHS of a binary expression, parentheses are required.
+			// No need to look at the RHS.
+			ast.Inspect(x.X, visit)
+			if need {
+				return false
+			}
+			ast.Inspect(x.Y, visit)
+			return false
+		}
+		// in all other cases, keep inspecting
+		return true
 	}
-	return x
+
+	ast.Inspect(x, visit)
+	return need
 }
 
 func (p *printer) controlClause(isForStmt bool, init ast.Stmt, expr ast.Expr, post ast.Stmt) {
@@ -1379,7 +1475,7 @@ func (p *printer) controlClause(isForStmt bool, init ast.Stmt, expr ast.Expr, po
 	if init == nil && post == nil {
 		// no semicolons required
 		if expr != nil {
-			p.expr(stripParens(expr))
+			p.expr0cc(expr, 1, true)
 			needsBlank = true
 		}
 	} else {
@@ -1390,7 +1486,7 @@ func (p *printer) controlClause(isForStmt bool, init ast.Stmt, expr ast.Expr, po
 		}
 		p.print(token.SEMICOLON, blank)
 		if expr != nil {
-			p.expr(stripParens(expr))
+			p.expr0cc(expr, 1, true)
 			needsBlank = true
 		}
 		if isForStmt {
@@ -1410,11 +1506,11 @@ func (p *printer) controlClause(isForStmt bool, init ast.Stmt, expr ast.Expr, po
 // isCompositeLitLike reports whether x is a composite literal or an expression
 // whose core is a composite literal (e.g. &T{...}), ignoring parentheses.
 func isCompositeLitLike(x ast.Expr) bool {
-	switch x := stripParensAlways(x).(type) {
+	switch x := stripParens(x).(type) {
 	case *ast.CompositeLit:
 		return true
 	case *ast.UnaryExpr:
-		_, ok := stripParensAlways(x.X).(*ast.CompositeLit)
+		_, ok := stripParens(x.X).(*ast.CompositeLit)
 		return x.Op == token.AND && ok
 	}
 	return false
@@ -1494,19 +1590,19 @@ func (p *printer) stmt(stmt ast.Stmt, nextIsRBrace bool) {
 
 	case *ast.ExprStmt:
 		const depth = 1
-		p.expr0(s.X, depth)
+		p.expr0cc(s.X, depth, false)
 
 	case *ast.SendStmt:
 		const depth = 1
-		p.expr0(parenIfContinued(s.Chan, token.ARROW), depth)
+		p.expr0cc(parenIfContinued(s.Chan, token.ARROW), depth, false)
 		p.print(blank)
 		p.setPos(s.Arrow)
 		p.print(token.ARROW, blank)
-		p.expr0(s.Value, depth)
+		p.expr0cc(s.Value, depth, false)
 
 	case *ast.IncDecStmt:
 		const depth = 1
-		p.expr0(s.X, depth+1)
+		p.expr0cc(s.X, depth+1, false)
 		p.setPos(s.TokPos)
 		p.print(s.Tok)
 
@@ -1656,7 +1752,7 @@ func (p *printer) stmt(stmt ast.Stmt, nextIsRBrace bool) {
 			p.print(s.Tok, blank)
 		}
 		p.print(token.RANGE, blank)
-		p.expr(stripParens(s.X))
+		p.expr0cc(s.X, 1, true)
 		p.exprLev = lev
 		p.print(blank)
 		p.block(s.Body, 1)

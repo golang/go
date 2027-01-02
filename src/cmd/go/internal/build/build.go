@@ -30,7 +30,6 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
-	_ "unsafe" // for linkname
 )
 
 // A CgoMode specifies whether and how cgo files are included.
@@ -317,27 +316,7 @@ func defaultGOPATH() string {
 	return ""
 }
 
-// defaultToolTags should be an internal detail,
-// but widely used packages access it using linkname.
-// Notable members of the hall of shame include:
-//   - github.com/gopherjs/gopherjs
-//
-// Do not remove or change the type signature.
-// See go.dev/issue/67401.
-//
-//go:linkname defaultToolTags
-var defaultToolTags []string
-
-// defaultReleaseTags should be an internal detail,
-// but widely used packages access it using linkname.
-// Notable members of the hall of shame include:
-//   - github.com/gopherjs/gopherjs
-//
-// Do not remove or change the type signature.
-// See go.dev/issue/67401.
-//
-//go:linkname defaultReleaseTags
-var defaultReleaseTags []string
+var defaultToolTags, defaultReleaseTags []string
 
 func defaultContext() Context {
 	var c Context
@@ -1675,15 +1654,6 @@ func (ctxt *Context) shouldBuild(content []byte, allTags map[string]bool) (shoul
 	return shouldBuild, sawBinaryOnly, nil
 }
 
-// parseFileHeader should be an internal detail,
-// but widely used packages access it using linkname.
-// Notable members of the hall of shame include:
-//   - github.com/bazelbuild/bazel-gazelle
-//
-// Do not remove or change the type signature.
-// See go.dev/issue/67401.
-//
-//go:linkname parseFileHeader
 func parseFileHeader(content []byte) (trimmed, goBuild []byte, sawBinaryOnly bool, err error) {
 	end := 0
 	p := content

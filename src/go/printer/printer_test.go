@@ -36,7 +36,6 @@ const (
 	rawFormat
 	normNumber
 	idempotent
-	allowTypeParams
 )
 
 // format parses src, prints the corresponding AST, verifies the resulting
@@ -184,7 +183,7 @@ var data = []entry{
 	{"complit.input", "complit.x", export},
 	{"go2numbers.input", "go2numbers.golden", idempotent},
 	{"go2numbers.input", "go2numbers.norm", normNumber | idempotent},
-	{"generics.input", "generics.golden", idempotent | allowTypeParams},
+	{"generics.input", "generics.golden", idempotent},
 	{"gobuild1.input", "gobuild1.golden", idempotent},
 	{"gobuild2.input", "gobuild2.golden", idempotent},
 	{"gobuild3.input", "gobuild3.golden", idempotent},
@@ -207,6 +206,16 @@ func TestFiles(t *testing.T) {
 			//check(t, golden, golden, e.mode)
 		})
 	}
+}
+
+// TestManual is for manual one-off testing of testdata/manual.input, typically for debugging.
+// Modify the empty package in testdata/manual.input as desired to debug a formatting issue.
+// Use "go test -run Manual -update" to create/update testdata/manual.golden.
+func TestManual(t *testing.T) {
+	t.Parallel()
+	source := filepath.Join(dataDir, "manual.input")
+	golden := filepath.Join(dataDir, "manual.golden")
+	check(t, source, golden, idempotent)
 }
 
 // TestLineComments, using a simple test case, checks that consecutive line
@@ -832,30 +841,59 @@ func TestParenthesizedDecl(t *testing.T) {
 // A composite literal that starts with a type name must be parenthesized
 // in a control clause, even if the AST doesn't contain the parentheses.
 func TestCompositeLitInControlClause(t *testing.T) { // issue 43598
+	blank := ast.NewIdent("_")
+	cond := ast.NewIdent("ok")
+	body := &ast.BlockStmt{}
+
 	stmts := []struct {
 		format string
 		stmt   func(x ast.Expr) ast.Stmt
 	}{
+		// if
 		{"if %s {\n}", func(x ast.Expr) ast.Stmt {
-			return &ast.IfStmt{Cond: x, Body: &ast.BlockStmt{}}
+			return &ast.IfStmt{Cond: x, Body: body}
 		}},
 		{"if _ = %s; ok {\n}", func(x ast.Expr) ast.Stmt {
-			init := &ast.AssignStmt{Lhs: []ast.Expr{ast.NewIdent("_")}, Tok: token.ASSIGN, Rhs: []ast.Expr{x}}
-			return &ast.IfStmt{Init: init, Cond: ast.NewIdent("ok"), Body: &ast.BlockStmt{}}
+			init := &ast.AssignStmt{Lhs: []ast.Expr{blank}, Tok: token.ASSIGN, Rhs: []ast.Expr{x}}
+			return &ast.IfStmt{Init: init, Cond: cond, Body: body}
 		}},
+		{"if %s; ok {\n}", func(x ast.Expr) ast.Stmt {
+			init := &ast.ExprStmt{X: x}
+			return &ast.IfStmt{Init: init, Cond: cond, Body: body}
+		}},
+		{"if %s++; ok {\n}", func(x ast.Expr) ast.Stmt {
+			init := &ast.IncDecStmt{X: x, Tok: token.INC}
+			return &ast.IfStmt{Init: init, Cond: cond, Body: body}
+		}},
+		{"if _ <- %s; ok {\n}", func(x ast.Expr) ast.Stmt {
+			init := &ast.SendStmt{Chan: blank, Value: x}
+			return &ast.IfStmt{Init: init, Cond: cond, Body: body}
+		}},
+		{"if %s <- _; ok {\n}", func(x ast.Expr) ast.Stmt {
+			init := &ast.SendStmt{Chan: x, Value: blank}
+			return &ast.IfStmt{Init: init, Cond: cond, Body: body}
+		}},
+
+		// for
 		{"for %s {\n}", func(x ast.Expr) ast.Stmt {
-			return &ast.ForStmt{Cond: x, Body: &ast.BlockStmt{}}
+			return &ast.ForStmt{Cond: x, Body: body}
+		}},
+		{"for ; ok; %s {\n}", func(x ast.Expr) ast.Stmt {
+			post := &ast.ExprStmt{X: x}
+			return &ast.ForStmt{Cond: cond, Post: post, Body: body}
 		}},
 		{"for range %s {\n}", func(x ast.Expr) ast.Stmt {
-			return &ast.RangeStmt{X: x, Body: &ast.BlockStmt{}}
+			return &ast.RangeStmt{X: x, Body: body}
 		}},
+
+		// switch
 		{"switch %s {\n}", func(x ast.Expr) ast.Stmt {
-			return &ast.SwitchStmt{Tag: x, Body: &ast.BlockStmt{}}
+			return &ast.SwitchStmt{Tag: x, Body: body}
 		}},
 		{"switch _ = %s; ok.(type) {\n}", func(x ast.Expr) ast.Stmt {
-			init := &ast.AssignStmt{Lhs: []ast.Expr{ast.NewIdent("_")}, Tok: token.ASSIGN, Rhs: []ast.Expr{x}}
-			assign := &ast.ExprStmt{X: &ast.TypeAssertExpr{X: ast.NewIdent("ok")}}
-			return &ast.TypeSwitchStmt{Init: init, Assign: assign, Body: &ast.BlockStmt{}}
+			init := &ast.AssignStmt{Lhs: []ast.Expr{blank}, Tok: token.ASSIGN, Rhs: []ast.Expr{x}}
+			assign := &ast.ExprStmt{X: &ast.TypeAssertExpr{X: cond}}
+			return &ast.TypeSwitchStmt{Init: init, Assign: assign, Body: body}
 		}},
 	}
 
@@ -863,27 +901,40 @@ func TestCompositeLitInControlClause(t *testing.T) { // issue 43598
 		expr string // expression in a context that doesn't require parentheses
 		want string // expression as printed in a control clause
 	}{
-		// parentheses required
+		// parentheses required and introduced in control clause
+		// (this can only happen for incorrectly constructed ASTs)
 		{"T{}", "(T{})"},
-		{"x == T{}", "x == (T{})"},
-		{"x == p.T{}", "x == (p.T{})"},
-		{"x == T[int]{}", "x == (T[int]{})"},
-		{"x == p.T[int, string]{}", "x == (p.T[int, string]{})"},
-		{"&T{} == x", "&(T{}) == x"},
-		{"T{}.m()", "(T{}).m()"},
-		{"T{1, 2}[i]", "(T{1, 2})[i]"},
+		{"-T{}", "(-T{})"},
+		{"*T{}", "(*T{})"},
+		{"x == T{}", "(x == T{})"},
+		{"x == p.T{}", "(x == p.T{})"},
+		{"x == T[int]{}", "(x == T[int]{})"},
+		{"x == p.T[int, string]{}", "(x == p.T[int, string]{})"},
+		{"&T{} == x", "(&T{} == x)"},
+		{"T{}.m()", "(T{}.m())"},
+		{"T{1, 2}[i]", "(T{1, 2}[i])"},
+		{"{} == x", "({} == x)"},
+
+		// parentheses required, at least one level of enclosing parentheses left in place
+		{"x == (T{})", "x == (T{})"},
+		{"x == (((T{})))", "x == (T{})"},
+		{"(x == T{})", "(x == T{})"},
+		{"(((x == T{})))", "(x == T{})"},
+		{"(x == {})", "(x == {})"},
+		{"(((x == {})))", "(x == {})"},
 
 		// parentheses required: the parser accepts these invalid
 		// composite literal types and so must the printer
 		{"f().T{}", "(f().T{})"},
-		{"x == f().T{}", "x == (f().T{})"},
-		{"x == a[i].T[int]{}", "x == (a[i].T[int]{})"},
+		{"x == f().T{}", "(x == f().T{})"},
+		{"(((x == f().T{})))", "(x == f().T{})"},
+		{"x == a[i].T[int]{}", "(x == a[i].T[int]{})"},
+		{"(((x == a[i].T[int]{})))", "(x == a[i].T[int]{})"},
 		{"T{}.U{}", "(T{}.U{})"},
 		{"T{}.U[V{}]{}", "(T{}.U[V{}]{})"},
+		{"(((T{}.U[V{}]{})))", "(T{}.U[V{}]{})"},
 
 		// no parentheses required
-		{"(T{})", "(T{})"},
-		{"(x == T{})", "(x == T{})"},
 		{"x == []T{T{}}", "x == []T{T{}}"},
 		{"x == struct{}{}", "x == struct{}{}"},
 		{"x == map[T]T{T{}: T{}}[T{}]", "x == map[T]T{T{}: T{}}[T{}]"},
@@ -891,6 +942,13 @@ func TestCompositeLitInControlClause(t *testing.T) { // issue 43598
 		{"a[T{}.i:]", "a[T{}.i:]"},
 		{"x == [len(T{})]int{}", "x == [len(T{})]int{}"},
 		{"func() bool { return x == T{} }()", "func() bool { return x == T{} }()"},
+
+		// technically no parentheses required, but retained or introduced for consistency
+		// (makes it easier to transition from untyped to typed composite literals)
+		// (related: go.dev/issue/83887)
+		{"(x == {})", "(x == {})"},
+		{"(((x == {})))", "(x == {})"},
+		{"x == {}", "(x == {})"},
 	} {
 		for _, s := range stmts {
 			fset := token.NewFileSet()

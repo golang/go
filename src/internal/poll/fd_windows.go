@@ -410,6 +410,10 @@ type FD struct {
 	// Whether the handle is owned by os.File.
 	isFile bool
 
+	// Whether this is a socket that had no local port when net.FileConn
+	// or net.FilePacketConn wrapped it. Unused on Windows.
+	Unbound bool
+
 	// The kind of this file.
 	kind fileKind
 

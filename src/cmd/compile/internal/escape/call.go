@@ -114,6 +114,8 @@ func (e *escape) call(ks []hole, call ir.Node) {
 			// with strings excluded, because strings are cloned by
 			// content). The actual call we match is:
 			//   internal/abi.EscapeNonString[go.shape.T](dict, go.shape.T)
+			// where go.shape.T may also be an instantiated interface
+			// type that contains shapes, which is used as is.
 			k := e.heapHole()
 			if !hasNonStringPointers(fntype.Params()[1].Type) {
 				k = e.discardHole()
@@ -451,7 +453,7 @@ func isEscapeNonString(fns []*ir.Name, fntype *types.Type) bool {
 	return len(fns) == 1 &&
 		fns[0].Sym().Pkg.Path == "internal/abi" &&
 		strings.HasPrefix(fns[0].Sym().Name, "EscapeNonString[") &&
-		len(fntype.Params()) == 2 && fntype.Params()[1].Type.IsShape()
+		len(fntype.Params()) == 2 && fntype.Params()[1].Type.HasShape()
 }
 
 func hasNonStringPointers(t *types.Type) bool {

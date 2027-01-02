@@ -7,7 +7,6 @@ package gotestchecker
 // This file defines the analysis of a single package.
 
 import (
-	"encoding/gob"
 	"encoding/json"
 	"fmt"
 	"go/analysis"
@@ -33,11 +32,13 @@ import (
 // run analyzes the package described by the named request file (see
 // [protocol.AnalyzeRequest]).
 //
-// A failure of an analyzer on this package (an error or a panic) does
-// not cause run to fail: it is recorded in the analyzer's pass file,
-// and reported, once, by the go command. The passes that cannot run
-// because of it (or because of type errors in the package) are marked
-// as skipped. Only problems with the tool's inputs cause run to fail.
+// A failure of an analyzer on this package (an error, a panic, or a
+// disallowed file access) does not cause run to fail: it is recorded
+// in the analyzer's pass file, and reported, once, by the go command.
+// The passes that cannot run because of it (or because of type errors
+// in the package) are marked as skipped. Only problems with the tool's
+// inputs, and disallowed file accesses that cannot be blamed on one
+// pass (see hermetic.go), cause run to fail.
 func run(configFile string, vars []Var) error {
 	data, err := os.ReadFile(configFile)
 	if err != nil {
@@ -210,58 +211,61 @@ func analyze(areq *protocol.AnalyzeRequest, vars []Var, prof *profiler) error {
 		visit(a)
 	}
 
+	// From here until the facts of the package have been encoded,
+	// analyzer code (including methods of Fact types) may run,
+	// so its file accesses are checked (see hermetic.go).
+	hermetic := startHermetic(areq, requires)
+
 	// Decode a separate fact set for each analyzer in the Requires closure,
 	// from that analyzer's pass files for each direct import.
 	// (Analyzers that use no facts get an empty set.)
 	// If the analyzer failed or was skipped on a direct import, it
 	// is skipped here.
+	//
+	// TODO(adonovan): opt: consider decoding each analyzer's facts
+	// concurrently with the execution of the other analyzers.
+	//
+	// Opening the pass files (one per direct import and fact-using
+	// analyzer) dominates this phase, but do not combine them per
+	// package (see "Tool independence" in cmd/go/internal/work/analysis.go).
 	var (
-		getPackage = func(path string) *types.Package { return imports[path] }
-		decoder    = newFactDecoder(pkg, getPackage)
 		sets       = make(map[*analysis.Analyzer]*factSet)
 		depSkipped = make(map[*analysis.Analyzer]bool)
 	)
-	// (Each analyzer is charged for decoding its facts.)
 	for _, a := range g.analyzers {
 		if !requires[a] {
 			continue
 		}
+		// (Each analyzer is charged for decoding its facts.)
 		if err := prof.doErr(phaseFacts, g.index[a], func() error {
-			files := areq.Facts[g.index[a]] // (only for analyzers that use facts)
-			// Read each pass file once. A pass file with a
-			// failure, or of a skipped pass, has no facts.
+			// Read the pass file of each direct import.
+			// A pass file with a failure, or of a skipped
+			// pass, has no facts.
 			//
 			// TODO(adonovan): opt: parallelize reads of pass files.
-			passes := make(map[string]*protocol.Pass)
-			for path, file := range files {
+			var (
+				encodings = make(map[string][]byte) // maps package path -> facts section of pass file
+				nbytes    int
+			)
+			for path, file := range areq.Facts[g.index[a]] { // (only for analyzers that use facts)
 				pf, err := protocol.ReadPass(file)
 				if err != nil {
 					return err
 				}
-				passes[path] = pf
 				prof.factPassFile(g.index[a], len(pf.Facts) == 0 && pf.Failure == nil && !pf.Skipped)
 				if pf.Failure != nil || pf.Skipped {
 					depSkipped[a] = true
+					return nil
 				}
+				encodings[path] = pf.Facts
+				nbytes += len(pf.Facts)
 			}
-			if depSkipped[a] {
-				return nil
-			}
-			for _, f := range a.FactTypes {
-				registerFactType(f)
-			}
-			set, decoded, discarded, err := decoder.Decode(func(pkgPath string) ([]byte, error) {
-				var data []byte // nil for e.g. unsafe
-				if pf := passes[pkgPath]; pf != nil {
-					data = pf.Facts
-				}
-				prof.factsIn(g.index[a], len(data))
-				return data, nil
-			})
+			prof.factsIn(g.index[a], nbytes)
+			set, err := newFactSet(pkg, a.FactTypes, imports, encodings)
 			if err != nil {
 				return err
 			}
-			prof.factsDecoded(g.index[a], decoded, discarded)
+			prof.factsDecoded(g.index[a], set.records, set.discarded)
 			sets[a] = set
 			return nil
 		}); err != nil {
@@ -334,11 +338,8 @@ func analyze(areq *protocol.AnalyzeRequest, vars []Var, prof *profiler) error {
 				mu.Unlock()
 			},
 			// TODO(adonovan): make Export*Fact panic (and thus fail
-			// the pass) if the fact's type is not among a.FactTypes,
-			// or if called after Run returns, as x/tools' checker does
-			// for the latter. Today an undeclared fact type is
-			// encoded but cannot be decoded, causing the analysis of
-			// importers to fail.
+			// the pass) if called after Run returns, as x/tools'
+			// checker does.
 			ImportObjectFact:  set.ImportObjectFact,
 			ExportObjectFact:  set.ExportObjectFact,
 			AllObjectFacts:    func() []analysis.ObjectFact { return set.AllObjectFacts(factFilter) },
@@ -360,6 +361,10 @@ func analyze(areq *protocol.AnalyzeRequest, vars []Var, prof *profiler) error {
 			}()
 			result, err = runPass(a, pass)
 		})
+		if err == nil {
+			// A non-hermetic file access causes a pass to fail.
+			err = hermetic.passErr(a)
+		}
 		if err != nil {
 			act.failure = &protocol.Failure{Package: areq.ID, Analyzer: a.Name, Message: err.Error()}
 		} else {
@@ -389,13 +394,15 @@ func analyze(areq *protocol.AnalyzeRequest, vars []Var, prof *profiler) error {
 	}
 	wg.Wait()
 
-	// Write a pass file for each required analyzer.
-	for _, a := range outputs {
+	// Compute a pass file for each required analyzer.
+	pfs := make([]*protocol.Pass, len(outputs))
+	for i, a := range outputs {
 		act := actions[a]
 		pf := &protocol.Pass{
 			Failure: act.failure,
 			Skipped: act.skipped,
 		}
+		pfs[i] = pf
 		if pf.Failure == nil && !pf.Skipped && len(a.FactTypes) > 0 {
 			var (
 				data      []byte
@@ -433,8 +440,18 @@ func analyze(areq *protocol.AnalyzeRequest, vars []Var, prof *profiler) error {
 				pf.Diagnostics = append(pf.Diagnostics, diag)
 			}
 		}
+	}
+
+	// A disallowed file access that cannot be blamed on one pass
+	// fails the whole run (see hermetic.go).
+	if err := hermetic.stop(); err != nil {
+		return err
+	}
+
+	// Write the pass files.
+	for i, a := range outputs {
 		if err := prof.doErr(phaseWrite, -1, func() error {
-			return protocol.WritePass(areq.Outputs[g.index[a]], pf)
+			return protocol.WritePass(areq.Outputs[g.index[a]], pfs[i])
 		}); err != nil {
 			return err
 		}
@@ -444,17 +461,26 @@ func analyze(areq *protocol.AnalyzeRequest, vars []Var, prof *profiler) error {
 
 // trimStack trims the output of [debug.Stack], called during a panic
 // recovered beneath the call of the recoverer function (runPass or
-// encodeFacts), to the frames between the call of panic and the call of
-// that function, which are those of the analyzer (or of its fact
+// encodeFacts), or during a file access observed by the hermeticity
+// logger beneath runPass, to the frames between the call of panic (or
+// of the logger, by way of the internal/testlog hooks) and the call
+// of that function, which are those of the analyzer (or of its fact
 // types). The recoverer is a function value, not a name, so that it
 // cannot fail to exist.
 func trimStack(stack []byte, recoverer any) string {
-	name := runtime.FuncForPC(reflect.ValueOf(recoverer).Pointer()).Name()
+	funcName := func(f any) string {
+		return runtime.FuncForPC(reflect.ValueOf(f).Pointer()).Name()
+	}
+	name := funcName(recoverer)
+	// e.g. "internal/analysis/gotestchecker.(*hermeticLogger)."
+	loggerPrefix := strings.TrimSuffix(funcName((*hermeticLogger).report), "report")
 	lines := strings.Split(strings.TrimSpace(string(stack)), "\n")
 	start, end := 0, len(lines)
 	for i, line := range lines {
-		if strings.HasPrefix(line, "panic(") && start == 0 {
-			start = i + 2 // skip the panic frame and its file:line
+		if strings.HasPrefix(line, "panic(") && start == 0 ||
+			strings.HasPrefix(line, "internal/testlog.") ||
+			strings.HasPrefix(line, loggerPrefix) {
+			start = i + 2 // skip the panic (or logger) frame and its file:line
 		} else if strings.HasPrefix(line, name+"(") {
 			end = i
 			break
@@ -465,31 +491,6 @@ func trimStack(stack []byte, recoverer any) string {
 	}
 	return strings.Join(lines[start:end], "\n")
 }
-
-// registerFactType registers the concrete type of a fact with gob,
-// under a name that includes the full package path of its type, so
-// that fact types of the same name in different packages do not
-// conflict. (For a pointer type, which every fact type is,
-// gob.Register would use only the package name: see the NOTE in its
-// implementation.)
-func registerFactType(f analysis.Fact) {
-	t := reflect.TypeOf(f)
-	name := t.String()
-	if t.Kind() == reflect.Pointer && t.Elem().Name() != "" {
-		name = "*" + t.Elem().PkgPath() + "." + t.Elem().Name()
-	}
-	registeredMu.Lock()
-	defer registeredMu.Unlock()
-	if !registered[t] {
-		registered[t] = true
-		gob.RegisterName(name, f)
-	}
-}
-
-var (
-	registeredMu sync.Mutex
-	registered   = make(map[reflect.Type]bool)
-)
 
 func init() {
 	// Keep analysisModule in sync with the Module types.
@@ -569,7 +570,8 @@ func resolveURL(a *analysis.Analyzer, d analysis.Diagnostic) string {
 }
 
 // runPass runs analyzer a on the pass. It is the frame at which
-// [trimStack] trims the stacks of panics in analyzers.
+// [trimStack] trims the stacks of panics in analyzers, and of their
+// disallowed file accesses (see hermetic.go).
 //
 //go:noinline
 func runPass(a *analysis.Analyzer, pass *analysis.Pass) (any, error) {

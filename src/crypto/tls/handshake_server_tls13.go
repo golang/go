@@ -95,6 +95,17 @@ func (hs *serverHandshakeStateTLS13) handshake() error {
 	if err := hs.readClientCertificate(); err != nil {
 		return err
 	}
+	if hs.earlyData {
+		transcript := hs.suite.hash.New()
+		if err := transcriptMsg(hs.clientHello, transcript); err != nil {
+			return err
+		}
+		var earlyTrafficSecret []byte
+		subtle.WithDataIndependentTiming(func() { earlyTrafficSecret = hs.earlySecret.ClientEarlyTrafficSecret(transcript) })
+		if err := c.quicSetReadSecret(QUICEncryptionLevelEarly, hs.suite.id, earlyTrafficSecret); err != nil {
+			return err
+		}
+	}
 	if err := hs.readClientFinished(); err != nil {
 		return err
 	}
@@ -370,6 +381,10 @@ func (hs *serverHandshakeStateTLS13) checkForResumption() error {
 		if sessionHasClientCerts && c.config.time().After(sessionState.peerCertificates[0].NotAfter) {
 			continue
 		}
+		sessionState = authPolicySession(sessionState)
+		if sessionState == nil {
+			continue
+		}
 		opts := x509.VerifyOptions{
 			CurrentTime: c.config.time(),
 			Roots:       c.config.ClientCAs,
@@ -378,12 +393,6 @@ func (hs *serverHandshakeStateTLS13) checkForResumption() error {
 		if sessionHasClientCerts && c.config.ClientAuth >= VerifyClientCertIfGiven &&
 			!anyValidVerifiedChain(sessionState.verifiedChains, opts) {
 			continue
-		}
-
-		if c.quic != nil && c.quic.enableSessionEvents {
-			if err := c.quicResumeSession(sessionState); err != nil {
-				return err
-			}
 		}
 
 		var binderKey []byte
@@ -409,20 +418,16 @@ func (hs *serverHandshakeStateTLS13) checkForResumption() error {
 			return errors.New("tls: invalid PSK binder")
 		}
 
+		if c.quic != nil && c.quic.enableSessionEvents {
+			if err := c.quicResumeSession(sessionState); err != nil {
+				return err
+			}
+		}
+
 		if c.quic != nil && hs.clientHello.earlyData && i == 0 &&
 			sessionState.EarlyData && sessionState.cipherSuite == hs.suite.id &&
 			sessionState.alpnProtocol == c.clientProtocol {
 			hs.earlyData = true
-
-			transcript := hs.suite.hash.New()
-			if err := transcriptMsg(hs.clientHello, transcript); err != nil {
-				return err
-			}
-			var earlyTrafficSecret []byte
-			subtle.WithDataIndependentTiming(func() { earlyTrafficSecret = hs.earlySecret.ClientEarlyTrafficSecret(transcript) })
-			if err := c.quicSetReadSecret(QUICEncryptionLevelEarly, hs.suite.id, earlyTrafficSecret); err != nil {
-				return err
-			}
 		}
 
 		c.didResume = true

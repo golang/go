@@ -18,7 +18,7 @@ import (
 	"unsafe"
 )
 
-//go:linkname runtime_debug_WriteHeapDump runtime/debug.WriteHeapDump
+//go:linknamestd runtime_debug_WriteHeapDump runtime/debug.WriteHeapDump
 func runtime_debug_WriteHeapDump(fd uintptr) {
 	stw := stopTheWorld(stwWriteHeapDump)
 

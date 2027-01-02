@@ -22,6 +22,7 @@ const (
 	AuxTypeInt64                  // auxInt is a 64-bit integer
 	AuxTypeInt128                 // auxInt represents a 128-bit integer.  Always 0.
 	AuxTypeUInt8                  // auxInt is an 8-bit unsigned integer
+	AuxTypeUInt32                 // auxInt is a 32-bit unsigned integer
 	AuxTypeFloat32                // auxInt is a float32 (encoded with math.Float64bits)
 	AuxTypeFloat64                // auxInt is a float64 (encoded with math.Float64bits)
 	AuxTypeFlagConstant           // auxInt is a flagConstant

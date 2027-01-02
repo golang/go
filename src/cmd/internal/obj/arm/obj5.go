@@ -183,6 +183,7 @@ func (c *ctxt5) rewriteToUseGot(p *obj.Prog) {
 		if p.From.Offset != 0 {
 			q := obj.Appendp(p, c.newprog)
 			q.As = AADD
+			q.Scond = p.Scond & C_SCOND
 			q.From.Type = obj.TYPE_CONST
 			q.From.Offset = p.From.Offset
 			q.To = p.To
@@ -219,6 +220,7 @@ func (c *ctxt5) rewriteToUseGot(p *obj.Prog) {
 	p2 := obj.Appendp(p1, c.newprog)
 
 	p1.As = AMOVW
+	p1.Scond = p.Scond & C_SCOND
 	p1.From.Type = obj.TYPE_MEM
 	p1.From.Sym = source.Sym
 	p1.From.Name = obj.NAME_GOTREF
@@ -226,6 +228,7 @@ func (c *ctxt5) rewriteToUseGot(p *obj.Prog) {
 	p1.To.Reg = REG_R9
 
 	p2.As = p.As
+	p2.Scond = p.Scond
 	p2.From = p.From
 	p2.To = p.To
 	if p.From.Name == obj.NAME_EXTERN {

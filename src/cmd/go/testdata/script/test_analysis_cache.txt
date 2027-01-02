@@ -72,13 +72,22 @@ stderr 'lib.go:10:41: fmt.Sprintf format %d has arg "lib" of wrong type string'
 stderr 'a.go:10:12: example.com/cache/lib.Logf format %d has arg "x" of wrong type string'
 ! stderr 'analysistool.* .*analysis\.cfg'
 
+# The -vet flag only selects among the analyzers enabled by go.vet
+# files, so an overlay of the standard library's go.vet files enables
+# the analyzers used below that are not among the defaults:
+# unusedresult and shift for importers of fmt (in addition to printf),
+# and lostcancel for importers of context.
+echo {"Replace":{"$GOROOT/src/fmt/go.vet":"$WORK/gopath/src/fmt_go.vet","$GOROOT/src/context/go.vet":"$WORK/gopath/src/context_go.vet"}}
+cp stdout overlay.json
+replace '\\' '\\\\' overlay.json # escape Windows backslashes
+
 # Adding unusedresult, which is not among the defaults, re-analyzes a.
 # unusedresult uses no facts, so lib need not be re-analyzed.
-! go test -x -vet=printf,unusedresult ./a
+! go test -x -overlay=overlay.json -vet=printf,unusedresult ./a
 stderr 'a.go:10:12: example.com/cache/lib.Logf format %d has arg "x" of wrong type string'
 stderr 'a.go:11:2: result of fmt.Sprint call not used'
 stderr -count=1 'analysistool.* .*analysis\.cfg'
-! go test -x -vet=printf,unusedresult ./a
+! go test -x -overlay=overlay.json -vet=printf,unusedresult ./a
 stderr 'a.go:11:2: result of fmt.Sprint call not used'
 ! stderr 'analysistool.* .*analysis\.cfg'
 
@@ -98,11 +107,11 @@ stderr 'extra.go:7:39: fmt.Sprintf format %s has arg 1 of wrong type int'
 # 32-bit (e.g. on the linux-386 builders, which set GOARCH=386).
 [GOOS:linux] [GOARCH:amd64] env oldGOARCH=$GOARCH
 [GOOS:linux] [GOARCH:amd64] env GOARCH=386
-[GOOS:linux] [GOARCH:amd64] ! go test -vet=printf,shift ./shift
+[GOOS:linux] [GOARCH:amd64] ! go test -overlay=overlay.json -vet=printf,shift ./shift
 [GOOS:linux] [GOARCH:amd64] stderr 'shift.go:7:24: x \(32 bits\) too small for shift of 40'
 [GOOS:linux] [GOARCH:amd64] stderr 'shift.go:9:39: fmt.Sprintf format %d has arg "x" of wrong type string'
 [GOOS:linux] [GOARCH:amd64] env GOARCH=amd64
-[GOOS:linux] [GOARCH:amd64] ! go test -vet=printf,shift ./shift
+[GOOS:linux] [GOARCH:amd64] ! go test -overlay=overlay.json -vet=printf,shift ./shift
 [GOOS:linux] [GOARCH:amd64] ! stderr 'too small for shift'
 [GOOS:linux] [GOARCH:amd64] stderr 'shift.go:9:39: fmt.Sprintf format %d has arg "x" of wrong type string'
 [GOOS:linux] [GOARCH:amd64] env GOARCH=$oldGOARCH
@@ -115,13 +124,13 @@ stderr 'extra.go:7:39: fmt.Sprintf format %s has arg 1 of wrong type int'
 # change to exit that preserves its types but not that fact
 # re-analyzes exit and c, yielding a diagnostic; restoring exit
 # analyzes nothing.
-go test -vet=lostcancel ./c
+go test -overlay=overlay.json -vet=lostcancel ./c
 cp exit_returns.go.txt exit/exit.go
-! go test -x -vet=lostcancel ./c
+! go test -x -overlay=overlay.json -vet=lostcancel ./c
 stderr 'c.go:10:2: the cancel function is not used on all paths \(possible context leak\)'
 stderr -count=2 'analysistool.* .*analysis\.cfg'
 cp exit.go.txt exit/exit.go
-go test -x -vet=lostcancel ./c
+go test -x -overlay=overlay.json -vet=lostcancel ./c
 ! stderr 'possible context leak'
 ! stderr 'analysistool.* .*analysis\.cfg'
 
@@ -144,6 +153,10 @@ go test -x -vet=lostcancel ./c
 #     another on the same package cached. (Counting the tool's
 #     executions observes only packages.)
 
+-- fmt_go.vet --
+enable importers internal/analysis/suite/vet.Suite[printf,unusedresult,shift]
+-- context_go.vet --
+enable importers internal/analysis/suite/vet.Suite[lostcancel]
 -- go.mod --
 module example.com/cache
 

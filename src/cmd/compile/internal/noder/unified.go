@@ -485,10 +485,11 @@ func DropUnusedImportedInsts(target *ir.Package) {
 // writes an export data package stub representing them,
 // and returns the result.
 func writePkgStub(m posMap, noders []*noder) string {
-	pkg, info, otherInfo, midwayOriginals := checkFiles(m, noders)
+	pkg, info, otherInfo, midwayOriginals, midwayDispatchers := checkFiles(m, noders)
 
 	pw := newPkgWriter(m, pkg, info, otherInfo)
 	pw.midwayOriginals = midwayOriginals
+	pw.midwayDispatchers = midwayDispatchers
 
 	pw.collectDecls(noders)
 

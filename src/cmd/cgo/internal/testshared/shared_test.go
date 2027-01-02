@@ -1107,7 +1107,10 @@ func TestGlobal(t *testing.T) {
 // Issue 26400.
 func TestTestInstalledShared(t *testing.T) {
 	globalSkip(t)
-	goCmd(t, "test", "-linkshared", "-test.short", "sync/atomic")
+	// -vet=off: under GOEXPERIMENT=vetfiles, go test builds its
+	// analysis tool from GOROOT source, which the cloned GOROOT
+	// lacks (see cloneGOROOTDeps). Likewise below.
+	goCmd(t, "test", "-vet=off", "-linkshared", "-test.short", "sync/atomic")
 }
 
 // Test generated pointer method with -linkshared.
@@ -1122,7 +1125,7 @@ func TestGeneratedMethod(t *testing.T) {
 func TestGeneratedHash(t *testing.T) {
 	globalSkip(t)
 	goCmd(t, "install", "-buildmode=shared", "-linkshared", "./issue30768/issue30768lib")
-	goCmd(t, "test", "-linkshared", "./issue30768")
+	goCmd(t, "test", "-vet=off", "-linkshared", "./issue30768")
 }
 
 // Test that packages can be added not in dependency order (here a depends on b, and a adds
@@ -1162,7 +1165,7 @@ func TestIssue47873(t *testing.T) {
 func TestIssue62277(t *testing.T) {
 	globalSkip(t)
 	goCmd(t, "install", "-buildmode=shared", "-linkshared", "./issue62277/p")
-	goCmd(t, "test", "-linkshared", "./issue62277")
+	goCmd(t, "test", "-vet=off", "-linkshared", "./issue62277")
 }
 
 // Test that we can build std in shared mode.

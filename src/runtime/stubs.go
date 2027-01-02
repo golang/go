@@ -107,7 +107,7 @@ func badsystemstack() {
 //go:noescape
 func memclrNoHeapPointers(ptr unsafe.Pointer, n uintptr)
 
-//go:linkname reflect_memclrNoHeapPointers reflect.memclrNoHeapPointers
+//go:linknamestd reflect_memclrNoHeapPointers reflect.memclrNoHeapPointers
 func reflect_memclrNoHeapPointers(ptr unsafe.Pointer, n uintptr) {
 	memclrNoHeapPointers(ptr, n)
 }
@@ -144,7 +144,7 @@ func reflect_memclrNoHeapPointers(ptr unsafe.Pointer, n uintptr) {
 //go:noescape
 func memmove(to, from unsafe.Pointer, n uintptr)
 
-//go:linkname reflect_memmove reflect.memmove
+//go:linknamestd reflect_memmove reflect.memmove
 func reflect_memmove(to, from unsafe.Pointer, n uintptr) {
 	memmove(to, from, n)
 }
@@ -325,6 +325,12 @@ func goexit(neverCallThisFunction)
 // Go supports or seems likely to ever support automatically enforce
 // data dependency ordering.
 func publicationBarrier()
+
+// vzeroupper emits a VZEROUPPER instruction on amd64. It is a compiler
+// intrinsic and must only be called when cpu.X86.HasAVX is true.
+//
+//go:nosplit
+func vzeroupper() {}
 
 //go:linknamestd asmcgocall
 //go:noescape

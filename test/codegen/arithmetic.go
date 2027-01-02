@@ -854,3 +854,29 @@ func mulneg17293822569102704640(a uint64) uint64 {
 	// ppc64x:"SLD [$]60" "NEG"
 	return a * 17293822569102704640
 }
+
+// Verify that associative constant-folding rules fold constants with
+// different 64-bit SSA types (e.g. Const64 <int64> from an inlined helper
+// converted to uint64, paired with Const64 <uint64>). See issue 80271.
+func mixedSubHelper(x uint64, z int64) uint64 { return (10 - x) - uint64(z) }
+func mixedXorHelper(x uint64, z int64) uint64 { return (x ^ 5) ^ uint64(z) }
+func mixedMulHelper(x uint64, z int64) uint64 { return (x * 7) * uint64(z) }
+
+func mixedTypeSubFold(x uint64) uint64 {
+	// amd64:"ADDQ [$]-7" -"ADDQ [$]-10"
+	// riscv64:"ADDI [$]-7" -"ADDI [$]-10"
+	return mixedSubHelper(x, 3)
+}
+
+func mixedTypeXorFold(x uint64) uint64 {
+	// amd64:"XORQ [$]6" -"XORQ [$]5" -"XORQ [$]3"
+	// riscv64:"XORI [$]6" -"XORI [$]5" -"XORI [$]3"
+	return mixedXorHelper(x, 3)
+}
+
+func mixedTypeMulFold(x uint64) uint64 {
+	// amd64:"IMUL3?Q [$]77" -"[$]7," -"[$]11,"
+	// arm64:"MOVD [$]77" -"MOVD [$]7," -"MOVD [$]11,"
+	// riscv64:"MOV [$]77" -"MOV [$]7," -"MOV [$]11,"
+	return mixedMulHelper(x, 11)
+}

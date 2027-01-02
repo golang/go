@@ -6,7 +6,10 @@
 
 package codegen
 
-import "runtime"
+import (
+	"runtime"
+	"unsafe"
+)
 
 // Check small copies are replaced with moves.
 
@@ -159,4 +162,14 @@ func ptrBothOffset() {
 func noMaskOnCopy(a []int, s string, x int) int {
 	// ppc64x:-"MOVD [$]-1" -"AND"
 	return a[x&^copy([]byte{}, s)]
+}
+
+func storeROConstAtMaxSplitOffset(p unsafe.Pointer) {
+	// amd64:"MOVQ [$]1, 2147483632\\(" "MOVQ [$]2, 2147483640\\(" -"MOVUPS"
+	*(*[2]uint64)(unsafe.Add(p, 1<<31-16)) = [2]uint64{1, 2}
+}
+
+func storeROConstOverflowOffset(p unsafe.Pointer) {
+	// amd64:"MOVUPS" -"MOVQ [$]2, -2147483648\\("
+	*(*[2]uint64)(unsafe.Add(p, 1<<31-8)) = [2]uint64{1, 2}
 }

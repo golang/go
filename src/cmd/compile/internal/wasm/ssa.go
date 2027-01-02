@@ -149,6 +149,7 @@ func Init(arch *ssagen.ArchInfo) {
 	arch.Ginsnop = ginsnop
 
 	arch.SSAMarkMoves = ssaMarkMoves
+	arch.SSAGenBlockStart = ssaGenBlockStart
 	arch.SSAGenValue = ssaGenValue
 	arch.SSAGenBlock = ssaGenBlock
 }
@@ -183,7 +184,27 @@ func ginsnop(pp *objw.Progs) *obj.Prog {
 func ssaMarkMoves(s *ssagen.State, b *ssa.Block) {
 }
 
+func ssaGenBlockStart(s *ssagen.State, b *ssa.Block) {
+	if ws := b.Func.WasmStructure; ws != nil && b == b.Func.Blocks[0] && len(ws.Prologue) > 0 {
+		genStructured(s, b, ws.Prologue)
+		// The prologue does not advance the PC, and it hides the first
+		// body instruction from genssa's inlined-entry check (issue 58300).
+		// Advance the PC with a NOP at the function's own position so PC 0
+		// does not take an inlined callee's position.
+		p := s.Prog(obj.ANOP)
+		p.Pos = s.FuncInfo().Text.Pos.WithNotStmt()
+	}
+}
+
 func ssaGenBlock(s *ssagen.State, b, next *ssa.Block) {
+	if ws := b.Func.WasmStructure; ws != nil {
+		genStructuredBlock(s, b, ws)
+		if s.OnWasmStackSkipped != 0 {
+			panic("wasm: bad stack")
+		}
+		return
+	}
+
 	switch b.Kind {
 	case block.BlockPlain, block.BlockDefer:
 		if next != b.Succs[0].Block() {
@@ -240,8 +261,18 @@ func ssaGenValue(s *ssagen.State, v *ssa.Value) {
 			// deferreturn calls using the address in
 			// _func.deferreturn. Hence, the call to
 			// deferreturn must itself be a resumption
-			// point so it gets a target PC.
-			s.Prog(wasm.ARESUMEPOINT)
+			// point so it gets a target PC. Under structured
+			// control flow, nothing jumps to it (a recovered
+			// panic runs a copy of the exit sequence instead),
+			// and a resume point cannot be inside a block.
+			// Emit a NOP so the call still gets its own
+			// non-zero PC for _func.deferreturn, which
+			// runtime.recovery requires.
+			if v.Block.Func.WasmStructure != nil {
+				s.Prog(obj.ANOP)
+			} else {
+				s.Prog(wasm.ARESUMEPOINT)
+			}
 		}
 		if v.Op == ssaop.OpWasmLoweredClosureCall {
 			getValue64(s, v.Args[1])
@@ -323,12 +354,26 @@ func ssaGenValue(s *ssagen.State, v *ssa.Value) {
 		setReg(s, v.Reg0()) // move result from wasm stack to register local
 
 	case ssaop.OpWasmI64Store8, ssaop.OpWasmI64Store16, ssaop.OpWasmI64Store32, ssaop.OpWasmI64Store, ssaop.OpWasmF32Store, ssaop.OpWasmF64Store:
+		if to, ok := stackAddr(s, v.Args[0], v.AuxInt); ok {
+			getReg(s, wasm.REG_SP)
+			getValue64(s, v.Args[1])
+			p := s.Prog(v.Op.Asm())
+			p.To = to
+			break
+		}
 		getValue32(s, v.Args[0])
 		getValue64(s, v.Args[1])
 		p := s.Prog(v.Op.Asm())
 		p.To = obj.Addr{Type: obj.TYPE_CONST, Offset: v.AuxInt}
 
 	case ssaop.OpWasmV128Store:
+		if to, ok := stackAddr(s, v.Args[0], v.AuxInt); ok {
+			getReg(s, wasm.REG_SP)
+			getValue128(s, v.Args[1])
+			p := s.Prog(v.Op.Asm())
+			p.To = to
+			break
+		}
 		getValue32(s, v.Args[0])
 		getValue128(s, v.Args[1])
 		p := s.Prog(v.Op.Asm())
@@ -444,6 +489,11 @@ func ssaGenValueOnStack(s *ssagen.State, v *ssa.Value, extend bool) {
 
 	case ssaop.OpWasmI64Load8U, ssaop.OpWasmI64Load8S, ssaop.OpWasmI64Load16U, ssaop.OpWasmI64Load16S,
 		ssaop.OpWasmI64Load32U, ssaop.OpWasmI64Load32S, ssaop.OpWasmI64Load, ssaop.OpWasmF32Load, ssaop.OpWasmF64Load, ssaop.OpWasmV128Load:
+		if from, ok := stackAddr(s, v.Args[0], v.AuxInt); ok {
+			p := s.Prog(v.Op.Asm())
+			p.From = from
+			break
+		}
 		getValue32(s, v.Args[0])
 		p := s.Prog(v.Op.Asm())
 		p.From = obj.Addr{Type: obj.TYPE_CONST, Offset: v.AuxInt}
@@ -549,6 +599,18 @@ func isAlready32(v *ssa.Value) bool {
 	default:
 		return false
 	}
+}
+
+// stackAddr returns the operand of a load or store at v+off and true,
+// or false if v is not an offset from SP whose generation was delayed.
+func stackAddr(s *ssagen.State, v *ssa.Value, off int64) (obj.Addr, bool) {
+	if !v.OnWasmStack || v.Op != ssaop.OpWasmLoweredAddr || v.Args[0].Op != ssaop.OpSP {
+		return obj.Addr{}, false
+	}
+	s.OnWasmStackSkipped--
+	a := obj.Addr{Type: obj.TYPE_MEM, Reg: wasm.REG_SP}
+	ssagen.AddAux2(&a, v, v.AuxInt+off)
+	return a, true
 }
 
 func getValue32(s *ssagen.State, v *ssa.Value) {

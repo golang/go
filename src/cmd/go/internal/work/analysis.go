@@ -77,9 +77,17 @@ package work
 // are linked into the tool.
 // Analyzers linked into the same tool are assumed not to interfere
 // with one another.
+//
+// Tool independence: likewise, the content of a pass file must not
+// depend on which other analyzers are linked into the tool, so that
+// "go test a b" followed by "go test a" is a cache hit even if the
+// set of analyzers changed and a new tool was built.
+// test_vetfiles_toolindep.txt checks this.
+// (The cost of this design is the need to open many small files.)
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -87,11 +95,13 @@ import (
 	"fmt"
 	"internal/analysis/gotestchecker/protocol"
 	"maps"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
+	"sync/atomic"
 
 	"cmd/go/internal/cache"
 	"cmd/go/internal/cfg"
@@ -131,11 +141,17 @@ func analysisResultOf(a *Action) *analysisResult {
 
 // analysisState is the per-Builder state of analysis in go test.
 type analysisState struct {
-	actions    []*Action                        // all actions of Mode "analysisvet"
-	roots      []*Action                        // analysisvet actions of root packages, in order of request
-	rootConfig map[*Action]*load.AnalysisConfig // root analysisvet action -> references that apply to its package
-	tool       *Action                          // link action for the tool
-	meta       *Action                          // analysismeta action
+	actions  []*Action                  // all actions of Mode "analysisvet"
+	roots    []*Action                  // analysisvet actions of root packages, in order of request
+	rootRefs map[*Action][]*load.VetRef // root analysisvet action -> references that apply to its package (see [load.AnalyzersFor])
+	tool     *Action                    // link action for the tool
+	meta     *Action                    // analysismeta action
+
+	// refs is the union of rootRefs, in order of first appearance.
+	refs    []*load.VetRef
+	refSeen map[*load.VetRef]bool
+
+	only []string // list of subset of Analyzer.Names to run, from -vet flag; nil => run all
 
 	// toolPath is the executable of the tool. toolID identifies
 	// the executable for caching its metadata ("" if not cacheable).
@@ -144,16 +160,21 @@ type analysisState struct {
 	// plan is set by the analysismeta action, before any
 	// analysisvet action runs, if the metadata is available.
 	plan *analysisPlan
+
+	// cached counts the analysisvet actions all of whose results
+	// were found in the cache, so that the tool did not run.
+	cached atomic.Int64
 }
 
 // An analysisPlan holds the metadata of the analysis tool's analyzers
 // (by index) and the plan derived from it.
 type analysisPlan struct {
-	analyzers []analyzerInfo                        // index -> analyzer
-	driverID  cache.ActionID                        // dependency identity of the driver package
-	need      map[*Action][]int                     // analysisvet action -> sorted indexes of needed pass files
-	reported  map[*Action]map[int]*reportedAnalyzer // root analysisvet action -> index -> analyzer whose diagnostics are reported
-	refErrs   map[*Action][]string                  // root analysisvet action -> errors in its references
+	analyzers []analyzerInfo                   // index -> analyzer
+	driverID  cache.ActionID                   // dependency identity of the driver package
+	need      map[*Action][]int                // analysisvet action -> sorted analyzer indexes of needed pass files
+	reported  map[*Action]map[int]*load.VetRef // root analysisvet action -> index of analyzer whose diagnostics are reported -> most specific reference that enabled it
+
+	vetNamesFailed bool // some -vet name was not an enabled Analyzer.Name (error reported by analysismeta action)
 }
 
 // An analyzerInfo holds the metadata of one of the analysis tool's
@@ -164,18 +185,10 @@ type analyzerInfo struct {
 	id                 cache.ActionID // identity
 }
 
-// A reportedAnalyzer describes an analyzer whose diagnostics are
-// reported for a root package. (The pass of that analyzer on that
-// package is a reported pass.)
-type reportedAnalyzer struct {
-	name string // "pkg.Var" or "pkg.Var[Name]"
-
-	// TODO(adonovan): more to come
-}
-
 // AnalysisVetAction returns an action that reports the diagnostics of
-// the analyzers enabled for package p by the specified configuration,
-// which must be non-nil. The action depends on the analysis of p,
+// the analyzers enabled for package p by the specified references
+// (see [load.AnalyzersFor]), at least one of which must be positive.
+// The action depends on the analysis of p,
 // which in turn depends on the analysis of each of p's dependencies,
 // which computes the facts needed by p's analyzers.
 // The tool must be supplied later by SetAnalysisTool.
@@ -185,19 +198,28 @@ type reportedAnalyzer struct {
 // package (e.g. a package without test files is itself the root, not
 // a test variant of it), and its diagnostics must not cause the
 // analysis of its importers to fail.
-func (b *Builder) AnalysisVetAction(s *modload.Loader, p *load.Package, config *load.AnalysisConfig) *Action {
-	if config == nil {
-		panic("nil config")
+func (b *Builder) AnalysisVetAction(s *modload.Loader, p *load.Package, refs []*load.VetRef) *Action {
+	if len(refs) == 0 {
+		panic("no references")
 	}
 	a := b.analysisVetAction(s, p)
 	st := &b.analysis
-	if _, ok := st.rootConfig[a]; !ok { // first request to vet p
+	if _, ok := st.rootRefs[a]; !ok { // first request to vet p
 		st.roots = append(st.roots, a)
-		if st.rootConfig == nil {
-			st.rootConfig = make(map[*Action]*load.AnalysisConfig)
+		if st.rootRefs == nil {
+			st.rootRefs = make(map[*Action][]*load.VetRef)
 		}
 	}
-	st.rootConfig[a] = config // (makes p a root package)
+	st.rootRefs[a] = refs // (makes p a root package)
+	for _, ref := range refs {
+		if !st.refSeen[ref] {
+			if st.refSeen == nil {
+				st.refSeen = make(map[*load.VetRef]bool)
+			}
+			st.refSeen[ref] = true
+			st.refs = append(st.refs, ref)
+		}
+	}
 	return &Action{
 		Mode:       "analysisreport",
 		Package:    p,
@@ -240,12 +262,15 @@ func (b *Builder) analysisVetAction(s *modload.Loader, p *load.Package) *Action 
 	})
 }
 
-// SetAnalysisTool records the link action of the analysis tool. It
-// creates the analysismeta action, which depends on the link action,
-// and makes every analysis action depend on it.
-func (b *Builder) SetAnalysisTool(link *Action) {
+// SetAnalysisTool records the link action of the analysis tool and
+// the analyzer names selected by an explicit -vet flag, if any (see
+// analysisState.only). It creates the analysismeta action, which
+// depends on the link action, and makes every analysis action depend
+// on it.
+func (b *Builder) SetAnalysisTool(link *Action, only []string) {
 	st := &b.analysis
 	st.tool = link
+	st.only = only
 	b.setAnalysisMeta(&Action{
 		Mode:   "analysismeta",
 		Deps:   []*Action{link},
@@ -286,9 +311,31 @@ func (b *Builder) prioritizeAnalysisTool(all []*Action) {
 // HasAnalysisActions reports whether any analysis actions were created.
 func (b *Builder) HasAnalysisActions() bool { return len(b.analysis.actions) > 0 }
 
+// AnalysisRefs returns the references that apply to some root package
+// (see AnalysisVetAction), in order of first appearance.
+func (b *Builder) AnalysisRefs() []*load.VetRef { return b.analysis.refs }
+
+// AnalysisMetaAction returns the analysismeta action created by
+// SetAnalysisTool, or nil if there is none.
+func (b *Builder) AnalysisMetaAction() *Action { return b.analysis.meta }
+
 // analysisMeta is the actor for the analysismeta action.
-// It runs the tool's metadata query and plans the analysis.
-func (b *Builder) analysisMeta(ctx context.Context, a *Action) error {
+// It runs the tool's metadata query, plans the analysis,
+// and reports reference problems.
+func (b *Builder) analysisMeta(ctx context.Context, a *Action) (err error) {
+	// Report references' problems, in order, once planning ends.
+	defer func() {
+		var buf bytes.Buffer
+		for _, ref := range b.analysis.refs {
+			for _, msg := range ref.Problems {
+				fmt.Fprintf(&buf, "%s: %s %s: %s\n", ref.Position(), ref.Decl.Verb(), ref.Decl.Ref(), msg)
+			}
+		}
+		if buf.Len() > 0 {
+			err = cmp.Or(err, b.Shell(a).reportCmd("analysis references", "", buf.Bytes(), errors.New("analysis references dropped")))
+		}
+	}()
+
 	st := &b.analysis
 	st.toolPath = st.tool.BuiltTarget()
 	st.toolID = st.tool.buildID
@@ -301,8 +348,7 @@ func (b *Builder) analysisMeta(ctx context.Context, a *Action) error {
 		return fmt.Errorf("decoding analysis tool metadata: %v", err)
 	}
 	driverID, ids := b.analyzerIDs(md)
-	b.planAnalysis(md, driverID, ids)
-	return nil
+	return b.planAnalysis(md, driverID, ids)
 }
 
 // analysisMetadata returns the result of the tool's metadata query,
@@ -502,8 +548,9 @@ func addActionID(sum *cache.ActionID, id cache.ActionID) {
 // the analyzers reported for each root package and the set of pass
 // files needed from each analysisvet action. It sets st.plan.
 // driverID and ids are the identities of the driver package and of each
-// analyzer (see analyzerIDs).
-func (b *Builder) planAnalysis(md *protocol.Metadata, driverID cache.ActionID, ids []cache.ActionID) {
+// analyzer (see [Builder.analyzerIDs]). It returns an error if some
+// name selected by the -vet flag is not that of an enabled analyzer.
+func (b *Builder) planAnalysis(md *protocol.Metadata, driverID cache.ActionID, ids []cache.ActionID) (vetNamesErr error) {
 	st := &b.analysis
 
 	// Index the metadata. Analyzers are identified by their index
@@ -512,8 +559,7 @@ func (b *Builder) planAnalysis(md *protocol.Metadata, driverID cache.ActionID, i
 	plan := &analysisPlan{
 		analyzers: make([]analyzerInfo, len(md.Analyzers)),
 		driverID:  driverID,
-		reported:  make(map[*Action]map[int]*reportedAnalyzer),
-		refErrs:   make(map[*Action][]string),
+		reported:  make(map[*Action]map[int]*load.VetRef),
 	}
 	for i, an := range md.Analyzers {
 		set := map[int]bool{i: true}
@@ -541,10 +587,52 @@ func (b *Builder) planAnalysis(md *protocol.Metadata, driverID cache.ActionID, i
 		return slices.Sorted(maps.Keys(set))
 	}
 
-	// Expand suites, apply selectors and negations, and compute
-	// the analyzers reported for each root package.
+	// Validate each reference against the metadata, once, recording
+	// its problems, and expand it to the members it selects.
+	members := make(map[*load.VetRef][]*protocol.Member)
+	for _, ref := range st.refs {
+		if !ref.ByName() {
+			members[ref] = resolveMembers(md, ref)
+		}
+	}
+
+	// Apply selectors and negations, and compute the analyzers
+	// reported for each root package. Record the names of the
+	// analyzers enabled for some root package, after negations: a
+	// -vet name cannot override a go.vet file's disable.
+	enabledNames := make(map[string]bool)
 	for _, a := range st.roots {
-		plan.reported[a], plan.refErrs[a] = resolveAnalyzers(md, st.rootConfig[a])
+		enabled := resolveAnalyzers(md, st.rootRefs[a], members)
+		for h := range enabled {
+			enabledNames[md.Analyzers[h].Name] = true
+		}
+		// With an explicit -vet flag, only the enabled
+		// analyzers it names run.
+		if st.only != nil {
+			maps.DeleteFunc(enabled, func(h int, _ *load.VetRef) bool {
+				return !slices.Contains(st.only, md.Analyzers[h].Name)
+			})
+		}
+		plan.reported[a] = enabled
+	}
+
+	// Each -vet name must be that of an enabled analyzer.
+	var badNames []string
+	for _, name := range st.only {
+		if !enabledNames[name] {
+			badNames = append(badNames, name)
+		}
+	}
+	if badNames != nil {
+		// TODO(adonovan): disambiguate a -vet name that a go.vet file
+		// disables from one that no go.vet file enables, e.g.:
+		//  -vet: analyzer printf is disabled by a/go.vet:3:1; -vet cannot override go.vet files
+		//  -vet: analyzer unreachable is not enabled by any go.vet file for these packages
+		//  -vet: unknown analyzer: prnitf
+		// To avoid duplicating the negation rules (again), have
+		// resolveAnalyzers return the "deciding" reference, +ve or -ve.
+		vetNamesErr = fmt.Errorf("-vet: not the name of any enabled analyzer: %s", strings.Join(badNames, ", "))
+		plan.vetNamesFailed = true
 	}
 
 	// Compute the pass files needed from each analysisvet action:
@@ -606,102 +694,111 @@ func (b *Builder) planAnalysis(md *protocol.Metadata, driverID cache.ActionID, i
 		plan.need[a] = slices.Sorted(maps.Keys(set))
 	}
 	st.plan = plan
+	return vetNamesErr
 }
 
 // resolveAnalyzers performs the dynamic stage of resolution for one
-// root package, whose references are described by config. Using
-// the tool's metadata, it expands suites, applies selectors, and
-// applies negations by Analyzer.Name. It returns the analyzers whose diagnostics are reported, by index, and
-// errors in the references.
-//
-// Validation is per reference: an invalid reference (or member) is
-// reported and dropped; the others still run.
-func resolveAnalyzers(md *protocol.Metadata, config *load.AnalysisConfig) (map[int]*reportedAnalyzer, []string) {
-	var errs []string
-	errorf := func(annot *load.AnalysisRef, format string, args ...any) {
-		errs = append(errs, annot.Errorf(format, args...).Error())
-	}
-
-	// members returns the valid members selected by reference
-	// annot, with their indexes and display names, reporting any
-	// errors.
-	type member struct {
-		index int
-		name  string
-	}
-	members := func(annot *load.AnalysisRef) []member {
-		v := md.Var(annot.Var.String())
-		if v == nil {
-			return nil // not linked (error reported statically)
-		}
-		if v.Error != "" {
-			errorf(annot, "%s", v.Error)
-			return nil
-		}
-		if v.IsSuite != annot.IsSuite() {
-			if !v.IsSuite {
-				errorf(annot, "%s is an analyzer, not a suite (remove the brackets)", annot.Var)
-			} else {
-				errorf(annot, "%[1]s is a suite (use %[1]s[*] or select members by name)", annot.Var)
-			}
-			return nil
-		}
-		var res []member
-		addMember := func(m *protocol.Member) {
-			name := annot.Var.String()
-			if v.IsSuite {
-				name += "[" + m.Name + "]"
-			}
-			if m.Analyzer < 0 {
-				msg := m.Error
-				if v.IsSuite {
-					msg = fmt.Sprintf("member %s: %s", m.Name, msg)
-				}
-				errorf(annot, "%s", msg)
-				return
-			}
-			res = append(res, member{m.Analyzer, name})
-		}
-		if !annot.IsSuite() || annot.AllMembers() {
-			for _, m := range v.Members {
-				addMember(m)
-			}
-		} else {
-			for _, name := range annot.Members {
-				i := slices.IndexFunc(v.Members, func(m *protocol.Member) bool {
-					return m.Name == name
-				})
-				if i < 0 {
-					errorf(annot, "suite %s has no member named %s", annot.Var.String(), name)
-					continue
-				}
-				addMember(v.Members[i])
-			}
-		}
-		return res
-	}
-
+// root package, whose references (see load.AnalyzersFor) are refs: it
+// enables the members of each positive reference, as computed by
+// [resolveMembers], and applies negations by pointer (index), or, for a
+// disable by name, by Analyzer.Name. It returns the enabled
+// analyzers, by index, each with the most specific reference that
+// enabled it. (The caller applies the -vet flag's selection; see
+// analysisState.only.)
+func resolveAnalyzers(md *protocol.Metadata, refs []*load.VetRef, members map[*load.VetRef][]*protocol.Member) map[int]*load.VetRef {
 	// Enable the members of each positive reference. The first
 	// (most specific) enabling reference of each analyzer wins.
-	enabled := make(map[int]*reportedAnalyzer)
-	for _, annot := range config.Positive {
-		for _, m := range members(annot) {
-			if _, ok := enabled[m.index]; !ok {
-				enabled[m.index] = &reportedAnalyzer{name: m.name}
+	enabled := make(map[int]*load.VetRef)
+	for _, ref := range refs {
+		if !ref.Decl.Enable {
+			continue
+		}
+		for _, m := range members[ref] {
+			if _, ok := enabled[m.Analyzer]; !ok {
+				enabled[m.Analyzer] = ref
 			}
 		}
 	}
 
-	// Apply negations: a negation by name disables every enabled
-	// analyzer of that name.
-	for _, annot := range config.Negative {
-		for h := range enabled {
-			if md.Analyzers[h].Name == annot.Name {
-				delete(enabled, h)
+	// Apply negations by pointer: a negation of any reference to
+	// an analyzer disables it, however it was enabled. A disable by
+	// name disables every enabled analyzer of that name.
+	// (This must be a separate pass after all the positive
+	// references, since a negation prevails over all of them.)
+	for _, ref := range refs {
+		if ref.Decl.Enable {
+			continue
+		}
+		if ref.ByName() {
+			for h := range enabled {
+				if md.Analyzers[h].Name == ref.Decl.Name {
+					delete(enabled, h)
+				}
 			}
+			continue
+		}
+		for _, m := range members[ref] {
+			delete(enabled, m.Analyzer)
 		}
 	}
-	return enabled, errs
+	return enabled
+}
+
+// resolveMembers returns the valid members selected by the reference
+// (each with its index in md.Analyzers), recording its problems (see
+// load.VetRef.Problems). Validation is per reference: an invalid
+// reference (or member) is dropped; the others still run. A reference
+// whose variable is not linked selects nothing (its problem was
+// recorded statically).
+func resolveMembers(md *protocol.Metadata, ref *load.VetRef) []*protocol.Member {
+	problem := func(format string, args ...any) {
+		ref.Problems = append(ref.Problems, fmt.Sprintf(format, args...))
+	}
+	v := md.Var(ref.Decl.Var.String())
+	if v == nil {
+		return nil // not linked (problem recorded statically)
+	}
+	if v.Error != "" {
+		problem("%s", v.Error)
+		return nil
+	}
+	if v.IsSuite != ref.IsSuite() {
+		if !v.IsSuite {
+			problem("%s is an analyzer, not a suite (remove the brackets)", ref.Decl.Var)
+		} else {
+			problem("%[1]s is a suite (use %[1]s[*] or select members by name)", ref.Decl.Var)
+		}
+		return nil
+	}
+	var res []*protocol.Member
+	addMember := func(m *protocol.Member) {
+		if m.Analyzer < 0 {
+			if v.IsSuite {
+				problem("member %s: %s", m.Name, m.Error)
+			} else {
+				problem("%s", m.Error)
+			}
+			return
+		}
+		res = append(res, m)
+	}
+	if !ref.IsSuite() || ref.AllMembers() {
+		for _, m := range v.Members {
+			addMember(m)
+		}
+	} else {
+		for _, name := range ref.Decl.Members {
+			i := slices.IndexFunc(v.Members, func(m *protocol.Member) bool {
+				return m.Name == name
+			})
+			if i < 0 {
+				problem("suite %s has no member named %s", ref.Decl.Var, name)
+				continue
+			}
+			addMember(v.Members[i])
+		}
+	}
+	return res
 }
 
 // analysisVet is the actor for an analysisvet action.
@@ -731,7 +828,7 @@ func (b *Builder) analysisVet(ctx context.Context, a *Action) error {
 		// Without the tool's metadata, the analysis cannot be
 		// planned, so show a placeholder command for each root
 		// package.
-		if _, ok := st.rootConfig[a]; ok {
+		if _, ok := st.rootRefs[a]; ok {
 			b.Shell(a).ShowCmd("", "%s %s # analyzers determined by -describe", st.toolPath, a.Objdir+"analysis.cfg")
 		}
 		return nil
@@ -759,26 +856,14 @@ func (b *Builder) analysisVet(ctx context.Context, a *Action) error {
 		_, ok := plan.reported[a][index]
 		return ok
 	}
-	vcfg0, vetDir := buildVetConfig(a)
+	vcfg, vetDir := buildVetConfig(a)
 
 	// The vet config names files generated in vetDir (those generated
-	// by cgo) relative to it, since cmd/vet runs there (see trimObjdir).
-	// The tool runs in the package directory, so make them absolute.
-	absFiles := func(files []string) []string {
-		res := make([]string, len(files))
-		for i, file := range files {
-			if !filepath.IsAbs(file) {
-				file = vetDir + file
-			}
-			res[i] = file
-		}
-		return res
-	}
-	var (
-		goFiles      = absFiles(vcfg0.GoFiles)
-		nonGoFiles   = absFiles(vcfg0.NonGoFiles)
-		ignoredFiles = absFiles(vcfg0.IgnoredFiles)
-	)
+	// by cgo) relative to it (see trimObjdir). The tool, like cmd/vet,
+	// runs in vetDir and is given those names, since it records the
+	// names of the files it parses in its outputs (e.g. the export
+	// data), which must not vary from run to run (go.dev/issue/82758).
+	extraInputs := mkAbsFiles(a.Package.Dir, a.Package.CgoFiles) // original cgo files, read by cgocall
 
 	// Compute a key for the package's inputs. (We don't use the
 	// compile action ID, which depends on incidental details of the
@@ -788,10 +873,10 @@ func (b *Builder) analysisVet(ctx context.Context, a *Action) error {
 	// cutoff when a dependency changes but its API does not.
 	pkgID := func() cache.ActionID {
 		h := cache.NewHash("analysis pkg " + a.Package.ImportPath)
-		fmt.Fprintf(h, "id %q\nimportpath %q\ngoversion %q\n", vcfg0.ID, vcfg0.ImportPath, vcfg0.GoVersion)
+		fmt.Fprintf(h, "id %q\nimportpath %q\ngoversion %q\n", vcfg.ID, vcfg.ImportPath, vcfg.GoVersion)
 		// The target configuration.
 		fmt.Fprintf(h, "goos %q\ngoarch %q\ntags %q\ntooltags %q\n", cfg.Goos, cfg.Goarch, cfg.BuildContext.BuildTags, cfg.BuildContext.ToolTags)
-		if m := vcfg0.Module; m != nil {
+		if m := vcfg.Module; m != nil {
 			fmt.Fprintf(h, "module %q %q %q\n", m.Path, m.Version, m.GoVersion)
 		}
 		// Files are identified by name and content. The name
@@ -800,9 +885,13 @@ func (b *Builder) analysisVet(ctx context.Context, a *Action) error {
 		// for files generated (by cgo or -cover) in the work
 		// directory, whose name varies from run to run, and which
 		// are identified by base name.
-		fmt.Fprintf(h, "dir %q\n", vcfg0.Dir)
-		for _, files := range [][]string{goFiles, nonGoFiles, ignoredFiles} {
+		fmt.Fprintf(h, "dir %q\n", vcfg.Dir)
+		for _, files := range [][]string{vcfg.GoFiles, vcfg.NonGoFiles, vcfg.IgnoredFiles, extraInputs} {
 			for _, file := range files {
+				// The go command itself needs absolute names.
+				if !filepath.IsAbs(file) {
+					file = vetDir + file // generated by cgo (see trimObjdir)
+				}
 				name := file
 				if str.HasFilePathPrefix(file, b.WorkDir) {
 					name = filepath.Base(file)
@@ -819,8 +908,8 @@ func (b *Builder) analysisVet(ctx context.Context, a *Action) error {
 		for _, a1 := range deps {
 			depPaths[a1.Package.ImportPath] = true
 		}
-		for _, k := range slices.Sorted(maps.Keys(vcfg0.ImportMap)) {
-			if v := vcfg0.ImportMap[k]; depPaths[v] {
+		for _, k := range slices.Sorted(maps.Keys(vcfg.ImportMap)) {
+			if v := vcfg.ImportMap[k]; depPaths[v] {
 				fmt.Fprintf(h, "importmap %q %q\n", k, v)
 			}
 		}
@@ -843,7 +932,7 @@ func (b *Builder) analysisVet(ctx context.Context, a *Action) error {
 	}()
 	passKey := func(index int) cache.ActionID {
 		h := cache.NewHash("analysis pass " + a.Package.ImportPath)
-		fmt.Fprintf(h, "pkg %x\nanalyzer %x\nreport %t\n", pkgID, plan.analyzers[index].id, reported(index))
+		fmt.Fprintf(h, "pkg %x\nanalyzer %x\nreport %t\nhermetic %t\n", pkgID, plan.analyzers[index].id, reported(index), cfg.DebugVetHermetic)
 		for _, h2 := range plan.analyzers[index].reqClosure {
 			if plan.analyzers[h2].Facts {
 				for _, a1 := range deps {
@@ -884,20 +973,22 @@ func (b *Builder) analysisVet(ctx context.Context, a *Action) error {
 	// Run the tool, if necessary.
 	if len(missing) > 0 || needTypes {
 		areq := &protocol.AnalyzeRequest{
-			ID:           vcfg0.ID,
-			ImportPath:   vcfg0.ImportPath,
-			Dir:          vcfg0.Dir,
-			GoFiles:      goFiles,
-			NonGoFiles:   nonGoFiles,
-			IgnoredFiles: ignoredFiles,
-			ImportMap:    vcfg0.ImportMap,
-			GoVersion:    vcfg0.GoVersion,
+			ID:           vcfg.ID,
+			ImportPath:   vcfg.ImportPath,
+			Dir:          vcfg.Dir,
+			GoFiles:      vcfg.GoFiles,
+			NonGoFiles:   vcfg.NonGoFiles,
+			IgnoredFiles: vcfg.IgnoredFiles,
+			ExtraInputs:  extraInputs,
+			ImportMap:    vcfg.ImportMap,
+			GoVersion:    vcfg.GoVersion,
 			GOARCH:       cfg.Goarch,
-			Module:       protocolModule(vcfg0.Module),
+			Module:       protocolModule(vcfg.Module),
 			TypeImports:  make(map[string]string),
 			Facts:        make(map[int]map[string]string),
 			Outputs:      make(map[int]string),
 			Report:       []int{},
+			Hermetic:     cfg.DebugVetHermetic,
 		}
 		for _, a1 := range deps {
 			areq.TypeImports[a1.Package.ImportPath] = analysisResultOf(a1).types.file
@@ -905,6 +996,10 @@ func (b *Builder) analysisVet(ctx context.Context, a *Action) error {
 		if needTypes {
 			areq.TypeExport = a.Objdir + "types"
 			areq.TypeErrors = a.Objdir + "typeerrors"
+		}
+		if cfg.DebugVetProfile != "" {
+			// Profile is not an input to any cache key.
+			areq.Profile = filepath.Join(cfg.DebugVetProfile, url.PathEscape(vcfg.ID))
 		}
 		for i, index := range missing {
 			areq.Outputs[index] = fmt.Sprintf("%spass%d", a.Objdir, i)
@@ -938,7 +1033,10 @@ func (b *Builder) analysisVet(ctx context.Context, a *Action) error {
 			return err
 		}
 		p := a.Package
-		if err := sh.run(p.Dir, p.ImportPath, b.cCompilerEnv(), cfg.BuildToolexec, st.toolPath, a.Objdir+"analysis.cfg"); err != nil {
+		// Run the tool in vetDir (see above), but report its
+		// output, as usual, relative to the package directory.
+		out, err := sh.runOut(vetDir, b.cCompilerEnv(), cfg.BuildToolexec, st.toolPath, a.Objdir+"analysis.cfg")
+		if err := sh.reportCmd(p.ImportPath, p.Dir, out, err); err != nil {
 			return err
 		}
 
@@ -961,7 +1059,7 @@ func (b *Builder) analysisVet(ctx context.Context, a *Action) error {
 				return err
 			}
 			if err := json.Unmarshal(data, &res.typeErrs); err != nil {
-				return fmt.Errorf("decoding type errors of %s: %v", vcfg0.ID, err)
+				return fmt.Errorf("decoding type errors of %s: %v", vcfg.ID, err)
 			}
 			if err := cache.PutBytes(c, typeErrsKey, data); err != nil {
 				return err
@@ -971,6 +1069,8 @@ func (b *Builder) analysisVet(ctx context.Context, a *Action) error {
 				return err
 			}
 		}
+
+		// Record and cache this package's newly computed pass files.
 		for _, index := range missing {
 			out, err := put(passKey(index), areq.Outputs[index])
 			if err != nil {
@@ -981,14 +1081,16 @@ func (b *Builder) analysisVet(ctx context.Context, a *Action) error {
 			}
 			res.passes[index] = out
 		}
+	} else {
+		// Every result was found in the cache, so the tool did
+		// not run (and, under -debug-vetprofile, was not profiled).
+		b.analysis.cached.Add(1)
 	}
 	a.Provider = res
 
-	// Report the type errors of this package and the failures of
-	// analyzers on it, whether computed or cached. Each is
-	// reported once, here; the passes skipped because of it (here
-	// and in importers) are not.
-	var buf bytes.Buffer
+	// Report package's type errors and analysis failures.
+	// Downstream passes will be silently skipped.
+	var buf bytes.Buffer // "" => success
 	for _, msg := range res.typeErrs {
 		fmt.Fprintf(&buf, "%s\n", msg)
 	}
@@ -1009,38 +1111,41 @@ func (b *Builder) analysisReport(ctx context.Context, r *Action) error {
 	if a.Actor == nil || a.Deps[0].Failed != nil {
 		return nil // built-in package, or build failed (reported elsewhere)
 	}
+	// A package some of whose references have problems fails,
+	// without an error of its own: the problems are reported once,
+	// by the analysismeta action. (A failure below takes precedence.)
+	if slices.ContainsFunc(b.analysis.rootRefs[a], func(ref *load.VetRef) bool { return len(ref.Problems) > 0 }) {
+		r.Failed = b.analysis.meta
+	}
 	plan := b.analysis.plan
 	if plan == nil {
 		return nil // tool or metadata query failed (reported elsewhere)
+	}
+	if plan.vetNamesFailed {
+		// The -vet flag selected an unknown analyzer
+		// (reported by the analysismeta action).
+		r.Failed = b.analysis.meta
 	}
 	reported := plan.reported[a]
 
 	var buf bytes.Buffer
 	incomplete := false // some reported analyzer failed or was skipped
 
-	// Report errors in the references.
-	for _, msg := range plan.refErrs[a] {
-		fmt.Fprintf(&buf, "%s\n", msg)
-	}
-
 	// Report the diagnostics of the reported analyzers,
-	// ordered by name. (Type errors and failures are
+	// in analyzer order. (Type errors and failures are
 	// reported by the analysisvet action of the
 	// package in which they occur.)
-	indexes := slices.SortedFunc(maps.Keys(reported), func(x, y int) int {
-		return strings.Compare(reported[x].name, reported[y].name)
-	})
+	indexes := slices.Sorted(maps.Keys(reported))
 	res := analysisResultOf(a)
 	if res == nil {
 		// Analysis of the package failed (reported elsewhere).
 		incomplete = len(indexes) > 0
 	} else {
 		for _, index := range indexes {
-			en := reported[index]
 			out, ok := res.passes[index]
 			if !ok {
 				// Every reported analyzer is in plan.need[a].
-				return fmt.Errorf("internal error: no pass file for analyzer %s", en.name)
+				return fmt.Errorf("internal error: no pass file for analyzer %s", plan.analyzers[index].Name)
 			}
 			pf, err := protocol.ReadPass(out.file)
 			if err != nil {
@@ -1049,8 +1154,25 @@ func (b *Builder) analysisReport(ctx context.Context, r *Action) error {
 			if pf.Failure != nil || pf.Skipped {
 				incomplete = true
 			}
-			for _, d := range pf.Diagnostics {
-				fmt.Fprintf(&buf, "%s: %s\n", d.Posn, d.Message)
+			if len(pf.Diagnostics) > 0 {
+				for _, d := range pf.Diagnostics {
+					fmt.Fprintf(&buf, "%s: %s\n", d.Posn, d.Message)
+				}
+				// Report the provenance (enabling reference),
+				// except for analyzers in the core vet suite.
+				if ref := reported[index]; !ref.InVetSuite() {
+					an := plan.analyzers[index].Analyzer
+					fmt.Fprintf(&buf, "%s: \tfrom analyzer %q", ref.Position(), an.Name)
+					// Show the symbol name only if it's accessible.
+					if ref.VisibleFrom(a.Package) {
+						if ref.IsSuite() {
+							fmt.Fprintf(&buf, " (%s[%s])", ref.Decl.Var, an.Name)
+						} else {
+							fmt.Fprintf(&buf, " (%s)", ref.Decl.Var)
+						}
+					}
+					buf.WriteString(", enabled here\n")
+				}
 			}
 		}
 	}

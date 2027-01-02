@@ -1255,10 +1255,25 @@ func sliceElem(x *operand) (Type, *typeError) {
 // or if the type is infinitely-sized due to a cycle for which the type has not
 // yet been checked.
 func (check *Checker) hasVarSize(t Type) bool {
-	// Note: We could use Underlying here, but passing through the RHS may yield
-	// better error messages and allows us to stash the result on each traversed
-	// Named type.
-	switch t := Unalias(t).(type) {
+	assert(t != nil)
+
+	// We must traverse Alias and Named types step by step via their RHS rather
+	// than using Unalias or Underlying, since we may encounter incomplete types
+	// still on check.objPath. This also yields better cycle error messages and
+	// allows us to stash the result on each traversed Named type.
+	switch t := t.(type) {
+	case *Alias:
+		if i, ok := check.objPathIdx[t.obj]; ok {
+			cycle := check.objPath[i:]
+			check.cycleError(cycle, true)
+			return true
+		}
+
+		check.push(t.obj)
+		defer check.pop()
+
+		return check.hasVarSize(t.fromRHS)
+
 	case *Named:
 		if t.stateHas(hasVarSize) {
 			return t.varSize

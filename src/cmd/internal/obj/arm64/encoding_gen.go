@@ -2152,7 +2152,10 @@ func encodeZk5103Rd(v uint32) (uint32, bool) {
 // bit range mappings:
 // Pv: [10:13)
 func encodePv1013(v uint32) (uint32, bool) {
-	return v << 10, true
+	if v <= 7 {
+		return v << 10, true
+	}
+	return 0, false
 }
 
 // encodePv1014 is the implementation of the following encoding logic:

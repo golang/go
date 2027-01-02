@@ -6,6 +6,7 @@ package netip_test
 
 import (
 	"bytes"
+	"encoding"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -432,6 +433,27 @@ func TestAddrMarshalUnmarshalBinary(t *testing.T) {
 		var ip2 Addr
 		if err := ip2.UnmarshalBinary(bytes.Repeat([]byte{1}, n)); err == nil {
 			t.Fatalf("unmarshaled from unexpected IP length %d", n)
+		}
+	}
+}
+
+// Issue 84262: the zero values marshal to an empty, non-nil slice.
+func TestMarshalTextZeroNotNil(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		m    encoding.TextMarshaler
+	}{
+		{"Addr", Addr{}},
+		{"AddrPort", AddrPort{}},
+		{"Prefix", Prefix{}},
+	} {
+		b, err := tt.m.MarshalText()
+		if err != nil {
+			t.Errorf("%s{}.MarshalText() error: %v", tt.name, err)
+			continue
+		}
+		if b == nil || len(b) != 0 {
+			t.Errorf("%s{}.MarshalText() = %#v; want []byte{}", tt.name, b)
 		}
 	}
 }

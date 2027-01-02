@@ -131,10 +131,13 @@ type Named struct {
 // instance holds information that is only necessary for instantiated named
 // types.
 type instance struct {
-	orig            *Named    // original, uninstantiated type
-	targs           *TypeList // type arguments
-	expandedMethods int       // number of expanded methods; expandedMethods <= len(orig.methods)
-	ctxt            *Context  // local Context; set to nil after full expansion
+	orig  *Named    // original, uninstantiated type
+	targs *TypeList // type arguments
+
+	// Named.mu guards fields below.
+	ctxt            *Context // local Context; set to nil after full expansion
+	expandedMethods int32    // number of expanded methods; expandedMethods <= len(orig.methods)
+	expanding       int32    // number of in-flight expandMethod calls (int32 keeps instance at 32 bytes on 64-bit)
 }
 
 // stateMask represents each state in the lifecycle of a named type.
@@ -449,27 +452,44 @@ func (t *Named) Method(i int) *Func {
 	assert(t.inst != nil) // only instances should have unexpanded methods
 	orig := t.inst.orig
 
+	if m := func() *Func {
+		t.mu.Lock()
+		defer t.mu.Unlock()
+		if t.methods == nil {
+			t.methods = make([]*Func, len(orig.methods))
+		}
+		if m := t.methods[i]; m != nil {
+			return m
+		}
+		// We still have methods to expand, so should still have a context.
+		assert(t.inst.ctxt != nil)
+		t.inst.expanding++
+		return nil
+	}(); m != nil {
+		return m
+	}
+
+	// Expand without holding t.mu; expandMethod might call methods which acquire t.mu.
+	// Avoid deadlocking in that case.
+	expanded := t.expandMethod(i)
+
 	t.mu.Lock()
 	defer t.mu.Unlock()
-
-	if len(t.methods) != len(orig.methods) {
-		assert(len(t.methods) == 0)
-		t.methods = make([]*Func, len(orig.methods))
-	}
-
+	// We might have raced; only the winner writes so we preserve canonical *Func
+	// identity, don't double-count expandedMethods, and don't race with lock-free
+	// reads once hasMethods is set.
 	if t.methods[i] == nil {
-		assert(t.inst.ctxt != nil) // we should still have a context remaining from the resolution phase
-		t.methods[i] = t.expandMethod(i)
+		t.methods[i] = expanded
 		t.inst.expandedMethods++
-
-		// Check if we've created all methods at this point. If we have, mark the
-		// type as having all of its methods.
-		if t.inst.expandedMethods == len(orig.methods) {
+		if int(t.inst.expandedMethods) == len(orig.methods) {
 			t.setState(hasMethods)
-			t.inst.ctxt = nil // no need for a context anymore
 		}
 	}
-
+	t.inst.expanding--
+	// Let the last one out nil t.inst.ctxt (since it won't be needed anymore).
+	if t.inst.expanding == 0 && t.stateHas(hasMethods) {
+		t.inst.ctxt = nil
+	}
 	return t.methods[i]
 }
 

@@ -180,7 +180,7 @@ func NumGoroutine() int {
 	return int(gcount(false))
 }
 
-//go:linkname debug_modinfo runtime/debug.modinfo
+//go:linknamestd debug_modinfo runtime/debug.modinfo
 func debug_modinfo() string {
 	return modinfo
 }

@@ -23,7 +23,7 @@ type MemProfileRecord struct {
 
 	// FreedLastGC is the number of sampled objects from this allocation
 	// site that the most recently completed GC found unreachable and
-	// freed while sweeping. The memory profile reports them as dead heap.
+	// freed while sweeping. The procmem profile reports them as dead heap.
 	FreedLastGC int64
 
 	Stack []uintptr

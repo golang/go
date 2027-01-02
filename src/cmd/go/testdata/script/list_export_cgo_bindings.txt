@@ -8,8 +8,6 @@ env GOEXPERIMENT=$GOEXPERIMENT,runtimecgopurego,cgobindings,golistexportnewforma
 [GOOS:js] skip
 [GOOS:wasip1] skip
 [GOOS:openbsd] [GOARCH:ppc64] skip
-[GOOS:freebsd] [GOARCH:riscv64] skip
-[GOOS:linux] [GOARCH:sparc64] skip
 
 # Build the pure-Go verifier under the host GOEXPERIMENT in parallel so it
 # reuses the warm standard library GOCACHE instead of rebuilding go/importer

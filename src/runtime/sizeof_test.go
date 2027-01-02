@@ -20,9 +20,9 @@ func TestSizeof(t *testing.T) {
 	const _64bit = unsafe.Sizeof(uintptr(0)) == 8
 	const xreg = unsafe.Sizeof(runtime.XRegPerG{})         // Varies per architecture
 	const valgrind = unsafe.Sizeof(runtime.ValgrindPerG{}) // Non-zero only with the valgrind build tag
-	// Non-zero only with GOWASM=stackswitch, where g.wasmCont and the
-	// padding after it add 8 bytes.
-	const wasmCont = 2 * unsafe.Sizeof(runtime.WasmContPerG{})
+	// Non-zero only with GOWASM=stackswitch, where g.wasmCont and any
+	// padding after it add its size rounded up to 8 bytes.
+	const wasmCont = (unsafe.Sizeof(runtime.WasmContPerG{}) + 7) &^ 7
 	var tests = []struct {
 		val     any     // type as a value
 		_32bit  uintptr // size on 32bit platforms

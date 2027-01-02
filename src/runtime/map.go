@@ -17,7 +17,7 @@ const (
 	loadFactorDen = 8
 )
 
-//go:linkname maps_errNilAssign internal/runtime/maps.errNilAssign
+//go:linknamestd maps_errNilAssign internal/runtime/maps.errNilAssign
 var maps_errNilAssign error = plainError("assignment to entry in nil map")
 
 func makemap64(t *abi.MapType, hint int64, m *maps.Map) *maps.Map {
@@ -76,7 +76,7 @@ func makemap(t *abi.MapType, hint int, m *maps.Map) *maps.Map {
 // mapaccess1 is pushed from internal/runtime/maps. We could just call it, but
 // we want to avoid one layer of call.
 //
-//go:linkname mapaccess1
+//go:linknamestd mapaccess1
 func mapaccess1(t *abi.MapType, m *maps.Map, key unsafe.Pointer) unsafe.Pointer
 
 // mapaccess2 should be an internal detail,
@@ -90,10 +90,10 @@ func mapaccess1(t *abi.MapType, m *maps.Map, key unsafe.Pointer) unsafe.Pointer
 //go:linkname mapaccess2
 func mapaccess2(t *abi.MapType, m *maps.Map, key unsafe.Pointer) (unsafe.Pointer, bool)
 
-//go:linkname mapaccess1_fat
+//go:linknamestd mapaccess1_fat
 func mapaccess1_fat(t *abi.MapType, m *maps.Map, key, zero unsafe.Pointer) unsafe.Pointer
 
-//go:linkname mapaccess2_fat
+//go:linknamestd mapaccess2_fat
 func mapaccess2_fat(t *abi.MapType, m *maps.Map, key, zero unsafe.Pointer) (unsafe.Pointer, bool)
 
 // mapassign is pushed from internal/runtime/maps. We could just call it, but
@@ -221,7 +221,7 @@ func reflect_mapaccess(t *abi.MapType, m *maps.Map, key unsafe.Pointer) unsafe.P
 	return elem
 }
 
-//go:linkname reflect_mapaccess_faststr reflect.mapaccess_faststr
+//go:linknamestd reflect_mapaccess_faststr reflect.mapaccess_faststr
 func reflect_mapaccess_faststr(t *abi.MapType, m *maps.Map, key string) unsafe.Pointer {
 	elem, ok := mapaccess2_faststr(t, m, key)
 	if !ok {
@@ -245,18 +245,18 @@ func reflect_mapassign(t *abi.MapType, m *maps.Map, key unsafe.Pointer, elem uns
 	typedmemmove(t.Elem, p, elem)
 }
 
-//go:linkname reflect_mapassign_faststr reflect.mapassign_faststr0
+//go:linknamestd reflect_mapassign_faststr reflect.mapassign_faststr0
 func reflect_mapassign_faststr(t *abi.MapType, m *maps.Map, key string, elem unsafe.Pointer) {
 	p := mapassign_faststr(t, m, key)
 	typedmemmove(t.Elem, p, elem)
 }
 
-//go:linkname reflect_mapdelete reflect.mapdelete
+//go:linknamestd reflect_mapdelete reflect.mapdelete
 func reflect_mapdelete(t *abi.MapType, m *maps.Map, key unsafe.Pointer) {
 	mapdelete(t, m, key)
 }
 
-//go:linkname reflect_mapdelete_faststr reflect.mapdelete_faststr
+//go:linknamestd reflect_mapdelete_faststr reflect.mapdelete_faststr
 func reflect_mapdelete_faststr(t *abi.MapType, m *maps.Map, key string) {
 	mapdelete_faststr(t, m, key)
 }
@@ -282,12 +282,12 @@ func reflect_maplen(m *maps.Map) int {
 	return int(m.Used())
 }
 
-//go:linkname reflect_mapclear reflect.mapclear
+//go:linknamestd reflect_mapclear reflect.mapclear
 func reflect_mapclear(t *abi.MapType, m *maps.Map) {
 	mapclear(t, m)
 }
 
-//go:linkname reflectlite_maplen internal/reflectlite.maplen
+//go:linknamestd reflectlite_maplen internal/reflectlite.maplen
 func reflectlite_maplen(m *maps.Map) int {
 	if m == nil {
 		return 0
@@ -308,7 +308,7 @@ func mapinitnoop()
 
 // mapclone for implementing maps.Clone
 //
-//go:linkname mapclone maps.clone
+//go:linknamestd mapclone maps.clone
 func mapclone(m any) any {
 	e := efaceOf(&m)
 	typ := (*abi.MapType)(unsafe.Pointer(e._type))
@@ -321,7 +321,7 @@ func mapclone(m any) any {
 // mapgrow for implementing maps.Grow and maps.Copy's presizing. n must
 // be non-negative; maps.Grow rejects negative counts before calling here.
 //
-//go:linkname mapgrow maps.grow
+//go:linknamestd mapgrow maps.grow
 func mapgrow(m any, n int) {
 	if n == 0 {
 		return

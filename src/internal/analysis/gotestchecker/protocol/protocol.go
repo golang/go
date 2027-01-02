@@ -96,10 +96,11 @@ type Member struct {
 type Analyzer struct {
 	Name     string
 	Doc      string
-	URL      string `json:",omitempty"`
-	RunFunc  string // run-time symbol name of the Run function (see runtime.Func.Name)
-	Requires []int  // indexes
-	Facts    bool   // whether this analyzer (not its prerequisites) uses facts
+	URL      string   `json:",omitempty"`
+	RunFunc  string   // run-time symbol name of the Run function (see runtime.Func.Name)
+	Requires []int    // indexes
+	Facts    bool     // whether this analyzer (not its prerequisites) uses facts
+	GobFacts []string `json:",omitempty"` // "pkgpath.Type: reason" for each fact type that fob can't encode
 }
 
 // -- analyze --
@@ -119,6 +120,10 @@ type AnalyzeRequest struct {
 	GoVersion    string            // e.g. "go1.27"
 	GOARCH       string
 	Module       *Module
+
+	// ExtraInputs are other files in the package's cache key that analyzers
+	// may read, e.g. the original files processed by cgo (read by cgocall).
+	ExtraInputs []string
 
 	// TypeImports maps the package path of each direct import to
 	// the name of a file holding its (deep) export data.
@@ -155,6 +160,17 @@ type AnalyzeRequest struct {
 	// Report lists the indexes of the analyzers in Outputs whose
 	// diagnostics should be included in their pass files.
 	Report []int
+
+	// Profile, if non-empty, is the base name of the files to which a
+	// CPU profile of the tool process (Profile+".pprof"), and a JSON
+	// summary of it (Profile+".stats.json"; see [Stats]), should be
+	// written.
+	Profile string
+
+	// Hermetic enables file-access auditing: analyzers that open
+	// or stat files other than their inputs, or call os.Getenv or
+	// os.Chdir, will fail (see go test -debug-vethermetic).
+	Hermetic bool
 }
 
 // A Module describes the module to which a package belongs. Its JSON
@@ -182,6 +198,9 @@ type ModuleError struct {
 
 // A Pass holds the results of an analyzer on a package (a "pass"). A
 // pass file is the encoding of a Pass (see [WritePass]).
+//
+// Is is the unit of caching in the go build system; see "Tool
+// independence" in cmd/go/internal/work/analysis.go.
 //
 // A pass that failed or was skipped has no facts, and its dependent
 // passes (the same analyzer on importers, if it uses facts, and the
@@ -212,8 +231,9 @@ type Pass struct {
 }
 
 // A Failure records the failure of an analyzer on a package: an
-// error returned by the analyzer, a panic in the analyzer, or a fact
-// that cannot be encoded.
+// error returned by the analyzer, a panic in the analyzer, a fact
+// that cannot be encoded, or a disallowed file access (see
+// [AnalyzeRequest.Hermetic]).
 type Failure struct {
 	Package  string // ID of the package (its import path, e.g. "fmt")
 	Analyzer string // Name of the analyzer
@@ -324,4 +344,65 @@ func ReadPass(filename string) (*Pass, error) {
 		}
 	}
 	return pass, nil
+}
+
+// -- profiling --
+
+// Stats is the JSON stats file written by a tool process profiled
+// for go test -debug-vetprofile (see [AnalyzeRequest.Profile]).
+type Stats struct {
+	ID       string        // import path of package being analyzed, e.g. "fmt"
+	Reported bool          // whether the diagnostics of any pass are reported (else a dependency)
+	CPU      time.Duration // total sampled CPU time of the process
+	Segments []*Segment    // per (phase, analyzer), sorted
+}
+
+// A Segment records the cost of one phase, or of one
+// analyzer's Run function.
+type Segment struct {
+	Phase     string
+	Analyzer  int           // index of the analyzer, for phases "run" and "facts", or -1
+	CPU       time.Duration // sampled CPU time
+	Wall      time.Duration // total wall time (zero for phase "other")
+	FactStats               // (phase "facts" only)
+}
+
+// FactStats records the facts encoded and decoded by an analyzer.
+type FactStats struct {
+	Facts        int   `json:",omitempty"` // number of facts exported about the package itself
+	DepFacts     int   `json:",omitempty"` // number of facts re-exported about its dependencies
+	FactBytesOut Bytes `json:",omitempty"` // size of the encoded facts written
+	FactBytesIn  Bytes `json:",omitempty"` // size of the encoded facts of direct imports read
+	FactsIn      int   `json:",omitempty"` // number of facts of direct imports decoded
+	FactsDropped int   `json:",omitempty"` // number of those discarded (package or object not in this unit)
+	FactFilesIn  int   `json:",omitempty"` // number of pass files of direct imports read
+	FactFilesNil int   `json:",omitempty"` // number of those with no facts (and no failure)
+}
+
+// Add adds y to x.
+func (x *FactStats) Add(y FactStats) {
+	x.Facts += y.Facts
+	x.DepFacts += y.DepFacts
+	x.FactBytesOut += y.FactBytesOut
+	x.FactBytesIn += y.FactBytesIn
+	x.FactsIn += y.FactsIn
+	x.FactsDropped += y.FactsDropped
+	x.FactFilesIn += y.FactFilesIn
+	x.FactFilesNil += y.FactFilesNil
+}
+
+// Bytes is a size in bytes.
+type Bytes int64
+
+// String formats a size using SI (decimal) prefixes, e.g. "1.5MB".
+func (n Bytes) String() string {
+	switch {
+	case n >= 1e9:
+		return fmt.Sprintf("%.1fGB", float64(n)/1e9)
+	case n >= 1e6:
+		return fmt.Sprintf("%.1fMB", float64(n)/1e6)
+	case n >= 1e3:
+		return fmt.Sprintf("%.1fkB", float64(n)/1e3)
+	}
+	return fmt.Sprintf("%dB", int64(n))
 }

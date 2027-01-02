@@ -177,6 +177,9 @@ func pickECHConfig(list []echConfig) (*echConfig, hpke.PublicKey, hpke.KDF, hpke
 		if unsupportedExt {
 			continue
 		}
+		if !kexPolicyAllowsKEM(ec.KemID) {
+			continue
+		}
 		kem, err := hpke.NewKEM(ec.KemID)
 		if err != nil {
 			continue
@@ -617,6 +620,11 @@ func (c *Conn) processECHClientHello(outer *clientHelloMsg, echKeys []EncryptedC
 		if skip {
 			continue
 		}
+		// Don't decrypt with keys disallowed by the tlskex GODEBUG setting,
+		// rejecting ECH if the client used one of them.
+		if !kexPolicyAllowsKEM(config.KemID) {
+			continue
+		}
 		// RFC 9849, Section 7.1 requires trying the next config if the
 		// offered cipher suite is not supported by this config.
 		if !slices.Contains(config.SymmetricCipherSuite, echCiphersuite) {
@@ -739,6 +747,14 @@ func buildRetryConfigList(keys []EncryptedClientHelloKey) ([]byte, error) {
 		for _, c := range keys {
 			if !c.SendAsRetry {
 				continue
+			}
+			if kexPolicy != "all" {
+				// Don't advertise configs with a KEM disallowed by the tlskex
+				// GODEBUG setting, or that can't be parsed to tell.
+				skip, config, err := parseECHConfig(c.Config)
+				if err != nil || !skip && !kexPolicyAllowsKEM(config.KemID) {
+					continue
+				}
 			}
 			atLeastOneRetryConfig = true
 			b.AddBytes(c.Config)

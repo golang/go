@@ -4,14 +4,14 @@ go 1.28
 
 require (
 	github.com/google/pprof v0.0.0-20261118010117-084b33a85f63
-	golang.org/x/arch v0.33.1-0.20261125042448-08f54687881f
+	golang.org/x/arch v0.34.1-0.20261209201958-7dbbef940439
 	golang.org/x/build v0.0.0-20261119205413-41b438ee44b1
-	golang.org/x/mod v0.43.1-0.20261112161916-2b553c8b61bf
+	golang.org/x/mod v0.43.1-0.20261203225801-dd05bf97a6a5
 	golang.org/x/sync v0.25.0
 	golang.org/x/sys v0.50.1-0.20261120131340-d4690d67735d
 	golang.org/x/telemetry v0.0.0-20261124234621-1402bdb29cb5
 	golang.org/x/term v0.48.0
-	golang.org/x/tools v0.53.1-0.20261203184735-823cb7eae328
+	golang.org/x/tools v0.53.1-0.20261211175021-ed998007f023
 )
 
 require (

@@ -11,7 +11,3 @@ import "unsafe"
 //go:nosplit
 //go:norace
 func msanUnpoison(addr unsafe.Pointer, size uintptr) {}
-
-//go:nosplit
-//go:norace
-func msanUnpoisonMode(noG bool, addr unsafe.Pointer, size uintptr) {}

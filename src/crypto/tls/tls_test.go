@@ -1526,35 +1526,35 @@ func TestClientHelloInfo_SupportsCertificate(t *testing.T) {
 
 		{testECDSAP256Cert, &ClientHelloInfo{
 			CipherSuites:      []uint16{TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256},
-			SupportedCurves:   []CurveID{CurveP256},
+			SupportedCurves:   []CurveID{CurveP384, CurveP256},
 			SupportedPoints:   []uint8{pointFormatUncompressed},
 			SignatureSchemes:  []SignatureScheme{ECDSAWithP256AndSHA256},
 			SupportedVersions: []uint16{VersionTLS12},
 		}, ""},
 		{testECDSAP256Cert, &ClientHelloInfo{
 			CipherSuites:      []uint16{TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256},
-			SupportedCurves:   []CurveID{CurveP256},
+			SupportedCurves:   []CurveID{CurveP384, CurveP256},
 			SupportedPoints:   []uint8{pointFormatUncompressed},
 			SignatureSchemes:  []SignatureScheme{ECDSAWithP384AndSHA384},
 			SupportedVersions: []uint16{VersionTLS12},
 		}, ""}, // TLS 1.2 does not restrict curves based on the SignatureScheme.
 		{testECDSAP256Cert, &ClientHelloInfo{
 			CipherSuites:      []uint16{TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256},
-			SupportedCurves:   []CurveID{CurveP256},
+			SupportedCurves:   []CurveID{CurveP384, CurveP256},
 			SupportedPoints:   []uint8{pointFormatUncompressed},
 			SignatureSchemes:  nil,
 			SupportedVersions: []uint16{VersionTLS12},
 		}, ""}, // TLS 1.2 comes with default signature schemes.
 		{testECDSAP256Cert, &ClientHelloInfo{
 			CipherSuites:      []uint16{TLS_RSA_WITH_AES_128_GCM_SHA256},
-			SupportedCurves:   []CurveID{CurveP256},
+			SupportedCurves:   []CurveID{CurveP384, CurveP256},
 			SupportedPoints:   []uint8{pointFormatUncompressed},
 			SignatureSchemes:  []SignatureScheme{ECDSAWithP256AndSHA256},
 			SupportedVersions: []uint16{VersionTLS12},
 		}, "cipher suite"},
 		{testECDSAP256Cert, &ClientHelloInfo{
 			CipherSuites:      []uint16{TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256},
-			SupportedCurves:   []CurveID{CurveP256},
+			SupportedCurves:   []CurveID{CurveP384, CurveP256},
 			SupportedPoints:   []uint8{pointFormatUncompressed},
 			SignatureSchemes:  []SignatureScheme{ECDSAWithP256AndSHA256},
 			SupportedVersions: []uint16{VersionTLS12},
@@ -1571,14 +1571,14 @@ func TestClientHelloInfo_SupportsCertificate(t *testing.T) {
 		}, "certificate curve"},
 		{testECDSAP256Cert, &ClientHelloInfo{
 			CipherSuites:      []uint16{TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256},
-			SupportedCurves:   []CurveID{CurveP256},
+			SupportedCurves:   []CurveID{CurveP384, CurveP256},
 			SupportedPoints:   []uint8{1},
 			SignatureSchemes:  []SignatureScheme{ECDSAWithP256AndSHA256},
 			SupportedVersions: []uint16{VersionTLS12},
 		}, "only incompatible point formats"},
 		{testECDSAP256Cert, &ClientHelloInfo{
 			CipherSuites:      []uint16{TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256},
-			SupportedCurves:   []CurveID{CurveP256},
+			SupportedCurves:   []CurveID{CurveP384, CurveP256},
 			SupportedPoints:   []uint8{pointFormatUncompressed},
 			SignatureSchemes:  []SignatureScheme{PSSWithSHA256},
 			SupportedVersions: []uint16{VersionTLS12},
@@ -1586,14 +1586,14 @@ func TestClientHelloInfo_SupportsCertificate(t *testing.T) {
 
 		{testEd25519Cert, &ClientHelloInfo{
 			CipherSuites:      []uint16{TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256},
-			SupportedCurves:   []CurveID{CurveP256}, // only relevant for ECDHE support
+			SupportedCurves:   []CurveID{CurveP384, CurveP256}, // only relevant for ECDHE support
 			SupportedPoints:   []uint8{pointFormatUncompressed},
 			SignatureSchemes:  []SignatureScheme{Ed25519},
 			SupportedVersions: []uint16{VersionTLS12},
 		}, ""},
 		{testEd25519Cert, &ClientHelloInfo{
 			CipherSuites:      []uint16{TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256},
-			SupportedCurves:   []CurveID{CurveP256}, // only relevant for ECDHE support
+			SupportedCurves:   []CurveID{CurveP384, CurveP256}, // only relevant for ECDHE support
 			SupportedPoints:   []uint8{pointFormatUncompressed},
 			SignatureSchemes:  []SignatureScheme{Ed25519},
 			SupportedVersions: []uint16{VersionTLS10},
@@ -1609,7 +1609,7 @@ func TestClientHelloInfo_SupportsCertificate(t *testing.T) {
 
 		{testRSA2048Cert, &ClientHelloInfo{
 			CipherSuites:      []uint16{TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA},
-			SupportedCurves:   []CurveID{CurveP256}, // only relevant for ECDHE support
+			SupportedCurves:   []CurveID{CurveP384, CurveP256}, // only relevant for ECDHE support
 			SupportedPoints:   []uint8{pointFormatUncompressed},
 			SupportedVersions: []uint16{VersionTLS10},
 			config:            &Config{MinVersion: VersionTLS10},
@@ -1636,7 +1636,7 @@ func TestClientHelloInfo_SupportsCertificate(t *testing.T) {
 		}, ""},
 		{testMLDSA44Cert, &ClientHelloInfo{
 			CipherSuites:      []uint16{TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256},
-			SupportedCurves:   []CurveID{CurveP256},
+			SupportedCurves:   []CurveID{CurveP384, CurveP256},
 			SupportedPoints:   []uint8{pointFormatUncompressed},
 			SupportedVersions: []uint16{VersionTLS12},
 		}, "doesn't support ML-DSA"},
@@ -2062,12 +2062,14 @@ func testVerifyCertificates(t *testing.T, version uint16) {
 }
 
 func TestHandshakeMLKEM(t *testing.T) {
+	// Exercise the full group list, independently of tlskex.
+	setPolicy(t, "all", "all")
 	if boring.Enabled && fips140tls.Required() {
 		t.Skip("ML-KEM not supported in BoringCrypto FIPS mode")
 	}
 	defaultWithPQ := []CurveID{X25519MLKEM768, SecP256r1MLKEM768, SecP384r1MLKEM1024,
-		X25519, CurveP256, CurveP384, CurveP521}
-	defaultWithoutPQ := []CurveID{X25519, CurveP256, CurveP384, CurveP521}
+		CurveP384, CurveP521, X25519, CurveP256}
+	defaultWithoutPQ := []CurveID{CurveP384, CurveP521, X25519, CurveP256}
 	var tests = []struct {
 		name           string
 		clientConfig   func(*Config)
@@ -2096,6 +2098,52 @@ func TestHandshakeMLKEM(t *testing.T) {
 				config.CurvePreferences = []CurveID{X25519}
 			},
 			expectClient:   defaultWithPQ,
+			expectSelected: X25519,
+			expectHRR:      true,
+		},
+		{
+			name: "ServerCurvePreferencesP384",
+			serverConfig: func(config *Config) {
+				config.CurvePreferences = []CurveID{CurveP384}
+			},
+			expectClient:   defaultWithPQ,
+			expectSelected: CurveP384,
+		},
+		{
+			name: "ServerPrefersP521OverP256",
+			serverConfig: func(config *Config) {
+				config.CurvePreferences = []CurveID{CurveP256, CurveP521}
+			},
+			expectClient:   defaultWithPQ,
+			expectSelected: CurveP521,
+			expectHRR:      true,
+		},
+		{
+			name: "ServerWithoutPQ",
+			serverConfig: func(config *Config) {
+				config.CurvePreferences = []CurveID{X25519, CurveP256, CurveP384, CurveP521}
+			},
+			expectClient:   defaultWithPQ,
+			expectSelected: CurveP384,
+		},
+		{
+			name: "ClientClassicalCurvePreferences",
+			clientConfig: func(config *Config) {
+				config.CurvePreferences = []CurveID{X25519, CurveP256, CurveP384}
+			},
+			expectClient:   []CurveID{CurveP384, X25519, CurveP256},
+			expectSelected: CurveP384,
+		},
+		{
+			name: "GODEBUG tlsdemote256ecc=0",
+			preparation: func(t *testing.T) {
+				testenv.SetGODEBUG(t, "tlsdemote256ecc=0")
+			},
+			serverConfig: func(config *Config) {
+				config.CurvePreferences = []CurveID{X25519}
+			},
+			expectClient: []CurveID{X25519MLKEM768, SecP256r1MLKEM768, SecP384r1MLKEM1024,
+				X25519, CurveP256, CurveP384, CurveP521},
 			expectSelected: X25519,
 		},
 		{
@@ -2177,7 +2225,7 @@ func TestHandshakeMLKEM(t *testing.T) {
 				config.MaxVersion = VersionTLS12
 			},
 			expectClient:   defaultWithoutPQ,
-			expectSelected: X25519,
+			expectSelected: CurveP384,
 		},
 		{
 			name: "ServerTLSv12",
@@ -2185,7 +2233,7 @@ func TestHandshakeMLKEM(t *testing.T) {
 				config.MaxVersion = VersionTLS12
 			},
 			expectClient:   defaultWithPQ,
-			expectSelected: X25519,
+			expectSelected: CurveP384,
 		},
 		{
 			name: "GODEBUG tlsmlkem=0",
@@ -2193,6 +2241,15 @@ func TestHandshakeMLKEM(t *testing.T) {
 				testenv.SetGODEBUG(t, "tlsmlkem=0")
 			},
 			expectClient:   defaultWithoutPQ,
+			expectSelected: CurveP384,
+		},
+		{
+			name: "GODEBUG tlsmlkem=0 tlsdemote256ecc=0",
+			preparation: func(t *testing.T) {
+				testenv.SetGODEBUG(t, "tlsmlkem=0")
+				testenv.SetGODEBUG(t, "tlsdemote256ecc=0")
+			},
+			expectClient:   []CurveID{X25519, CurveP256, CurveP384, CurveP521},
 			expectSelected: X25519,
 		},
 		{
@@ -2200,7 +2257,7 @@ func TestHandshakeMLKEM(t *testing.T) {
 			preparation: func(t *testing.T) {
 				testenv.SetGODEBUG(t, "tlssecpmlkem=0")
 			},
-			expectClient:   []CurveID{X25519MLKEM768, X25519, CurveP256, CurveP384, CurveP521},
+			expectClient:   []CurveID{X25519MLKEM768, CurveP384, CurveP521, X25519, CurveP256},
 			expectSelected: X25519MLKEM768,
 		},
 		{
@@ -2238,7 +2295,7 @@ func TestHandshakeMLKEM(t *testing.T) {
 				config.CurvePreferences = []CurveID{MLKEM1024}
 			},
 			expectClient: []CurveID{X25519MLKEM768, SecP256r1MLKEM768, SecP384r1MLKEM1024,
-				MLKEM1024, X25519, CurveP256, CurveP384, CurveP521},
+				MLKEM1024, CurveP384, CurveP521, X25519, CurveP256},
 			expectSelected: MLKEM1024,
 			expectHRR:      true,
 		},
@@ -2801,6 +2858,8 @@ func TestLargeCertMsg(t *testing.T) {
 }
 
 func TestECH(t *testing.T) {
+	// The ECH configurations use X25519.
+	setPolicy(t, "all", "all")
 	k, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
@@ -3156,6 +3215,7 @@ func testLocalCertificate(t *testing.T, version uint16, callback bool) {
 
 	serverCert, clientCert := testConfigServer().Certificates[0], testConfigClient().Certificates[0]
 
+	serverConfig.Certificates = []Certificate{serverCert}
 	if callback {
 		clientConfig.GetClientCertificate = func(_ *CertificateRequestInfo) (*Certificate, error) {
 			return &Certificate{

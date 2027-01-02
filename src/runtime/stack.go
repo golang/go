@@ -884,9 +884,11 @@ func fillstack(stk stack, b byte) {
 func findwghi(gp *g, stk stack) uintptr {
 	var wghi uintptr
 	for wg := gp.waiting; wg != nil; wg = wg.waitlink {
-		p := wg.elem.uintptr() + uintptr(wg.c.get().elemsize)
-		if stk.lo <= p && p < stk.hi && p > wghi {
-			wghi = p
+		elem := wg.elem.uintptr()
+		if stk.lo <= elem && elem < stk.hi {
+			if p := elem + uintptr(wg.c.get().elemsize); p > wghi {
+				wghi = p
+			}
 		}
 	}
 	return wghi
@@ -1432,7 +1434,7 @@ func (r *stackObjectRecord) gcdata() (uintptr, *byte) {
 // This is exported as ABI0 via linkname so obj can call it.
 //
 //go:nosplit
-//go:linkname morestackc
+//go:linknamestd morestackc
 func morestackc() {
 	throw("attempt to execute system stack code on user stack")
 }

@@ -1,0 +1,56 @@
+// This file declares the analyzers that go test runs on the packages
+// beneath this directory (see go.dev/issue/82464).
+
+// go test's default checks, which apply to every package that it
+// tests, wherever it is, are those enabled by this declaration, plus
+// those enabled by "importers" declarations in the go.vet files of the
+// standard packages whose use they check (e.g. printf, for importers of
+// fmt). The global scope is permitted only in this file.
+enable global internal/analysis/suite/vet.Suite[bools,buildtag,directive,ifaceassert,nilfunc,stdversion,stringintconv,tests]
+
+// TODO(adonovan): Decide which tests are enabled by default.
+// See golang.org/issue/18085.
+//
+// The other analyzers of the vet suite are not run by go test by
+// default (except on the packages of the Go distribution; see below).
+// To enable one for all packages, uncomment its declaration; but
+// consider instead an "importers" declaration in the go.vet file of
+// the package whose use it checks.
+//
+// enable global internal/analysis/suite/vet.Suite[appends]
+// enable global internal/analysis/suite/vet.Suite[asmdecl]
+// enable global internal/analysis/suite/vet.Suite[assign]
+// enable global internal/analysis/suite/vet.Suite[cgocall]
+// enable global internal/analysis/suite/vet.Suite[composites]
+// enable global internal/analysis/suite/vet.Suite[copylocks]           // importers of sync?
+// enable global internal/analysis/suite/vet.Suite[defers]
+// enable global internal/analysis/suite/vet.Suite[framepointer]
+// enable global internal/analysis/suite/vet.Suite[hostport]            // importers of net?
+// enable global internal/analysis/suite/vet.Suite[httpresponse]        // importers of net/http?
+// enable global internal/analysis/suite/vet.Suite[loopclosure]
+// enable global internal/analysis/suite/vet.Suite[lostcancel]
+// enable global internal/analysis/suite/vet.Suite[scannererr]          // importers of bufio?
+// enable global internal/analysis/suite/vet.Suite[shift]
+// enable global internal/analysis/suite/vet.Suite[sigchanyzer]         // importers of os?
+// enable global internal/analysis/suite/vet.Suite[sqlrowserr]          // importers of database/sql?
+// enable global internal/analysis/suite/vet.Suite[stdmethods]
+// enable global internal/analysis/suite/vet.Suite[structtag]
+// enable global internal/analysis/suite/vet.Suite[testinggoroutine]    // importers of testing?
+// enable global internal/analysis/suite/vet.Suite[timeformat]          // importers of time?
+// enable global internal/analysis/suite/vet.Suite[unmarshal]           // importers of encoding/{json,xml}?
+// enable global internal/analysis/suite/vet.Suite[unreachable]
+// enable global internal/analysis/suite/vet.Suite[unsafeptr]
+// enable global internal/analysis/suite/vet.Suite[unusedresult]
+// enable global internal/analysis/suite/vet.Suite[waitgroup]           // importers of sync?
+
+// The packages of the Go distribution are checked by go test with all
+// the analyzers of the vet suite, except those disabled below.
+enable ./... internal/analysis/suite/vet.Suite[*]
+
+// There is too much unsafe.Pointer code that unsafeptr does not like
+// in low-level packages; see go.dev/cl/176439, go.dev/issue/31916.
+disable ./... "unsafeptr"
+
+// During testing it is common to make changes, such as forced
+// returns, that make code unreachable; see go.dev/cl/240550.
+disable ./... "unreachable"

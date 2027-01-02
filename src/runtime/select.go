@@ -8,6 +8,8 @@ package runtime
 
 import (
 	"internal/abi"
+	"internal/cpu"
+	"internal/goarch"
 	"internal/runtime/sys"
 	"unsafe"
 )
@@ -101,6 +103,12 @@ func selparkcommit(gp *g, _ unsafe.Pointer) bool {
 }
 
 func block() {
+	// A function that uses wide vector registers may omit VZEROUPPER before
+	// calling block, since it never returns. Clear them before parking so
+	// other goroutines on this M don't pay the AVX-SSE transition penalty.
+	if goarch.IsAmd64 != 0 && cpu.X86.HasAVX {
+		vzeroupper()
+	}
 	gopark(nil, nil, waitReasonSelectNoCases, traceBlockForever, 1) // forever
 }
 
@@ -347,7 +355,11 @@ func selectgo(cas0 *scase, order0 *uint16, pc0 *uintptr, nsends, nrecvs int, blo
 	// to park on a channel. The window between when this G's status
 	// changes and when we set gp.activeStackChans is not safe for
 	// stack shrinking.
-	gp.parkingOnChan.Store(true)
+	// With only nil channels we hold no channel locks, so gopark can
+	// still be preempted, and nothing points into our stack.
+	if len(lockorder) != 0 {
+		gp.parkingOnChan.Store(true)
+	}
 	gopark(selparkcommit, nil, waitReason, traceBlockSelect, 1)
 	gp.activeStackChans = false
 
@@ -565,7 +577,7 @@ const (
 	selectDefault           // default
 )
 
-//go:linkname reflect_rselect reflect.rselect
+//go:linknamestd reflect_rselect reflect.rselect
 func reflect_rselect(cases []runtimeSelect) (int, bool) {
 	if len(cases) == 0 {
 		block()

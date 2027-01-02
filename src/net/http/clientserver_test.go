@@ -57,15 +57,6 @@ type (
 	testSkipMode []testMode // default, minus these
 )
 
-// http3SkippedMode is a convenient alias for []testMode{http1Mode, http2Mode},
-// which was the default test mode used by run{Synctest,NoSynctest} prior to HTTP/3
-// development.
-// As we work on getting net/http tests to pass for our x/net HTTP/3
-// implementation, tests that still use http3SkippedMode are essentially a list
-// of TODOs on what work needs to be done for our HTTP/3 implementation to
-// reach basic feature parity with our HTTP/1 and HTTP/2 implementations
-var http3SkippedMode = []testMode{http1Mode, http2Mode}
-
 func (m testMode) Scheme() string {
 	switch m {
 	case http1Mode, http2UnencryptedMode:
@@ -176,10 +167,7 @@ func (t *clientServerTest) getURL(u string) string {
 }
 
 func (t *clientServerTest) scheme() string {
-	if t.h2 {
-		return "https"
-	}
-	return "http"
+	return t.mode.Scheme()
 }
 
 var optQuietLog = func(ts *httptest.Server) {

@@ -137,10 +137,14 @@ func computeDeferReturn(ctxt *Link, deferReturnSym, s loader.Sym) uint32 {
 	for ri := 0; ri < relocs.Count(); ri++ {
 		r := relocs.At(ri)
 		if target.IsWasm() && (r.Type() == objabi.R_ADDR || r.Type() == objabi.R_WASMPC) {
-			// wasm/ssa.go generates an ARESUMEPOINT just
-			// before the deferreturn call. The "PC" of
-			// the deferreturn call is stored in the
-			// continuation relocation on the ARESUMEPOINT.
+			// A Wasm call writes its return address right
+			// before the call, with the return PC offset in
+			// the R_ADDR (or R_WASMPC) addend. The
+			// deferreturn call's PC offset is one less.
+			// wasm/ssa.go puts an instruction that advances
+			// the PC (such as ARESUMEPOINT) just before the
+			// deferreturn call so that the call has a PC of
+			// its own.
 			lastWasmAddr = uint32(r.Add())
 		}
 		if r.Type().IsDirectCall() && (r.Sym() == deferReturnSym || ldr.IsDeferReturnTramp(r.Sym())) {

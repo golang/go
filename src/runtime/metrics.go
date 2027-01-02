@@ -588,7 +588,7 @@ func registerGodebugMetric(name string, read func() uint64) {
 	metrics[name] = d
 }
 
-//go:linkname godebug_registerMetric internal/godebug.registerMetric
+//go:linknamestd godebug_registerMetric internal/godebug.registerMetric
 func godebug_registerMetric(name string, read func() uint64) {
 	metricsLock()
 	if metricsInit {

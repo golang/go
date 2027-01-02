@@ -1343,6 +1343,7 @@ var cgoEnabled = map[string]bool{
 // get filtered out of cgoEnabled for 'dist list'.
 // See go.dev/issue/56679.
 var broken = map[string]bool{
+	"aix/ppc64":       true, // Broken: go.dev/issue/83648.
 	"freebsd/riscv64": true, // Broken: go.dev/issue/76475.
 	"linux/sparc64":   true, // An incomplete port. See CL 132155.
 }

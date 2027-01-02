@@ -1,7 +1,7 @@
 # Working in the SIMD packages
 
 What these packages are, how the generators fit together, how to run them is in
-[archsimd/_gen/README.md](archsimd/_gen/README.md). How to test them is in
+[internal/_gen/README.md](internal/_gen/README.md). How to test them is in
 [README.md](README.md). This file is only about not burning your context
 window.
 
@@ -78,13 +78,14 @@ go run . -tools <tool> -diff | wc -l
 
 Edit the generator input and regenerate. The first line of each generated file
 names the inputs it was built from; use those to find what to edit, but
-regenerate with `go generate` (see the README), not by re-running the command
-in that line. Commit regenerated output in the same commit as the change that
+regenerate with `go generate` in this directory (see
+[internal/_gen/README.md](internal/_gen/README.md)), not by re-running the
+command in that line. Commit regenerated output in the same commit as the change that
 caused it.
 
 ## If you were handed one spec transition task
 
-[archsimd/_gen/SPEC-TRANSITION.md](archsimd/_gen/SPEC-TRANSITION.md) is the
+[internal/_gen/SPEC-TRANSITION.md](internal/_gen/SPEC-TRANSITION.md) is the
 active plan. Read Part 2 (the rationale; tasks cite it by section number) and
 your own task from Part 4. **Don't read Part 4 end to end** — it is every task
 in the project, and you were given one.

@@ -409,7 +409,7 @@ func ssaGenValue(s *ssagen.State, v *ssa.Value) {
 		p.From.Type = obj.TYPE_REG
 		p.From.Reg = v.Args[0].Reg()
 		p.To.Type = obj.TYPE_CONST
-		p.To.Offset = int64(uint32(v.AuxInt))
+		p.To.Offset = int64(v.AuxUInt32())
 	case ssaop.OpS390XMOVDconst:
 		x := v.Reg()
 		p := s.Prog(v.Op.Asm())

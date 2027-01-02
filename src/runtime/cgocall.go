@@ -110,7 +110,7 @@ var cgoSyscall func(fn unsafe.Pointer, a0, a1, a2 uintptr) uintptr
 
 // wrapper for syscall package to call cgocall for libc (cgo) calls.
 //
-//go:linkname syscall_cgocaller syscall.cgocaller
+//go:linknamestd syscall_cgocaller syscall.cgocaller
 //go:nosplit
 //go:uintptrescapes
 func syscall_cgocaller(fn unsafe.Pointer, args ...uintptr) uintptr {

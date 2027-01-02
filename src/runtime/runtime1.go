@@ -316,7 +316,6 @@ var debug struct {
 	gctrace                  int32
 	invalidptr               int32
 	madvdontneed             int32 // for Linux; issue 28466
-	memoryprofile            int32 // set to 0 to disable the memory profile's GC work
 	scavtrace                int32
 	scheddetail              int32
 	schedtrace               int32
@@ -329,6 +328,7 @@ var debug struct {
 	tracefpunwindoff         int32
 	traceadvanceperiod       int32
 	traceCheckStackOwnership int32
+	procmemprofile           int32 // set to 0 to disable the procmem profile's GC work
 	profstackdepth           int32
 	dataindependenttiming    int32
 
@@ -377,8 +377,8 @@ var dbgvars = []*dbgVar{
 	{name: "inittrace", value: &debug.inittrace},
 	{name: "invalidptr", value: &debug.invalidptr},
 	{name: "madvdontneed", value: &debug.madvdontneed},
-	{name: "memoryprofile", value: &debug.memoryprofile, def: 1},
 	{name: "panicnil", atomic: &debug.panicnil},
+	{name: "procmemprofile", value: &debug.procmemprofile, def: 1},
 	{name: "profstackdepth", value: &debug.profstackdepth, def: 128},
 	{name: "sbrk", value: &debug.sbrk},
 	{name: "scavtrace", value: &debug.scavtrace},
@@ -572,7 +572,7 @@ func parsegodebug(godebug string, seen map[string]bool) {
 	}
 }
 
-//go:linkname setTraceback runtime/debug.SetTraceback
+//go:linknamestd setTraceback runtime/debug.SetTraceback
 func setTraceback(level string) {
 	var t uint32
 	switch level {
@@ -735,14 +735,14 @@ func reflect_resolveTextOff(rtype unsafe.Pointer, off int32) unsafe.Pointer {
 
 // reflectlite_resolveNameOff resolves a name offset from a base pointer.
 //
-//go:linkname reflectlite_resolveNameOff internal/reflectlite.resolveNameOff
+//go:linknamestd reflectlite_resolveNameOff internal/reflectlite.resolveNameOff
 func reflectlite_resolveNameOff(ptrInModule unsafe.Pointer, off int32) unsafe.Pointer {
 	return unsafe.Pointer(resolveNameOff(ptrInModule, nameOff(off)).Bytes)
 }
 
 // reflectlite_resolveTypeOff resolves an *rtype offset from a base type.
 //
-//go:linkname reflectlite_resolveTypeOff internal/reflectlite.resolveTypeOff
+//go:linknamestd reflectlite_resolveTypeOff internal/reflectlite.resolveTypeOff
 func reflectlite_resolveTypeOff(rtype unsafe.Pointer, off int32) unsafe.Pointer {
 	return unsafe.Pointer(toRType((*_type)(rtype)).typeOff(typeOff(off)))
 }
@@ -777,12 +777,12 @@ func reflect_adjustAIXGCDataForRuntime(addr *byte) *byte {
 	return (*byte)(add(unsafe.Pointer(addr), aixStaticDataBase-firstmoduledata.data))
 }
 
-//go:linkname fips_getIndicator crypto/internal/fips140.getIndicator
+//go:linknamestd fips_getIndicator crypto/internal/fips140.getIndicator
 func fips_getIndicator() uint8 {
 	return getg().fipsIndicator
 }
 
-//go:linkname fips_setIndicator crypto/internal/fips140.setIndicator
+//go:linknamestd fips_setIndicator crypto/internal/fips140.setIndicator
 func fips_setIndicator(indicator uint8) {
 	getg().fipsIndicator = indicator
 }

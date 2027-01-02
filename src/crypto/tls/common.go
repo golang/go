@@ -840,6 +840,13 @@ type Config struct {
 	// [SecP384r1MLKEM1024] hybrid post-quantum key exchanges, too. To disable
 	// them, set CurvePreferences explicitly or use either the
 	// GODEBUG=tlsmlkem=0 or the GODEBUG=tlssecpmlkem=0 environment variable.
+	//
+	// The default order for classical curves is [CurveP384], [CurveP521],
+	// [X25519], then [CurveP256].
+	// In the initial TLS 1.3 ClientHello, clients using the default
+	// CurvePreferences send a [CurveP384] key share alongside [X25519MLKEM768],
+	// or on its own if post-quantum key exchanges are disabled.
+	// Set GODEBUG=tlsdemote256ecc=0 to restore the previous order and key shares.
 	CurvePreferences []CurveID
 
 	// DynamicRecordSizingDisabled disables adaptive sizing of TLS records.
@@ -1273,6 +1280,10 @@ func (c *Config) supportedVersions(isClient, isQUIC bool) []uint16 {
 		if fips140Restrictions(c != nil && c.noFIPS140Restrictions) && !slices.Contains(allowedSupportedVersionsFIPS, v) {
 			continue
 		}
+		if (kexPolicy == "pq" || authPolicy == "pq") && v < VersionTLS13 {
+			// Post-quantum algorithms are only available in TLS 1.3.
+			continue
+		}
 		if (c == nil || c.MinVersion == 0) && v < VersionTLS12 {
 			continue
 		}
@@ -1322,6 +1333,11 @@ func (c *Config) curvePreferences(version uint16) []CurveID {
 }
 
 func (c *Config) supportsCurve(version uint16, x CurveID) bool {
+	return kexPolicyAllowsCurve(x) && c.curveEnabled(version, x)
+}
+
+// curveEnabled checks the configured curves without applying tlskex.
+func (c *Config) curveEnabled(version uint16, x CurveID) bool {
 	if c != nil && len(c.CurvePreferences) != 0 {
 		if !slices.Contains(c.CurvePreferences, x) {
 			return false
@@ -1512,6 +1528,12 @@ func (chi *ClientHelloInfo) SupportsCertificate(c *Certificate) error {
 
 	var ecdsaCipherSuite bool
 	if priv, ok := c.PrivateKey.(crypto.Signer); ok {
+		// Clients that don't send signature_algorithms, like before TLS 1.2,
+		// skip selectSignatureScheme above, so apply the tlsauth GODEBUG
+		// setting here.
+		if !authPolicyAllowsPublicKey(priv.Public()) {
+			return &policyError{setting: "tlsauth", value: authPolicy, msg: "tls: certificate"}
+		}
 		switch pub := priv.Public().(type) {
 		case *ecdsa.PublicKey:
 			var curve CurveID
@@ -1527,7 +1549,7 @@ func (chi *ClientHelloInfo) SupportsCertificate(c *Certificate) error {
 			}
 			var curveOk bool
 			for _, c := range chi.SupportedCurves {
-				if c == curve && config.supportsCurve(vers, c) {
+				if c == curve && config.curveEnabled(vers, c) {
 					curveOk = true
 					break
 				}
@@ -1813,19 +1835,25 @@ var testingOnlySupportedSignatureAlgorithms []SignatureScheme
 
 // supportedSignatureAlgorithms returns the signature algorithms supported in
 // handshake messages for the given range of TLS versions. An algorithm is
-// included if it is enabled at any version in the range.
+// included if it is enabled at any version in the range and allowed by tlsauth
+// at the highest version offered.
 func supportedSignatureAlgorithms(minVers, maxVers uint16, fips140Restrictions bool) []SignatureScheme {
 	return enabledSignatureAlgorithms(minVers, maxVers, sigAlgHandshake, fips140Restrictions)
 }
 
 // enabledSignatureAlgorithms returns the signature algorithms enabled for the
-// given use at any TLS version in the range.
+// given use at any TLS version in the range, subject to tlsauth at maxVers.
 func enabledSignatureAlgorithms(minVers, maxVers uint16, use sigAlgUse, fips140Restrictions bool) []SignatureScheme {
 	sigAlgs := defaultSupportedSignatureAlgorithms()
 	if testingOnlySupportedSignatureAlgorithms != nil {
 		sigAlgs = slices.Clone(testingOnlySupportedSignatureAlgorithms)
 	}
 	return slices.DeleteFunc(sigAlgs, func(s SignatureScheme) bool {
+		// In TLS 1.2, ECDSA/SHA-256 can use P-384. In TLS 1.3, the
+		// same codepoint specifically offers P-256.
+		if !authPolicyAllowsSignatureAlgorithm(maxVers, s) {
+			return true
+		}
 		for v := minVers; v <= maxVers; v++ {
 			if !isDisabledSignatureAlgorithm(v, s, use, fips140Restrictions) {
 				return false
@@ -1853,6 +1881,9 @@ var tlssha1 = godebug.New("tlssha1")
 
 func isDisabledSignatureAlgorithm(version uint16, s SignatureScheme, use sigAlgUse, fips140Restrictions bool) bool {
 	if fips140Restrictions && !slices.Contains(allowedSignatureAlgorithmsFIPS, s) {
+		return true
+	}
+	if !authPolicyAllowsSignatureAlgorithm(version, s) {
 		return true
 	}
 
@@ -1953,6 +1984,17 @@ func (e *CertificateVerificationError) Unwrap() error {
 	return e.Err
 }
 
+// allowedChains returns chains that are allowed to be used in a TLS connection
+// based on fips140Restrictions and on the tlsauth GODEBUG setting. If this
+// results in no chains it returns an error.
+func allowedChains(chains [][]*x509.Certificate, fips140Restrictions bool) ([][]*x509.Certificate, error) {
+	chains, err := fipsAllowedChains(chains, fips140Restrictions)
+	if err != nil {
+		return nil, err
+	}
+	return authPolicyAllowedChains(chains)
+}
+
 // fipsAllowedChains returns chains that are allowed to be used in a TLS connection
 // based on fips140Restrictions.
 //
@@ -2010,21 +2052,30 @@ func anyValidVerifiedChain(verifiedChains [][]*x509.Certificate, opts x509.Verif
 		// in a CA in opts.Roots. On platforms where we control chain validation
 		// (e.g. not Windows or macOS) this is a simple lookup in the CertPool
 		// internal hash map, which we can simulate by running Verify on the
-		// root. On other platforms, we have to do full verification again,
-		// because EKU handling might differ. We will want to replace this with
-		// CertPool.Contains if/once that is available. See go.dev/issue/77376.
+		// root and ignoring any longer paths, such as through cross-signatures.
+		// On other platforms, we have to do full verification again, because EKU
+		// handling might differ. We will want to replace this with
+		// CertPool.Contains if/once that is available. See go.dev/issue/77376
+		// and go.dev/issue/81287.
+		suffix := chain[len(chain)-1:]
 		if runtime.GOOS == "windows" || runtime.GOOS == "darwin" || runtime.GOOS == "ios" {
 			opts.Intermediates = x509.NewCertPool()
 			for _, cert := range chain[1:max(1, len(chain)-1)] {
 				opts.Intermediates.AddCert(cert)
 			}
-			leaf := chain[0]
-			if _, err := leaf.Verify(opts); err == nil {
-				return true
-			}
-		} else {
-			root := chain[len(chain)-1]
-			if _, err := root.Verify(opts); err == nil {
+			suffix = chain
+		}
+		paths, err := suffix[0].Verify(opts)
+		if err != nil {
+			continue
+		}
+		// Verify may have found a different path, for example through a
+		// cross-signature of a root that is no longer trusted, with constraints
+		// not applied to the rest of the chain, or with certificates not checked
+		// against tlsauth. Only accept the path we checked.
+		// See go.dev/issue/81287.
+		for _, path := range paths {
+			if slices.EqualFunc(path, suffix, (*x509.Certificate).Equal) {
 				return true
 			}
 		}

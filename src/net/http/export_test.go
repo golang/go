@@ -28,6 +28,7 @@ var (
 	ExportErrRequestCanceled          = errRequestCanceled
 	ExportErrRequestCanceledConn      = errRequestCanceledConn
 	ExportErrServerClosedIdle         = errServerClosedIdle
+	ExportErrMissingFormBody          = errMissingFormBody
 	ExportServeFile                   = serveFile
 	ExportScanETag                    = scanETag
 	Export_shouldCopyHeaderOnRedirect = shouldCopyHeaderOnRedirect
@@ -59,6 +60,8 @@ func init() {
 		}
 	}
 }
+
+const OmitHTTP2Server = omitHTTP2Server
 
 func CondSkipHTTP2(t testing.TB) {
 	if omitHTTP2Server || omitHTTP2Client {

@@ -596,7 +596,7 @@ func osyield() {
 	sysvicall0(&libc_sched_yield)
 }
 
-//go:linkname executablePath os.executablePath
+//go:linknamestd executablePath os.executablePath
 var executablePath string
 
 func sysargs(argc int32, argv **byte) {

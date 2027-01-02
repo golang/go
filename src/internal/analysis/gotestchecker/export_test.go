@@ -9,6 +9,7 @@ package gotestchecker
 import (
 	"go/analysis"
 	"go/types"
+	"reflect"
 )
 
 // Analyzers returns the valid analyzers reachable from vars, in the
@@ -20,12 +21,16 @@ func Analyzers(vars []Var) []*analysis.Analyzer {
 // A FactSet is the set of facts visible to the analysis of a package.
 type FactSet = factSet
 
-// RegisterFactType registers a fact type for encoding.
-func RegisterFactType(f analysis.Fact) { registerFactType(f) }
-
 // DecodeFacts returns the set of facts for package pkg, decoding the
-// facts of its direct imports, as returned by read.
-func DecodeFacts(pkg *types.Package, getPackage func(pkgPath string) *types.Package, read func(pkgPath string) ([]byte, error)) (*FactSet, error) {
-	set, _, _, err := newFactDecoder(pkg, getPackage).Decode(read)
-	return set, err
+// encoded facts (of the specified types) of its direct imports, keyed
+// by package path. See newFactSet.
+func DecodeFacts(pkg *types.Package, imports map[string]*types.Package, factTypes []analysis.Fact, encodings map[string][]byte) (*FactSet, error) {
+	return newFactSet(pkg, factTypes, imports, encodings)
+}
+
+// Decoded reports whether the set holds a fact about obj of the same
+// type as fact, and whether that fact has been decoded.
+func (s *FactSet) Decoded(obj types.Object, fact analysis.Fact) (present, decoded bool) {
+	v := s.m[factKey{pkg: obj.Pkg(), obj: obj, t: reflect.TypeOf(fact)}]
+	return v != nil, v != nil && v.fact != nil
 }

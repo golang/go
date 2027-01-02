@@ -1756,10 +1756,11 @@ func ParseDuration(s string) (Duration, error) {
 				return 0, &parseDurationError{"invalid duration", orig}
 			}
 		}
-		d += v
-		if d > 1<<63 {
+		if v > 1<<63-d {
+			// overflow; d <= 1<<63, so this also catches wraparound of d+v
 			return 0, &parseDurationError{"invalid duration", orig}
 		}
+		d += v
 	}
 	if neg {
 		return -Duration(d), nil

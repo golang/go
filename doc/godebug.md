@@ -156,6 +156,13 @@ and the [go command documentation](/cmd/go#hdr-Build_and_test_caching).
 
 ### Go 1.28
 
+Go 1.28 moved P-384 and P-521 ahead of X25519 and P-256 in the TLS group preference order.
+By default, TLS 1.3 clients send key shares for X25519MLKEM768 and P-384 in
+the initial ClientHello, or just P-384 when post-quantum key exchanges are
+disabled. This applies even when the main module declares an older Go version.
+Setting [`tlsdemote256ecc=0`](/pkg/crypto/tls/#Config.CurvePreferences) restores
+the previous group order and key shares.
+
 Go 1.28 changed the long-deprecated
 [`net/http.Transport.CancelRequest`](/pkg/net/http#Transport.CancelRequest) method
 to do nothing. The `httptransportcancelrequest=1` setting restores its previous behavior.
@@ -206,6 +213,31 @@ Programs targeting Go 1.28 or later default to `tlsupki=1`, enabling
 these checks. Programs targeting Go 1.27 or earlier default to `tlsupki=0`,
 disabling them. A [`crypto/tls.Config`](/pkg/crypto/tls#Config) that
 names a cache directory explicitly uses it with either setting.
+
+Go 1.28 added new `tlskex` and `tlsauth` settings that control which key
+exchanges and which authentication algorithms [`crypto/tls`](/pkg/crypto/tls)
+allows, regardless of the [`crypto/tls.Config`](/pkg/crypto/tls#Config).
+Both settings default to `all`. An empty value uses
+the default for that setting. Setting `tlskex=all` or `tlsauth=all`
+applies no additional restriction to key exchange or authentication, respectively.
+Setting `tlskex=no256ecc` disables P-256 and X25519 key exchanges, except
+in post-quantum hybrids. Setting `tlsauth=no256ecc` disables P-256 and
+Ed25519 authentication keys.
+Setting `tlskex=pq` or `tlsauth=pq` only allows post-quantum algorithms,
+including hybrids, and disables TLS 1.2 and earlier.
+The `tlskex` setting also applies to Encrypted Client Hello.
+Any other value causes a panic at startup, as does `tlsauth=pq` when ML-DSA
+is not available: in Go 1.26, and with the v1.0.0 FIPS 140-3 module.
+These settings were backported to Go 1.26.12 and Go 1.27.5.
+
+Go 1.28 expanded `htmlmetacontenturlescape` (added in [Go 1.27](#go-127)) to
+filter all `<meta http-equiv="refresh">` content URL forms per the HTML
+declarative refresh specification (including omitted `url=`, dynamic delays,
+and full dynamic content values) and to fail escaping when `http-equiv="refresh"`
+(or a dynamic/split `http-equiv`) follows a dynamic `content` attribute, while
+leaving non-refresh `<meta>` elements unescaped as plain attributes. Setting
+`htmlmetacontenturlescape=0` disables both the refresh URL filtering and the
+reversed-attribute-order error.
 
 ### Go 1.27
 

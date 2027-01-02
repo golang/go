@@ -301,28 +301,28 @@ func bitsCheckConstShiftLeftU32(a uint32) (n int) {
 
 func bitsCheckConstRightShiftU32(a [8]uint32) (n int) {
 	// amd64:"BTL [$]31,"
-	// arm64:"UBFX [$]31," "CBNZW"
+	// arm64:"LSR [$]31," "CBNZW"
 	// loong64:"SRL [$]31," "BNE"
 	// riscv64:"SRLIW [$]31," "BNEZ"
 	if (a[0]>>31)&1 != 0 {
 		return 1
 	}
 	// amd64:"BTL [$]31,"
-	// arm64:"UBFX [$]31," "CBNZW"
+	// arm64:"LSR [$]31," "CBNZW"
 	// loong64:"SRL [$]31," "MOVWU" "BNE"
 	// riscv64:"SRLIW [$]31," "BNEZ" -"ANDI"
 	if a[1]>>31 != 0 {
 		return 1
 	}
 	// amd64:"BTL [$]31,"
-	// arm64:"UBFX [$]31," "CBZW"
+	// arm64:"LSR [$]31," "CBZW"
 	// loong64:"SRL [$]31," "MOVWU" "BEQ"
 	// riscv64:"SRLIW [$]31," "BEQZ" -"ANDI"
 	if a[2]>>31 == 0 {
 		return 1
 	}
 	// amd64:"BTL [$]28,"
-	// arm64:"UBFX [$]28," "TBZ"
+	// arm64:"TBZ [$]28,"
 	// loong64:"SRL [$]28," "AND [$]1," "BEQ"
 	// riscv64/rva20u64:"SRLIW [$]28," "ANDI [$]1," "BEQZ"
 	// riscv64/rva22u64:"SRLIW [$]28," "ANDI [$]1," "BEQZ"
@@ -331,7 +331,7 @@ func bitsCheckConstRightShiftU32(a [8]uint32) (n int) {
 		return 1
 	}
 	// amd64:"BTL [$]1,"
-	// arm64:"UBFX [$]1," "TBZ"
+	// arm64:"TBZ [$]1,"
 	// loong64:"SRL [$]1," "AND [$]1," "BEQ"
 	// riscv64/rva20u64:"SRLIW [$]1," "ANDI [$]1," "BEQZ"
 	// riscv64/rva22u64:"SRLIW [$]1," "ANDI [$]1," "BEQZ"
@@ -347,7 +347,7 @@ func bitsCheckConstRightShiftU32(a [8]uint32) (n int) {
 		return 1
 	}
 	// amd64:"BTL [$]7,"
-	// arm64:"UBFX [$]5," "TBNZ"
+	// arm64:"TBNZ [$]7,"
 	// loong64:"SRL [$]5," "AND [$]4," "BNE"
 	// riscv64:"SRLIW [$]5," "ANDI [$]4," "BNEZ"
 	if (a[6]>>5)&4 == 0 {

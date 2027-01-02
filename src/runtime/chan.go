@@ -59,7 +59,7 @@ type waitq struct {
 	last  *waitingG
 }
 
-//go:linkname reflect_makechan reflect.makechan
+//go:linknamestd reflect_makechan reflect.makechan
 func reflect_makechan(t *chantype, size int) *hchan {
 	return makechan(t, size)
 }
@@ -798,12 +798,12 @@ func selectnbrecv(elem unsafe.Pointer, c *hchan) (selected, received bool) {
 	return chanrecv(c, elem, false)
 }
 
-//go:linkname reflect_chansend reflect.chansend0
+//go:linknamestd reflect_chansend reflect.chansend0
 func reflect_chansend(c *hchan, elem unsafe.Pointer, nb bool) (selected bool) {
 	return chansend(c, elem, !nb, sys.GetCallerPC())
 }
 
-//go:linkname reflect_chanrecv reflect.chanrecv
+//go:linknamestd reflect_chanrecv reflect.chanrecv
 func reflect_chanrecv(c *hchan, nb bool, elem unsafe.Pointer) (selected bool, received bool) {
 	return chanrecv(c, elem, !nb)
 }
@@ -828,22 +828,22 @@ func chancap(c *hchan) int {
 	return int(c.dataqsiz)
 }
 
-//go:linkname reflect_chanlen reflect.chanlen
+//go:linknamestd reflect_chanlen reflect.chanlen
 func reflect_chanlen(c *hchan) int {
 	return chanlen(c)
 }
 
-//go:linkname reflectlite_chanlen internal/reflectlite.chanlen
+//go:linknamestd reflectlite_chanlen internal/reflectlite.chanlen
 func reflectlite_chanlen(c *hchan) int {
 	return chanlen(c)
 }
 
-//go:linkname reflect_chancap reflect.chancap
+//go:linknamestd reflect_chancap reflect.chancap
 func reflect_chancap(c *hchan) int {
 	return chancap(c)
 }
 
-//go:linkname reflect_chanclose reflect.chanclose
+//go:linknamestd reflect_chanclose reflect.chanclose
 func reflect_chanclose(c *hchan) {
 	closechan(c)
 }

@@ -17,7 +17,7 @@ github.com/google/pprof/third_party/svgpan
 # github.com/ianlancetaylor/demangle v0.0.0-20250417193237-f615e6bd150b
 ## explicit; go 1.13
 github.com/ianlancetaylor/demangle
-# golang.org/x/arch v0.33.1-0.20261125042448-08f54687881f
+# golang.org/x/arch v0.34.1-0.20261209201958-7dbbef940439
 ## explicit; go 1.26.0
 golang.org/x/arch/arm/armasm
 golang.org/x/arch/arm64/arm64asm
@@ -29,7 +29,7 @@ golang.org/x/arch/x86/x86asm
 # golang.org/x/build v0.0.0-20261119205413-41b438ee44b1
 ## explicit; go 1.26.0
 golang.org/x/build/relnote
-# golang.org/x/mod v0.43.1-0.20261112161916-2b553c8b61bf
+# golang.org/x/mod v0.43.1-0.20261203225801-dd05bf97a6a5
 ## explicit; go 1.26.0
 golang.org/x/mod/internal/lazyregexp
 golang.org/x/mod/modfile
@@ -74,7 +74,7 @@ golang.org/x/text/internal/tag
 golang.org/x/text/language
 golang.org/x/text/transform
 golang.org/x/text/unicode/norm
-# golang.org/x/tools v0.53.1-0.20261203184735-823cb7eae328
+# golang.org/x/tools v0.53.1-0.20261211175021-ed998007f023
 ## explicit; go 1.26.0
 golang.org/x/tools/cmd/bisect
 golang.org/x/tools/cover

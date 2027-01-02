@@ -2833,6 +2833,8 @@ u58=
 }
 
 func TestTLS13ECHRejectionCallbacks(t *testing.T) {
+	// The ECH configuration uses X25519.
+	setPolicy(t, "all", "all")
 	k, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
@@ -2954,6 +2956,8 @@ func TestTLS13ECHRejectionCallbacks(t *testing.T) {
 }
 
 func TestECHTLS12Server(t *testing.T) {
+	// The ECH configuration uses X25519.
+	setPolicy(t, "all", "all")
 	clientConfig, serverConfig := testConfigClient(), testConfigServer()
 
 	serverConfig.MaxVersion = VersionTLS12

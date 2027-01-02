@@ -1225,6 +1225,9 @@ func (r *reader) funcExt(name *ir.Name, method *types.Sym) {
 	}
 
 	fn.Pragma = r.pragmaFlag()
+	if r.Bool() {
+		fn.SetWrapper(true)
+	}
 	r.linkname(name)
 
 	if buildcfg.GOARCH == "wasm" || buildcfg.GOARCH == "wasm32" {

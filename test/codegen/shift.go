@@ -206,6 +206,7 @@ func rshConst32Uto32U(v uint32, a []int8) {
 
 func rshConst32Uto16U(v uint32, a []int8) {
 	// riscv64:"SRLIW " "MOVHU" -"SLLI"
+	// ppc64x:"MOVHZ"
 	a[1] = a[uint16(v>>15)]
 	// riscv64:"SRLIW " -"MOVHU" -"SLLI"
 	a[2] = a[uint16(v>>16)]
@@ -752,4 +753,12 @@ func rsh64to8(v int64) int8 {
 func signedModShift(i int) int64 {
 	// arm64:-"CMP" -"CSEL"
 	return 1 << (i % 64)
+}
+
+// SLW zero-extends its result, but EXTSWSLI does not, so a 32-bit
+// shift whose zero extension to 64 bits was removed must not become EXTSWSLI.
+func shiftWordZeroExt(x int64) uint64 {
+	y := int32(x)
+	// ppc64x/power9:-"EXTSWSLI"
+	return uint64(uint32(y*2) << 3)
 }

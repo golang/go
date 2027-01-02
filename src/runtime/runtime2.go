@@ -1589,7 +1589,13 @@ var (
 	timerpMask pMask
 )
 
-// goarmsoftfp is used by runtime/cgo assembly.
+// goarmsoftfp should be an internal detail (used by runtime/cgo assembly),
+// but widely used packages access it using linkname.
+// Notable members of the hall of shame include:
+//   - github.com/ebitengine/purego
+//
+// Do not remove or change the type signature.
+// See go.dev/issue/67401.
 //
 //go:linkname goarmsoftfp
 

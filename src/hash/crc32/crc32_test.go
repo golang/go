@@ -286,31 +286,36 @@ func TestArchCastagnoli(t *testing.T) {
 // which requires the address to be aligned; they must realign the input
 // themselves.
 func TestArchMisaligned(t *testing.T) {
-	if !archAvailableIEEE() {
-		t.Skip("arch-specific IEEE not available")
-	}
-	archInitIEEE()
-	archInitCastagnoli()
-	slicingIeee := slicingMakeTable(IEEE)
-	slicingCast := slicingMakeTable(Castagnoli)
+	// IEEE and Castagnoli may be available independently (e.g. on amd64,
+	// IEEE needs PCLMULQDQ+SSE41 while Castagnoli needs SSE42), so check
+	// each poly's capability separately rather than gating both on IEEE.
+	testArchMisaligned(t, "IEEE", archAvailableIEEE, archInitIEEE, archUpdateIEEE, IEEE)
+	testArchMisaligned(t, "Castagnoli", archAvailableCastagnoli, archInitCastagnoli, archUpdateCastagnoli, Castagnoli)
+}
 
-	lengths := []int{16, 17, 31, 32, 33, 47, 48, 63, 64, 65, 79, 80, 96,
-		127, 128, 129, 255, 256, 511, 512, 1024, 4096}
-	for _, n := range lengths {
-		for align := 0; align < 16; align++ {
-			buf := make([]byte, n+align+16) // +16 so a 16-byte word never reads past p
-			p := buf[align : align+n]
-			_, _ = rand.Read(p)
-			for _, crcInit := range []uint32{0, 0xdeadbeef} {
-				if got, want := archUpdateIEEE(crcInit, p), slicingUpdate(crcInit, slicingIeee, p); got != want {
-					t.Fatalf("IEEE n=%d align=%d crc=%08x: got %08x want %08x", n, align, crcInit, got, want)
-				}
-				if got, want := archUpdateCastagnoli(crcInit, p), slicingUpdate(crcInit, slicingCast, p); got != want {
-					t.Fatalf("Castagnoli n=%d align=%d crc=%08x: got %08x want %08x", n, align, crcInit, got, want)
+func testArchMisaligned(t *testing.T, name string, available func() bool, init func(), update func(uint32, []byte) uint32, poly uint32) {
+	t.Run(name, func(t *testing.T) {
+		if !available() {
+			t.Skipf("arch-specific %s not available", name)
+		}
+		init()
+		slicing := slicingMakeTable(poly)
+
+		lengths := []int{16, 17, 31, 32, 33, 47, 48, 63, 64, 65, 79, 80, 96,
+			127, 128, 129, 255, 256, 511, 512, 1024, 4096}
+		for _, n := range lengths {
+			for align := 0; align < 16; align++ {
+				buf := make([]byte, n+align+16) // +16 so a 16-byte word never reads past p
+				p := buf[align : align+n]
+				_, _ = rand.Read(p)
+				for _, crcInit := range []uint32{0, 0xdeadbeef} {
+					if got, want := update(crcInit, p), slicingUpdate(crcInit, slicing, p); got != want {
+						t.Fatalf("%s n=%d align=%d crc=%08x: got %08x want %08x", name, n, align, crcInit, got, want)
+					}
 				}
 			}
 		}
-	}
+	})
 }
 
 func TestGolden(t *testing.T) {

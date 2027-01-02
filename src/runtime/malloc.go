@@ -2094,7 +2094,7 @@ func newobject(typ *_type) unsafe.Pointer {
 	return mallocgc(typ.Size_, typ, true)
 }
 
-//go:linkname maps_newobject internal/runtime/maps.newobject
+//go:linknamestd maps_newobject internal/runtime/maps.newobject
 func maps_newobject(typ *_type) unsafe.Pointer {
 	return newobject(typ)
 }
@@ -2115,7 +2115,7 @@ func reflect_unsafe_New(typ *_type) unsafe.Pointer {
 	return mallocgc(typ.Size_, typ, true)
 }
 
-//go:linkname reflectlite_unsafe_New internal/reflectlite.unsafe_New
+//go:linknamestd reflectlite_unsafe_New internal/reflectlite.unsafe_New
 func reflectlite_unsafe_New(typ *_type) unsafe.Pointer {
 	return mallocgc(typ.Size_, typ, true)
 }
@@ -2163,7 +2163,7 @@ func reflect_unsafe_NewArray(typ *_type, n int) unsafe.Pointer {
 	return newarray(typ, n)
 }
 
-//go:linkname maps_newarray internal/runtime/maps.newarray
+//go:linknamestd maps_newarray internal/runtime/maps.newarray
 func maps_newarray(typ *_type, n int) unsafe.Pointer {
 	return newarray(typ, n)
 }

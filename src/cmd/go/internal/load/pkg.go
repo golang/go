@@ -2915,6 +2915,13 @@ type PackageOpts struct {
 	// could change the selected versions of modules that provide other packages.
 	ModResolveTests bool
 
+	// ModVetFileEdges indicates whether the module loader should also
+	// follow the edges of the enable declarations of go.vet files, so
+	// that it loads the packages of the analyzers that go test links
+	// into its analysis tool (GOEXPERIMENT=vetfiles; see
+	// AnalysisToolPackage).
+	ModVetFileEdges bool
+
 	// MainOnly is true if the caller only wants to load main packages.
 	// For a literal argument matching a non-main package, a stub may be returned
 	// with an error. For a non-literal argument (with "..."), non-main packages
@@ -2968,6 +2975,7 @@ func PackagesAndErrors(ld *modload.Loader, ctx context.Context, opts PackageOpts
 			ResolveMissingImports: true,
 			LoadTests:             opts.ModResolveTests,
 			SilencePackageErrors:  true,
+			VetFileEdges:          opts.ModVetFileEdges,
 		}
 		matches, _ = modload.LoadPackages(ld, ctx, modOpts, patterns...)
 	} else {

@@ -478,7 +478,15 @@ type xRegs struct {
 
 // xRegsNoXSAVEC is the extended register state that asyncPreempt saves on
 // CPUs without XSAVEC.
-`+xRegsStruct("xRegsNoXSAVEC", &lZRegs))
+`+strings.TrimSuffix(xRegsStruct("xRegsNoXSAVEC", &lZRegs), "}\n")+`
+	// upperNonzero is set by copyFrom (not asyncPreempt) if any of the saved
+	// bits above the low 128 of Y0-Y15 or Z0-Z15 are non-zero. If it's false,
+	// asyncPreempt restores only X0-X15 and clears the upper bits with
+	// VZEROUPPER, rather than leaving them in use. There's no equivalent in
+	// the XSAVEC path, since XRSTOR does this using XSTATE_BV.
+	upperNonzero bool
+}
+`)
 
 	p("PUSHQ BP")
 	p("MOVQ SP, BP")
@@ -517,30 +525,9 @@ type xRegs struct {
 	MOVL ·xsaveMask(SB), AX
 	XORL DX, DX
 	XSAVEC64 (DI)
-	// Return the saved components to their initial state so the runtime and
-	// other goroutines on this M don't run with dirty upper state.
 	MOVL const_xsaveXSTATE_BV(DI), BX
-	TESTL $(const_xcr0_AX_YMM|const_xcr0_AX_ZMM_Hi256), BX
-	JZ skipLo16
-	VZEROUPPER
-skipLo16:
-	TESTL $const_xcr0_AX_Hi16_ZMM, BX
-	JZ skipHi16
-	// Using 128-bit EVEX self-XOR (VPXORQ Xn, Xn, Xn) zeroes all 512 bits of Zn,
-	// is recognized by hardware as a zeroing idiom, avoids touching Z0-Z15,
-	// and avoids requesting a 512-bit execution license.
+	JMP clearState
 `)
-	for i := numXRegs; i < numZRegs; i++ {
-		p("VPXORQ X%d, X%d, X%d", i, i, i)
-	}
-	label("skipHi16:")
-	p("TESTL $const_xcr0_AX_OpMask, BX")
-	p("JZ preempt")
-	p("// VZEROUPPER does not clear opmask state.")
-	for i := range numKRegs {
-		p("KXORQ K%d, K%d, K%d", i, i, i)
-	}
-	p("JMP preempt")
 
 	label("saveNoXSAVEC:")
 	p("LEAQ (p_xRegs+xRegPerP_scratch+xRegs_buf)(%s), %s", xReg, xReg)
@@ -563,11 +550,40 @@ skipLo16:
 
 	label("saveAVX:")
 	lYRegs.save(g)
+	p("VZEROUPPER")
 	p("JMP preempt")
 
 	label("saveAVX512:")
 	lZRegs.save(g)
-	p("JMP preempt")
+	p("// VZEROUPPER doesn't clear Z16-Z31 or the K registers, so it alone isn't")
+	p("// enough in this path. Set BX to indicate that all state needs to be")
+	p("// cleared and fall through to clearState.")
+	p("MOVL $(const_xcr0_AX_YMM|const_xcr0_AX_ZMM_Hi256|const_xcr0_AX_Hi16_ZMM|const_xcr0_AX_OpMask), BX")
+
+	raw(`
+clearState:
+	// Return the saved components in BX to their initial state so the runtime
+	// and other goroutines on this M don't run with dirty upper state.
+	TESTL $(const_xcr0_AX_YMM|const_xcr0_AX_ZMM_Hi256), BX
+	JZ skipLo16
+	VZEROUPPER
+skipLo16:
+	TESTL $const_xcr0_AX_Hi16_ZMM, BX
+	JZ skipHi16
+	// Using 128-bit EVEX self-XOR (VPXORQ Xn, Xn, Xn) zeroes all 512 bits of Zn,
+	// is recognized by hardware as a zeroing idiom, avoids touching Z0-Z15,
+	// and avoids requesting a 512-bit execution license.
+`)
+	for i := numXRegs; i < numZRegs; i++ {
+		p("VPXORQ X%d, X%d, X%d", i, i, i)
+	}
+	label("skipHi16:")
+	p("TESTL $const_xcr0_AX_OpMask, BX")
+	p("JZ preempt")
+	p("// VZEROUPPER does not clear opmask state.")
+	for i := range numKRegs {
+		p("KXORQ K%d, K%d, K%d", i, i, i)
+	}
 
 	label("preempt:")
 	p("CALL ·asyncPreempt2(SB)")
@@ -604,13 +620,42 @@ skipLo16:
 	lXRegs.restore(g)
 	p("JMP restoreGPs")
 
+	// Without XSAVEC, the obvious restore would load every Y or Z register
+	// in full, leaving the upper bits of the vector registers in use
+	// (dirty), even if they are all zero, and most preempted goroutines
+	// don't use wide vectors at all. Instead, if copyFrom found that the
+	// saved upper bits of Y0-Y15 or Z0-Z15 are all zero, restore only
+	// X0-X15, using VEX.128 moves, and clear the upper bits with
+	// VZEROUPPER, which returns them to their initial state. This produces
+	// the same register values as a full restore.
+	lXVRegs := lXRegs
+	lXVRegs.regs = append([]regSeq(nil), lXRegs.regs...)
+	for i := range lXVRegs.regs {
+		lXVRegs.regs[i].restoreOp = "VMOVDQU"
+	}
+
 	label("restoreAVX:")
+	p("CMPB xRegsNoXSAVEC_upperNonzero(%s), $0", xReg)
+	p("JEQ restoreAVXOnlyX")
 	lYRegs.restore(g)
 	p("JMP restoreGPs")
 
 	label("restoreAVX512:")
-	lZRegs.restore(g)
+	// Restore K0-K7 and Z16-Z31 in full. They aren't affected by
+	// VZEROUPPER, and legacy SSE instructions can't access them.
+	lZRegsHi := layout{sp: lZRegs.sp, regs: lZRegs.regs[numXRegs:]}
+	lZRegsLo := layout{sp: lZRegs.sp, regs: lZRegs.regs[:numXRegs]}
+	lZRegsHi.restore(g)
+	p("CMPB xRegsNoXSAVEC_upperNonzero(%s), $0", xReg)
+	p("JEQ restoreAVXOnlyX")
+	lZRegsLo.restore(g)
 	p("JMP restoreGPs")
+
+	// Shared by restoreAVX and restoreAVX512 when the upper bits are zero.
+	label("restoreAVXOnlyX:")
+	lXVRegs.restore(g)
+	p("VZEROUPPER")
+	// Fall through to restoreGPs.
 
 	label("restoreGPs:")
 	p("// Restore GPs")

@@ -615,11 +615,12 @@ General-purpose environment variables:
 		URL of Go module proxy. See https://go.dev/ref/mod#environment-variables
 		and https://go.dev/ref/mod#module-proxy for details.
 	GORESTRICTEDBUILD
-		Controls whether 'go build' runs in restricted mode, disabling direct
+		Controls whether 'go build', 'go install', 'go list', 'go vet',
+		'go fix', and 'go test -c' run in restricted mode, disabling direct
 		invocation of VCS and C toolchain binaries (forcing CGO_ENABLED=0
 		unless CGO_ENABLED=bindings is set, internal linking, no non-standard
-		.syso files, -buildvcs=false, and no VCS module fetches). May be "0"
-		(default) or "1".
+		.syso files, -buildvcs=false, and no VCS module fetches).
+		May be "0" (default) or "1".
 	GOROOT
 		The root of the go tree.
 	GOSUMDB
@@ -727,8 +728,8 @@ Architecture-specific environment variables:
 		See https://github.com/riscv/riscv-profiles/blob/main/src/profiles.adoc
 		and https://github.com/riscv/riscv-profiles/blob/main/src/rva23-profile.adoc
 	GOWASM
-		For GOARCH=wasm or wasm32, comma-separated list of experimental WebAssembly features to use.
-		Valid values are satconv, signext.
+		For GOARCH=wasm, comma-separated list of experimental WebAssembly features to use.
+		The only supported value is stackswitch.
 
 Environment variables for use with code coverage:
 
@@ -1035,8 +1036,8 @@ The defined architecture feature build tags are:
 	- For GOARCH=riscv64,
 	  GORISCV64=rva20u64, rva22u64 and rva23u64 correspond to the riscv64.rva20u64,
 	  riscv64.rva22u64 and riscv64.rva23u64 build tags.
-	- For GOARCH=wasm or wasm32, GOWASM=satconv and signext
-	  correspond to the GOARCH.satconv and GOARCH.signext feature build tags.
+	- For GOARCH=wasm, GOWASM=stackswitch corresponds to the
+	  wasm.stackswitch feature build tag.
 
 For GOARCH=amd64, arm, ppc64, ppc64le, and riscv64, a particular feature level
 sets the feature build tags for all previous levels as well.

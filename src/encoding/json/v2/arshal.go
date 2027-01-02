@@ -431,6 +431,14 @@ func UnmarshalDecode(in *jsontext.Decoder, out any, opts ...Options) (err error)
 		panic("nil jsontext.Decoder")
 	}
 	xd := export.Decoder(in)
+
+	// Save and restore error state across recursive uses of the Decoder.
+	hadPriorErr := xd.HasPriorErr
+	defer func() {
+		xd.HasPriorErr = hadPriorErr
+	}()
+	xd.HasPriorErr = false
+
 	if len(opts) > 0 {
 		optsOriginal := xd.Struct
 		defer func() { xd.Struct = optsOriginal }()

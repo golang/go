@@ -155,7 +155,7 @@ type UserInfo4 struct {
 // GetSystemDirectory retrieves the path to current location of the system
 // directory, which is typically, though not always, `C:\Windows\System32`.
 //
-//go:linkname GetSystemDirectory
+//go:linknamestd GetSystemDirectory
 func GetSystemDirectory() string // Implemented in runtime package.
 
 // GetUserName retrieves the user name of the current thread

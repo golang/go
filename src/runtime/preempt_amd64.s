@@ -45,47 +45,8 @@ TEXT ·asyncPreempt(SB),NOSPLIT|NOFRAME,$0-0
 	MOVL ·xsaveMask(SB), AX
 	XORL DX, DX
 	XSAVEC64 (DI)
-	// Return the saved components to their initial state so the runtime and
-	// other goroutines on this M don't run with dirty upper state.
 	MOVL const_xsaveXSTATE_BV(DI), BX
-	TESTL $(const_xcr0_AX_YMM|const_xcr0_AX_ZMM_Hi256), BX
-	JZ skipLo16
-	VZEROUPPER
-skipLo16:
-	TESTL $const_xcr0_AX_Hi16_ZMM, BX
-	JZ skipHi16
-	// Using 128-bit EVEX self-XOR (VPXORQ Xn, Xn, Xn) zeroes all 512 bits of Zn,
-	// is recognized by hardware as a zeroing idiom, avoids touching Z0-Z15,
-	// and avoids requesting a 512-bit execution license.
-	VPXORQ X16, X16, X16
-	VPXORQ X17, X17, X17
-	VPXORQ X18, X18, X18
-	VPXORQ X19, X19, X19
-	VPXORQ X20, X20, X20
-	VPXORQ X21, X21, X21
-	VPXORQ X22, X22, X22
-	VPXORQ X23, X23, X23
-	VPXORQ X24, X24, X24
-	VPXORQ X25, X25, X25
-	VPXORQ X26, X26, X26
-	VPXORQ X27, X27, X27
-	VPXORQ X28, X28, X28
-	VPXORQ X29, X29, X29
-	VPXORQ X30, X30, X30
-	VPXORQ X31, X31, X31
-skipHi16:
-	TESTL $const_xcr0_AX_OpMask, BX
-	JZ preempt
-	// VZEROUPPER does not clear opmask state.
-	KXORQ K0, K0, K0
-	KXORQ K1, K1, K1
-	KXORQ K2, K2, K2
-	KXORQ K3, K3, K3
-	KXORQ K4, K4, K4
-	KXORQ K5, K5, K5
-	KXORQ K6, K6, K6
-	KXORQ K7, K7, K7
-	JMP preempt
+	JMP clearState
 saveNoXSAVEC:
 	LEAQ (p_xRegs+xRegPerP_scratch+xRegs_buf)(AX), AX
 	#ifdef GOEXPERIMENT_simdstable
@@ -129,6 +90,7 @@ saveAVX:
 	VMOVDQU Y13, 832(AX)
 	VMOVDQU Y14, 896(AX)
 	VMOVDQU Y15, 960(AX)
+	VZEROUPPER
 	JMP preempt
 saveAVX512:
 	VMOVDQU64 Z0, 0(AX)
@@ -171,7 +133,50 @@ saveAVX512:
 	KMOVQ K5, 2088(AX)
 	KMOVQ K6, 2096(AX)
 	KMOVQ K7, 2104(AX)
-	JMP preempt
+	// VZEROUPPER doesn't clear Z16-Z31 or the K registers, so it alone isn't
+	// enough in this path. Set BX to indicate that all state needs to be
+	// cleared and fall through to clearState.
+	MOVL $(const_xcr0_AX_YMM|const_xcr0_AX_ZMM_Hi256|const_xcr0_AX_Hi16_ZMM|const_xcr0_AX_OpMask), BX
+clearState:
+	// Return the saved components in BX to their initial state so the runtime
+	// and other goroutines on this M don't run with dirty upper state.
+	TESTL $(const_xcr0_AX_YMM|const_xcr0_AX_ZMM_Hi256), BX
+	JZ skipLo16
+	VZEROUPPER
+skipLo16:
+	TESTL $const_xcr0_AX_Hi16_ZMM, BX
+	JZ skipHi16
+	// Using 128-bit EVEX self-XOR (VPXORQ Xn, Xn, Xn) zeroes all 512 bits of Zn,
+	// is recognized by hardware as a zeroing idiom, avoids touching Z0-Z15,
+	// and avoids requesting a 512-bit execution license.
+	VPXORQ X16, X16, X16
+	VPXORQ X17, X17, X17
+	VPXORQ X18, X18, X18
+	VPXORQ X19, X19, X19
+	VPXORQ X20, X20, X20
+	VPXORQ X21, X21, X21
+	VPXORQ X22, X22, X22
+	VPXORQ X23, X23, X23
+	VPXORQ X24, X24, X24
+	VPXORQ X25, X25, X25
+	VPXORQ X26, X26, X26
+	VPXORQ X27, X27, X27
+	VPXORQ X28, X28, X28
+	VPXORQ X29, X29, X29
+	VPXORQ X30, X30, X30
+	VPXORQ X31, X31, X31
+skipHi16:
+	TESTL $const_xcr0_AX_OpMask, BX
+	JZ preempt
+	// VZEROUPPER does not clear opmask state.
+	KXORQ K0, K0, K0
+	KXORQ K1, K1, K1
+	KXORQ K2, K2, K2
+	KXORQ K3, K3, K3
+	KXORQ K4, K4, K4
+	KXORQ K5, K5, K5
+	KXORQ K6, K6, K6
+	KXORQ K7, K7, K7
 preempt:
 	CALL ·asyncPreempt2(SB)
 	// Restore non-GPs from *p.xRegs.cache
@@ -216,6 +221,8 @@ restoreSSE:
 	MOVUPS 0(AX), X0
 	JMP restoreGPs
 restoreAVX:
+	CMPB xRegsNoXSAVEC_upperNonzero(AX), $0
+	JEQ restoreAVXOnlyX
 	VMOVDQU 960(AX), Y15
 	VMOVDQU 896(AX), Y14
 	VMOVDQU 832(AX), Y13
@@ -258,6 +265,8 @@ restoreAVX512:
 	VMOVDQU64 1152(AX), Z18
 	VMOVDQU64 1088(AX), Z17
 	VMOVDQU64 1024(AX), Z16
+	CMPB xRegsNoXSAVEC_upperNonzero(AX), $0
+	JEQ restoreAVXOnlyX
 	VMOVDQU64 960(AX), Z15
 	VMOVDQU64 896(AX), Z14
 	VMOVDQU64 832(AX), Z13
@@ -275,6 +284,24 @@ restoreAVX512:
 	VMOVDQU64 64(AX), Z1
 	VMOVDQU64 0(AX), Z0
 	JMP restoreGPs
+restoreAVXOnlyX:
+	VMOVDQU 960(AX), X15
+	VMOVDQU 896(AX), X14
+	VMOVDQU 832(AX), X13
+	VMOVDQU 768(AX), X12
+	VMOVDQU 704(AX), X11
+	VMOVDQU 640(AX), X10
+	VMOVDQU 576(AX), X9
+	VMOVDQU 512(AX), X8
+	VMOVDQU 448(AX), X7
+	VMOVDQU 384(AX), X6
+	VMOVDQU 320(AX), X5
+	VMOVDQU 256(AX), X4
+	VMOVDQU 192(AX), X3
+	VMOVDQU 128(AX), X2
+	VMOVDQU 64(AX), X1
+	VMOVDQU 0(AX), X0
+	VZEROUPPER
 restoreGPs:
 	// Restore GPs
 	MOVQ 104(SP), R15

@@ -196,39 +196,32 @@ TEXT ·x_cgo_callers(SB),NOSPLIT|NOFRAME,$0-0
 	MOVD	R8, 152(R1)	// save sigtramp
 	MOVD	R6, 160(R1)	// save cgoTraceback
 
-	MOVD	$·tsanAcquireFnPtr(SB), R12
+#ifdef const_tsanEnabled
+	MOVD	$·tsanAcquireFn(SB), R12
 	MOVD	(R12), R12
-	MOVD	(R12), R12
-	CMP	R12, $0
-	BEQ	callers_acq_done
-	LWSYNC
 	MOVD	$·cgoSyncPtr(SB), R3
 	MOVD	(R3), R3
 	MOVD	R12, CTR
 	BL	(CTR)
 	XOR	R0, R0
 	MOVD	24(R1), R2
-callers_acq_done:
+#endif
 	ADD	$96, R1, R3	// &arg
 	MOVD	160(R1), R12	// cgoTraceback
 	MOVD	R12, CTR
 	BL	(CTR)		// (*cgoTraceback)(&arg)
 	XOR	R0, R0
 	MOVD	24(R1), R2
-
-	MOVD	$·tsanReleaseFnPtr(SB), R12
+#ifdef const_tsanEnabled
+	MOVD	$·tsanReleaseFn(SB), R12
 	MOVD	(R12), R12
-	MOVD	(R12), R12
-	CMP	R12, $0
-	BEQ	callers_rel_done
-	LWSYNC
 	MOVD	$·cgoSyncPtr(SB), R3
 	MOVD	(R3), R3
 	MOVD	R12, CTR
 	BL	(CTR)
 	XOR	R0, R0
 	MOVD	24(R1), R2
-callers_rel_done:
+#endif
 	MOVD	128(R1), R3	// restore sig
 	MOVD	136(R1), R4	// restore info
 	MOVD	144(R1), R5	// restore context
@@ -242,7 +235,23 @@ callers_rel_done:
 
 GLOBL _cgo_callers(SB), NOPTR, $8
 DATA _cgo_callers+0(SB)/8, $·x_cgo_callers(SB)
-#endif
+
+#ifdef const_tsanEnabled
+// x_cgo_yield calls strncpy(&cgoYieldDst, &cgoYieldSrc, 0) using the C ABI
+// so TSAN libc interceptors deliver pending asynchronous signals.
+TEXT x_cgo_yield<>(SB),NOSPLIT|NOFRAME,$0-0
+	MOVD	$·cgoYieldDst(SB), R3
+	MOVD	$·cgoYieldSrc(SB), R4
+	MOVD	$0, R5
+	MOVD	$·libc_strncpy(SB), R12
+	MOVD	(R12), R12
+	MOVD	R12, CTR
+	BR	(CTR)
+
+GLOBL _cgo_yield(SB), NOPTR, $8
+DATA _cgo_yield+0(SB)/8, $x_cgo_yield<>(SB)
+#endif // const_tsanEnabled
+#endif // GO_PPC64X_HAS_FUNCDESC
 
 #ifdef GOOS_aix
 TEXT _cgo_topofstack(SB),NOSPLIT|NOFRAME,$0-0

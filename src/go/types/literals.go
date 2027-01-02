@@ -165,7 +165,6 @@ func (check *Checker) compositeLit(T *target, x *operand, e *ast.CompositeLit) {
 		// Convention for error messages on invalid struct literals:
 		// we mention the struct type only if it clarifies the error
 		// (e.g., a duplicate field error doesn't need the struct type).
-		fields := utyp.fields
 		if _, ok := e.Elts[0].(*ast.KeyValueExpr); ok {
 			// all elements must have keys
 			visited := make(trie[*Var])
@@ -184,10 +183,27 @@ func (check *Checker) compositeLit(T *target, x *operand, e *ast.CompositeLit) {
 					check.errorf(kv, InvalidLitField, "invalid field name %s in struct literal", kv.Key)
 					continue
 				}
-				obj, index, indirect := lookupFieldOrMethod(utyp, false, check.pkg, key.Name, false)
+				// Look up key in base rather than utyp so that methods attached to base
+				// are found and shadow promoted fields at deeper levels. If base is a type
+				// parameter, lookupFieldOrMethod only considers constraint methods; fall
+				// back to utyp to find struct fields. Use addressable = true so pointer-
+				// receiver methods are found as well. See go.dev/issue/82751.
+				obj, index, indirect := lookupFieldOrMethod(base, true, check.pkg, key.Name, false)
+				if obj == nil && isTypeParam(base) {
+					obj, index, indirect = lookupFieldOrMethod(utyp, true, check.pkg, key.Name, false)
+				}
 				if obj == nil {
 					check.genericExpr(nil, x, kv.Value)
-					alt, _, _ := lookupFieldOrMethod(utyp, false, check.pkg, key.Name, true)
+					if index != nil {
+						check.errorf(kv.Key, AmbiguousSelector, "ambiguous selector %s in struct literal of type %s", key.Name, base)
+						continue
+					}
+					alt, _, _ := lookupFieldOrMethod(utyp, true, check.pkg, key.Name, true)
+					if _, ok := alt.(*Var); !ok {
+						alt = nil
+					} else if o, _, _ := lookupFieldOrMethod(base, true, alt.Pkg(), alt.Name(), false); o != nil && o != alt {
+						alt = nil
+					}
 					msg := check.lookupError(base, key.Name, alt, true)
 					check.error(kv.Key, MissingLitField, msg)
 					continue
@@ -222,6 +238,7 @@ func (check *Checker) compositeLit(T *target, x *operand, e *ast.CompositeLit) {
 			}
 		} else {
 			// no element must have a key
+			fields := utyp.fields
 			for i, e := range e.Elts {
 				if kv, _ := e.(*ast.KeyValueExpr); kv != nil {
 					check.error(kv, MixedStructLit, "mixture of field:value and value elements in struct literal")
@@ -360,37 +377,40 @@ func (check *Checker) compositeLit(T *target, x *operand, e *ast.CompositeLit) {
 // literal (maximum index value + 1).
 func (check *Checker) indexedElts(elts []ast.Expr, typ Type, length int64) int64 {
 	visited := make(map[int64]bool, len(elts))
-	var index, max int64
+	var index, max int64 // implicit index of next element and its max value; valid if >= 0
 	for _, e := range elts {
 		// determine and check index
-		validIndex := false
 		eval := e
+		i := index // index of current element; valid if >= 0
 		if kv, _ := e.(*ast.KeyValueExpr); kv != nil {
-			if typ, i := check.index(kv.Key, length); isValid(typ) {
-				if i >= 0 {
-					index = i
-					validIndex = true
-				} else {
-					check.errorf(e, InvalidLitIndex, "index %s must be integer constant", kv.Key)
-				}
+			var t Type
+			if t, i = check.index(kv.Key, length); isValid(t) && i < 0 {
+				check.errorf(e, InvalidLitIndex, "index %s must be integer constant", kv.Key)
 			}
 			eval = kv.Value
-		} else if length >= 0 && index >= length {
-			check.errorf(e, OversizeArrayLit, "index %d is out of bounds (>= %d)", index, length)
-		} else {
-			validIndex = true
+		} else if length >= 0 && i >= length {
+			check.errorf(e, OversizeArrayLit, "index %d is out of bounds (>= %d)", i, length)
+			i = -1
 		}
 
-		// if we have a valid index, check for duplicate entries
-		if validIndex {
-			if visited[index] {
-				check.errorf(e, DuplicateLitKey, "duplicate index %d in array or slice literal", index)
+		// check for duplicate entries and advance index
+		if index >= 0 {
+			// if we have a valid explicit index, update index
+			if i >= 0 {
+				index = i
+				if visited[index] {
+					check.errorf(e, DuplicateLitKey, "duplicate index %d in array or slice literal", index)
+				}
+				visited[index] = true
 			}
-			visited[index] = true
-		}
-		index++
-		if index > max {
-			max = index
+			index++
+			if index < 0 {
+				// index overflow
+				// TODO(gri) define a dedicated error code
+				check.error(e, TypeTooLarge, "array or slice too large")
+			} else if index > max {
+				max = index
+			}
 		}
 
 		// check element against composite literal element type

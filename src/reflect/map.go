@@ -43,6 +43,12 @@ func MapOf(key, elem Type) Type {
 		return mt.(Type)
 	}
 
+	// A map allocates its keys and elements. Check before looking in
+	// known types, so that no map type with such a key or element
+	// type is usable, whether or not it is linked into the binary.
+	mustBeAllocatable("MapOf with key type", ktyp)
+	mustBeAllocatable("MapOf with element type", etyp)
+
 	// Look in known types.
 	s := "map[" + stringFor(ktyp) + "]" + stringFor(etyp)
 	for _, tt := range typesByString(s) {

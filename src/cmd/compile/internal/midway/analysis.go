@@ -8,6 +8,7 @@ import (
 	"cmd/compile/internal/base"
 	"cmd/compile/internal/syntax"
 	"cmd/compile/internal/types2"
+	"fmt"
 	"iter"
 	"math"
 )
@@ -18,6 +19,7 @@ type Analyzer struct {
 	info              *types2.Info
 	isDependentObj    map[types2.Object]bool // does an Object depend on a simd type in some way?
 	isDependentMethod map[types2.Object]bool // is this dependent Object also a method? (methods are not renamed, their types are)
+	initIndex         map[*syntax.Name]int   // package-wide index of each SIMD-dependent init function
 	visited           map[types2.Type]bool   // finalized memoization of isDependentType
 	inSimd            bool                   // true if the current package is the simd package (which is a special case)
 }
@@ -31,6 +33,15 @@ func NewAnalyzer(pkg *types2.Package, info *types2.Info) *Analyzer {
 		visited:           make(map[types2.Type]bool),
 		inSimd:            pkg.Path() == SimdPkg,
 	}
+}
+
+// specializationBase gives each init function a distinct name for its
+// clones and dispatcher calls. The dispatchers themselves stay named init.
+func (a *Analyzer) specializationBase(id *syntax.Name) string {
+	if n := a.initIndex[id]; n != 0 {
+		return fmt.Sprintf("init@%d", n)
+	}
+	return id.Value
 }
 
 // Analyze builds the set of SIMD-dependent objects.
@@ -72,6 +83,12 @@ func (a *Analyzer) Analyze(files []*syntax.File) bool {
 					if a.hasBodyDependency(fn) {
 						if base.Debug.Simd > 0 {
 							base.Warn("%s: %v is simd-dependent (from body)", obj.Pos().String(), obj)
+						}
+						if fn.Recv == nil && fn.Name.Value == "init" {
+							if a.initIndex == nil {
+								a.initIndex = make(map[*syntax.Name]int)
+							}
+							a.initIndex[fn.Name] = len(a.initIndex)
 						}
 						a.isDependentObj[obj] = true
 						changed = true

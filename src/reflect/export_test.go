@@ -22,6 +22,29 @@ func IsRO(v Value) bool {
 	return v.flag&flagStickyRO != 0
 }
 
+// TypeLayout is the part of a type descriptor that says how values of
+// the type are laid out, traced by the garbage collector, and stored
+// in interfaces.
+type TypeLayout struct {
+	Size, PtrBytes    uintptr
+	Align, FieldAlign uint8
+	DirectIface       bool
+	RegularMemory     bool
+}
+
+// LayoutOf returns the TypeLayout of t.
+func LayoutOf(t Type) TypeLayout {
+	tt := t.common()
+	return TypeLayout{
+		Size:          tt.Size_,
+		PtrBytes:      tt.PtrBytes,
+		Align:         tt.Align_,
+		FieldAlign:    tt.FieldAlign_,
+		DirectIface:   tt.IsDirectIface(),
+		RegularMemory: tt.TFlag&abi.TFlagRegularMemory != 0,
+	}
+}
+
 var CallGC = &callGC
 
 // FuncLayout calls funcLayout and returns a subset of the results for testing.

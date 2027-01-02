@@ -280,5 +280,5 @@ func (p *Importer) joinPath(elem ...string) string {
 	return filepath.Join(elem...)
 }
 
-//go:linkname setUsesCgo go/types.srcimporter_setUsesCgo
+//go:linknamestd setUsesCgo go/types.srcimporter_setUsesCgo
 func setUsesCgo(conf *types.Config)

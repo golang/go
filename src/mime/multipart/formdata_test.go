@@ -6,6 +6,7 @@ package multipart
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -106,6 +107,7 @@ func TestReadFormWithTextContentType(t *testing.T) {
 }
 
 func testFile(t *testing.T, fh *FileHeader, efn, econtent string) File {
+	t.Helper()
 	if fh.Filename != efn {
 		t.Errorf("filename = %q, want %q", fh.Filename, efn)
 	}
@@ -538,6 +540,490 @@ func BenchmarkReadForm(b *testing.B) {
 					}
 
 				})
+			}
+		})
+	}
+}
+
+func TestReadFormZeroMaxMemory(t *testing.T) {
+	var buf bytes.Buffer
+	fw := NewWriter(&buf)
+	if err := fw.WriteField("texta", textaValue); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fw.CreateFormFile("empty", "empty.txt"); err != nil {
+		t.Fatal(err)
+	}
+	if err := fw.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	r := NewReader(bytes.NewReader(buf.Bytes()), fw.Boundary())
+	r.tempDir = t.TempDir()
+	f, err := r.ReadForm(0)
+	if err != nil {
+		t.Fatalf("ReadForm(0): %v", err)
+	}
+	defer f.RemoveAll()
+
+	if got := f.Value["texta"]; len(got) != 1 || got[0] != textaValue {
+		t.Errorf("Value[texta] = %q, want %q", got, []string{textaValue})
+	}
+	fd := testFile(t, f.File["empty"][0], "empty.txt", "")
+	fd.Close()
+	if entries, err := os.ReadDir(r.tempDir); err != nil || len(entries) != 0 {
+		t.Errorf("tempDir entries = %v, %v; want 0 entries", len(entries), err)
+	}
+}
+
+func TestReadFormWithLimits(t *testing.T) {
+	type part struct {
+		name     string
+		filename string
+		headers  textproto.MIMEHeader
+		content  string
+	}
+	filePartWithExtraHeaders := func(name, content string, extraHeaders int) part {
+		h := make(textproto.MIMEHeader)
+		h.Set("Content-Disposition", FileContentDisposition(name, name))
+		h.Set("Content-Type", "application/octet-stream")
+		for i := range extraHeaders {
+			h.Set(fmt.Sprintf("X-Extra-%d", i), "v")
+		}
+		return part{headers: h, content: content}
+	}
+	makeForm := func(parts ...part) string {
+		var buf bytes.Buffer
+		w := NewWriter(&buf)
+		w.SetBoundary(boundary)
+		for _, p := range parts {
+			var (
+				pw  io.Writer
+				err error
+			)
+			name := p.name
+			if name == "" {
+				name = "field"
+			}
+			switch {
+			case p.headers != nil:
+				pw, err = w.CreatePart(p.headers)
+			case p.filename != "":
+				pw, err = w.CreateFormFile(name, p.filename)
+			default:
+				pw, err = w.CreateFormField(name)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := pw.Write([]byte(p.content)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := w.Close(); err != nil {
+			t.Fatal(err)
+		}
+		return buf.String()
+	}
+
+	for _, tc := range []struct {
+		desc          string
+		godebug       string
+		parts         []part
+		limits        FormLimits
+		wantErr       error
+		wantValues    map[string]string
+		wantFiles     map[string]string
+		wantTempFiles int
+		checkForm     func(t *testing.T, f *Form)
+	}{
+		{
+			desc:    "disabled by negative MaxMemory",
+			parts:   {{content: "hello"}},
+			limits:  {MaxMemory: -1},
+			wantErr: ErrMessageTooLarge,
+		},
+		{
+			desc:    "disabled by negative MaxMemory on empty form",
+			parts:   {},
+			limits:  {MaxMemory: -1},
+			wantErr: ErrMessageTooLarge,
+		},
+		{
+			desc:    "disabled by negative MaxPartCount",
+			parts:   {{content: "hello"}},
+			limits:  {MaxPartCount: -1},
+			wantErr: ErrMessageTooLarge,
+		},
+		{
+			desc: "default limits store files and values in memory",
+			parts: {
+				{name: "a", content: "val"},
+				{name: "f", filename: "f", content: "hello"},
+			},
+			limits:     FormLimits{},
+			wantValues: {"a": "val"},
+			wantFiles:  {"f": "hello"},
+		},
+		{
+			desc: "MaxInt64 MaxMemory",
+			parts: {
+				{name: "a", content: "val"},
+				{name: "f", filename: "f", content: "hello"},
+			},
+			limits:     {MaxMemory: math.MaxInt64},
+			wantValues: {"a": "val"},
+			wantFiles:  {"f": "hello"},
+		},
+		{
+			desc:    "MaxMemory exceeded by value",
+			parts:   {{name: "a", content: strings.Repeat("x", 2000)}},
+			limits:  {MaxMemory: 1000},
+			wantErr: ErrMessageTooLarge,
+		},
+		{
+			desc:    "MaxMemory accounts for FileHeader metadata",
+			parts:   {{name: "f", filename: "f", content: strings.Repeat("x", 1500)}},
+			limits:  {MaxMemory: 2000, MaxFileDisk: -1},
+			wantErr: ErrMessageTooLarge,
+		},
+		{
+			desc:      "empty file fits with negative MaxFileDisk",
+			parts:     {{name: "f", filename: "f"}},
+			limits:    {MaxMemory: 2000, MaxFileDisk: -1},
+			wantFiles: {"f": ""},
+		},
+		{
+			desc:          "default disk limit is permissive",
+			parts:         {{name: "f", filename: "f", content: strings.Repeat("x", 5000)}},
+			limits:        {MaxMemory: 2000},
+			wantFiles:     {"f": strings.Repeat("x", 5000)},
+			wantTempFiles: 1,
+		},
+		{
+			desc:          "disk limit exact fit",
+			parts:         {{name: "f", filename: "f", content: strings.Repeat("x", 5000)}},
+			limits:        {MaxMemory: 2000, MaxFileDisk: 5000},
+			wantFiles:     {"f": strings.Repeat("x", 5000)},
+			wantTempFiles: 1,
+		},
+		{
+			desc:    "disk limit exceeded in initial buffer",
+			parts:   {{name: "f", filename: "f", content: strings.Repeat("x", 1500)}},
+			limits:  {MaxMemory: 2000, MaxFileDisk: 500},
+			wantErr: ErrMessageTooLarge,
+		},
+		{
+			desc:    "disk limit exceeded while streaming to disk",
+			parts:   {{name: "f", filename: "f", content: strings.Repeat("x", 1500)}},
+			limits:  {MaxMemory: 2000, MaxFileDisk: 1499},
+			wantErr: ErrMessageTooLarge,
+		},
+		{
+			desc:    "disk limit exceeded across multiple copy chunks",
+			parts:   {{name: "f", filename: "f", content: strings.Repeat("x", 50000)}},
+			limits:  {MaxMemory: 2000, MaxFileDisk: 40000},
+			wantErr: ErrMessageTooLarge,
+		},
+		{
+			desc:    "negative MaxFileDisk rejects disk files",
+			parts:   {{name: "f", filename: "f", content: strings.Repeat("x", 1500)}},
+			limits:  {MaxMemory: 2000, MaxFileDisk: -1},
+			wantErr: ErrMessageTooLarge,
+		},
+		{
+			desc: "spill in-memory file to disk for later value",
+			parts: {
+				{name: "f", filename: "f", content: strings.Repeat("f", 2000)},
+				{name: "a", content: strings.Repeat("a", 2000)},
+			},
+			limits:        {MaxMemory: 4000, MaxFileDisk: 2000},
+			wantValues:    {"a": strings.Repeat("a", 2000)},
+			wantFiles:     {"f": strings.Repeat("f", 2000)},
+			wantTempFiles: 1,
+		},
+		{
+			desc: "spill fails when MaxFileDisk exceeded",
+			parts: {
+				{name: "f", filename: "f", content: strings.Repeat("f", 2000)},
+				{name: "a", content: strings.Repeat("a", 2000)},
+			},
+			limits:  {MaxMemory: 4000, MaxFileDisk: 1999},
+			wantErr: ErrMessageTooLarge,
+		},
+		{
+			desc: "spill fails when MaxMemory still exceeded after spilling",
+			parts: {
+				{name: "f", filename: "f", content: strings.Repeat("f", 2000)},
+				{name: "a", content: strings.Repeat("a", 3000)},
+			},
+			limits:  {MaxMemory: 4000, MaxFileDisk: 10000},
+			wantErr: ErrMessageTooLarge,
+		},
+		{
+			desc: "spill subset of multiple files combined",
+			parts: {
+				{name: "f1", filename: "f1", content: strings.Repeat("1", 1000)},
+				{name: "f2", filename: "f2", content: strings.Repeat("2", 1000)},
+				{name: "f3", filename: "f3", content: strings.Repeat("3", 1000)},
+				{name: "a", content: strings.Repeat("a", 2500)},
+			},
+			limits:     {MaxMemory: 8000, MaxFileDisk: 2000},
+			wantValues: {"a": strings.Repeat("a", 2500)},
+			wantFiles: {
+				"f1": strings.Repeat("1", 1000),
+				"f2": strings.Repeat("2", 1000),
+				"f3": strings.Repeat("3", 1000),
+			},
+			wantTempFiles: 1,
+		},
+		{
+			desc:    "spill subset of multiple files distinct",
+			godebug: "multipartfiles=distinct",
+			parts: {
+				{name: "f1", filename: "f1", content: strings.Repeat("1", 1000)},
+				{name: "f2", filename: "f2", content: strings.Repeat("2", 1000)},
+				{name: "f3", filename: "f3", content: strings.Repeat("3", 1000)},
+				{name: "a", content: strings.Repeat("a", 2500)},
+			},
+			limits:     {MaxMemory: 8000, MaxFileDisk: 2000},
+			wantValues: {"a": strings.Repeat("a", 2500)},
+			wantFiles: {
+				"f1": strings.Repeat("1", 1000),
+				"f2": strings.Repeat("2", 1000),
+				"f3": strings.Repeat("3", 1000),
+			},
+			wantTempFiles: 2,
+		},
+		{
+			desc: "spill small file then large file across multiple iterations",
+			parts: {
+				{name: "f1", filename: "f1", content: strings.Repeat("1", 3000)},
+				{name: "f2", filename: "f2", content: strings.Repeat("2", 200)},
+				{name: "a", content: strings.Repeat("a", 4000)},
+			},
+			limits:     {MaxMemory: 7500, MaxFileDisk: 3200},
+			wantValues: {"a": strings.Repeat("a", 4000)},
+			wantFiles: {
+				"f1": strings.Repeat("1", 3000),
+				"f2": strings.Repeat("2", 200),
+			},
+			wantTempFiles: 1,
+		},
+		{
+			desc: "memory accounting preserved after multi-iteration spill",
+			parts: {
+				{name: "f1", filename: "f1", content: strings.Repeat("1", 3000)},
+				{name: "f2", filename: "f2", content: strings.Repeat("2", 200)},
+				{name: "a", content: strings.Repeat("a", 4000)},
+				{name: "b", content: strings.Repeat("b", 1000)},
+			},
+			limits:  {MaxMemory: 7500, MaxFileDisk: 3200},
+			wantErr: ErrMessageTooLarge,
+		},
+		{
+			desc: "spill triggered by next part headers and field metadata",
+			parts: {
+				{name: "f1", filename: "f1", content: strings.Repeat("1", 2600)},
+				{name: "a", content: "hi"},
+			},
+			limits:        {MaxMemory: 4000, MaxFileDisk: 3000},
+			wantValues:    {"a": "hi"},
+			wantFiles:     {"f1": strings.Repeat("1", 2600)},
+			wantTempFiles: 1,
+		},
+		{
+			desc: "spill triggered by next file part headers and metadata",
+			parts: {
+				{name: "f1", filename: "f1", content: strings.Repeat("1", 2600)},
+				{name: "f2", filename: "f2", content: strings.Repeat("2", 2000)},
+			},
+			limits: {MaxMemory: 4000, MaxFileDisk: 5000},
+			wantFiles: {
+				"f1": strings.Repeat("1", 2600),
+				"f2": strings.Repeat("2", 2000),
+			},
+			wantTempFiles: 1,
+		},
+		{
+			desc: "MaxPartCount exact fit",
+			parts: {
+				{name: "a", content: "1"},
+				{name: "b", content: "2"},
+				{name: "f", filename: "f", content: "3"},
+			},
+			limits:     {MaxPartCount: 3},
+			wantValues: {"a": "1", "b": "2"},
+			wantFiles:  {"f": "3"},
+		},
+		{
+			desc: "MaxPartCount exceeded",
+			parts: {
+				{name: "a", content: "1"},
+				{name: "b", content: "2"},
+				{name: "f", filename: "f", content: "3"},
+			},
+			limits:  {MaxPartCount: 2},
+			wantErr: ErrMessageTooLarge,
+		},
+		{
+			desc:      "negative MaxHeaderValueCount does not retain headers",
+			parts:     {{name: "f", filename: "f", content: "hello"}},
+			limits:    {MaxHeaderValueCount: -1},
+			wantFiles: {"f": "hello"},
+			checkForm: func(t *testing.T, f *Form) {
+				if len(f.File["f"]) != 1 {
+					t.Fatalf("expected 1 file, got %v", len(f.File["f"]))
+				}
+				if f.File["f"][0].Header != nil {
+					t.Errorf("expected nil Header, got %v", f.File["f"][0].Header)
+				}
+			},
+		},
+		{
+			desc: "MaxHeaderValueCount exact fit with trailing non-file parts",
+			parts: {
+				{name: "f1", filename: "f1", content: "1"},
+				{name: "f2", filename: "f2", content: "2"},
+				{name: "a", content: "3"},
+				{name: "b", content: "4"},
+			},
+			limits:     {MaxHeaderValueCount: 4},
+			wantValues: {"a": "3", "b": "4"},
+			wantFiles:  {"f1": "1", "f2": "2"},
+		},
+		{
+			desc: "MaxHeaderValueCount does not limit non-file part headers",
+			parts: {{
+				headers: {
+					"Content-Disposition": {`form-data; name="a"`},
+					"Content-Type":        {"text/plain"},
+					"X-Extra":             {"v"},
+				},
+				content: "hello",
+			}},
+			limits:     {MaxHeaderValueCount: 1},
+			wantValues: {"a": "hello"},
+		},
+		{
+			desc: "MaxHeaderValueCount exceeded",
+			parts: {
+				{name: "f1", filename: "f1", content: "1"},
+				{name: "f2", filename: "f2", content: "2"},
+			},
+			limits:  {MaxHeaderValueCount: 3},
+			wantErr: ErrMessageTooLarge,
+		},
+		{
+			desc:      "MaxHeaderValueCount overrides lower GODEBUG multipartmaxheaders",
+			godebug:   "multipartmaxheaders=2",
+			parts:     {filePartWithExtraHeaders("f", "hello", 2)},
+			limits:    {MaxHeaderValueCount: 4},
+			wantFiles: {"f": "hello"},
+		},
+		{
+			desc:      "MaxHeaderValueCount negative and GODEBUG multipartmaxheaders 0",
+			godebug:   "multipartmaxheaders=0",
+			parts:     {filePartWithExtraHeaders("f", "hello", 2)},
+			limits:    {MaxHeaderValueCount: -1},
+			wantFiles: {"f": "hello"},
+		},
+		{
+			desc: "MaxFileMemory exceeded",
+			parts: {
+				{name: "f1", filename: "f1", content: "1"},
+				{name: "f2", filename: "f2", content: "2"},
+				{name: "f3", filename: "f3", content: "3"},
+			},
+			limits: {MaxFileMemory: 2},
+			wantFiles: {
+				"f1": "1",
+				"f2": "2",
+				"f3": "3",
+			},
+			wantTempFiles: 1,
+		},
+		{
+			desc:       "MaxFileMemory less than minus one",
+			parts:      {{name: "a", content: "val"}},
+			limits:     {MaxFileMemory: -(11 << 20)},
+			wantValues: {"a": "val"},
+		},
+		{
+			desc:          "default MaxFileMemory allowed",
+			parts:         {{name: "f", filename: "f1", content: strings.Repeat("x", 500)}},
+			limits:        {MaxMemory: 2000, MaxFileDisk: 0},
+			wantFiles:     {"f": strings.Repeat("x", 500)},
+			wantTempFiles: 0,
+		},
+		{
+			desc:          "default MaxFileMemory denied",
+			parts:         {{name: "f", filename: "f1", content: strings.Repeat("x", 1500)}},
+			limits:        {MaxMemory: 2000, MaxFileDisk: 0},
+			wantFiles:     {"f": strings.Repeat("x", 1500)},
+			wantTempFiles: 1,
+		},
+	} {
+		t.Run(tc.desc, func(t *testing.T) {
+			if tc.godebug != "" {
+				t.Setenv("GODEBUG", tc.godebug)
+			}
+			form := makeForm(tc.parts...)
+			r := NewReader(strings.NewReader(form), boundary)
+			r.tempDir = t.TempDir()
+			f, err := r.ReadFormWithLimits(tc.limits)
+			if !errors.Is(err, tc.wantErr) {
+				t.Fatalf("got err %v, want %v", err, tc.wantErr)
+			}
+			if err != nil {
+				if entries, err := os.ReadDir(r.tempDir); err != nil || len(entries) != 0 {
+					t.Errorf("tempDir entries after error = %v, %v; want 0", len(entries), err)
+				}
+				return
+			}
+			if entries, err := os.ReadDir(r.tempDir); err != nil || len(entries) != tc.wantTempFiles {
+				t.Errorf("tempDir entries = %v, %v; want %v", len(entries), err, tc.wantTempFiles)
+			}
+			if tc.checkForm != nil {
+				tc.checkForm(t, f)
+			}
+			if len(f.Value) != len(tc.wantValues) {
+				t.Errorf("got %d value keys, want %d", len(f.Value), len(tc.wantValues))
+			}
+			for name, wantVal := range tc.wantValues {
+				if got := f.Value[name]; len(got) != 1 || got[0] != wantVal {
+					t.Errorf("value %q: got %q, want %q", name, got, []string{wantVal})
+				}
+			}
+			if len(f.File) != len(tc.wantFiles) {
+				t.Errorf("got %d file keys, want %d", len(f.File), len(tc.wantFiles))
+			}
+			for name, wantContent := range tc.wantFiles {
+				if len(f.File[name]) != 1 {
+					t.Fatalf("file %q: got %d entries, want 1", name, len(f.File[name]))
+				}
+				fh := f.File[name][0]
+				if fh.Size != int64(len(wantContent)) {
+					t.Errorf("file %q: Size = %d, want %d", name, fh.Size, len(wantContent))
+				}
+				file, err := fh.Open()
+				if err != nil {
+					t.Fatal(err)
+				}
+				got, err := io.ReadAll(file)
+				file.Close()
+				if err != nil {
+					t.Fatal(err)
+				}
+				if string(got) != wantContent {
+					t.Errorf("file %q: got %d bytes, want %d bytes", name, len(got), len(wantContent))
+				}
+			}
+			if err := f.RemoveAll(); err != nil {
+				t.Errorf("RemoveAll: %v", err)
+			}
+			if entries, err := os.ReadDir(r.tempDir); err != nil || len(entries) != 0 {
+				t.Errorf("tempDir entries after RemoveAll = %v, %v; want 0", len(entries), err)
 			}
 		})
 	}

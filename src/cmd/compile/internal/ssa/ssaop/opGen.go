@@ -4378,8 +4378,6 @@ const (
 	OpARMMOVBUreg
 	OpARMMOVHreg
 	OpARMMOVHUreg
-	OpARMMOVWreg
-	OpARMMOVWnop
 	OpARMMOVWF
 	OpARMMOVWD
 	OpARMMOVWUF
@@ -4659,8 +4657,6 @@ const (
 	OpARM64MOVHUreg
 	OpARM64MOVWreg
 	OpARM64MOVWUreg
-	OpARM64MOVDreg
-	OpARM64MOVDnop
 	OpARM64SCVTFWS
 	OpARM64SCVTFWD
 	OpARM64UCVTFWS
@@ -5756,8 +5752,6 @@ const (
 	OpLOONG64MOVHUreg
 	OpLOONG64MOVWreg
 	OpLOONG64MOVWUreg
-	OpLOONG64MOVVreg
-	OpLOONG64MOVVnop
 	OpLOONG64MOVWF
 	OpLOONG64MOVWD
 	OpLOONG64MOVVF
@@ -5899,8 +5893,6 @@ const (
 	OpMIPSMOVBUreg
 	OpMIPSMOVHreg
 	OpMIPSMOVHUreg
-	OpMIPSMOVWreg
-	OpMIPSMOVWnop
 	OpMIPSCMOVZ
 	OpMIPSCMOVZzero
 	OpMIPSMOVWF
@@ -6018,8 +6010,6 @@ const (
 	OpMIPS64MOVHUreg
 	OpMIPS64MOVWreg
 	OpMIPS64MOVWUreg
-	OpMIPS64MOVVreg
-	OpMIPS64MOVVnop
 	OpMIPS64MOVWF
 	OpMIPS64MOVWD
 	OpMIPS64MOVVF
@@ -6363,7 +6353,6 @@ const (
 	OpRISCV64MOVBreg
 	OpRISCV64MOVHreg
 	OpRISCV64MOVWreg
-	OpRISCV64MOVDreg
 	OpRISCV64MOVBUreg
 	OpRISCV64MOVHUreg
 	OpRISCV64MOVWUreg
@@ -80316,34 +80305,6 @@ var OpcodeTable = [...]OpInfo{
 		},
 	},
 	{
-		Name:    "MOVWreg",
-		ArgLen:  1,
-		EarlyOk: true,
-		asm:     arm.AMOVW,
-		Reg: RegInfo{
-			Inputs: []InputInfo{
-				{0, RegMask{V1: 22527, V2: 0}}, // R0 R1 R2 R3 R4 R5 R6 R7 R8 R9 g R12 R14
-			},
-			Outputs: []OutputInfo{
-				{0, RegMask{V1: 21503, V2: 0}}, // R0 R1 R2 R3 R4 R5 R6 R7 R8 R9 R12 R14
-			},
-		},
-	},
-	{
-		Name:         "MOVWnop",
-		ArgLen:       1,
-		ResultInArg0: true,
-		EarlyOk:      true,
-		Reg: RegInfo{
-			Inputs: []InputInfo{
-				{0, RegMask{V1: 21503, V2: 0}}, // R0 R1 R2 R3 R4 R5 R6 R7 R8 R9 R12 R14
-			},
-			Outputs: []OutputInfo{
-				{0, RegMask{V1: 21503, V2: 0}}, // R0 R1 R2 R3 R4 R5 R6 R7 R8 R9 R12 R14
-			},
-		},
-	},
-	{
 		Name:    "MOVWF",
 		ArgLen:  1,
 		EarlyOk: true,
@@ -84386,34 +84347,6 @@ var OpcodeTable = [...]OpInfo{
 		Reg: RegInfo{
 			Inputs: []InputInfo{
 				{0, RegMask{V1: 402653183, V2: 0}}, // R0 R1 R2 R3 R4 R5 R6 R7 R8 R9 R10 R11 R12 R13 R14 R15 R16 R17 R19 R20 R21 R22 R23 R24 R25 R26 g R30
-			},
-			Outputs: []OutputInfo{
-				{0, RegMask{V1: 335544319, V2: 0}}, // R0 R1 R2 R3 R4 R5 R6 R7 R8 R9 R10 R11 R12 R13 R14 R15 R16 R17 R19 R20 R21 R22 R23 R24 R25 R26 R30
-			},
-		},
-	},
-	{
-		Name:    "MOVDreg",
-		ArgLen:  1,
-		EarlyOk: true,
-		asm:     arm64.AMOVD,
-		Reg: RegInfo{
-			Inputs: []InputInfo{
-				{0, RegMask{V1: 402653183, V2: 0}}, // R0 R1 R2 R3 R4 R5 R6 R7 R8 R9 R10 R11 R12 R13 R14 R15 R16 R17 R19 R20 R21 R22 R23 R24 R25 R26 g R30
-			},
-			Outputs: []OutputInfo{
-				{0, RegMask{V1: 335544319, V2: 0}}, // R0 R1 R2 R3 R4 R5 R6 R7 R8 R9 R10 R11 R12 R13 R14 R15 R16 R17 R19 R20 R21 R22 R23 R24 R25 R26 R30
-			},
-		},
-	},
-	{
-		Name:         "MOVDnop",
-		ArgLen:       1,
-		ResultInArg0: true,
-		EarlyOk:      true,
-		Reg: RegInfo{
-			Inputs: []InputInfo{
-				{0, RegMask{V1: 335544319, V2: 0}}, // R0 R1 R2 R3 R4 R5 R6 R7 R8 R9 R10 R11 R12 R13 R14 R15 R16 R17 R19 R20 R21 R22 R23 R24 R25 R26 R30
 			},
 			Outputs: []OutputInfo{
 				{0, RegMask{V1: 335544319, V2: 0}}, // R0 R1 R2 R3 R4 R5 R6 R7 R8 R9 R10 R11 R12 R13 R14 R15 R16 R17 R19 R20 R21 R22 R23 R24 R25 R26 R30
@@ -100550,34 +100483,6 @@ var OpcodeTable = [...]OpInfo{
 		},
 	},
 	{
-		Name:    "MOVVreg",
-		ArgLen:  1,
-		EarlyOk: true,
-		asm:     loong64.AMOVV,
-		Reg: RegInfo{
-			Inputs: []InputInfo{
-				{0, RegMask{V1: 1073741816, V2: 0}}, // R4 R5 R6 R7 R8 R9 R10 R11 R12 R13 R14 R15 R16 R17 R18 R19 R20 R21 g R23 R24 R25 R26 R27 R28 R29 R31
-			},
-			Outputs: []OutputInfo{
-				{0, RegMask{V1: 1071644664, V2: 0}}, // R4 R5 R6 R7 R8 R9 R10 R11 R12 R13 R14 R15 R16 R17 R18 R19 R20 R21 R23 R24 R25 R26 R27 R28 R29 R31
-			},
-		},
-	},
-	{
-		Name:         "MOVVnop",
-		ArgLen:       1,
-		ResultInArg0: true,
-		EarlyOk:      true,
-		Reg: RegInfo{
-			Inputs: []InputInfo{
-				{0, RegMask{V1: 1071644664, V2: 0}}, // R4 R5 R6 R7 R8 R9 R10 R11 R12 R13 R14 R15 R16 R17 R18 R19 R20 R21 R23 R24 R25 R26 R27 R28 R29 R31
-			},
-			Outputs: []OutputInfo{
-				{0, RegMask{V1: 1071644664, V2: 0}}, // R4 R5 R6 R7 R8 R9 R10 R11 R12 R13 R14 R15 R16 R17 R18 R19 R20 R21 R23 R24 R25 R26 R27 R28 R29 R31
-			},
-		},
-	},
-	{
 		Name:    "MOVWF",
 		ArgLen:  1,
 		EarlyOk: true,
@@ -101369,7 +101274,7 @@ var OpcodeTable = [...]OpInfo{
 		ArgLen:       1,
 		ClobberFlags: true,
 		Reg: RegInfo{
-			Clobbers: RegMask{V1: 4611686017353646082, V2: 0}, // R1 F0 F1 F2 F3 F4 F5 F6 F7 F8 F9 F10 F11 F12 F13 F14 F15 F16 F17 F18 F19 F20 F21 F22 F23 F24 F25 F26 F27 F28 F29 F30 F31
+			Clobbers: RegMask{V1: 4611686017354201090, V2: 0}, // R1 R12 R13 R14 R15 R20 F0 F1 F2 F3 F4 F5 F6 F7 F8 F9 F10 F11 F12 F13 F14 F15 F16 F17 F18 F19 F20 F21 F22 F23 F24 F25 F26 F27 F28 F29 F30 F31
 			Outputs: []OutputInfo{
 				{0, RegMask{V1: 268435456, V2: 0}}, // R29
 			},
@@ -102565,34 +102470,6 @@ var OpcodeTable = [...]OpInfo{
 		},
 	},
 	{
-		Name:    "MOVWreg",
-		ArgLen:  1,
-		EarlyOk: true,
-		asm:     mips.AMOVW,
-		Reg: RegInfo{
-			Inputs: []InputInfo{
-				{0, RegMask{V1: 469762046, V2: 0}}, // R1 R2 R3 R4 R5 R6 R7 R8 R9 R10 R11 R12 R13 R14 R15 R16 R17 R18 R19 R20 R21 R22 R24 R25 R28 g R31
-			},
-			Outputs: []OutputInfo{
-				{0, RegMask{V1: 335544318, V2: 0}}, // R1 R2 R3 R4 R5 R6 R7 R8 R9 R10 R11 R12 R13 R14 R15 R16 R17 R18 R19 R20 R21 R22 R24 R25 R28 R31
-			},
-		},
-	},
-	{
-		Name:         "MOVWnop",
-		ArgLen:       1,
-		ResultInArg0: true,
-		EarlyOk:      true,
-		Reg: RegInfo{
-			Inputs: []InputInfo{
-				{0, RegMask{V1: 335544318, V2: 0}}, // R1 R2 R3 R4 R5 R6 R7 R8 R9 R10 R11 R12 R13 R14 R15 R16 R17 R18 R19 R20 R21 R22 R24 R25 R28 R31
-			},
-			Outputs: []OutputInfo{
-				{0, RegMask{V1: 335544318, V2: 0}}, // R1 R2 R3 R4 R5 R6 R7 R8 R9 R10 R11 R12 R13 R14 R15 R16 R17 R18 R19 R20 R21 R22 R24 R25 R28 R31
-			},
-		},
-	},
-	{
 		Name:         "CMOVZ",
 		ArgLen:       3,
 		ResultInArg0: true,
@@ -102931,32 +102808,31 @@ var OpcodeTable = [...]OpInfo{
 	},
 	{
 		Name:           "LoweredZero",
-		AuxType:        AuxTypeInt32,
-		ArgLen:         3,
+		AuxType:        AuxTypeSizeAndAlign,
+		ArgLen:         2,
+		NeedIntTemp:    true,
 		FaultOnNilArg0: true,
 		AddrSinkArg0:   true,
-		AddrSinkArg1:   true,
 		Reg: RegInfo{
 			Inputs: []InputInfo{
-				{0, RegMask{V1: 2, V2: 0}},         // R1
-				{1, RegMask{V1: 335544318, V2: 0}}, // R1 R2 R3 R4 R5 R6 R7 R8 R9 R10 R11 R12 R13 R14 R15 R16 R17 R18 R19 R20 R21 R22 R24 R25 R28 R31
+				{0, RegMask{V1: 2, V2: 0}}, // R1
 			},
 			Clobbers: RegMask{V1: 2, V2: 0}, // R1
 		},
 	},
 	{
 		Name:           "LoweredMove",
-		AuxType:        AuxTypeInt32,
-		ArgLen:         4,
+		AuxType:        AuxTypeSizeAndAlign,
+		ArgLen:         3,
+		NeedIntTemp:    true,
 		FaultOnNilArg0: true,
 		FaultOnNilArg1: true,
 		AddrSinkArg0:   true,
 		AddrSinkArg1:   true,
 		Reg: RegInfo{
 			Inputs: []InputInfo{
-				{0, RegMask{V1: 4, V2: 0}},         // R2
-				{1, RegMask{V1: 2, V2: 0}},         // R1
-				{2, RegMask{V1: 335544318, V2: 0}}, // R1 R2 R3 R4 R5 R6 R7 R8 R9 R10 R11 R12 R13 R14 R15 R16 R17 R18 R19 R20 R21 R22 R24 R25 R28 R31
+				{0, RegMask{V1: 4, V2: 0}}, // R2
+				{1, RegMask{V1: 2, V2: 0}}, // R1
 			},
 			Clobbers: RegMask{V1: 6, V2: 0}, // R1 R2
 		},
@@ -104227,34 +104103,6 @@ var OpcodeTable = [...]OpInfo{
 		},
 	},
 	{
-		Name:    "MOVVreg",
-		ArgLen:  1,
-		EarlyOk: true,
-		asm:     mips.AMOVV,
-		Reg: RegInfo{
-			Inputs: []InputInfo{
-				{0, RegMask{V1: 234881022, V2: 0}}, // R1 R2 R3 R4 R5 R6 R7 R8 R9 R10 R11 R12 R13 R14 R15 R16 R17 R18 R19 R20 R21 R22 R24 R25 g R31
-			},
-			Outputs: []OutputInfo{
-				{0, RegMask{V1: 167772158, V2: 0}}, // R1 R2 R3 R4 R5 R6 R7 R8 R9 R10 R11 R12 R13 R14 R15 R16 R17 R18 R19 R20 R21 R22 R24 R25 R31
-			},
-		},
-	},
-	{
-		Name:         "MOVVnop",
-		ArgLen:       1,
-		ResultInArg0: true,
-		EarlyOk:      true,
-		Reg: RegInfo{
-			Inputs: []InputInfo{
-				{0, RegMask{V1: 167772158, V2: 0}}, // R1 R2 R3 R4 R5 R6 R7 R8 R9 R10 R11 R12 R13 R14 R15 R16 R17 R18 R19 R20 R21 R22 R24 R25 R31
-			},
-			Outputs: []OutputInfo{
-				{0, RegMask{V1: 167772158, V2: 0}}, // R1 R2 R3 R4 R5 R6 R7 R8 R9 R10 R11 R12 R13 R14 R15 R16 R17 R18 R19 R20 R21 R22 R24 R25 R31
-			},
-		},
-	},
-	{
 		Name:    "MOVWF",
 		ArgLen:  1,
 		EarlyOk: true,
@@ -104487,34 +104335,33 @@ var OpcodeTable = [...]OpInfo{
 	},
 	{
 		Name:           "LoweredZero",
-		AuxType:        AuxTypeInt64,
-		ArgLen:         3,
+		AuxType:        AuxTypeSizeAndAlign,
+		ArgLen:         2,
 		ClobberFlags:   true,
+		NeedIntTemp:    true,
 		FaultOnNilArg0: true,
 		AddrSinkArg0:   true,
-		AddrSinkArg1:   true,
 		Reg: RegInfo{
 			Inputs: []InputInfo{
-				{0, RegMask{V1: 2, V2: 0}},         // R1
-				{1, RegMask{V1: 167772158, V2: 0}}, // R1 R2 R3 R4 R5 R6 R7 R8 R9 R10 R11 R12 R13 R14 R15 R16 R17 R18 R19 R20 R21 R22 R24 R25 R31
+				{0, RegMask{V1: 2, V2: 0}}, // R1
 			},
 			Clobbers: RegMask{V1: 2, V2: 0}, // R1
 		},
 	},
 	{
 		Name:           "LoweredMove",
-		AuxType:        AuxTypeInt64,
-		ArgLen:         4,
+		AuxType:        AuxTypeSizeAndAlign,
+		ArgLen:         3,
 		ClobberFlags:   true,
+		NeedIntTemp:    true,
 		FaultOnNilArg0: true,
 		FaultOnNilArg1: true,
 		AddrSinkArg0:   true,
 		AddrSinkArg1:   true,
 		Reg: RegInfo{
 			Inputs: []InputInfo{
-				{0, RegMask{V1: 4, V2: 0}},         // R2
-				{1, RegMask{V1: 2, V2: 0}},         // R1
-				{2, RegMask{V1: 167772158, V2: 0}}, // R1 R2 R3 R4 R5 R6 R7 R8 R9 R10 R11 R12 R13 R14 R15 R16 R17 R18 R19 R20 R21 R22 R24 R25 R31
+				{0, RegMask{V1: 4, V2: 0}}, // R2
+				{1, RegMask{V1: 2, V2: 0}}, // R1
 			},
 			Clobbers: RegMask{V1: 6, V2: 0}, // R1 R2
 		},
@@ -109104,20 +108951,6 @@ var OpcodeTable = [...]OpInfo{
 		},
 	},
 	{
-		Name:    "MOVDreg",
-		ArgLen:  1,
-		EarlyOk: true,
-		asm:     riscv.AMOV,
-		Reg: RegInfo{
-			Inputs: []InputInfo{
-				{0, RegMask{V1: 1006632944, V2: 0}}, // X5 X6 X7 X8 X9 X10 X11 X12 X13 X14 X15 X16 X17 X18 X19 X20 X21 X22 X23 X24 X25 X26 X28 X29 X30
-			},
-			Outputs: []OutputInfo{
-				{0, RegMask{V1: 1006632944, V2: 0}}, // X5 X6 X7 X8 X9 X10 X11 X12 X13 X14 X15 X16 X17 X18 X19 X20 X21 X22 X23 X24 X25 X26 X28 X29 X30
-			},
-		},
-	},
-	{
 		Name:    "MOVBUreg",
 		ArgLen:  1,
 		EarlyOk: true,
@@ -112879,7 +112712,7 @@ var OpcodeTable = [...]OpInfo{
 	},
 	{
 		Name:    "CMPUconst",
-		AuxType: AuxTypeInt32,
+		AuxType: AuxTypeUInt32,
 		ArgLen:  1,
 		asm:     s390x.ACMPU,
 		Reg: RegInfo{
@@ -112890,7 +112723,7 @@ var OpcodeTable = [...]OpInfo{
 	},
 	{
 		Name:    "CMPWUconst",
-		AuxType: AuxTypeInt32,
+		AuxType: AuxTypeUInt32,
 		ArgLen:  1,
 		asm:     s390x.ACMPWU,
 		Reg: RegInfo{
@@ -116862,7 +116695,7 @@ var OpcodeTable = [...]OpInfo{
 				{0, RegMask{V1: 18446462598732840960, V2: 0}}, // V0 V1 V2 V3 V4 V5 V6 V7 V8 V9 V10 V11 V12 V13 V14 V15
 			},
 			Outputs: []OutputInfo{
-				{0, RegMask{V1: 18446462598732840960, V2: 0}}, // V0 V1 V2 V3 V4 V5 V6 V7 V8 V9 V10 V11 V12 V13 V14 V15
+				{0, RegMask{V1: 65535, V2: 0}}, // R0 R1 R2 R3 R4 R5 R6 R7 R8 R9 R10 R11 R12 R13 R14 R15
 			},
 		},
 	},
@@ -116875,7 +116708,7 @@ var OpcodeTable = [...]OpInfo{
 				{0, RegMask{V1: 18446462598732840960, V2: 0}}, // V0 V1 V2 V3 V4 V5 V6 V7 V8 V9 V10 V11 V12 V13 V14 V15
 			},
 			Outputs: []OutputInfo{
-				{0, RegMask{V1: 18446462598732840960, V2: 0}}, // V0 V1 V2 V3 V4 V5 V6 V7 V8 V9 V10 V11 V12 V13 V14 V15
+				{0, RegMask{V1: 65535, V2: 0}}, // R0 R1 R2 R3 R4 R5 R6 R7 R8 R9 R10 R11 R12 R13 R14 R15
 			},
 		},
 	},
@@ -116944,7 +116777,7 @@ var OpcodeTable = [...]OpInfo{
 				{0, RegMask{V1: 18446462598732840960, V2: 0}}, // V0 V1 V2 V3 V4 V5 V6 V7 V8 V9 V10 V11 V12 V13 V14 V15
 			},
 			Outputs: []OutputInfo{
-				{0, RegMask{V1: 18446462598732840960, V2: 0}}, // V0 V1 V2 V3 V4 V5 V6 V7 V8 V9 V10 V11 V12 V13 V14 V15
+				{0, RegMask{V1: 65535, V2: 0}}, // R0 R1 R2 R3 R4 R5 R6 R7 R8 R9 R10 R11 R12 R13 R14 R15
 			},
 		},
 	},
@@ -117041,7 +116874,7 @@ var OpcodeTable = [...]OpInfo{
 				{0, RegMask{V1: 18446462598732840960, V2: 0}}, // V0 V1 V2 V3 V4 V5 V6 V7 V8 V9 V10 V11 V12 V13 V14 V15
 			},
 			Outputs: []OutputInfo{
-				{0, RegMask{V1: 18446462598732840960, V2: 0}}, // V0 V1 V2 V3 V4 V5 V6 V7 V8 V9 V10 V11 V12 V13 V14 V15
+				{0, RegMask{V1: 65535, V2: 0}}, // R0 R1 R2 R3 R4 R5 R6 R7 R8 R9 R10 R11 R12 R13 R14 R15
 			},
 		},
 	},
@@ -117170,7 +117003,7 @@ var OpcodeTable = [...]OpInfo{
 				{0, RegMask{V1: 18446462598732840960, V2: 0}}, // V0 V1 V2 V3 V4 V5 V6 V7 V8 V9 V10 V11 V12 V13 V14 V15
 			},
 			Outputs: []OutputInfo{
-				{0, RegMask{V1: 18446462598732840960, V2: 0}}, // V0 V1 V2 V3 V4 V5 V6 V7 V8 V9 V10 V11 V12 V13 V14 V15
+				{0, RegMask{V1: 65535, V2: 0}}, // R0 R1 R2 R3 R4 R5 R6 R7 R8 R9 R10 R11 R12 R13 R14 R15
 			},
 		},
 	},

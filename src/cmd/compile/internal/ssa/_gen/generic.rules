@@ -439,13 +439,13 @@
 // a[i].b = ...; a[i+1].b = ...
 // The !isPowerOfTwo is a kludge to keep a[i+1] using an index by a multiply,
 // which turns into an index by a shift, which can use a shifted operand on ARM systems.
-(Mul64 (Const64 <t> [c]) (Add64 <t> (Const64 <t> [d]) x)) && !ssa.IsPowerOfTwo(c) =>
+(Mul64 <t> (Const64 [c]) (Add64 (Const64 [d]) x)) && !ssa.IsPowerOfTwo(c) =>
   (Add64 (Const64 <t> [c*d]) (Mul64 <t> (Const64 <t> [c]) x))
-(Mul32 (Const32 <t> [c]) (Add32 <t> (Const32 <t> [d]) x)) && !ssa.IsPowerOfTwo(c) =>
+(Mul32 <t> (Const32 [c]) (Add32 (Const32 [d]) x)) && !ssa.IsPowerOfTwo(c) =>
   (Add32 (Const32 <t> [c*d]) (Mul32 <t> (Const32 <t> [c]) x))
-(Mul16 (Const16 <t> [c]) (Add16 <t> (Const16 <t> [d]) x)) && !ssa.IsPowerOfTwo(c) =>
+(Mul16 <t> (Const16 [c]) (Add16 (Const16 [d]) x)) && !ssa.IsPowerOfTwo(c) =>
   (Add16 (Const16 <t> [c*d]) (Mul16 <t> (Const16 <t> [c]) x))
-(Mul8 (Const8 <t> [c]) (Add8 <t> (Const8 <t> [d]) x)) && !ssa.IsPowerOfTwo(c) =>
+(Mul8 <t> (Const8 [c]) (Add8 (Const8 [d]) x)) && !ssa.IsPowerOfTwo(c) =>
   (Add8 (Const8 <t> [c*d]) (Mul8 <t> (Const8 <t> [c]) x))
 
 // Rewrite x*y ± x*z  to  x*(y±z)
@@ -533,20 +533,20 @@
 ((Lsh8|Rsh8U)x64    _ (Const64 [c])) && uint64(c) >= 8  => (Const8  [0])
 
 // combine const shifts
-(Lsh64x64 <t> (Lsh64x64 x (Const64 [c])) (Const64 [d])) && !uaddOvf(c,d) => (Lsh64x64 x (Const64 <t> [c+d]))
-(Lsh32x64 <t> (Lsh32x64 x (Const64 [c])) (Const64 [d])) && !uaddOvf(c,d) => (Lsh32x64 x (Const64 <t> [c+d]))
-(Lsh16x64 <t> (Lsh16x64 x (Const64 [c])) (Const64 [d])) && !uaddOvf(c,d) => (Lsh16x64 x (Const64 <t> [c+d]))
-(Lsh8x64  <t> (Lsh8x64  x (Const64 [c])) (Const64 [d])) && !uaddOvf(c,d) => (Lsh8x64  x (Const64 <t> [c+d]))
+(Lsh64x64  (Lsh64x64 x (Const64 [c])) (Const64 [d])) && !uaddOvf(c,d) => (Lsh64x64 x (Const64 <typ.UInt64> [c+d]))
+(Lsh32x64  (Lsh32x64 x (Const64 [c])) (Const64 [d])) && !uaddOvf(c,d) => (Lsh32x64 x (Const64 <typ.UInt64> [c+d]))
+(Lsh16x64  (Lsh16x64 x (Const64 [c])) (Const64 [d])) && !uaddOvf(c,d) => (Lsh16x64 x (Const64 <typ.UInt64> [c+d]))
+(Lsh8x64   (Lsh8x64  x (Const64 [c])) (Const64 [d])) && !uaddOvf(c,d) => (Lsh8x64  x (Const64 <typ.UInt64> [c+d]))
 
-(Rsh64x64 <t> (Rsh64x64 x (Const64 [c])) (Const64 [d])) && !uaddOvf(c,d) => (Rsh64x64 x (Const64 <t> [c+d]))
-(Rsh32x64 <t> (Rsh32x64 x (Const64 [c])) (Const64 [d])) && !uaddOvf(c,d) => (Rsh32x64 x (Const64 <t> [c+d]))
-(Rsh16x64 <t> (Rsh16x64 x (Const64 [c])) (Const64 [d])) && !uaddOvf(c,d) => (Rsh16x64 x (Const64 <t> [c+d]))
-(Rsh8x64  <t> (Rsh8x64  x (Const64 [c])) (Const64 [d])) && !uaddOvf(c,d) => (Rsh8x64  x (Const64 <t> [c+d]))
+(Rsh64x64  (Rsh64x64 x (Const64 [c])) (Const64 [d])) && !uaddOvf(c,d) => (Rsh64x64 x (Const64 <typ.UInt64> [c+d]))
+(Rsh32x64  (Rsh32x64 x (Const64 [c])) (Const64 [d])) && !uaddOvf(c,d) => (Rsh32x64 x (Const64 <typ.UInt64> [c+d]))
+(Rsh16x64  (Rsh16x64 x (Const64 [c])) (Const64 [d])) && !uaddOvf(c,d) => (Rsh16x64 x (Const64 <typ.UInt64> [c+d]))
+(Rsh8x64   (Rsh8x64  x (Const64 [c])) (Const64 [d])) && !uaddOvf(c,d) => (Rsh8x64  x (Const64 <typ.UInt64> [c+d]))
 
-(Rsh64Ux64 <t> (Rsh64Ux64 x (Const64 [c])) (Const64 [d])) && !uaddOvf(c,d) => (Rsh64Ux64 x (Const64 <t> [c+d]))
-(Rsh32Ux64 <t> (Rsh32Ux64 x (Const64 [c])) (Const64 [d])) && !uaddOvf(c,d) => (Rsh32Ux64 x (Const64 <t> [c+d]))
-(Rsh16Ux64 <t> (Rsh16Ux64 x (Const64 [c])) (Const64 [d])) && !uaddOvf(c,d) => (Rsh16Ux64 x (Const64 <t> [c+d]))
-(Rsh8Ux64  <t> (Rsh8Ux64  x (Const64 [c])) (Const64 [d])) && !uaddOvf(c,d) => (Rsh8Ux64  x (Const64 <t> [c+d]))
+(Rsh64Ux64 (Rsh64Ux64 x (Const64 [c])) (Const64 [d])) && !uaddOvf(c,d) => (Rsh64Ux64 x (Const64 <typ.UInt64> [c+d]))
+(Rsh32Ux64 (Rsh32Ux64 x (Const64 [c])) (Const64 [d])) && !uaddOvf(c,d) => (Rsh32Ux64 x (Const64 <typ.UInt64> [c+d]))
+(Rsh16Ux64 (Rsh16Ux64 x (Const64 [c])) (Const64 [d])) && !uaddOvf(c,d) => (Rsh16Ux64 x (Const64 <typ.UInt64> [c+d]))
+(Rsh8Ux64  (Rsh8Ux64  x (Const64 [c])) (Const64 [d])) && !uaddOvf(c,d) => (Rsh8Ux64  x (Const64 <typ.UInt64> [c+d]))
 
 // Remove signed right shift before an unsigned right shift that extracts the sign bit.
 (Rsh8Ux64  (Rsh8x64  x _) (Const64 <t> [7] )) => (Rsh8Ux64  x (Const64 <t> [7] ))
@@ -929,37 +929,37 @@
 (Load <t1> (OffPtr [o] p1) (Zero [n] p2 _))
 	&& t1.IsBoolean()
 	&& ssa.IsSamePtr(p1, p2)
-	&& n >= o + 1
+	&& o >= 0 && n >= o + 1
 	=> (ConstBool [false])
 (Load <t1> (OffPtr [o] p1) (Zero [n] p2 _))
 	&& ssa.Is8BitInt(t1)
 	&& ssa.IsSamePtr(p1, p2)
-	&& n >= o + 1
+	&& o >= 0 && n >= o + 1
 	=> (Const8 [0])
 (Load <t1> (OffPtr [o] p1) (Zero [n] p2 _))
 	&& ssa.Is16BitInt(t1)
 	&& ssa.IsSamePtr(p1, p2)
-	&& n >= o + 2
+	&& o >= 0 && n >= o + 2
 	=> (Const16 [0])
 (Load <t1> (OffPtr [o] p1) (Zero [n] p2 _))
 	&& ssa.Is32BitInt(t1)
 	&& ssa.IsSamePtr(p1, p2)
-	&& n >= o + 4
+	&& o >= 0 && n >= o + 4
 	=> (Const32 [0])
 (Load <t1> (OffPtr [o] p1) (Zero [n] p2 _))
 	&& ssa.Is64BitInt(t1)
 	&& ssa.IsSamePtr(p1, p2)
-	&& n >= o + 8
+	&& o >= 0 && n >= o + 8
 	=> (Const64 [0])
 (Load <t1> (OffPtr [o] p1) (Zero [n] p2 _))
 	&& ssa.Is32BitFloat(t1)
 	&& ssa.IsSamePtr(p1, p2)
-	&& n >= o + 4
+	&& o >= 0 && n >= o + 4
 	=> (Const32F [0])
 (Load <t1> (OffPtr [o] p1) (Zero [n] p2 _))
 	&& ssa.Is64BitFloat(t1)
 	&& ssa.IsSamePtr(p1, p2)
-	&& n >= o + 8
+	&& o >= 0 && n >= o + 8
 	=> (Const64F [0])
 
 // Eliminate stores of values that have just been loaded from the same location.
@@ -1230,10 +1230,10 @@
 (Neq(8|16|32|64) s:(Sub(8|16|32|64) x y) (Const(8|16|32|64) [0])) && s.Uses == 1 => (Neq(8|16|32|64) x y)
 
 // Optimize bitsets
-(Eq(8|16|32|64) (And(8|16|32|64) <t> x (Const(8|16|32|64) <t> [y])) (Const(8|16|32|64) <t> [y])) && ssa.OneBit(y)
-  => (Neq(8|16|32|64) (And(8|16|32|64) <t> x (Const(8|16|32|64) <t> [y])) (Const(8|16|32|64) <t> [0]))
-(Neq(8|16|32|64) (And(8|16|32|64) <t> x (Const(8|16|32|64) <t> [y])) (Const(8|16|32|64) <t> [y])) && ssa.OneBit(y)
-  => (Eq(8|16|32|64) (And(8|16|32|64) <t> x (Const(8|16|32|64) <t> [y])) (Const(8|16|32|64) <t> [0]))
+(Eq(8|16|32|64) a:(And(8|16|32|64) <t> _ (Const(8|16|32|64) [y])) (Const(8|16|32|64) [y])) && ssa.OneBit(y)
+  => (Neq(8|16|32|64) a (Const(8|16|32|64) <t> [0]))
+(Neq(8|16|32|64) a:(And(8|16|32|64) <t> _ (Const(8|16|32|64) [y])) (Const(8|16|32|64) [y])) && ssa.OneBit(y)
+  => (Eq(8|16|32|64) a (Const(8|16|32|64) <t> [0]))
 
 // Mark newly generated bounded shifts as bounded, for opt passes after prove.
 (Lsh64x(8|16|32|64)  [false] x con:(Const(8|16|32|64) [c])) && 0 < c && c < 64 => (Lsh64x(8|16|32|64)  [true] x con)
@@ -1264,114 +1264,114 @@
 // (x-C) to (x+(-C)).
 
 // x + (C + z) -> C + (x + z)
-(Add64 (Add64 i:(Const64 <t>) z) x) && (z.Op != ssaop.OpConst64 && x.Op != ssaop.OpConst64) => (Add64 i (Add64 <t> z x))
-(Add32 (Add32 i:(Const32 <t>) z) x) && (z.Op != ssaop.OpConst32 && x.Op != ssaop.OpConst32) => (Add32 i (Add32 <t> z x))
-(Add16 (Add16 i:(Const16 <t>) z) x) && (z.Op != ssaop.OpConst16 && x.Op != ssaop.OpConst16) => (Add16 i (Add16 <t> z x))
-(Add8  (Add8  i:(Const8  <t>) z) x) && (z.Op != ssaop.OpConst8  && x.Op != ssaop.OpConst8)  => (Add8  i (Add8  <t> z x))
+(Add64 <t> (Add64 i:(Const64) z) x) && (z.Op != ssaop.OpConst64 && x.Op != ssaop.OpConst64) => (Add64 i (Add64 <t> z x))
+(Add32 <t> (Add32 i:(Const32) z) x) && (z.Op != ssaop.OpConst32 && x.Op != ssaop.OpConst32) => (Add32 i (Add32 <t> z x))
+(Add16 <t> (Add16 i:(Const16) z) x) && (z.Op != ssaop.OpConst16 && x.Op != ssaop.OpConst16) => (Add16 i (Add16 <t> z x))
+(Add8  <t> (Add8  i:(Const8)  z) x) && (z.Op != ssaop.OpConst8  && x.Op != ssaop.OpConst8)  => (Add8  i (Add8  <t> z x))
 
 // x + (C - z) -> C + (x - z)
-(Add64 (Sub64 i:(Const64 <t>) z) x) && (z.Op != ssaop.OpConst64 && x.Op != ssaop.OpConst64) => (Add64 i (Sub64 <t> x z))
-(Add32 (Sub32 i:(Const32 <t>) z) x) && (z.Op != ssaop.OpConst32 && x.Op != ssaop.OpConst32) => (Add32 i (Sub32 <t> x z))
-(Add16 (Sub16 i:(Const16 <t>) z) x) && (z.Op != ssaop.OpConst16 && x.Op != ssaop.OpConst16) => (Add16 i (Sub16 <t> x z))
-(Add8  (Sub8  i:(Const8  <t>) z) x) && (z.Op != ssaop.OpConst8  && x.Op != ssaop.OpConst8)  => (Add8  i (Sub8  <t> x z))
+(Add64 <t> (Sub64 i:(Const64) z) x) && (z.Op != ssaop.OpConst64 && x.Op != ssaop.OpConst64) => (Add64 i (Sub64 <t> x z))
+(Add32 <t> (Sub32 i:(Const32) z) x) && (z.Op != ssaop.OpConst32 && x.Op != ssaop.OpConst32) => (Add32 i (Sub32 <t> x z))
+(Add16 <t> (Sub16 i:(Const16) z) x) && (z.Op != ssaop.OpConst16 && x.Op != ssaop.OpConst16) => (Add16 i (Sub16 <t> x z))
+(Add8  <t> (Sub8  i:(Const8)  z) x) && (z.Op != ssaop.OpConst8  && x.Op != ssaop.OpConst8)  => (Add8  i (Sub8  <t> x z))
 
 // x - (C - z) -> x + (z - C) -> (x + z) - C
-(Sub64 x (Sub64 i:(Const64 <t>) z)) && (z.Op != ssaop.OpConst64 && x.Op != ssaop.OpConst64) => (Sub64 (Add64 <t> x z) i)
-(Sub32 x (Sub32 i:(Const32 <t>) z)) && (z.Op != ssaop.OpConst32 && x.Op != ssaop.OpConst32) => (Sub32 (Add32 <t> x z) i)
-(Sub16 x (Sub16 i:(Const16 <t>) z)) && (z.Op != ssaop.OpConst16 && x.Op != ssaop.OpConst16) => (Sub16 (Add16 <t> x z) i)
-(Sub8  x (Sub8  i:(Const8  <t>) z)) && (z.Op != ssaop.OpConst8  && x.Op != ssaop.OpConst8)  => (Sub8  (Add8  <t> x z) i)
+(Sub64 <t> x (Sub64 i:(Const64) z)) && (z.Op != ssaop.OpConst64 && x.Op != ssaop.OpConst64) => (Sub64 (Add64 <t> x z) i)
+(Sub32 <t> x (Sub32 i:(Const32) z)) && (z.Op != ssaop.OpConst32 && x.Op != ssaop.OpConst32) => (Sub32 (Add32 <t> x z) i)
+(Sub16 <t> x (Sub16 i:(Const16) z)) && (z.Op != ssaop.OpConst16 && x.Op != ssaop.OpConst16) => (Sub16 (Add16 <t> x z) i)
+(Sub8  <t> x (Sub8  i:(Const8)  z)) && (z.Op != ssaop.OpConst8  && x.Op != ssaop.OpConst8)  => (Sub8  (Add8  <t> x z) i)
 
 // x - (z + C) -> x + (-z - C) -> (x - z) - C
-(Sub64 x (Add64 z i:(Const64 <t>))) && (z.Op != ssaop.OpConst64 && x.Op != ssaop.OpConst64) => (Sub64 (Sub64 <t> x z) i)
-(Sub32 x (Add32 z i:(Const32 <t>))) && (z.Op != ssaop.OpConst32 && x.Op != ssaop.OpConst32) => (Sub32 (Sub32 <t> x z) i)
-(Sub16 x (Add16 z i:(Const16 <t>))) && (z.Op != ssaop.OpConst16 && x.Op != ssaop.OpConst16) => (Sub16 (Sub16 <t> x z) i)
-(Sub8  x (Add8  z i:(Const8  <t>))) && (z.Op != ssaop.OpConst8  && x.Op != ssaop.OpConst8)  => (Sub8 (Sub8  <t> x z) i)
+(Sub64 <t> x (Add64 z i:(Const64))) && (z.Op != ssaop.OpConst64 && x.Op != ssaop.OpConst64) => (Sub64 (Sub64 <t> x z) i)
+(Sub32 <t> x (Add32 z i:(Const32))) && (z.Op != ssaop.OpConst32 && x.Op != ssaop.OpConst32) => (Sub32 (Sub32 <t> x z) i)
+(Sub16 <t> x (Add16 z i:(Const16))) && (z.Op != ssaop.OpConst16 && x.Op != ssaop.OpConst16) => (Sub16 (Sub16 <t> x z) i)
+(Sub8  <t> x (Add8  z i:(Const8)))  && (z.Op != ssaop.OpConst8  && x.Op != ssaop.OpConst8)  => (Sub8  (Sub8  <t> x z) i)
 
 // (C - z) - x -> C - (z + x)
-(Sub64 (Sub64 i:(Const64 <t>) z) x) && (z.Op != ssaop.OpConst64 && x.Op != ssaop.OpConst64) => (Sub64 i (Add64 <t> z x))
-(Sub32 (Sub32 i:(Const32 <t>) z) x) && (z.Op != ssaop.OpConst32 && x.Op != ssaop.OpConst32) => (Sub32 i (Add32 <t> z x))
-(Sub16 (Sub16 i:(Const16 <t>) z) x) && (z.Op != ssaop.OpConst16 && x.Op != ssaop.OpConst16) => (Sub16 i (Add16 <t> z x))
-(Sub8  (Sub8  i:(Const8  <t>) z) x) && (z.Op != ssaop.OpConst8  && x.Op != ssaop.OpConst8)  => (Sub8  i (Add8  <t> z x))
+(Sub64 <t> (Sub64 i:(Const64) z) x) && (z.Op != ssaop.OpConst64 && x.Op != ssaop.OpConst64) => (Sub64 i (Add64 <t> z x))
+(Sub32 <t> (Sub32 i:(Const32) z) x) && (z.Op != ssaop.OpConst32 && x.Op != ssaop.OpConst32) => (Sub32 i (Add32 <t> z x))
+(Sub16 <t> (Sub16 i:(Const16) z) x) && (z.Op != ssaop.OpConst16 && x.Op != ssaop.OpConst16) => (Sub16 i (Add16 <t> z x))
+(Sub8  <t> (Sub8  i:(Const8)  z) x) && (z.Op != ssaop.OpConst8  && x.Op != ssaop.OpConst8)  => (Sub8  i (Add8  <t> z x))
 
 // (z + C) -x -> C + (z - x)
-(Sub64 (Add64 z i:(Const64 <t>)) x) && (z.Op != ssaop.OpConst64 && x.Op != ssaop.OpConst64) => (Add64 i (Sub64 <t> z x))
-(Sub32 (Add32 z i:(Const32 <t>)) x) && (z.Op != ssaop.OpConst32 && x.Op != ssaop.OpConst32) => (Add32 i (Sub32 <t> z x))
-(Sub16 (Add16 z i:(Const16 <t>)) x) && (z.Op != ssaop.OpConst16 && x.Op != ssaop.OpConst16) => (Add16 i (Sub16 <t> z x))
-(Sub8  (Add8  z i:(Const8  <t>)) x) && (z.Op != ssaop.OpConst8  && x.Op != ssaop.OpConst8)  => (Add8  i (Sub8  <t> z x))
+(Sub64 <t> (Add64 z i:(Const64)) x) && (z.Op != ssaop.OpConst64 && x.Op != ssaop.OpConst64) => (Add64 i (Sub64 <t> z x))
+(Sub32 <t> (Add32 z i:(Const32)) x) && (z.Op != ssaop.OpConst32 && x.Op != ssaop.OpConst32) => (Add32 i (Sub32 <t> z x))
+(Sub16 <t> (Add16 z i:(Const16)) x) && (z.Op != ssaop.OpConst16 && x.Op != ssaop.OpConst16) => (Add16 i (Sub16 <t> z x))
+(Sub8  <t> (Add8  z i:(Const8))  x) && (z.Op != ssaop.OpConst8  && x.Op != ssaop.OpConst8)  => (Add8  i (Sub8  <t> z x))
 
 // x & (C & z) -> C & (x & z)
-(And64 (And64 i:(Const64 <t>) z) x) && (z.Op != ssaop.OpConst64 && x.Op != ssaop.OpConst64) => (And64 i (And64 <t> z x))
-(And32 (And32 i:(Const32 <t>) z) x) && (z.Op != ssaop.OpConst32 && x.Op != ssaop.OpConst32) => (And32 i (And32 <t> z x))
-(And16 (And16 i:(Const16 <t>) z) x) && (z.Op != ssaop.OpConst16 && x.Op != ssaop.OpConst16) => (And16 i (And16 <t> z x))
-(And8  (And8  i:(Const8  <t>) z) x) && (z.Op != ssaop.OpConst8  && x.Op != ssaop.OpConst8)  => (And8  i (And8  <t> z x))
+(And64 <t> (And64 i:(Const64) z) x) && (z.Op != ssaop.OpConst64 && x.Op != ssaop.OpConst64) => (And64 i (And64 <t> z x))
+(And32 <t> (And32 i:(Const32) z) x) && (z.Op != ssaop.OpConst32 && x.Op != ssaop.OpConst32) => (And32 i (And32 <t> z x))
+(And16 <t> (And16 i:(Const16) z) x) && (z.Op != ssaop.OpConst16 && x.Op != ssaop.OpConst16) => (And16 i (And16 <t> z x))
+(And8  <t> (And8  i:(Const8)  z) x) && (z.Op != ssaop.OpConst8  && x.Op != ssaop.OpConst8)  => (And8  i (And8  <t> z x))
 
 // x | (C | z) -> C | (x | z)
-(Or64 (Or64 i:(Const64 <t>) z) x) && (z.Op != ssaop.OpConst64 && x.Op != ssaop.OpConst64) => (Or64 i (Or64 <t> z x))
-(Or32 (Or32 i:(Const32 <t>) z) x) && (z.Op != ssaop.OpConst32 && x.Op != ssaop.OpConst32) => (Or32 i (Or32 <t> z x))
-(Or16 (Or16 i:(Const16 <t>) z) x) && (z.Op != ssaop.OpConst16 && x.Op != ssaop.OpConst16) => (Or16 i (Or16 <t> z x))
-(Or8  (Or8  i:(Const8  <t>) z) x) && (z.Op != ssaop.OpConst8  && x.Op != ssaop.OpConst8)  => (Or8  i (Or8  <t> z x))
+(Or64 <t> (Or64 i:(Const64) z) x) && (z.Op != ssaop.OpConst64 && x.Op != ssaop.OpConst64) => (Or64 i (Or64 <t> z x))
+(Or32 <t> (Or32 i:(Const32) z) x) && (z.Op != ssaop.OpConst32 && x.Op != ssaop.OpConst32) => (Or32 i (Or32 <t> z x))
+(Or16 <t> (Or16 i:(Const16) z) x) && (z.Op != ssaop.OpConst16 && x.Op != ssaop.OpConst16) => (Or16 i (Or16 <t> z x))
+(Or8  <t> (Or8  i:(Const8)  z) x) && (z.Op != ssaop.OpConst8  && x.Op != ssaop.OpConst8)  => (Or8  i (Or8  <t> z x))
 
 // x ^ (C ^ z) -> C ^ (x ^ z)
-(Xor64 (Xor64 i:(Const64 <t>) z) x) && (z.Op != ssaop.OpConst64 && x.Op != ssaop.OpConst64) => (Xor64 i (Xor64 <t> z x))
-(Xor32 (Xor32 i:(Const32 <t>) z) x) && (z.Op != ssaop.OpConst32 && x.Op != ssaop.OpConst32) => (Xor32 i (Xor32 <t> z x))
-(Xor16 (Xor16 i:(Const16 <t>) z) x) && (z.Op != ssaop.OpConst16 && x.Op != ssaop.OpConst16) => (Xor16 i (Xor16 <t> z x))
-(Xor8  (Xor8  i:(Const8  <t>) z) x) && (z.Op != ssaop.OpConst8  && x.Op != ssaop.OpConst8)  => (Xor8  i (Xor8  <t> z x))
+(Xor64 <t> (Xor64 i:(Const64) z) x) && (z.Op != ssaop.OpConst64 && x.Op != ssaop.OpConst64) => (Xor64 i (Xor64 <t> z x))
+(Xor32 <t> (Xor32 i:(Const32) z) x) && (z.Op != ssaop.OpConst32 && x.Op != ssaop.OpConst32) => (Xor32 i (Xor32 <t> z x))
+(Xor16 <t> (Xor16 i:(Const16) z) x) && (z.Op != ssaop.OpConst16 && x.Op != ssaop.OpConst16) => (Xor16 i (Xor16 <t> z x))
+(Xor8  <t> (Xor8  i:(Const8)  z) x) && (z.Op != ssaop.OpConst8  && x.Op != ssaop.OpConst8)  => (Xor8  i (Xor8  <t> z x))
 
 // x * (D * z) = D * (x * z)
-(Mul64 (Mul64 i:(Const64 <t>) z) x) && (z.Op != ssaop.OpConst64 && x.Op != ssaop.OpConst64) => (Mul64 i (Mul64 <t> x z))
-(Mul32 (Mul32 i:(Const32 <t>) z) x) && (z.Op != ssaop.OpConst32 && x.Op != ssaop.OpConst32) => (Mul32 i (Mul32 <t> x z))
-(Mul16 (Mul16 i:(Const16 <t>) z) x) && (z.Op != ssaop.OpConst16 && x.Op != ssaop.OpConst16) => (Mul16 i (Mul16 <t> x z))
-(Mul8  (Mul8  i:(Const8  <t>) z) x) && (z.Op != ssaop.OpConst8  && x.Op != ssaop.OpConst8)  => (Mul8  i (Mul8  <t> x z))
+(Mul64 <t> (Mul64 i:(Const64) z) x) && (z.Op != ssaop.OpConst64 && x.Op != ssaop.OpConst64) => (Mul64 i (Mul64 <t> x z))
+(Mul32 <t> (Mul32 i:(Const32) z) x) && (z.Op != ssaop.OpConst32 && x.Op != ssaop.OpConst32) => (Mul32 i (Mul32 <t> x z))
+(Mul16 <t> (Mul16 i:(Const16) z) x) && (z.Op != ssaop.OpConst16 && x.Op != ssaop.OpConst16) => (Mul16 i (Mul16 <t> x z))
+(Mul8  <t> (Mul8  i:(Const8)  z) x) && (z.Op != ssaop.OpConst8  && x.Op != ssaop.OpConst8)  => (Mul8  i (Mul8  <t> x z))
 
 // C + (D + x) -> (C + D) + x
-(Add64 (Const64 <t> [c]) (Add64 (Const64 <t> [d]) x)) => (Add64 (Const64 <t> [c+d]) x)
-(Add32 (Const32 <t> [c]) (Add32 (Const32 <t> [d]) x)) => (Add32 (Const32 <t> [c+d]) x)
-(Add16 (Const16 <t> [c]) (Add16 (Const16 <t> [d]) x)) => (Add16 (Const16 <t> [c+d]) x)
-(Add8  (Const8  <t> [c]) (Add8  (Const8  <t> [d]) x)) => (Add8  (Const8  <t> [c+d]) x)
+(Add64 <t> (Const64 [c]) (Add64 (Const64 [d]) x)) => (Add64 (Const64 <t> [c+d]) x)
+(Add32 <t> (Const32 [c]) (Add32 (Const32 [d]) x)) => (Add32 (Const32 <t> [c+d]) x)
+(Add16 <t> (Const16 [c]) (Add16 (Const16 [d]) x)) => (Add16 (Const16 <t> [c+d]) x)
+(Add8  <t> (Const8  [c]) (Add8  (Const8  [d]) x)) => (Add8  (Const8  <t> [c+d]) x)
 
 // C + (D - x) -> (C + D) - x
-(Add64 (Const64 <t> [c]) (Sub64 (Const64 <t> [d]) x)) => (Sub64 (Const64 <t> [c+d]) x)
-(Add32 (Const32 <t> [c]) (Sub32 (Const32 <t> [d]) x)) => (Sub32 (Const32 <t> [c+d]) x)
-(Add16 (Const16 <t> [c]) (Sub16 (Const16 <t> [d]) x)) => (Sub16 (Const16 <t> [c+d]) x)
-(Add8  (Const8  <t> [c]) (Sub8  (Const8  <t> [d]) x)) => (Sub8  (Const8  <t> [c+d]) x)
+(Add64 <t> (Const64 [c]) (Sub64 (Const64 [d]) x)) => (Sub64 (Const64 <t> [c+d]) x)
+(Add32 <t> (Const32 [c]) (Sub32 (Const32 [d]) x)) => (Sub32 (Const32 <t> [c+d]) x)
+(Add16 <t> (Const16 [c]) (Sub16 (Const16 [d]) x)) => (Sub16 (Const16 <t> [c+d]) x)
+(Add8  <t> (Const8  [c]) (Sub8  (Const8  [d]) x)) => (Sub8  (Const8  <t> [c+d]) x)
 
 // C - (D - x) -> (C - D) + x
-(Sub64 (Const64 <t> [c]) (Sub64 (Const64 <t> [d]) x)) => (Add64 (Const64 <t> [c-d]) x)
-(Sub32 (Const32 <t> [c]) (Sub32 (Const32 <t> [d]) x)) => (Add32 (Const32 <t> [c-d]) x)
-(Sub16 (Const16 <t> [c]) (Sub16 (Const16 <t> [d]) x)) => (Add16 (Const16 <t> [c-d]) x)
-(Sub8  (Const8  <t> [c]) (Sub8  (Const8  <t> [d]) x)) => (Add8  (Const8  <t> [c-d]) x)
+(Sub64 <t> (Const64 [c]) (Sub64 (Const64 [d]) x)) => (Add64 (Const64 <t> [c-d]) x)
+(Sub32 <t> (Const32 [c]) (Sub32 (Const32 [d]) x)) => (Add32 (Const32 <t> [c-d]) x)
+(Sub16 <t> (Const16 [c]) (Sub16 (Const16 [d]) x)) => (Add16 (Const16 <t> [c-d]) x)
+(Sub8  <t> (Const8  [c]) (Sub8  (Const8  [d]) x)) => (Add8  (Const8  <t> [c-d]) x)
 
 // C - (D + x) -> (C - D) - x
-(Sub64 (Const64 <t> [c]) (Add64 (Const64 <t> [d]) x)) => (Sub64 (Const64 <t> [c-d]) x)
-(Sub32 (Const32 <t> [c]) (Add32 (Const32 <t> [d]) x)) => (Sub32 (Const32 <t> [c-d]) x)
-(Sub16 (Const16 <t> [c]) (Add16 (Const16 <t> [d]) x)) => (Sub16 (Const16 <t> [c-d]) x)
-(Sub8  (Const8  <t> [c]) (Add8  (Const8  <t> [d]) x)) => (Sub8  (Const8  <t> [c-d]) x)
+(Sub64 <t> (Const64 [c]) (Add64 (Const64 [d]) x)) => (Sub64 (Const64 <t> [c-d]) x)
+(Sub32 <t> (Const32 [c]) (Add32 (Const32 [d]) x)) => (Sub32 (Const32 <t> [c-d]) x)
+(Sub16 <t> (Const16 [c]) (Add16 (Const16 [d]) x)) => (Sub16 (Const16 <t> [c-d]) x)
+(Sub8  <t> (Const8  [c]) (Add8  (Const8  [d]) x)) => (Sub8  (Const8  <t> [c-d]) x)
 
 // C & (D & x) -> (C & D) & x
-(And64 (Const64 <t> [c]) (And64 (Const64 <t> [d]) x)) => (And64 (Const64 <t> [c&d]) x)
-(And32 (Const32 <t> [c]) (And32 (Const32 <t> [d]) x)) => (And32 (Const32 <t> [c&d]) x)
-(And16 (Const16 <t> [c]) (And16 (Const16 <t> [d]) x)) => (And16 (Const16 <t> [c&d]) x)
-(And8  (Const8  <t> [c]) (And8  (Const8  <t> [d]) x)) => (And8  (Const8  <t> [c&d]) x)
+(And64 <t> (Const64 [c]) (And64 (Const64 [d]) x)) => (And64 (Const64 <t> [c&d]) x)
+(And32 <t> (Const32 [c]) (And32 (Const32 [d]) x)) => (And32 (Const32 <t> [c&d]) x)
+(And16 <t> (Const16 [c]) (And16 (Const16 [d]) x)) => (And16 (Const16 <t> [c&d]) x)
+(And8  <t> (Const8  [c]) (And8  (Const8  [d]) x)) => (And8  (Const8  <t> [c&d]) x)
 
 // C | (D | x) -> (C | D) | x
-(Or64 (Const64 <t> [c]) (Or64 (Const64 <t> [d]) x)) => (Or64 (Const64 <t> [c|d]) x)
-(Or32 (Const32 <t> [c]) (Or32 (Const32 <t> [d]) x)) => (Or32 (Const32 <t> [c|d]) x)
-(Or16 (Const16 <t> [c]) (Or16 (Const16 <t> [d]) x)) => (Or16 (Const16 <t> [c|d]) x)
-(Or8  (Const8  <t> [c]) (Or8  (Const8  <t> [d]) x)) => (Or8  (Const8  <t> [c|d]) x)
+(Or64 <t> (Const64 [c]) (Or64 (Const64 [d]) x)) => (Or64 (Const64 <t> [c|d]) x)
+(Or32 <t> (Const32 [c]) (Or32 (Const32 [d]) x)) => (Or32 (Const32 <t> [c|d]) x)
+(Or16 <t> (Const16 [c]) (Or16 (Const16 [d]) x)) => (Or16 (Const16 <t> [c|d]) x)
+(Or8  <t> (Const8  [c]) (Or8  (Const8  [d]) x)) => (Or8  (Const8  <t> [c|d]) x)
 
 // C ^ (D ^ x) -> (C ^ D) ^ x
-(Xor64 (Const64 <t> [c]) (Xor64 (Const64 <t> [d]) x)) => (Xor64 (Const64 <t> [c^d]) x)
-(Xor32 (Const32 <t> [c]) (Xor32 (Const32 <t> [d]) x)) => (Xor32 (Const32 <t> [c^d]) x)
-(Xor16 (Const16 <t> [c]) (Xor16 (Const16 <t> [d]) x)) => (Xor16 (Const16 <t> [c^d]) x)
-(Xor8  (Const8  <t> [c]) (Xor8  (Const8  <t> [d]) x)) => (Xor8  (Const8  <t> [c^d]) x)
+(Xor64 <t> (Const64 [c]) (Xor64 (Const64 [d]) x)) => (Xor64 (Const64 <t> [c^d]) x)
+(Xor32 <t> (Const32 [c]) (Xor32 (Const32 [d]) x)) => (Xor32 (Const32 <t> [c^d]) x)
+(Xor16 <t> (Const16 [c]) (Xor16 (Const16 [d]) x)) => (Xor16 (Const16 <t> [c^d]) x)
+(Xor8  <t> (Const8  [c]) (Xor8  (Const8  [d]) x)) => (Xor8  (Const8  <t> [c^d]) x)
 
 // C * (D * x) = (C * D) * x
 // Allow constant folding for single uses while preserving shared power-of-2 multiplies for scaled-index addressing.
 // See issue 80639 for additional details.
-(Mul64 (Const64 <t> [c]) m:(Mul64 (Const64 <t> [d]) x)) && (!ssa.IsPowerOfTwo(c) || m.Uses == 1) => (Mul64 (Const64 <t> [c*d]) x)
-(Mul32 (Const32 <t> [c]) m:(Mul32 (Const32 <t> [d]) x)) && (!ssa.IsPowerOfTwo(c) || m.Uses == 1) => (Mul32 (Const32 <t> [c*d]) x)
-(Mul16 (Const16 <t> [c]) m:(Mul16 (Const16 <t> [d]) x)) && (!ssa.IsPowerOfTwo(c) || m.Uses == 1) => (Mul16 (Const16 <t> [c*d]) x)
-(Mul8  (Const8  <t> [c]) m:(Mul8  (Const8  <t> [d]) x)) && (!ssa.IsPowerOfTwo(c) || m.Uses == 1) => (Mul8  (Const8  <t> [c*d]) x)
+(Mul64 <t> (Const64 [c]) m:(Mul64 (Const64 [d]) x)) && (!ssa.IsPowerOfTwo(c) || m.Uses == 1) => (Mul64 (Const64 <t> [c*d]) x)
+(Mul32 <t> (Const32 [c]) m:(Mul32 (Const32 [d]) x)) && (!ssa.IsPowerOfTwo(c) || m.Uses == 1) => (Mul32 (Const32 <t> [c*d]) x)
+(Mul16 <t> (Const16 [c]) m:(Mul16 (Const16 [d]) x)) && (!ssa.IsPowerOfTwo(c) || m.Uses == 1) => (Mul16 (Const16 <t> [c*d]) x)
+(Mul8  <t> (Const8  [c]) m:(Mul8  (Const8  [d]) x)) && (!ssa.IsPowerOfTwo(c) || m.Uses == 1) => (Mul8  (Const8  <t> [c*d]) x)
 
 
 // floating point optimizations
@@ -1807,12 +1807,12 @@
 // Don't Store to variables that are about to be overwritten by Move/Zero.
 (Zero {t1} [n] p1 store:(Store {t2} (OffPtr [o2] p2) _ mem))
 	&& ssa.IsSamePtr(p1, p2) && store.Uses == 1
-	&& n >= o2 + t2.Size()
+	&& o2 >= 0 && n >= o2 + t2.Size()
 	&& ssa.Clobber(store)
 	=> (Zero {t1} [n] p1 mem)
 (Move {t1} [n] dst1 src1 store:(Store {t2} op1:(OffPtr [o2] dst2) _ mem))
 	&& ssa.IsSamePtr(dst1, dst2) && store.Uses == 1
-	&& n >= o2 + t2.Size()
+	&& o2 >= 0 && n >= o2 + t2.Size()
 	&& ssa.Disjoint1(src1, n, op1, t2.Size())
 	&& ssa.Clobber(store)
 	=> (Move {t1} [n] dst1 src1 mem)
@@ -2036,7 +2036,7 @@
 	&& t2.Alignment() <= t1.Alignment()
 	&& t3.Alignment() <= t1.Alignment()
 	&& registerizable(b, t2)
-	&& n >= o2 + t2.Size()
+	&& o2 >= 0 && n >= o2 + t2.Size()
 	=> (Store {t2} (OffPtr <tt2> [o2] dst) d1
 		(Zero {t1} [n] dst mem))
 (Move {t1} [n] dst p1
@@ -2049,8 +2049,8 @@
 	&& t4.Alignment() <= t1.Alignment()
 	&& registerizable(b, t2)
 	&& registerizable(b, t3)
-	&& n >= o2 + t2.Size()
-	&& n >= o3 + t3.Size()
+	&& o2 >= 0 && n >= o2 + t2.Size()
+	&& o3 >= 0 && n >= o3 + t3.Size()
 	=> (Store {t2} (OffPtr <tt2> [o2] dst) d1
 		(Store {t3} (OffPtr <tt3> [o3] dst) d2
 			(Zero {t1} [n] dst mem)))
@@ -2067,9 +2067,9 @@
 	&& registerizable(b, t2)
 	&& registerizable(b, t3)
 	&& registerizable(b, t4)
-	&& n >= o2 + t2.Size()
-	&& n >= o3 + t3.Size()
-	&& n >= o4 + t4.Size()
+	&& o2 >= 0 && n >= o2 + t2.Size()
+	&& o3 >= 0 && n >= o3 + t3.Size()
+	&& o4 >= 0 && n >= o4 + t4.Size()
 	=> (Store {t2} (OffPtr <tt2> [o2] dst) d1
 		(Store {t3} (OffPtr <tt3> [o3] dst) d2
 			(Store {t4} (OffPtr <tt4> [o4] dst) d3
@@ -2090,10 +2090,10 @@
 	&& registerizable(b, t3)
 	&& registerizable(b, t4)
 	&& registerizable(b, t5)
-	&& n >= o2 + t2.Size()
-	&& n >= o3 + t3.Size()
-	&& n >= o4 + t4.Size()
-	&& n >= o5 + t5.Size()
+	&& o2 >= 0 && n >= o2 + t2.Size()
+	&& o3 >= 0 && n >= o3 + t3.Size()
+	&& o4 >= 0 && n >= o4 + t4.Size()
+	&& o5 >= 0 && n >= o5 + t5.Size()
 	=> (Store {t2} (OffPtr <tt2> [o2] dst) d1
 		(Store {t3} (OffPtr <tt3> [o3] dst) d2
 			(Store {t4} (OffPtr <tt4> [o4] dst) d3
@@ -2107,7 +2107,7 @@
 	&& t2.Alignment() <= t1.Alignment()
 	&& t3.Alignment() <= t1.Alignment()
 	&& registerizable(b, t2)
-	&& n >= o2 + t2.Size()
+	&& o2 >= 0 && n >= o2 + t2.Size()
 	=> (Store {t2} (OffPtr <tt2> [o2] dst) d1
 		(Zero {t1} [n] dst mem))
 (Move {t1} [n] dst p1
@@ -2121,8 +2121,8 @@
 	&& t4.Alignment() <= t1.Alignment()
 	&& registerizable(b, t2)
 	&& registerizable(b, t3)
-	&& n >= o2 + t2.Size()
-	&& n >= o3 + t3.Size()
+	&& o2 >= 0 && n >= o2 + t2.Size()
+	&& o3 >= 0 && n >= o3 + t3.Size()
 	=> (Store {t2} (OffPtr <tt2> [o2] dst) d1
 		(Store {t3} (OffPtr <tt3> [o3] dst) d2
 			(Zero {t1} [n] dst mem)))
@@ -2140,9 +2140,9 @@
 	&& registerizable(b, t2)
 	&& registerizable(b, t3)
 	&& registerizable(b, t4)
-	&& n >= o2 + t2.Size()
-	&& n >= o3 + t3.Size()
-	&& n >= o4 + t4.Size()
+	&& o2 >= 0 && n >= o2 + t2.Size()
+	&& o3 >= 0 && n >= o3 + t3.Size()
+	&& o4 >= 0 && n >= o4 + t4.Size()
 	=> (Store {t2} (OffPtr <tt2> [o2] dst) d1
 		(Store {t3} (OffPtr <tt3> [o3] dst) d2
 			(Store {t4} (OffPtr <tt4> [o4] dst) d3
@@ -2164,10 +2164,10 @@
 	&& registerizable(b, t3)
 	&& registerizable(b, t4)
 	&& registerizable(b, t5)
-	&& n >= o2 + t2.Size()
-	&& n >= o3 + t3.Size()
-	&& n >= o4 + t4.Size()
-	&& n >= o5 + t5.Size()
+	&& o2 >= 0 && n >= o2 + t2.Size()
+	&& o3 >= 0 && n >= o3 + t3.Size()
+	&& o4 >= 0 && n >= o4 + t4.Size()
+	&& o5 >= 0 && n >= o5 + t5.Size()
 	=> (Store {t2} (OffPtr <tt2> [o2] dst) d1
 		(Store {t3} (OffPtr <tt3> [o3] dst) d2
 			(Store {t4} (OffPtr <tt4> [o4] dst) d3
@@ -2225,10 +2225,10 @@
 (Move dst src mem) && ssa.IsSamePtr(dst, src) => mem
 
 // Constant rotate detection.
-((Add64|Or64|Xor64) (Lsh64x64 x z:(Const64 <t> [c])) (Rsh64Ux64 x (Const64 [d]))) && c < 64 && d == 64-c && canRotate(config, 64) => (RotateLeft64 x z)
-((Add32|Or32|Xor32) (Lsh32x64 x z:(Const64 <t> [c])) (Rsh32Ux64 x (Const64 [d]))) && c < 32 && d == 32-c && canRotate(config, 32) => (RotateLeft32 x z)
-((Add16|Or16|Xor16) (Lsh16x64 x z:(Const64 <t> [c])) (Rsh16Ux64 x (Const64 [d]))) && c < 16 && d == 16-c && canRotate(config, 16) => (RotateLeft16 x z)
-((Add8|Or8|Xor8) (Lsh8x64 x z:(Const64 <t> [c])) (Rsh8Ux64 x (Const64 [d]))) && c < 8 && d == 8-c && canRotate(config, 8) => (RotateLeft8 x z)
+((Add64|Or64|Xor64) (Lsh64x64 x z:(Const64 <t> [c])) (Rsh64Ux64 x (Const64 [d]))) && uint64(c) < 64 && d == 64-c && canRotate(config, 64) => (RotateLeft64 x z)
+((Add32|Or32|Xor32) (Lsh32x64 x z:(Const64 <t> [c])) (Rsh32Ux64 x (Const64 [d]))) && uint64(c) < 32 && d == 32-c && canRotate(config, 32) => (RotateLeft32 x z)
+((Add16|Or16|Xor16) (Lsh16x64 x z:(Const64 <t> [c])) (Rsh16Ux64 x (Const64 [d]))) && uint64(c) < 16 && d == 16-c && canRotate(config, 16) => (RotateLeft16 x z)
+((Add8|Or8|Xor8) (Lsh8x64 x z:(Const64 <t> [c])) (Rsh8Ux64 x (Const64 [d]))) && uint64(c) < 8 && d == 8-c && canRotate(config, 8) => (RotateLeft8 x z)
 
 // Non-constant rotate detection.
 // We use shiftIsBounded to make sure that neither of the shifts are >64.

@@ -668,7 +668,7 @@ func TestCacheTrimDuringScan(t *testing.T) {
 	})
 	c3.wantEntries()
 	c4.wantEntries(3)
-	wantFile(t, dir3, "size.txt", "base 600\nestimated 600\n")
+	wantFile(t, dir3, "size.txt", "base 1200\nestimated 600\n") // twice the 600 bytes c4 added
 	wantFile(t, dir3, "trim.txt", fmt.Sprint(c4.clock.Unix()))
 	log3, err := os.ReadFile(filepath.Join(dir3, "cache.log"))
 	if err != nil {
@@ -1027,69 +1027,70 @@ func TestCacheTrimSize(t *testing.T) {
 	c := newTestCache(t, dir, 100, 0)
 	c.sizeMinTarget = 1000
 
-	// 0h: the first Trim (a daily trim) records the cold build as the baseline.
+	// 0h: the first Trim (a daily trim) measures the cold build, and base stays at
+	// twice the 600 bytes this command added.
 	c.put(1, 300) // shared deps
 	c.put(2, 300) // early edit
 	c.must(c.Trim())
-	wantFile(t, dir, "size.txt", "base 600\nestimated 600\n")
+	wantFile(t, dir, "size.txt", "base 1200\nestimated 600\n")
 
 	// 35m: reuse entry 1 (promotes to tenured30m) and add entry 3.
 	c.clock = c.start.Add(35 * time.Minute)
 	c.use(1)
 	c.put(3, 300)
 	c.flush()
-	wantFile(t, dir, "size.txt", "base 600\nestimated 900\n")
+	wantFile(t, dir, "size.txt", "base 1200\nestimated 900\n")
 
-	// 2h: crossing targetSize(600) = sizeMinTarget (900 -> 1600) triggers the first
-	// size trim, removing 2h old young entry 2 and keeping 85m old entry 3 in base.
+	// 2h: adding 700 raises base to 1400 before the size check, so the estimate
+	// (1600) stays under targetSize(1400) = 2100. Adding 900 does the same.
 	c.clock = c.start.Add(2 * time.Hour)
 	c.put(4, 700)
 	c.must(c.Trim())
-	c.wantEntries(1, 3, 4)
-	wantFile(t, dir, "size.txt", "base 1300\nestimated 1300\n")
-	if log, err := os.ReadFile(filepath.Join(dir, "cache.log")); err != nil || !strings.Contains(string(log), " trim: size trigger: ") {
-		t.Errorf("cache.log = %q, %v; want size trigger", log, err)
-	}
-
-	// Crossing targetSize(1300) = 1950 right away waits for the 1h spacing.
+	wantFile(t, dir, "size.txt", "base 1400\nestimated 1600\n")
 	c.put(5, 900)
 	c.must(c.Trim())
-	c.wantEntries(1, 3, 4, 5)
-	wantFile(t, dir, "size.txt", "base 1300\nestimated 2200\n")
+	c.wantEntries(1, 2, 3, 4, 5)
+	wantFile(t, dir, "size.txt", "base 1800\nestimated 2500\n")
 
-	// Less than 1h spacing blocks a size trim, and an unsampled Trim at 3h is ignored.
+	// Just before 3h, adding 1200 raises base to 2400, and the estimate (3700) reaches
+	// targetSize(2400) = 3600. The size trim removes young entries 2 and 3 and keeps
+	// 1h old entries 4 and 5. An unsampled Trim at 3h is ignored.
 	c.clock = c.start.Add(3*time.Hour - time.Second)
 	c.put(6, 1200)
 	c.must(c.Trim())
 	c.clock = c.start.Add(3 * time.Hour)
 	c.must(c.Trim())
-	c.wantEntries(1, 3, 4, 5, 6)
+	c.wantEntries(1, 4, 5, 6)
+	wantFile(t, dir, "size.txt", "base 3100\nestimated 3100\n")
+	if log, err := os.ReadFile(filepath.Join(dir, "cache.log")); err != nil || !strings.Contains(string(log), " trim: size trigger: ") {
+		t.Errorf("cache.log = %q, %v; want size trigger", log, err)
+	}
 
-	// A sampled put at 3h (estimate 3600 >= 1950) reclaims 3 but keeps 1h old 4 and 5.
 	c.put(7, 200)
 	c.must(c.Trim())
 	c.wantEntries(1, 4, 5, 6, 7)
-	wantFile(t, dir, "size.txt", "base 3300\nestimated 3300\n")
+	wantFile(t, dir, "size.txt", "base 3100\nestimated 3300\n")
 
-	// Next day (28h): daily trim leaves base at 3300, so a small put at 29h
-	// stays under targetSize(3300) = 4950 and keeps 4 to 7.
+	// Next day (28h): daily trim leaves base at 3100, so a small put at 29h
+	// stays under targetSize(3100) = 4650 and keeps 4 to 7.
 	c.clock = c.start.Add(28 * time.Hour)
 	c.must(c.Trim())
 	c.wantEntries(1, 4, 5, 6, 7)
-	wantFile(t, dir, "size.txt", "base 3300\nestimated 3300\n")
+	wantFile(t, dir, "size.txt", "base 3100\nestimated 3300\n")
 
 	c.clock = c.start.Add(29 * time.Hour)
 	c.put(8, 200)
 	c.must(c.Trim())
 	c.wantEntries(1, 4, 5, 6, 7, 8)
-	wantFile(t, dir, "size.txt", "base 3300\nestimated 3500\n")
+	wantFile(t, dir, "size.txt", "base 3100\nestimated 3500\n")
 
-	// 31h: growth past targetSize(3300) reclaims young entries 4 to 8.
+	// 31h: growth past targetSize(3100) reclaims young entries 4 to 8, and base
+	// stays at twice the 1500 bytes this command added.
 	c.clock = c.start.Add(31 * time.Hour)
 	c.put(9, 1500)
 	c.must(c.Trim())
 	c.wantEntries(1, 9)
-	wantFile(t, dir, "size.txt", "base 1800\nestimated 1800\n")
+	wantFile(t, dir, "size.txt", "base 3000\nestimated 1800\n")
 
 	// Base follows the cache back down: after a 5d+1h expiry, the daily trim records
 	// the smaller baseline, so the next target is sizeMinTarget again.
@@ -1098,7 +1099,7 @@ func TestCacheTrimSize(t *testing.T) {
 	c2.sizeMinTarget = 1000
 	c2.put(1, 900)
 	c2.must(c2.Trim())
-	wantFile(t, dir2, "size.txt", "base 900\nestimated 900\n")
+	wantFile(t, dir2, "size.txt", "base 1600\nestimated 900\n")
 	c2.clock = c2.start.Add(6 * 24 * time.Hour)
 	c2.put(2, 200)
 	c2.must(c2.Trim())
@@ -1106,7 +1107,8 @@ func TestCacheTrimSize(t *testing.T) {
 	wantFile(t, dir2, "size.txt", "base 200\nestimated 200\n")
 
 	// A cache trimmed by an older Go has a fresh trim.txt but no size.txt. Sampled
-	// bytes seed size.txt and trigger a size trim without waiting for a daily trim.
+	// bytes seed size.txt, and base starts at twice those bytes, so this command
+	// does not trigger a size trim of its own build.
 	dir3 := t.TempDir()
 	c3 := newTestCache(t, dir3, 100, 0)
 	c3.sizeMinTarget = 1000
@@ -1115,10 +1117,64 @@ func TestCacheTrimSize(t *testing.T) {
 	c3.clock = c3.start.Add(2 * time.Hour)
 	c3.put(2, 700)
 	c3.must(c3.Trim())
-	c3.wantEntries(2)
-	wantFile(t, dir3, "size.txt", "base 700\nestimated 700\n")
-	if log, err := os.ReadFile(filepath.Join(dir3, "cache.log")); err != nil || !strings.Contains(string(log), " trim: size trigger: ") {
-		t.Errorf("cache.log = %q, %v; want size trigger", log, err)
+	c3.wantEntries(1, 2)
+	wantFile(t, dir3, "size.txt", "base 2000\nestimated 1000\n")
+	wantNoFiles(t, dir3, "cache.log")
+}
+
+func TestCacheTrimSizeBuildBase(t *testing.T) {
+	skipIfLockUnsupported(t)
+	t.Parallel()
+
+	dir := t.TempDir()
+	c := newTestCache(t, dir, 100, 0)
+	c.sizeMinTarget = 1000
+	c.put(1, 800)
+	c.clock = c.start.Add(2 * time.Hour)
+	writeFile(t, dir, "trim.txt", fmt.Sprint(c.start.Unix()))
+	writeFile(t, dir, "size.txt", "base 0\nestimated 700\n")
+
+	// Adding 800 raises base to 1600 before the size check, so the estimate (1500)
+	// stays under targetSize(1600) = 2400 instead of reaching sizeMinTarget.
+	c.must(c.Trim())
+	c.wantEntries(1)
+	wantFile(t, dir, "size.txt", "base 1600\nestimated 1500\n")
+
+	// The next daily trim lowers base to the kept bytes.
+	c.clock = c.start.Add(25 * time.Hour)
+	c.must(c.Trim())
+	c.wantEntries(1)
+	wantFile(t, dir, "size.txt", "base 800\nestimated 800\n")
+
+	// Adding 400 leaves base at 800. Crossing targetSize(800) = 1200 right after
+	// the daily trim waits for the 1h spacing, then a size trim removes young entry 1.
+	c.put(2, 400)
+	c.must(c.Trim())
+	c.wantEntries(1, 2)
+	wantFile(t, dir, "size.txt", "base 800\nestimated 1200\n")
+	c.clock = c.start.Add(26 * time.Hour)
+	c.put(3, 200)
+	c.must(c.Trim())
+	c.wantEntries(2, 3)
+	wantFile(t, dir, "size.txt", "base 600\nestimated 600\n")
+
+	// A small build leaves a zero base alone when twice its bytes would not raise
+	// targetSize, so the next daily trim still records kept bytes.
+	dir2 := t.TempDir()
+	c2 := newTestCache(t, dir2, 100, 0)
+	c2.sizeMinTarget = 1000
+	c2.put(1, 300)
+	writeFile(t, dir2, "trim.txt", fmt.Sprint(c2.clock.Unix()))
+	c2.must(c2.Trim())
+	wantFile(t, dir2, "size.txt", "base 0\nestimated 300\n")
+
+	// Twice a huge byte count is capped at maxSizeBound without overflow.
+	if got := c2.raiseBase(0, 1<<62); got != maxSizeBound {
+		t.Errorf("raiseBase(0, 1<<62) = %d, want %d", got, maxSizeBound)
+	}
+	// Raising base from 20 GiB to 21 GiB would lower targetSize (30 GiB to 26.25 GiB).
+	if got := c2.raiseBase(20<<30, 21<<29); got != 20<<30 {
+		t.Errorf("raiseBase(20 GiB, 10.5 GiB) = %d, want %d", got, int64(20<<30))
 	}
 }
 

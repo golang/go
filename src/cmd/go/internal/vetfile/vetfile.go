@@ -76,22 +76,17 @@ type Decl struct {
 	Members []string // nil for an analyzer (pkg.Var); ["*"] or names for a suite (pkg.Var[...])
 	Name    string   // for a disable by name: the Analyzer.Name (Var and Members are empty)
 
-	File   *File            // the declaring file, or nil for a synthesized declaration (e.g. from the -vet flag)
+	File   *File            // the declaring file
 	Pos    modfile.Position // position of the declaration's first token, within File
 	Syntax *modfile.Line
 }
 
-// Filename returns the name of the declaring file, or "" for a
-// synthesized declaration.
+// Filename returns the name of the declaring file.
 func (decl *Decl) Filename() string {
-	if decl.File == nil {
-		return ""
-	}
 	return decl.File.Filename
 }
 
-// Position returns the position of the declaration as "file:line:col",
-// or "" for a synthesized declaration.
+// Position returns the position of the declaration as "file:line:col".
 func (decl *Decl) Position() string {
 	return formatPos(decl.File, decl.Pos)
 }
@@ -131,12 +126,9 @@ type Var struct {
 func (v Var) String() string { return v.PkgPath + "." + v.Name }
 
 // formatPos formats a position within a file as "file:line:col", or
-// "file" if pos is zero, or "" if file is nil. The column is in runes,
-// as in go.mod errors.
+// "file" if pos is zero. The column is in runes, as in go.mod errors.
 func formatPos(file *File, pos modfile.Position) string {
 	switch {
-	case file == nil:
-		return ""
 	case pos.Line == 0:
 		return file.Filename
 	case pos.LineRune == 0:
@@ -155,8 +147,8 @@ func formatPos(file *File, pos modfile.Position) string {
 // If the file is invalid, the error is a [modfile.ErrorList]
 // (see [Parse]), and there is no File.
 //
-// The result is cached by dir (since the file of a directory applies
-// to every package beneath it) so all callers must agree on the dirPath
+// The result is cached by dir (since files are read by both the
+// module loader and go test) so all callers must agree on the dirPath
 // and std values for a given dir.
 //
 // The file's display name is shortened by [base.ShortPath].
@@ -445,8 +437,8 @@ func descends(name string) bool {
 // whose import path is path. The parent of a top-level directory of
 // std (e.g. "fmt") is GOROOT/src, whose import path is "".
 func parentPath(path string) string {
-	if i := strings.LastIndexByte(path, '/'); i >= 0 {
-		return path[:i]
+	if before, _, ok := cutLast(path, "/"); ok {
+		return before
 	}
 	return ""
 }

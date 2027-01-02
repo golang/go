@@ -562,6 +562,8 @@ var (
 	testTimeout      time.Duration                     // -timeout flag
 	testV            testVFlag                         // -v flag
 	testVet          = vetFlag{flags: defaultVetFlags} // -vet flag
+	testVetConfig    bool                              // -debug-vetconfig flag
+	testVetProfile   bool                              // -debug-vetprofile flag
 )
 
 type testVFlag struct {
@@ -697,6 +699,7 @@ var defaultVetFlags = []string{
 func runTest(ctx context.Context, cmd *base.Command, args []string) {
 	moduleLoader := modload.NewLoader()
 	pkgArgs, testArgs = testFlags(args)
+	cfg.TestC = testC
 	moduleLoader.InitWorkfile() // The test command does custom flag processing; initialize workspaces after that.
 
 	if cfg.DebugTrace != "" {
@@ -722,8 +725,33 @@ func runTest(ctx context.Context, cmd *base.Command, args []string) {
 	work.VetFlags = testVet.flags
 	work.VetExplicit = testVet.explicit
 	work.VetTool = base.Tool("vet")
+	if testVetConfig && !cfg.Experiment.VetFiles {
+		base.Fatalf("go: -debug-vetconfig requires GOEXPERIMENT=vetfiles")
+	}
+	if testVetProfile && !cfg.Experiment.VetFiles {
+		base.Fatalf("go: -debug-vetprofile requires GOEXPERIMENT=vetfiles")
+	}
+	if testVetConfig && testVetProfile {
+		base.Fatalf("go: cannot use -debug-vetconfig with -debug-vetprofile")
+	}
+	if testVetProfile {
+		// Profile go test's analysis into a fresh directory,
+		// whose name is reported in the summary
+		// (see work.PrintAnalysisProfile).
+		dir, err := os.MkdirTemp("", "go-vetprofile-")
+		if err != nil {
+			base.Fatalf("go: -debug-vetprofile: %v", err)
+		}
+		cfg.DebugVetProfile = dir
+	}
 
 	pkgOpts := load.PackageOpts{ModResolveTests: true}
+	if cfg.Experiment.VetFiles && analysisLinksDeclaredAnalyzers() {
+		// Load the packages of the analyzers declared by go.vet
+		// files along with the packages under test, so that the
+		// analysis tool can be built from the same package graph.
+		pkgOpts.ModVetFileEdges = true
+	}
 	pkgs = load.PackagesAndErrors(moduleLoader, ctx, pkgOpts, pkgArgs)
 	// We *don't* call load.CheckPackageErrors here because we want to report
 	// loading errors as per-package test setup errors later.
@@ -1078,6 +1106,17 @@ func runTest(ctx context.Context, cmd *base.Command, args []string) {
 		buildAnalysisTool(moduleLoader, ctx, b, pkgOpts)
 	}
 
+	// With -debug-vetconfig, build only the analysis tool, query
+	// its metadata, and print the analyzers enabled for each root
+	// package; don't build, analyze, or run the tests.
+	if cfg.Experiment.VetFiles && testVetConfig {
+		if meta := b.AnalysisMetaAction(); meta != nil {
+			b.Do(ctx, meta)
+		}
+		b.PrintVetConfig(os.Stderr)
+		return
+	}
+
 	// Order runs for coordinating start JSON prints via two mechanisms:
 	// 1. Channel locking forces runTest actions to start in-order.
 	// 2. Barrier tasks force runTest actions to be scheduled in-order.
@@ -1139,6 +1178,12 @@ func runTest(ctx context.Context, cmd *base.Command, args []string) {
 	}
 
 	b.Do(ctx, root)
+
+	if cfg.Experiment.VetFiles && cfg.DebugVetProfile != "" {
+		if err := b.PrintAnalysisProfile(os.Stderr, cfg.DebugVetProfile); err != nil {
+			base.Errorf("go: -debug-vetprofile: %v", err)
+		}
+	}
 }
 
 var windowsBadWords = []string{

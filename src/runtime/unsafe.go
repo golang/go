@@ -114,7 +114,7 @@ func panicunsafeslicenilptr1(pc uintptr) {
 	panic(errorString("unsafe.Slice: ptr is nil and len is not zero"))
 }
 
-//go:linkname reflect_unsafeslice reflect.unsafeslice
+//go:linknamestd reflect_unsafeslice reflect.unsafeslice
 func reflect_unsafeslice(et *_type, ptr unsafe.Pointer, len int) {
 	unsafeslice(et, ptr, len)
 }

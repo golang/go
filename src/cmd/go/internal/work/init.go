@@ -16,6 +16,7 @@ import (
 	"cmd/internal/quoted"
 	"errors"
 	"fmt"
+	"internal/buildcfg"
 	"internal/platform"
 	"os"
 	"os/exec"
@@ -79,6 +80,9 @@ func BuildInit(ld *modload.Loader) {
 		if cfg.BuildMSan {
 			base.Fatalf("go: -msan is not allowed when GORESTRICTEDBUILD=1")
 		}
+		if cfg.BuildTSan {
+			base.Fatalf("go: tsan (-fsanitize=thread) is not allowed when GORESTRICTEDBUILD=1")
+		}
 		if cfg.BuildLinkshared {
 			base.Fatalf("go: -linkshared is not allowed when GORESTRICTEDBUILD=1")
 		}
@@ -92,7 +96,7 @@ func BuildInit(ld *modload.Loader) {
 	// commands like go env, go version, and go help keep working with a
 	// saved CGO_ENABLED=bindings setting.
 	if cfg.BuildContext.CgoEnabled == build.CgoBindings {
-		if !platform.CgoSupported(cfg.Goos, cfg.Goarch) || platform.Broken(cfg.Goos, cfg.Goarch) {
+		if !platform.CgoSupported(cfg.Goos, cfg.Goarch) {
 			base.Fatalf("go: CGO_ENABLED=bindings is not supported on %s/%s", cfg.Goos, cfg.Goarch)
 		}
 		if cfg.Experiment != nil && !cfg.Experiment.CgoBindings {
@@ -104,6 +108,9 @@ func BuildInit(ld *modload.Loader) {
 	}
 
 	modload.Init(ld)
+	if _, err := buildcfg.ParseGowasm(cfg.GOWASM); err != nil {
+		base.Fatal(err)
+	}
 	instrumentInit()
 	buildModeInit()
 	initCompilerConcurrencyPool()
@@ -191,6 +198,21 @@ func instrumentInit() {
 	}
 	if cfg.BuildMSan && cfg.BuildASan {
 		fmt.Fprintf(os.Stderr, "go: may not use -msan and -asan simultaneously\n")
+		base.SetExitStatus(2)
+		base.Exit()
+	}
+	if cfg.BuildRace && cfg.BuildTSan {
+		fmt.Fprintf(os.Stderr, "go: may not use -race and tsan (-fsanitize=thread) simultaneously\n")
+		base.SetExitStatus(2)
+		base.Exit()
+	}
+	if cfg.BuildMSan && cfg.BuildTSan {
+		fmt.Fprintf(os.Stderr, "go: may not use -msan and tsan (-fsanitize=thread) simultaneously\n")
+		base.SetExitStatus(2)
+		base.Exit()
+	}
+	if cfg.BuildASan && cfg.BuildTSan {
+		fmt.Fprintf(os.Stderr, "go: may not use -asan and tsan (-fsanitize=thread) simultaneously\n")
 		base.SetExitStatus(2)
 		base.Exit()
 	}

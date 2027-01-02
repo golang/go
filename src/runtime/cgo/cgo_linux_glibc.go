@@ -6,17 +6,6 @@
 
 package cgo
 
-import "unsafe"
-
-// cSigaction matches libc's struct sigaction on Linux (glibc and musl) across
-// 32-bit and 64-bit architectures supporting cgoSigaction.
-type cSigaction struct {
-	handler  uintptr
-	mask     [128 / unsafe.Sizeof(uintptr(0))]uintptr // sigset_t
-	flags    int32
-	restorer uintptr
-}
-
 //go:cgo_ldflag "-pthread"
 
 // Specify "libc.so.6" so internal linking without C host objects emits a
@@ -26,7 +15,6 @@ type cSigaction struct {
 //go:cgo_import_dynamic _ _ "libpthread.so.0"
 //go:cgo_import_dynamic _cgo_libc_mmap mmap "libc.so.6"
 //go:cgo_import_dynamic _cgo_libc_munmap munmap "libc.so.6"
-//go:cgo_import_dynamic _cgo_libc_sigaction sigaction "libc.so.6"
 //go:cgo_import_dynamic _cgo_libc_sigfillset sigfillset "libc.so.6"
 //go:cgo_import_dynamic _cgo_libc_errno_location __errno_location "libc.so.6"
 //go:cgo_import_dynamic _cgo_libc_setenv setenv "libc.so.6"

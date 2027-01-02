@@ -972,3 +972,18 @@ func sveManyLiveMasksGen(a, y archsimd.Float32s, c0, c1, c2, c3, c4, c5, c6, c7,
 	a = a.Abs().IfElse(m9, y)
 	return a
 }
+
+// Open-coded defer recovery returning an SVE vector in a register: checks
+// that the recovery epilogue reloads Z0 after runtime.deferreturn (go.dev/issue/83708).
+func deferRecoverSVE(a archsimd.Int32s, i int) (r archsimd.Int32s) {
+	defer func() {
+		recover()
+		r = r.Add(r)
+	}()
+	r = a
+	if i < 0 {
+		// arm64:`CALL runtime\.deferreturn` `ZLDR .*, Z0`
+		panic("bad")
+	}
+	return r
+}

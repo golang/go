@@ -455,6 +455,13 @@ func ShrinkStackAndVerifyFramePointers() {
 	FPCallers(make([]uintptr, 1024))
 }
 
+// PreemptShrink asks the running goroutine gp to yield and to shrink its
+// stack at its next synchronous safe point, as the GC does.
+func PreemptShrink(gp *G) {
+	gp.preemptShrink = true
+	gp.stackguard0 = stackPreempt
+}
+
 type StackPoisonCopyRestore int
 
 func (s StackPoisonCopyRestore) Restore() { stackPoisonCopy = int(s) }
@@ -2077,8 +2084,6 @@ func TraceStack(gp *G, tab *TraceStackTable) {
 	traceStack(0, gp, (*traceStackTable)(tab))
 }
 
-var X86HasAVX = &x86HasAVX
-
 var DebugDecorateMappings = &debug.decoratemappings
 
 func SetVMANameSupported() bool { return setVMANameSupported() }
@@ -2255,3 +2260,40 @@ func TracebackHexdump(where int) {
 		tracebackHexdump(gp.stack, &frame, 0)
 	})
 }
+
+// SpanSet is a spanSet for testing. It holds pointers without ever
+// dereferencing them, so tests may push pointers to anything.
+type SpanSet struct {
+	s spanSet
+}
+
+func NewSpanSet() *SpanSet {
+	s := new(SpanSet)
+	lockInit(&s.s.spineLock, lockRankSpanSetSpine)
+	return s
+}
+
+func (s *SpanSet) Push(p unsafe.Pointer) {
+	s.s.push((*mspan)(p))
+}
+
+func (s *SpanSet) Pop() unsafe.Pointer {
+	return unsafe.Pointer(s.s.pop())
+}
+
+// PopN pops up to len(buf) pointers into buf and returns how many.
+func (s *SpanSet) PopN(buf []unsafe.Pointer) int {
+	var spans [64]*mspan
+	n := s.s.popN(spans[:min(len(buf), len(spans))])
+	for i := range n {
+		buf[i] = unsafe.Pointer(spans[i])
+	}
+	return n
+}
+
+// Reset frees the set's memory. The set must be empty.
+func (s *SpanSet) Reset() {
+	s.s.reset()
+}
+
+const SpanSetBlockEntries = spanSetBlockEntries

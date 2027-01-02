@@ -743,6 +743,9 @@ func (ip Addr) AsSlice() []byte {
 // Next returns the address following ip.
 // If there is none, it returns the zero [Addr].
 func (ip Addr) Next() Addr {
+	if !ip.IsValid() {
+		return Addr{}
+	}
 	ip.addr = ip.addr.addOne()
 	if ip.Is4() {
 		if uint32(ip.addr.lo) == 0 {
@@ -970,6 +973,8 @@ func (ip Addr) MarshalText() ([]byte, error) {
 	var b []byte
 	switch ip.z {
 	case z0:
+		// Return an empty non-nil slice for the zero Addr, as before Go 1.28.
+		b = []byte{}
 	case z4:
 		const max = len("255.255.255.255")
 		b = make([]byte, 0, max)
@@ -1214,6 +1219,8 @@ func (p AddrPort) MarshalText() ([]byte, error) {
 	var b []byte
 	switch p.ip.z {
 	case z0:
+		// Return an empty non-nil slice for the zero Addr, as before Go 1.28.
+		b = []byte{}
 	case z4:
 		const max = len("255.255.255.255:65535")
 		b = make([]byte, 0, max)

@@ -105,7 +105,7 @@ import (
 //
 // Each Profile has a unique name. A few profiles are predefined:
 //
-//	memory         - a breakdown of process memory usage
+//	procmem        - a breakdown of process memory usage
 //	heap           - a sampling of memory allocations of live objects
 //	allocs         - a sampling of all past memory allocations
 //
@@ -124,23 +124,26 @@ import (
 // the [StartCPUProfile] and [StopCPUProfile] functions, because it streams
 // output to a writer during profiling.
 //
-// # Memory profile
+// # Process memory profile
 //
-// The memory profile breaks down the process's resident set size (RSS) into Go
-// and non-Go memory. Go memory is further split into the heap, stacks, and
-// runtime metadata, using the runtime's memory metrics (see [runtime/metrics]).
-// The heap includes sampled live objects, as well as dead objects the most
-// recently completed garbage collection found unreachable. Both are attributed
-// to the allocation stacks of sampled objects, scaled to match the runtime's
-// heap metrics.
+// The process memory (procmem) profile breaks down the process's memory usage
+// into Go and non-Go memory. Go memory is taken from the runtime's memory
+// metrics (see [runtime/metrics]) and split into the heap, stacks, and runtime
+// metadata. The heap includes sampled live objects, as well as dead objects the
+// most recently completed garbage collection found unreachable. Both are
+// attributed to the allocation stacks of sampled objects, scaled to match the
+// runtime's heap metrics.
 //
 // The live heap portion of this profile is equivalent to the inuse_space
 // portion of the heap profile described below.
 //
-// Non-Go memory, such as memory allocated by C libraries, is estimated as RSS
-// minus Go memory and is only reported where RSS is available (currently
-// Linux and Darwin). On Linux, it is further split into file-backed and shared
-// memory, and anonymous memory.
+// Non-Go memory, such as memory allocated by C libraries, is estimated using
+// OS memory statistics (currently resident set size, RSS, on Linux and Darwin),
+// so the profile typically totals RSS. On Linux, it is further split into
+// file-backed/shared memory and anonymous memory. Because the runtime's Go
+// memory metrics can include non-resident pages, Go memory may occasionally
+// exceed the OS measurement; in that case, the estimated non-Go portion is
+// omitted and a warning comment is added to the profile.
 //
 // The breakdown is expressed as virtual frames at the root of each sample,
 // such as [Go Memory] and [Non-Go Memory]. Their names and structure are
@@ -164,7 +167,7 @@ import (
 // flags select which to display, defaulting to -inuse_space (live objects,
 // scaled by size).
 //
-// For most uses, prefer the memory profile, which includes the same live heap
+// For most uses, prefer the procmem profile, which includes the same live heap
 // samples along with the rest of the process's memory usage.
 //
 // # Allocs profile
@@ -288,7 +291,7 @@ func lockProfiles() {
 	if profiles.m == nil {
 		// Initial built-in profiles.
 		profiles.m = map[string]*Profile{
-			"memory":        memoryProfile,
+			"procmem":       procmemProfile,
 			"heap":          heapProfile,
 			"allocs":        allocsProfile,
 			"goroutine":     goroutineProfile,
@@ -643,7 +646,7 @@ func WriteHeapProfile(w io.Writer) error {
 
 // countHeap returns the number of records in the heap profile.
 func countHeap() int {
-	n, _ := pprof_memProfileInternal(nil, true, nil)
+	n, _ := pprof_memProfileInternalMetrics(nil, true, nil)
 	return n
 }
 
@@ -668,28 +671,26 @@ func writeHeapInternal(w io.Writer, debug int, defaultSampleType string) error {
 	}
 
 	// Find out how many records there are (the call
-	// pprof_memProfileInternal(nil, true, nil) below),
+	// pprof_memProfileInternalMetrics(nil, true, nil) below),
 	// allocate that many records, and get the data.
 	// There's a race—more records might be added between
 	// the two calls—so allocate a few extra records for safety
 	// and also try again if we're very unlucky.
 	// The loop should only execute one iteration in the common case.
 	var p []profilerecord.MemProfileRecord
-	var metrics profilerecord.MemProfileMetrics
-	n, ok := pprof_memProfileInternal(nil, true, nil)
+	n, ok := pprof_memProfileInternalMetrics(nil, true, nil)
 	for {
 		// Allocate room for a slightly bigger profile,
 		// in case a few more entries have been added
 		// since the call to MemProfile.
 		p = make([]profilerecord.MemProfileRecord, n+50)
-		n, ok = pprof_memProfileInternal(p, true, &metrics)
+		n, ok = pprof_memProfileInternalMetrics(p, true, nil)
 		if ok {
 			p = p[0:n]
 			break
 		}
 		// Profile grew; try again.
 	}
-	_ = metrics // reserved for future use by the memory profile
 
 	if debug == 0 {
 		return writeHeapProto(w, p, int64(runtime.MemProfileRate), defaultSampleType)
@@ -1064,20 +1065,20 @@ func writeProfileInternal(w io.Writer, debug int, name string, runtimeProfile fu
 	return b.Flush()
 }
 
-//go:linkname pprof_goroutineProfileWithLabels runtime.pprof_goroutineProfileWithLabels
+//go:linknamestd pprof_goroutineProfileWithLabels runtime.pprof_goroutineProfileWithLabels
 func pprof_goroutineProfileWithLabels(p []profilerecord.StackRecord, labels []unsafe.Pointer) (n int, ok bool)
 
-//go:linkname pprof_goroutineLeakProfileWithLabels runtime.pprof_goroutineLeakProfileWithLabels
+//go:linknamestd pprof_goroutineLeakProfileWithLabels runtime.pprof_goroutineLeakProfileWithLabels
 func pprof_goroutineLeakProfileWithLabels(p []profilerecord.StackRecord, labels []unsafe.Pointer) (n int, ok bool)
 
 //go:linkname pprof_cyclesPerSecond runtime/pprof.runtime_cyclesPerSecond
 func pprof_cyclesPerSecond() int64
 
-//go:linknamestd pprof_memProfileInternal
-func pprof_memProfileInternal(p []profilerecord.MemProfileRecord, inuseZero bool, metrics *profilerecord.MemProfileMetrics) (n int, ok bool)
+//go:linknamestd pprof_memProfileInternalMetrics
+func pprof_memProfileInternalMetrics(p []profilerecord.MemProfileRecord, inuseZero bool, metrics *profilerecord.MemProfileMetrics) (n int, ok bool)
 
-//go:linknamestd pprof_memoryProfileEnabled
-func pprof_memoryProfileEnabled() bool
+//go:linknamestd pprof_procmemProfileEnabled
+func pprof_procmemProfileEnabled() bool
 
 //go:linkname pprof_blockProfileInternal runtime.pprof_blockProfileInternal
 func pprof_blockProfileInternal(p []profilerecord.BlockProfileRecord) (n int, ok bool)
@@ -1085,14 +1086,14 @@ func pprof_blockProfileInternal(p []profilerecord.BlockProfileRecord) (n int, ok
 //go:linkname pprof_mutexProfileInternal runtime.pprof_mutexProfileInternal
 func pprof_mutexProfileInternal(p []profilerecord.BlockProfileRecord) (n int, ok bool)
 
-//go:linkname pprof_threadCreateInternal runtime.pprof_threadCreateInternal
+//go:linknamestd pprof_threadCreateInternal runtime.pprof_threadCreateInternal
 func pprof_threadCreateInternal(p []profilerecord.StackRecord) (n int, ok bool)
 
-//go:linkname pprof_fpunwindExpand runtime.pprof_fpunwindExpand
+//go:linknamestd pprof_fpunwindExpand runtime.pprof_fpunwindExpand
 func pprof_fpunwindExpand(dst, src []uintptr) int
 
-//go:linkname pprof_makeProfStack runtime.pprof_makeProfStack
+//go:linknamestd pprof_makeProfStack runtime.pprof_makeProfStack
 func pprof_makeProfStack() []uintptr
 
-//go:linkname pprof_setCPUProfileRate runtime.pprof_setCPUProfileRate
+//go:linknamestd pprof_setCPUProfileRate runtime.pprof_setCPUProfileRate
 func pprof_setCPUProfileRate(hz int)

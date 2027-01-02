@@ -602,7 +602,7 @@ func makeField(v reflect.Value, params fieldParameters) (e encoder, err error) {
 	// assumed to be the default value. This isn't obviously the correct
 	// behavior, but it's what Go has traditionally done.
 	if params.optional && params.defaultValue == nil {
-		if reflect.DeepEqual(v.Interface(), reflect.Zero(v.Type()).Interface()) {
+		if v.IsZero() {
 			return bytesEncoder(nil), nil
 		}
 	}

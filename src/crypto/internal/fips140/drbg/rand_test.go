@@ -44,12 +44,12 @@ func checkSlots(t *testing.T) []*slot {
 	return all
 }
 
-func TestRootSeededAtInit(t *testing.T) {
+func TestRootNotSeededAtInit(t *testing.T) {
 	if !fips140.Enabled {
 		t.Skip("test requires FIPS 140-3 mode to be enabled at init time")
 	}
-	if root.drbg == nil {
-		t.Error("root DRBG was not seeded at init time")
+	if root.drbg != nil {
+		t.Error("root DRBG was unexpectedly seeded at init time")
 	}
 }
 

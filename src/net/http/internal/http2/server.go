@@ -1803,6 +1803,8 @@ func (sc *serverConn) processWindowUpdate(f *WindowUpdateFrame) error {
 			// NOT treat this as an error, see Section 5.1."
 			return nil
 		}
+		avail, _ := st.flow.available()
+		wasBlocked := avail <= 0
 		if !st.flow.add(int32(f.Increment)) {
 			if st.flow.conn.flowErr {
 				// This is a lazily-detected connection-level flow control error.
@@ -1810,9 +1812,16 @@ func (sc *serverConn) processWindowUpdate(f *WindowUpdateFrame) error {
 			}
 			return sc.countError("bad_flow", streamError(f.StreamID, ErrCodeFlowControl))
 		}
+		if avail, _ := st.flow.available(); wasBlocked && avail > 0 {
+			sc.writeSched.Unblock(st.id)
+		}
 	default: // connection-level flow control
+		wasBlocked := sc.flow.n <= 0
 		if !sc.flow.add(int32(f.Increment)) {
 			return goAwayFlowError{}
+		}
+		if wasBlocked && sc.flow.n > 0 {
+			sc.writeSched.Unblock(0)
 		}
 	}
 	sc.scheduleFrameWrite()
@@ -1967,6 +1976,7 @@ func (sc *serverConn) processSetting(s Setting) error {
 
 func (sc *serverConn) processSettingInitialWindowSize(val uint32) error {
 	sc.serveG.check()
+	old := sc.flow.initial
 	if !sc.flow.changeInitialWindowSize(int64(val)) {
 		// 6.9.2 Initial Flow Control Window Size
 		// "An endpoint MUST treat a change to
@@ -1975,6 +1985,9 @@ func (sc *serverConn) processSettingInitialWindowSize(val uint32) error {
 		// connection error (Section 5.4.1) of type
 		// FLOW_CONTROL_ERROR."
 		return sc.countError("setting_win_size", ConnectionError(ErrCodeFlowControl))
+	}
+	if sc.flow.initial > old {
+		sc.writeSched.Unblock(0)
 	}
 	return nil
 }

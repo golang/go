@@ -2738,7 +2738,7 @@ func (c *ctxt0) asmout(p *obj.Prog, o *Optab, out []uint32) {
 		switch o.size {
 		case 12:
 			o1 = OP_IR(c.opir(ALU12IW), uint32((v+1<<11)>>12), uint32(REGTMP))
-			o2 = OP_RRR(c.oprrr(add), uint32(r), uint32(REGTMP), uint32(REGTMP))
+			o2 = c.addOffsetHi(add, v, uint32(r))
 			o3 = OP_12IRR(c.opirr(-p.As), uint32(v), uint32(REGTMP), uint32(p.To.Reg))
 
 		case 4:
@@ -2754,7 +2754,7 @@ func (c *ctxt0) asmout(p *obj.Prog, o *Optab, out []uint32) {
 		switch o.size {
 		case 12:
 			o1 = OP_IR(c.opir(ALU12IW), uint32((v+1<<11)>>12), uint32(REGTMP))
-			o2 = OP_RRR(c.oprrr(add), uint32(r), uint32(REGTMP), uint32(REGTMP))
+			o2 = c.addOffsetHi(add, v, uint32(r))
 			o3 = OP_12IRR(c.opirr(p.As), uint32(v), uint32(REGTMP), uint32(p.From.Reg))
 
 		case 4:
@@ -2808,7 +2808,7 @@ func (c *ctxt0) asmout(p *obj.Prog, o *Optab, out []uint32) {
 			r = int(o.param)
 		}
 		o1 = OP_IR(c.opir(ALU12IW), uint32((v+1<<11)>>12), uint32(REGTMP))
-		o2 = OP_RRR(c.oprrr(add), uint32(r), uint32(REGTMP), uint32(REGTMP))
+		o2 = c.addOffsetHi(add, v, uint32(r))
 		o3 = OP_12IRR(c.opirr(p.As), uint32(v), uint32(REGTMP), uint32(p.From.Reg))
 
 	case 36: // mov lext/auto/oreg,r
@@ -2818,7 +2818,7 @@ func (c *ctxt0) asmout(p *obj.Prog, o *Optab, out []uint32) {
 			r = int(o.param)
 		}
 		o1 = OP_IR(c.opir(ALU12IW), uint32((v+1<<11)>>12), uint32(REGTMP))
-		o2 = OP_RRR(c.oprrr(add), uint32(r), uint32(REGTMP), uint32(REGTMP))
+		o2 = c.addOffsetHi(add, v, uint32(r))
 		o3 = OP_12IRR(c.opirr(-p.As), uint32(v), uint32(REGTMP), uint32(p.To.Reg))
 
 	case 37: // fmadd r1, r2, [r3], r4
@@ -3414,6 +3414,15 @@ func (c *ctxt0) checkindex(p *obj.Prog, index uint32, mask uint32) {
 	if (index & ^mask) != 0 {
 		c.ctxt.Diag("register element index out of range 0 to %d: %v", mask, p)
 	}
+}
+
+func (c *ctxt0) addOffsetHi(add obj.As, offset int32, base uint32) uint32 {
+	if offset >= 0x7ffff800 {
+		// The rounded high part is +2^31, but LU12I.W produces -2^31.
+		// Subtract it to get the correct base for the signed low part.
+		return OP_RRR(c.oprrr(ASUBVU), uint32(REGTMP), base, uint32(REGTMP))
+	}
+	return OP_RRR(c.oprrr(add), base, uint32(REGTMP), uint32(REGTMP))
 }
 
 func (c *ctxt0) vregoff(a *obj.Addr) int64 {

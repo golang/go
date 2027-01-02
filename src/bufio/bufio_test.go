@@ -1061,6 +1061,23 @@ func TestLinesAfterRead(t *testing.T) {
 	}
 }
 
+// Test UnreadByte after ReadLine when "\r\n" straddles the buffer.
+func TestReadLineUnreadByte(t *testing.T) {
+	input := strings.Repeat("a", minReadBufferSize-1) + "\r\nend"
+	r := NewReaderSize(strings.NewReader(input), minReadBufferSize)
+	line, isPrefix, err := r.ReadLine()
+	if want := input[:minReadBufferSize-1]; string(line) != want || !isPrefix || err != nil {
+		t.Fatalf("ReadLine = %q, %v, %v; want %q, true, nil", line, isPrefix, err, want)
+	}
+	if err := r.UnreadByte(); err != nil {
+		t.Fatalf("UnreadByte: %v", err)
+	}
+	rest, err := io.ReadAll(r)
+	if want := "a\r\nend"; string(rest) != want || err != nil {
+		t.Fatalf("rest = %q, %v; want %q, nil", rest, err, want)
+	}
+}
+
 func TestReadLineNonNilLineOrError(t *testing.T) {
 	r := NewReader(strings.NewReader("line 1\n"))
 	for i := 0; i < 2; i++ {

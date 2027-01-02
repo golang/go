@@ -271,8 +271,11 @@ var depsRules = `
 
 	fmt !< encoding/base32, encoding/base64;
 
+	STR, errors
+	< internal/mediatype;
+
 	FMT, encoding, encoding/base32, encoding/base64, encoding/binary,
-	internal/saferio
+	internal/mediatype, internal/saferio
 	< encoding/ascii85, encoding/csv, encoding/gob, encoding/hex,
 	  encoding/pem, encoding/xml, mime;
 
@@ -645,6 +648,12 @@ var depsRules = `
 	encoding/binary, go/types
 	< go/types/exportdata;
 
+	FMT, go/types
+	< go/types/internal/validate;
+
+	FMT, OS, encoding/json, go/types, go/types/internal/validate, math/rand
+	< go/types/internal/contraire;
+
 	FMT, flag, go/types, time
 	< go/analysis;
 
@@ -674,11 +683,8 @@ var depsRules = `
 
 	go/types !< internal/analysis/gotestchecker/protocol;
 
-	# go test's analysis driver
-	golang.org/x/tools/..., golang.org/x/tools/go/types/objectpath,
-	go/types/exportdata, runtime/debug,
-	internal/analysis/gotestchecker/protocol
-	< internal/analysis/gotestchecker;
+	FMT, encoding/binary
+	< internal/analysis/gotestchecker/fob;
 
 	# go/importer
 	DEBUG, crypto/sha256, go/build, go/types, text/scanner
@@ -757,6 +763,15 @@ var depsRules = `
 
 	OS, compress/gzip, internal/lazyregexp
 	< internal/profile;
+
+	# The driver for analysis in go test, which builds analysis tools
+	# containing the vet suite.
+	golang.org/x/tools/..., golang.org/x/tools/go/types/objectpath,
+	go/types/exportdata, runtime/debug, runtime/pprof,
+	internal/profile,
+	internal/analysis/gotestchecker/fob,
+	internal/analysis/gotestchecker/protocol
+	< internal/analysis/gotestchecker;
 
 	html, internal/profile, net/http, runtime/pprof, runtime/trace
 	< net/http/pprof;

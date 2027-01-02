@@ -286,6 +286,17 @@ use a dedicated <script> element to initialize variables
 and keep complex program logic in separate elements
 or external files.
 
+# Meta Elements
+
+Template actions in the content attribute of a <meta http-equiv="refresh">
+element are filtered according to the HTML declarative refresh syntax so that
+dynamic refresh targets use a safe URL scheme (or a [URL] value). In a <meta>
+element with a dynamic content attribute, http-equiv="refresh" (or a dynamic
+or split http-equiv attribute) must appear before content; placing it after a
+dynamic content attribute causes escaping to fail with [ErrAmbigContext].
+Content attributes of other <meta> elements (such as name="description" or
+http-equiv="Content-Security-Policy") are escaped as plain HTML attributes.
+
 # Security Model
 
 https://web.archive.org/web/20160501113828/http://js-quasis-libraries-and-repl.googlecode.com/svn/trunk/safetemplate.html#problem_definition defines "safe" as used by this package.

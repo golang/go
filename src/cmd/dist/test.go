@@ -834,8 +834,8 @@ func (t *tester) registerTests() {
 			env:     []string{"GOEXPERIMENT=" + goexperiments("simd")},
 			pkg:     "simd",
 		})
-		// simd/archsimd supports amd64, arm64, and wasm.
-		archsimdSupported := goarch == "amd64" || goarch == "arm64" || goarch == "wasm"
+		// simd/archsimd supports amd64, arm64, wasm, and wasm32.
+		archsimdSupported := goarch == "amd64" || goarch == "arm64" || goarch == "wasm" || goarch == "wasm32"
 		if archsimdSupported {
 			t.registerTest("GOEXPERIMENT=simd go test simd/archsimd/...", &goTest{
 				variant: "simd",
@@ -1082,6 +1082,15 @@ func (t *tester) registerTests() {
 			&goTest{
 				variant:   "host",
 				pkg:       "cmd/internal/testdir",
+				runOnHost: true,
+			},
+		)
+		// Run and validate linked modules using the builder's Wasm
+		// engine (node for js, wasmtime for wasip1) when in $PATH.
+		t.registerTest("cmd/internal/testwasm",
+			&goTest{
+				variant:   "host",
+				pkg:       "cmd/internal/testwasm",
 				runOnHost: true,
 			},
 		)
@@ -1382,7 +1391,6 @@ func (t *tester) internalLinkPIE() bool {
 	}
 	switch goos + "-" + goarch {
 	case "darwin-amd64", "darwin-arm64",
-		"freebsd-amd64",
 		"linux-amd64", "linux-arm64", "linux-loong64", "linux-ppc64", "linux-ppc64le", "linux-s390x",
 		"android-arm64",
 		"windows-amd64", "windows-386", "windows-arm64":
@@ -1875,8 +1883,8 @@ func raceDetectorSupported(goos, goarch string) bool {
 // internal/platform.FIPS140Supported, which can't be used here
 // because cmd/dist can not import internal packages during bootstrap.
 func fips140Supported(goos, goarch string) bool {
-		// Keep this in sync with internal/platform/supported.go:FIPS140Supported
-		// Keep this in sync with crypto/internal/fips140/fips140.go:supported
+	// Keep this in sync with internal/platform/supported.go:FIPS140Supported
+	// Keep this in sync with crypto/internal/fips140/fips140.go:supported
 	switch {
 	case goarch == "wasm", goarch == "wasm32",
 		goos == "windows" && goarch == "386",

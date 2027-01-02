@@ -175,7 +175,7 @@ func (check *Checker) indexExpr(x *operand, e *syntax.IndexExpr) (isFuncInst boo
 				return false
 			}
 			// track the minimal length for arrays, if any
-			if l >= 0 && l < length {
+			if l >= 0 && (length < 0 || l < length) {
 				length = l
 			}
 			return true
@@ -422,8 +422,8 @@ func (check *Checker) singleIndex(e *syntax.IndexExpr) syntax.Expr {
 
 // index checks an index expression for validity.
 // If max >= 0, it is the upper bound for index.
-// If the result typ is != Typ[Invalid], index is valid and typ is its (possibly named) integer type.
-// If the result val >= 0, index is valid and val is its constant int value.
+// If result typ != Typ[Invalid], index is valid and typ is its (possibly named) integer type.
+// If the index is valid and result val >= 0, the index is a constant and val is its value.
 func (check *Checker) index(index syntax.Expr, max int64) (typ Type, val int64) {
 	typ = Typ[Invalid]
 	val = -1

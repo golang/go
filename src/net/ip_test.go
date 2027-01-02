@@ -663,6 +663,11 @@ var ipNetJSONTests = []struct {
 	out1 string // expected marshaling with GODEBUG=netmarshal=1
 }{
 	{
+		IPNet{},
+		`{"IP":"","Mask":""}`,
+		`{"IP":"","Mask":""}`,
+	},
+	{
 		IPNet{IP: IPv4(0, 0, 0, 0), Mask: IPv4Mask(255, 255, 255, 0)},
 		`{"IP":"0.0.0.0","Mask":"////AA=="}`,
 		`{"IP":"0.0.0.0","Mask":"255.255.255.0"}`,
