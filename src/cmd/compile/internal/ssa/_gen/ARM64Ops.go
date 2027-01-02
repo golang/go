@@ -161,6 +161,7 @@ func init() {
 		gpspsbg    = gpspg.union(buildReg("SB"))
 		fp         = buildReg("F0 F1 F2 F3 F4 F5 F6 F7 F8 F9 F10 F11 F12 F13 F14 F15 F16 F17 F18 F19 F20 F21 F22 F23 F24 F25 F26 F27 F28 F29 F30 F31")
 		pred       = buildReg("P0 P1 P2 P3 P4 P5 P6 P7 P8 P9 P10 P11 P12 P13 P14 P15")
+		pred07     = buildReg("P0 P1 P2 P3 P4 P5 P6 P7")
 		callerSave = gp.union(fp).union(pred).union(buildReg("g")) // runtime.setg (and anything calling it) may clobber g
 		r25        = buildReg("R25")
 		r24to25    = buildReg("R24 R25")
@@ -198,6 +199,7 @@ func init() {
 		pred2pred      = regInfo{inputs: []regMask{pred, pred}, outputs: []regMask{pred}}
 		pred3pred      = regInfo{inputs: []regMask{pred, pred, pred}, outputs: []regMask{pred}}
 		pred2flags     = regInfo{inputs: []regMask{pred, pred}}
+		pred2gp        = regInfo{inputs: []regMask{pred, pred}, outputs: []regMask{gp}}
 		fp11           = regInfo{inputs: []regMask{fp}, outputs: []regMask{fp}}
 		fpgp           = regInfo{inputs: []regMask{fp}, outputs: []regMask{gp}}
 		fpgpfp         = regInfo{inputs: []regMask{fp, gp}, outputs: []regMask{fp}}
@@ -208,10 +210,13 @@ func init() {
 		fp1flags       = regInfo{inputs: []regMask{fp}}
 		pred1fp        = regInfo{inputs: []regMask{pred}, outputs: []regMask{fp}}
 		fp1predfp      = regInfo{inputs: []regMask{fp, pred}, outputs: []regMask{fp}}
-		fpgppredfp     = regInfo{inputs: []regMask{fp, gp, pred}, outputs: []regMask{fp}}
-		fp2predpred    = regInfo{inputs: []regMask{fp, fp, pred}, outputs: []regMask{pred}}
+		fp1pred07fp    = regInfo{inputs: []regMask{fp, pred07}, outputs: []regMask{fp}}
+		fp1pred07gp    = regInfo{inputs: []regMask{fp, pred07}, outputs: []regMask{gp}}
+		fpgppred07fp   = regInfo{inputs: []regMask{fp, gp, pred07}, outputs: []regMask{fp}}
+		fp2pred07pred  = regInfo{inputs: []regMask{fp, fp, pred07}, outputs: []regMask{pred}}
 		fp2predfp      = regInfo{inputs: []regMask{fp, fp, pred}, outputs: []regMask{fp}}
-		fp3predfp      = regInfo{inputs: []regMask{fp, fp, fp, pred}, outputs: []regMask{fp}}
+		fp2pred07fp    = regInfo{inputs: []regMask{fp, fp, pred07}, outputs: []regMask{fp}}
+		fp3pred07fp    = regInfo{inputs: []regMask{fp, fp, fp, pred07}, outputs: []regMask{fp}}
 		predload       = regInfo{inputs: []regMask{gpspsbg}, outputs: []regMask{pred}}
 		predstore      = regInfo{inputs: []regMask{gpspsbg, pred}}
 		fpload         = regInfo{inputs: []regMask{gpspsbg}, outputs: []regMask{fp}}
@@ -220,8 +225,8 @@ func init() {
 		fpstore        = regInfo{inputs: []regMask{gpspsbg, fp}}
 		fpstoreidx     = regInfo{inputs: []regMask{gpspsbg, gpg, fp}}
 		gp2pred        = regInfo{inputs: []regMask{gpg, gpg}, outputs: []regMask{pred}}
-		fppredload     = regInfo{inputs: []regMask{gpspsbg, pred}, outputs: []regMask{fp}}
-		fppredstore    = regInfo{inputs: []regMask{gpspsbg, fp, pred}}
+		fppred07load   = regInfo{inputs: []regMask{gpspsbg, pred07}, outputs: []regMask{fp}}
+		fppred07store  = regInfo{inputs: []regMask{gpspsbg, fp, pred07}}
 		fpstore2       = regInfo{inputs: []regMask{gpspsbg, fp, fp}}
 		readflags      = regInfo{inputs: nil, outputs: []regMask{gp}}
 		prefreg        = regInfo{inputs: []regMask{gpspsbg}}
@@ -511,9 +516,6 @@ func init() {
 		{name: "MOVHUreg", argLength: 1, reg: gp11, asm: "MOVHU", earlyOk: true, zeroUpperBits: 48}, // move from arg0, unsign-extended from half
 		{name: "MOVWreg", argLength: 1, reg: gp11, asm: "MOVW", earlyOk: true},                      // move from arg0, sign-extended from word
 		{name: "MOVWUreg", argLength: 1, reg: gp11, asm: "MOVWU", earlyOk: true, zeroUpperBits: 32}, // move from arg0, unsign-extended from word
-		{name: "MOVDreg", argLength: 1, reg: gp11, asm: "MOVD", earlyOk: true},                      // move from arg0
-
-		{name: "MOVDnop", argLength: 1, reg: regInfo{inputs: []regMask{gp}, outputs: []regMask{gp}}, resultInArg0: true, earlyOk: true}, // nop, return arg0 in same register
 
 		{name: "SCVTFWS", argLength: 1, reg: gpfp, asm: "SCVTFWS", earlyOk: true},                      // int32 -> float32
 		{name: "SCVTFWD", argLength: 1, reg: gpfp, asm: "SCVTFWD", earlyOk: true},                      // int32 -> float64
@@ -838,9 +840,17 @@ func init() {
 		{name: "DMB", argLength: 1, aux: "Int64", asm: "DMB", hasSideEffects: true},       // Do data barrier. arg0=memory, aux=option.
 		{name: "ZERO", zeroWidth: true, fixedReg: true, earlyOk: true, zeroUpperBits: 56}, // reads-as-zero register
 
-		// Broadcast constant to each lane of a SIMD register. aux=constant.
-		// TODO: add the other arrangements after assembler supports them, to be used in simdgen-generated opt rules.
+		// Broadcast constant to each lane of a SIMD register. aux=pre-shifted lane value.
 		{name: "VMOVI16B", argLength: 0, reg: fp01, asm: "VMOVI", aux: "UInt8", commutative: false, typ: "Vec128", resultInArg0: false},
+		{name: "VMOVI8H", argLength: 0, reg: fp01, asm: "VMOVI", aux: "Int64", commutative: false, typ: "Vec128", resultInArg0: false},
+		{name: "VMOVI4S", argLength: 0, reg: fp01, asm: "VMOVI", aux: "Int64", commutative: false, typ: "Vec128", resultInArg0: false},
+		{name: "VMOVI2D", argLength: 0, reg: fp01, asm: "VMOVI", aux: "Int64", commutative: false, typ: "Vec128", resultInArg0: false},
+
+		// Broadcast the low 8/16/32/64 bits of a general register to a 128-bit vector.
+		{name: "VDUPB", argLength: 1, reg: gpfp, asm: "VDUP", typ: "Vec128"},
+		{name: "VDUPH", argLength: 1, reg: gpfp, asm: "VDUP", typ: "Vec128"},
+		{name: "VDUPS", argLength: 1, reg: gpfp, asm: "VDUP", typ: "Vec128"},
+		{name: "VDUPD", argLength: 1, reg: gpfp, asm: "VDUP", typ: "Vec128"},
 
 		// SVE whole-register (unpredicated, VL-scaled) load/store of a scalable
 		// vector. These lower generic Load/Store of a 256-bit SIMD value; the
@@ -865,6 +875,21 @@ func init() {
 		// PBICSB computes arg1 AND NOT arg2 on the lanes of arg0 and sets the
 		// flags from the result: Z if no lane is set.
 		{name: "PBICSB", argLength: 3, reg: pred3pred, asm: "PBICS", typ: "(Mask,Flags)"}, // arg0=governing predicate, arg1, arg2
+		// Predicate logic on byte lanes: the result is computed in the lanes
+		// that arg0 governs and zero in the others.
+		{name: "PANDB", argLength: 3, reg: pred3pred, asm: "PAND", typ: "Mask"}, // arg0=governing predicate, arg1 AND arg2
+		{name: "PBICB", argLength: 3, reg: pred3pred, asm: "PBIC", typ: "Mask"}, // arg0=governing predicate, arg1 AND NOT arg2
+		{name: "PORRB", argLength: 3, reg: pred3pred, asm: "PORR", typ: "Mask"}, // arg0=governing predicate, arg1 OR arg2
+		{name: "PEORB", argLength: 3, reg: pred3pred, asm: "PEOR", typ: "Mask"}, // arg0=governing predicate, arg1 XOR arg2
+		// PBRKB sets the bytes that arg0 governs and that precede the first
+		// governed set byte of arg1; every other byte is zeroed.
+		{name: "PBRKB", argLength: 2, reg: pred2pred, asm: "PBRKB", typ: "Mask"}, // arg0=governing predicate, arg1
+		// PCNTP{B,H,S,D} count the elements of arg1 that arg0 governs and that
+		// are set, at the given element size.
+		{name: "PCNTPB", argLength: 2, reg: pred2gp, asm: "PCNTP"}, // arg0=governing predicate, arg1
+		{name: "PCNTPH", argLength: 2, reg: pred2gp, asm: "PCNTP"}, // arg0=governing predicate, arg1
+		{name: "PCNTPS", argLength: 2, reg: pred2gp, asm: "PCNTP"}, // arg0=governing predicate, arg1
+		{name: "PCNTPD", argLength: 2, reg: pred2gp, asm: "PCNTP"}, // arg0=governing predicate, arg1
 		// PPTEST sets the flags from the lanes of arg1 that arg0 governs: Z if
 		// none is set.
 		{name: "PPTEST", argLength: 2, reg: pred2flags, asm: "PPTEST", typ: "Flags"}, // arg0=governing predicate, arg1
@@ -888,6 +913,16 @@ func init() {
 		{name: "ZDUPIH", argLength: 1, aux: "UInt8", reg: fp11, asm: "ZDUP", typ: "Vec256"}, // arg0=vector, auxint=element index
 		{name: "ZDUPIS", argLength: 1, aux: "UInt8", reg: fp11, asm: "ZDUP", typ: "Vec256"}, // arg0=vector, auxint=element index
 		{name: "ZDUPID", argLength: 1, aux: "UInt8", reg: fp11, asm: "ZDUP", typ: "Vec256"}, // arg0=vector, auxint=element index
+		// ZLASTB{B,H,S,D} copy the last element of arg0 that arg1 governs to a
+		// general register, zero-extended; ZLASTBfp{S,D} copy it to a
+		// floating-point register. LASTB encodes arg1 in three bits, so it is
+		// one of P0-P7.
+		{name: "ZLASTBB", argLength: 2, reg: fp1pred07gp, asm: "ZLASTBW"},                   // arg0=vector, arg1=predicate
+		{name: "ZLASTBH", argLength: 2, reg: fp1pred07gp, asm: "ZLASTBW"},                   // arg0=vector, arg1=predicate
+		{name: "ZLASTBS", argLength: 2, reg: fp1pred07gp, asm: "ZLASTBW"},                   // arg0=vector, arg1=predicate
+		{name: "ZLASTBD", argLength: 2, reg: fp1pred07gp, asm: "ZLASTB"},                    // arg0=vector, arg1=predicate
+		{name: "ZLASTBfpS", argLength: 2, reg: fp1pred07fp, asm: "ZLASTBS", typ: "Float32"}, // arg0=vector, arg1=predicate
+		{name: "ZLASTBfpD", argLength: 2, reg: fp1pred07fp, asm: "ZLASTBD", typ: "Float64"}, // arg0=vector, arg1=predicate
 		// ZCPY is the predicated counterpart of ZDUP.
 		// ZCPY{B,H,S,D}const broadcasts a signed 8-bit immediate to the selected
 		// lanes of a scalable vector and zeroes the inactive lanes (Pg/Z).
@@ -903,26 +938,28 @@ func init() {
 		{name: "ZCPYMergingDconst", argLength: 2, aux: "Int8", reg: fp1predfp, asm: "ZCPY", typ: "Vec256", resultInArg0: true}, // arg0=else, arg1=predicate, auxint=imm
 		// ZCPYMerging{B,H,S,D} broadcasts a general register to the selected lanes
 		// of arg0, keeping arg0 on the inactive lanes (Pg/M).
-		{name: "ZCPYMergingB", argLength: 3, reg: fpgppredfp, asm: "ZCPYW", typ: "Vec256", resultInArg0: true}, // arg0=else, arg1=scalar, arg2=predicate
-		{name: "ZCPYMergingH", argLength: 3, reg: fpgppredfp, asm: "ZCPYW", typ: "Vec256", resultInArg0: true}, // arg0=else, arg1=scalar, arg2=predicate
-		{name: "ZCPYMergingS", argLength: 3, reg: fpgppredfp, asm: "ZCPYW", typ: "Vec256", resultInArg0: true}, // arg0=else, arg1=scalar, arg2=predicate
-		{name: "ZCPYMergingD", argLength: 3, reg: fpgppredfp, asm: "ZCPY", typ: "Vec256", resultInArg0: true},  // arg0=else, arg1=scalar, arg2=predicate
+		{name: "ZCPYMergingB", argLength: 3, reg: fpgppred07fp, asm: "ZCPYW", typ: "Vec256", resultInArg0: true}, // arg0=else, arg1=scalar, arg2=predicate
+		{name: "ZCPYMergingH", argLength: 3, reg: fpgppred07fp, asm: "ZCPYW", typ: "Vec256", resultInArg0: true}, // arg0=else, arg1=scalar, arg2=predicate
+		{name: "ZCPYMergingS", argLength: 3, reg: fpgppred07fp, asm: "ZCPYW", typ: "Vec256", resultInArg0: true}, // arg0=else, arg1=scalar, arg2=predicate
+		{name: "ZCPYMergingD", argLength: 3, reg: fpgppred07fp, asm: "ZCPY", typ: "Vec256", resultInArg0: true},  // arg0=else, arg1=scalar, arg2=predicate
 		// ZCPYIMerging{B,H,S,D} broadcasts element 0 of a vector/FP register to
 		// the selected lanes of arg0, keeping arg0 on the inactive lanes (Pg/M).
-		{name: "ZCPYIMergingB", argLength: 3, reg: fp2predfp, asm: "ZCPYB", typ: "Vec256", resultInArg0: true}, // arg0=else, arg1=scalar, arg2=predicate
-		{name: "ZCPYIMergingH", argLength: 3, reg: fp2predfp, asm: "ZCPYH", typ: "Vec256", resultInArg0: true}, // arg0=else, arg1=scalar, arg2=predicate
-		{name: "ZCPYIMergingS", argLength: 3, reg: fp2predfp, asm: "ZCPYS", typ: "Vec256", resultInArg0: true}, // arg0=else, arg1=scalar, arg2=predicate
-		{name: "ZCPYIMergingD", argLength: 3, reg: fp2predfp, asm: "ZCPYD", typ: "Vec256", resultInArg0: true}, // arg0=else, arg1=scalar, arg2=predicate
+		{name: "ZCPYIMergingB", argLength: 3, reg: fp2pred07fp, asm: "ZCPYB", typ: "Vec256", resultInArg0: true}, // arg0=else, arg1=scalar, arg2=predicate
+		{name: "ZCPYIMergingH", argLength: 3, reg: fp2pred07fp, asm: "ZCPYH", typ: "Vec256", resultInArg0: true}, // arg0=else, arg1=scalar, arg2=predicate
+		{name: "ZCPYIMergingS", argLength: 3, reg: fp2pred07fp, asm: "ZCPYS", typ: "Vec256", resultInArg0: true}, // arg0=else, arg1=scalar, arg2=predicate
+		{name: "ZCPYIMergingD", argLength: 3, reg: fp2pred07fp, asm: "ZCPYD", typ: "Vec256", resultInArg0: true}, // arg0=else, arg1=scalar, arg2=predicate
 		// RDVL reads the architecture vector length in bytes (aux = scale). Used
 		// at package init to verify the hardware VL fits the fixed 256-bit model.
 		{name: "RDVL", argLength: 0, aux: "Int64", reg: gp01, asm: "RDVL", typ: "Int64"},
 
-		{name: "PWHILELTB", argLength: 2, reg: gp2pred, asm: "PWHILELT", typ: "(Mask,Flags)"},                                                       // arg0=lo, arg1=hi; predicate enabling byte (.B) lanes [lo,hi).
-		{name: "PWHILELTH", argLength: 2, reg: gp2pred, asm: "PWHILELT", typ: "(Mask,Flags)"},                                                       // as PWHILELTB but for .H (16-bit) lanes.
-		{name: "PWHILELTS", argLength: 2, reg: gp2pred, asm: "PWHILELT", typ: "(Mask,Flags)"},                                                       // as PWHILELTB but for .S (32-bit) lanes.
-		{name: "PWHILELTD", argLength: 2, reg: gp2pred, asm: "PWHILELT", typ: "(Mask,Flags)"},                                                       // as PWHILELTB but for .D (64-bit) lanes.
-		{name: "ZLD1BPredload", argLength: 3, reg: fppredload, aux: "SymOff", asm: "ZLD1B", typ: "Vec256", faultOnNilArg0: true, symEffect: "Read"}, // predicated load from arg0+auxInt+aux governed by arg1; arg2=mem.
-		{name: "ZST1BPredstore", argLength: 4, reg: fppredstore, aux: "SymOff", asm: "ZST1B", typ: "Mem", faultOnNilArg0: true, symEffect: "Write"}, // predicated store of arg1 to arg0+auxInt+aux governed by arg2; arg3=mem.
+		{name: "PWHILELTB", argLength: 2, reg: gp2pred, asm: "PWHILELT", typ: "(Mask,Flags)"}, // arg0=lo, arg1=hi; predicate enabling byte (.B) lanes [lo,hi).
+		{name: "PWHILELTH", argLength: 2, reg: gp2pred, asm: "PWHILELT", typ: "(Mask,Flags)"}, // as PWHILELTB but for .H (16-bit) lanes.
+		{name: "PWHILELTS", argLength: 2, reg: gp2pred, asm: "PWHILELT", typ: "(Mask,Flags)"}, // as PWHILELTB but for .S (32-bit) lanes.
+		{name: "PWHILELTD", argLength: 2, reg: gp2pred, asm: "PWHILELT", typ: "(Mask,Flags)"}, // as PWHILELTB but for .D (64-bit) lanes.
+
+		// Predicated loads/stores are not faultOnNilArg0 if their mask is all false.
+		{name: "ZLD1BPredload", argLength: 3, reg: fppred07load, aux: "SymOff", asm: "ZLD1B", typ: "Vec256", symEffect: "Read"}, // predicated load from arg0+auxInt+aux governed by arg1; arg2=mem.
+		{name: "ZST1BPredstore", argLength: 4, reg: fppred07store, aux: "SymOff", asm: "ZST1B", typ: "Mem", symEffect: "Write"}, // predicated store of arg1 to arg0+auxInt+aux governed by arg2; arg3=mem.
 	}
 
 	blocks := []blockData{
@@ -963,7 +1000,7 @@ func init() {
 		pkg:                "cmd/internal/obj/arm64",
 		genfile:            "../../arm64/ssa.go",
 		genSIMDfile:        "../../arm64/simdssa.go ../../arm64/simdssa_sve.go",
-		ops:                append(append(ops, simdARM64Ops(fp11, fp21, fp31, fpgp, fpgpfp, fp21)...), simdARM64SVEOps(fp11, fp21, fp1predfp, fp1predfp, fp1predfp, fp2predpred, fp2predfp, fp2predfp, fp3predfp, fp3predfp)...),
+		ops:                append(append(ops, simdARM64Ops(fp11, fp21, fp31, fpgp, fpgpfp, fp21)...), simdARM64SVEOps(fp11, fp21, fp1pred07fp, fp1pred07fp, fp1pred07fp, fp2pred07pred, fp2predfp, fp2pred07fp, fp3pred07fp, fp3pred07fp)...),
 		blocks:             blocks,
 		regnames:           regNamesARM64,
 		ParamIntRegNames:   "R0 R1 R2 R3 R4 R5 R6 R7 R8 R9 R10 R11 R12 R13 R14 R15",

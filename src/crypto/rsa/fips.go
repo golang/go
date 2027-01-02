@@ -11,6 +11,7 @@ import (
 	"crypto/internal/fips140hash"
 	"crypto/internal/fips140only"
 	"crypto/internal/rand"
+	"crypto/subtle"
 	"errors"
 	"hash"
 	"io"
@@ -93,7 +94,7 @@ func SignPSS(random io.Reader, priv *PrivateKey, hash crypto.Hash, digest []byte
 	if fips140only.Enforced() && !fips140only.ApprovedHash(h) {
 		return nil, errors.New("crypto/rsa: use of hash functions other than SHA-2 or SHA-3 is not allowed in FIPS 140-only mode")
 	}
-	if fips140only.Enforced() && !fips140only.ApprovedRandomReader(random) {
+	if fips140only.Enforced() && !rand.IsDefaultReader(random) {
 		return nil, errors.New("crypto/rsa: only crypto/rand.Reader is allowed in FIPS 140-only mode")
 	}
 
@@ -122,7 +123,9 @@ func SignPSS(random io.Reader, priv *PrivateKey, hash crypto.Hash, digest []byte
 		}
 	}
 
-	return fipsError2(rsa.SignPSS(random, k, h, digest, saltLength))
+	var sig []byte
+	subtle.WithDataIndependentTiming(func() { sig, err = fipsError2(rsa.SignPSS(random, k, h, digest, saltLength)) })
+	return sig, err
 }
 
 // VerifyPSS verifies a PSS signature.
@@ -254,7 +257,7 @@ func encryptOAEP(hash hash.Hash, mgfHash hash.Hash, random io.Reader, pub *Publi
 		if !fips140only.ApprovedHash(hash) || !fips140only.ApprovedHash(mgfHash) {
 			return nil, errors.New("crypto/rsa: use of hash functions other than SHA-2 or SHA-3 is not allowed in FIPS 140-only mode")
 		}
-		if !fips140only.ApprovedRandomReader(random) {
+		if !rand.IsDefaultReader(random) {
 			return nil, errors.New("crypto/rsa: only crypto/rand.Reader is allowed in FIPS 140-only mode")
 		}
 	}
@@ -263,7 +266,9 @@ func encryptOAEP(hash hash.Hash, mgfHash hash.Hash, random io.Reader, pub *Publi
 	if err != nil {
 		return nil, err
 	}
-	return fipsError2(rsa.EncryptOAEP(hash, mgfHash, random, k, msg, label))
+	var ciphertext []byte
+	subtle.WithDataIndependentTiming(func() { ciphertext, err = fipsError2(rsa.EncryptOAEP(hash, mgfHash, random, k, msg, label)) })
+	return ciphertext, err
 }
 
 // DecryptOAEP decrypts ciphertext using RSA-OAEP.
@@ -320,7 +325,9 @@ func decryptOAEP(hash, mgfHash hash.Hash, priv *PrivateKey, ciphertext []byte, l
 		return nil, err
 	}
 
-	return fipsError2(rsa.DecryptOAEP(hash, mgfHash, k, ciphertext, label))
+	var plaintext []byte
+	subtle.WithDataIndependentTiming(func() { plaintext, err = fipsError2(rsa.DecryptOAEP(hash, mgfHash, k, ciphertext, label)) })
+	return plaintext, err
 }
 
 // SignPKCS1v15 calculates the signature of hashed using
@@ -360,7 +367,7 @@ func SignPKCS1v15(random io.Reader, priv *PrivateKey, hash crypto.Hash, hashed [
 		return nil, err
 	}
 	if fips140only.Enforced() {
-		if !hash.Available() || !fips140only.ApprovedHash(fips140hash.Unwrap(hash.New())) {
+		if !hash.Available() || !fips140only.ApprovedHash(hash.New()) {
 			return nil, errors.New("crypto/rsa: use of hash functions other than SHA-2 or SHA-3 is not allowed in FIPS 140-only mode")
 		}
 	}
@@ -369,7 +376,9 @@ func SignPKCS1v15(random io.Reader, priv *PrivateKey, hash crypto.Hash, hashed [
 	if err != nil {
 		return nil, err
 	}
-	return fipsError2(rsa.SignPKCS1v15(k, hashName, hashed))
+	var sig []byte
+	subtle.WithDataIndependentTiming(func() { sig, err = fipsError2(rsa.SignPKCS1v15(k, hashName, hashed)) })
+	return sig, err
 }
 
 // VerifyPKCS1v15 verifies an RSA PKCS #1 v1.5 signature.
@@ -408,7 +417,7 @@ func VerifyPKCS1v15(pub *PublicKey, hash crypto.Hash, hashed []byte, sig []byte)
 		return err
 	}
 	if fips140only.Enforced() {
-		if !hash.Available() || !fips140only.ApprovedHash(fips140hash.Unwrap(hash.New())) {
+		if !hash.Available() || !fips140only.ApprovedHash(hash.New()) {
 			return errors.New("crypto/rsa: use of hash functions other than SHA-2 or SHA-3 is not allowed in FIPS 140-only mode")
 		}
 	}

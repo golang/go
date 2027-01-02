@@ -473,9 +473,10 @@ Loop:
 				// then the path now ends in a slash.
 				endsInSlash = true
 			}
-			if len(newparts) < i || !slices.Equal(parts[:i], newparts[:i]) {
+			if len(newparts) <= i || !slices.Equal(parts[:i], newparts[:i]) {
 				// Some component in the path which we have already traversed
-				// has changed. We need to restart parsing from the root.
+				// has changed (or is now the final component).
+				// We need to restart parsing from the root.
 				i = 0
 				if dirfd != rootfd {
 					syscall.Close(dirfd)

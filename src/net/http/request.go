@@ -9,15 +9,16 @@ package http
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/tls"
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"internal/mediatype"
 	"io"
 	"maps"
 	"math"
-	"mime"
 	"mime/multipart"
 	"net/http/httptrace"
 	"net/http/internal/ascii"
@@ -31,10 +32,6 @@ import (
 
 	"golang.org/x/net/http/httpguts"
 	"golang.org/x/net/idna"
-)
-
-const (
-	defaultMaxMemory = 32 << 20 // 32 MB
 )
 
 // ErrMissingFile is returned by FormFile when the provided file field name
@@ -109,8 +106,71 @@ var reqWriteExcludeHeader = map[string]bool{
 // or to be sent by a client.
 //
 // The field semantics differ slightly between client and server
-// usage. In addition to the notes on the fields below, see the
+// usage. In addition to the notes on the type's fields, see the
 // documentation for [Request.Write] and [RoundTripper].
+//
+// Request provides methods which retrieve information from
+// URL query parameters and form data in the request body.
+// The first call to such a method stores the parsed query parameters
+// and/or form data in fields on the Request. Subsequent calls
+// access the stored data and do not reparse.
+//
+// URL query parameters:
+//
+//   - [Request.ParseQuery] parses [Request.URL]'s RawQuery field.
+//   - [Request.ParseQueryWithLimits] parses with explicit limits.
+//   - [Request.QueryValue] returns a query value (parsing if needed).
+//   - [Request.Query] holds the parsed query.
+//
+// application/x-www-form-urlencoded forms:
+//
+//   - [Request.ParsePostForm] parses [Request.Body].
+//   - [Request.ParsePostFormWithLimits] parses with explicit limits.
+//   - [Request.PostFormValue] returns a form value (parsing if needed).
+//   - [Request.PostForm] holds the parsed form.
+//
+// multipart/form-data forms:
+//
+//   - [Request.ParseMultipartForm] parses [Request.Body]
+//     (can also parse urlencoded forms, see the method documentation).
+//   - [Request.ParseMultipartFormWithLimits] parses with explicit limits.
+//   - [Request.PostFormValue] returns a form value (parsing if needed).
+//   - [Request.FormFile] returns a file in the form (parsing if needed).
+//   - [Request.MultipartForm] holds the parsed form.
+//
+// The [Request.ParseForm] and [Request.FormValue] methods and the [Request.Form] field
+// operate on or hold both URL query parameters and form data. Users who want to operate on
+// a specific type of data should use one of the more focused methods listed above.
+//
+// The [Request.FormValue] and [Request.PostFormValue] methods will parse both
+// application/x-www-form-urlencoded and multipart/form-data forms, depending on
+// the value of the Content-Type header.
+// For server requests, the [Server.DisableImplicitMultipartForm] configuration
+// field can disable implicit multipart form parsing, causing these methods to
+// only parse application/x-www-form-urlencoded forms (but still return data
+// from multipart forms explicitly parsed with [Request.ParseMultipartForm]).
+//
+// Parse functions (both explicit such as ParseQuery and implicit such as QueryValue)
+// limit the size of parsed data. The default limit for all parsers is equivalent to
+// calling the ...WithLimits function with the zero value of its parameter.
+// ([Request.ParseMultipartForm] takes a single limit as a parameter and differs slightly;
+// see the method documentation for details.)
+//
+//	// Parse with default limit (both are equivalent):
+//	req.ParseQuery()
+//	req.ParseQueryWithLimits({})
+//
+//	// Parse with an explicit limit:
+//	req.ParseQueryWithLimits({
+//		MaxValueCount: 100,
+//	})
+//
+// For server requests, new default limits may be set using [Server]
+// configuration fields:
+//
+//   - [Server.QueryLimits]
+//   - [Server.PostFormLimits]
+//   - [Server.MultipartFormLimits]
 type Request struct {
 	// Method specifies the HTTP method (GET, POST, PUT, etc.).
 	// For client requests, an empty string means GET.
@@ -249,17 +309,34 @@ type Request struct {
 	// field's query parameters and the PATCH, POST, or PUT form data.
 	// This field is only available after ParseForm is called.
 	// The HTTP client ignores Form and uses Body instead.
+	//
+	// Prefer using the Query or PostForm fields instead,
+	// which include URL query parameters and post form data
+	// respectively.
 	Form url.Values
+
+	// Query contains parsed query values from the URL field.
+	//
+	// This field is only available after ParseQuery,
+	// ParseQueryWithLimits, or ParseForm is called.
+	//
+	// The HTTP client ignores Query and uses URL instead.
+	Query url.Values
 
 	// PostForm contains the parsed form data from PATCH, POST
 	// or PUT body parameters.
 	//
-	// This field is only available after ParseForm is called.
+	// This field is only available after ParsePostForm,
+	// ParsePostFormWithLimits, or ParseForm is called.
+	//
 	// The HTTP client ignores PostForm and uses Body instead.
 	PostForm url.Values
 
 	// MultipartForm is the parsed multipart form, including file uploads.
-	// This field is only available after ParseMultipartForm is called.
+	//
+	// This field is only available after ParseMultipartForm
+	// or ParseMultipartFormWithLimits is called.
+	//
 	// The HTTP client ignores MultipartForm and uses Body instead.
 	MultipartForm *multipart.Form
 
@@ -341,6 +418,17 @@ type Request struct {
 	pat         *pattern          // the pattern that matched
 	matches     []string          // values for the matching wildcards in pat
 	otherValues map[string]string // for calls to SetPathValue that don't match a wildcard
+
+	// server is the server that received the request, for server requests.
+	// This is an interface to avoid client-only programs linking in the HTTP server.
+	server interface {
+		queryLimits() url.QueryLimits
+		postFormLimits() PostFormLimits
+		multipartFormLimits() multipart.FormLimits
+		disableImplicitMultipartForm() bool
+	}
+
+	formParsed bool // have we set req.Form?
 }
 
 // Context returns the request's context. To change the context, use
@@ -403,6 +491,7 @@ func (r *Request) Clone(ctx context.Context) *Request {
 		copy(s2, s)
 		r2.TransferEncoding = s2
 	}
+	r2.Query = cloneURLValues(r.Query)
 	r2.Form = cloneURLValues(r.Form)
 	r2.PostForm = cloneURLValues(r.PostForm)
 	r2.MultipartForm = cloneMultipartForm(r.MultipartForm)
@@ -510,23 +599,27 @@ func (r *Request) MultipartReader() (*multipart.Reader, error) {
 	return r.multipartReader(true)
 }
 
+var errMissingFormBody = errors.New("missing form body")
+
 func (r *Request) multipartReader(allowMixed bool) (*multipart.Reader, error) {
-	v := r.Header.Get("Content-Type")
-	if v == "" {
+	paramset := []mediatype.Param{{Name: "boundary"}}
+	d, err := parseContentType(r.Header, paramset)
+	// The exact sequence of checking for a missing Content-Type header,
+	// a nil r.Body, and the wrong Content-Type is historical behavior
+	// frozen here in amber for Hyrum's Law reasons.
+	if err == nil && d == "" {
 		return nil, ErrNotMultipart
 	}
 	if r.Body == nil {
-		return nil, errors.New("missing form body")
+		return nil, errMissingFormBody
 	}
-	d, params, err := mime.ParseMediaType(v)
 	if err != nil || !(d == "multipart/form-data" || allowMixed && d == "multipart/mixed") {
 		return nil, ErrNotMultipart
 	}
-	boundary, ok := params["boundary"]
-	if !ok {
+	if !paramset[0].IsSet {
 		return nil, ErrMissingBoundary
 	}
-	return multipart.NewReader(r.Body, boundary), nil
+	return multipart.NewReader(r.Body, paramset[0].Value), nil
 }
 
 // isH2Upgrade reports whether r represents the http2 "client preface"
@@ -666,6 +759,14 @@ func (r *Request) write(w io.Writer, usingProxy bool, extraHeaders Header, waitF
 	if stringContainsCTLByte(ruri) {
 		return errors.New("net/http: can't write control character in Request.URL")
 	}
+
+	// :protocol is only valid in HTTP/2 and HTTP/3. Transport allows it through
+	// header validation because it has not selected a connection yet. If the
+	// request reaches this HTTP/1 writer, reject it since it's not allowed.
+	if r.Header.has(":protocol") {
+		return errors.New("net/http: :protocol pseudo-header is not allowed in HTTP/1.x")
+	}
+
 	// TODO: validate r.Method too? At least it's less likely to
 	// come from an attacker (more likely to be a constant in
 	// code).
@@ -1279,114 +1380,257 @@ func copyValues(dst, src url.Values) {
 	}
 }
 
-func parsePostForm(r *Request) (vs url.Values, err error) {
+func maybeParsePostForm(r *Request) (vs url.Values, err error) {
 	if r.Body == nil {
-		err = errors.New("missing form body")
-		return
+		return nil, errMissingFormBody
 	}
-	ct := r.Header.Get("Content-Type")
-	// RFC 7231, section 3.1.1.5 - empty type
-	//   MAY be treated as application/octet-stream
-	if ct == "" {
-		ct = "application/octet-stream"
+	contentType, err := parseContentType(r.Header, nil)
+	if err != nil {
+		return nil, err
 	}
-	ct, _, err = mime.ParseMediaType(ct)
-	switch {
-	case ct == "application/x-www-form-urlencoded":
-		var reader io.Reader = r.Body
-		maxFormSize := int64(1<<63 - 1)
-		if _, ok := r.Body.(*maxBytesReader); !ok {
-			maxFormSize = int64(10 << 20) // 10 MB is a lot of text.
-			reader = io.LimitReader(r.Body, maxFormSize+1)
-		}
-		b, e := io.ReadAll(reader)
-		if e != nil {
-			if err == nil {
-				err = e
-			}
-			break
-		}
-		if int64(len(b)) > maxFormSize {
-			err = errors.New("http: POST too large")
-			return
-		}
-		vs, e = url.ParseQuery(string(b))
-		if err == nil {
-			err = e
-		}
-	case ct == "multipart/form-data":
-		// handled by ParseMultipartForm (which is calling us, or should be)
-		// TODO(bradfitz): there are too many possible
-		// orders to call too many functions here.
-		// Clean this up and write more tests.
-		// request_test.go contains the start of this,
-		// in TestParseMultipartFormOrder and others.
+	if contentType != "application/x-www-form-urlencoded" {
+		return nil, nil
 	}
-	return
+	var limits PostFormLimits
+	if r.server != nil {
+		limits = r.server.postFormLimits()
+	}
+	return parsePostForm(r, limits)
 }
 
-// ParseForm populates r.Form and r.PostForm.
+// PostFormLimits sets limits on the size of parsed application/x-www-form-urlencoded forms.
+type PostFormLimits struct {
+	// MaxMemory controls the maximum size of the form body.
+	//
+	// If zero, the limit is 10MB, or unlimited if the request Body's size has
+	// been limited by [MaxBytesReader].
+	// If negative, parsing always fails.
+	MaxMemory int64
+
+	// MaxValueCount controls the maximum number of form values
+	// that may be parsed.
+	//
+	// If zero, the limit is the urlmaxqueryparams GODEBUG setting (10000 by default).
+	// If negative, parsing always fails.
+	MaxValueCount int
+}
+
+func parsePostForm(r *Request, limits PostFormLimits) (vs url.Values, err error) {
+	if limits.MaxMemory < 0 || limits.MaxValueCount < 0 {
+		return nil, errors.New("http: post form parsing disabled by PostFormLimits")
+	}
+	if r.Body == nil || r.Body == NoBody {
+		return {}, nil
+	}
+	maxMemory := limits.MaxMemory
+	if maxMemory == 0 {
+		maxMemory = math.MaxInt64
+		if _, ok := r.Body.(*maxBytesReader); !ok {
+			maxMemory = int64(10 << 20) // 10 MB is a lot of text.
+		}
+	}
+	reader := io.Reader(r.Body)
+	if maxMemory < math.MaxInt64 {
+		reader = io.LimitReader(r.Body, maxMemory+1)
+	}
+	b, err := io.ReadAll(reader)
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(b)) > maxMemory {
+		return nil, errors.New("http: POST too large")
+	}
+	return url.ParseQueryWithLimits(string(b), {MaxValueCount: limits.MaxValueCount})
+}
+
+// ParseForm populates r.Query, r.Form, and r.PostForm.
 //
 // For all requests, ParseForm parses the raw query from the URL and updates
-// r.Form.
+// r.Query and r.Form.
 //
-// For POST, PUT, and PATCH requests, it also reads the request body, parses it
+// For POST, PUT, and PATCH requests when the Content-Type is
+// application/x-www-form-urlencoded, it also reads the request body, parses it
 // as a form and puts the results into both r.PostForm and r.Form. Request body
 // parameters take precedence over URL query string values in r.Form.
 //
-// If the request Body's size has not already been limited by [MaxBytesReader],
-// the size is capped at 10MB.
+// After one call to ParseForm, subsequent calls have no effect.
 //
-// For other HTTP methods, or when the Content-Type is not
-// application/x-www-form-urlencoded, the request Body is not read, and
-// r.PostForm is initialized to a non-nil, empty value.
-//
-// [Request.ParseMultipartForm] calls ParseForm automatically.
-// ParseForm is idempotent.
+// See [Request.ParseQuery] and [Request.ParsePostForm] for more details.
 func (r *Request) ParseForm() error {
 	var err error
 	if r.PostForm == nil {
 		if r.Method == "POST" || r.Method == "PUT" || r.Method == "PATCH" {
-			r.PostForm, err = parsePostForm(r)
+			r.PostForm, err = maybeParsePostForm(r)
 		}
 		if r.PostForm == nil {
 			r.PostForm = make(url.Values)
 		}
 	}
 	if r.Form == nil {
-		if len(r.PostForm) > 0 {
-			r.Form = make(url.Values)
-			copyValues(r.Form, r.PostForm)
+		// If the user previously called ParseForm and set r.Form = nil to
+		// trigger a reparse, r.Query may still be set. Clear it so we reparse
+		// query parameters.
+		//
+		// We only do this if r.formParsed is set, so if the user calls
+		// ParseQueryWithLimits followed by ParseForm, the form will use the
+		// previous limits.
+		if r.formParsed {
+			r.Query = nil
 		}
-		var newValues url.Values
-		if r.URL != nil {
-			var e error
-			newValues, e = url.ParseQuery(r.URL.RawQuery)
-			if err == nil {
-				err = e
-			}
+		if queryErr := r.ParseQuery(); err == nil {
+			err = queryErr
 		}
-		if newValues == nil {
-			newValues = make(url.Values)
+		r.Form = make(url.Values)
+		r.formParsed = true
+		copyValues(r.Form, r.PostForm)
+		copyValues(r.Form, r.Query)
+	}
+	return err
+}
+
+// ParseQuery populates r.Query.
+//
+// Like [url.ParseQuery], it sets r.Query to a non-nil map containing all the valid
+// query parameters found.
+// The error returned describes the first decoding error encountered, if any.
+//
+// After one call to ParseQuery, subsequent calls have no effect.
+//
+// For server requests, the [Server.QueryLimits] field sets limits
+// on the size of parsed queries.
+// [Request.ParseQueryWithLimits] may be used to specify explicit limits.
+func (r *Request) ParseQuery() error {
+	return r.ParseQueryWithLimits({})
+}
+
+// ParseQueryWithLimits is like [Request.ParseQuery],
+// but permits specifying the query limits.
+//
+// Zero values in the limits parameter select default limits.
+// For server requests, the default limits are specified by
+// the [Server.QueryLimits] field.
+func (r *Request) ParseQueryWithLimits(limits url.QueryLimits) error {
+	if r.Query != nil {
+		return nil
+	}
+	if r.server != nil {
+		s := r.server.queryLimits()
+		limits.MaxValueCount = cmp.Or(limits.MaxValueCount, s.MaxValueCount)
+	}
+	rawQuery := ""
+	if r.URL != nil {
+		rawQuery = r.URL.RawQuery
+	}
+	var err error
+	r.Query, err = url.ParseQueryWithLimits(rawQuery, limits)
+	return err
+}
+
+// QueryValue returns the first URL query parameter value associated with the given key.
+// QueryValue calls [Request.ParseQuery] if necessary and ignores any error returned.
+// If the key is not present, it returns the empty string.
+func (r *Request) QueryValue(key string) string {
+	r.ParseQuery()
+	return r.Query.Get(key)
+}
+
+// ParsePostForm populates r.PostForm.
+//
+// Unlike [Request.ParseForm], it does not populate r.Form.
+//
+// For POST, PUT, and PATCH requests when the Content-Type is
+// application/x-www-form-urlencoded, it reads the request body, parses it
+// as a form and puts the results into r.PostForm.
+// Otherwise, the body is not read and ParsePostForm returns an error.
+//
+// After one call to ParsePostForm, subsequent calls have no effect.
+//
+// If the request Body's size has not already been limited by [MaxBytesReader],
+// ParsePostForm will parse up to 10 MB of form data.
+// For server requests, the [Server.PostFormLimits] field can override this limit.
+// [Request.ParsePostFormWithLimits] may be used to specify explicit limits.
+func (r *Request) ParsePostForm() error {
+	return r.ParsePostFormWithLimits({})
+}
+
+// ParsePostFormWithLimits is like [Request.ParsePostForm],
+// but permits specifying the form size limits.
+//
+// Zero values in the limits parameter select default limits.
+// For server requests, the default limits are specified by
+// the [Server.PostFormLimits] field.
+func (r *Request) ParsePostFormWithLimits(limits PostFormLimits) error {
+	if r.PostForm != nil {
+		return nil
+	}
+	if r.server != nil {
+		s := r.server.postFormLimits()
+		limits.MaxMemory = cmp.Or(limits.MaxMemory, s.MaxMemory)
+		limits.MaxValueCount = cmp.Or(limits.MaxValueCount, s.MaxValueCount)
+	}
+	err := func() error {
+		if r.Body == nil {
+			return errMissingFormBody
 		}
-		if r.Form == nil {
-			r.Form = newValues
-		} else {
-			copyValues(r.Form, newValues)
+		switch r.Method {
+		case "POST", "PUT", "PATCH":
+		default:
+			return errors.New("http: post form method is not POST, PUT, or PATCH")
 		}
+		contentType, err := parseContentType(r.Header, nil)
+		if err != nil {
+			return err
+		}
+		if contentType != "application/x-www-form-urlencoded" {
+			return errors.New("http: post form content type is not application/x-www-form-urlencoded")
+		}
+		r.PostForm, err = parsePostForm(r, limits)
+		return err
+	}()
+	if err != nil {
+		r.PostForm = {}
 	}
 	return err
 }
 
 // ParseMultipartForm parses a request body as multipart/form-data.
-// The whole request body is parsed and up to a total of maxMemory bytes of
-// its file parts are stored in memory, with the remainder stored on
-// disk in temporary files.
-// ParseMultipartForm calls [Request.ParseForm] if necessary.
-// If ParseForm returns an error, ParseMultipartForm returns it but also
-// continues parsing the request body.
+// It populates r.MultipartForm, r.PostForm, r.Form, and r.Query.
+//
+// It calls [Request.ParseForm], and will therefore also parse query parameters
+// and application/x-www-form-urlencoded forms.
+//
 // After one call to ParseMultipartForm, subsequent calls have no effect.
-func (r *Request) ParseMultipartForm(maxMemory int64) error {
+//
+// When maxFileMemory is non-zero, ParseMultipartForm is equivalent to:
+//
+//	ParseMultipartFormWithLimits({MaxFileMemory: maxFileMemory})
+//
+// (When maxFileMemory is 0, indicating no file data should be stored in memory,
+// it is equivalent to passing a MaxFileMemory limit of -1.)
+//
+// With the default limits, this stores up to maxFileMemory + 10 MB of data in memory,
+// of which at most maxFileMemory bytes may be file data. File data which does
+// not fit in memory is stored in temporary files on disk.
+//
+// For server requests, the [Server.MultipartFormLimits] field sets additional
+// limits on the size of parsed forms.
+//
+// [Request.ParseMultipartFormWithLimits] may be used to specify all limits.
+func (r *Request) ParseMultipartForm(maxFileMemory int64) error {
+	if maxFileMemory == 0 {
+		// In FormLimits, 0 is default; we want actually zero.
+		maxFileMemory = -1
+	}
+	return r.ParseMultipartFormWithLimits({MaxFileMemory: maxFileMemory})
+}
+
+// ParseMultipartFormWithLimits is like [Request.ParseMultipartForm],
+// but provides more control over the size of parsed forms.
+//
+// Zero values in the limits parameter select default limits.
+// For server requests, the default limits are specified by
+// the [Server.MultipartFormLimits] field.
+func (r *Request) ParseMultipartFormWithLimits(limits multipart.FormLimits) error {
 	if r.MultipartForm == multipartByReader {
 		return errors.New("http: multipart handled by MultipartReader")
 	}
@@ -1399,13 +1643,21 @@ func (r *Request) ParseMultipartForm(maxMemory int64) error {
 	if r.MultipartForm != nil {
 		return nil
 	}
+	if r.server != nil {
+		s := r.server.multipartFormLimits()
+		limits.MaxMemory = cmp.Or(limits.MaxMemory, s.MaxMemory)
+		limits.MaxFileMemory = cmp.Or(limits.MaxFileMemory, s.MaxFileMemory)
+		limits.MaxFileDisk = cmp.Or(limits.MaxFileDisk, s.MaxFileDisk)
+		limits.MaxPartCount = cmp.Or(limits.MaxPartCount, s.MaxPartCount)
+		limits.MaxHeaderValueCount = cmp.Or(limits.MaxHeaderValueCount, s.MaxHeaderValueCount)
+	}
 
 	mr, err := r.multipartReader(false)
 	if err != nil {
 		return err
 	}
 
-	f, err := mr.ReadForm(maxMemory)
+	f, err := mr.ReadFormWithLimits(limits)
 	if err != nil {
 		return err
 	}
@@ -1428,16 +1680,23 @@ func (r *Request) ParseMultipartForm(maxMemory int64) error {
 // The precedence order:
 //  1. application/x-www-form-urlencoded form body (POST, PUT, PATCH only)
 //  2. query parameters (always)
-//  3. multipart/form-data form body (always)
+//  3. multipart/form-data form body (when DisableImplicitMultipartForm is not set)
 //
 // FormValue calls [Request.ParseMultipartForm] and [Request.ParseForm]
 // if necessary and ignores any errors returned by these functions.
 // If key is not present, FormValue returns the empty string.
 // To access multiple values of the same key, call ParseForm and
 // then inspect [Request.Form] directly.
+//
+// When [Server.DisableImplicitMultipartForm] is true,
+// FormValue does not parse multipart forms.
 func (r *Request) FormValue(key string) string {
-	if r.Form == nil {
-		r.ParseMultipartForm(defaultMaxMemory)
+	switch {
+	case r.Form != nil:
+	case r.server != nil && r.server.disableImplicitMultipartForm():
+		r.ParseForm()
+	default:
+		r.ParseMultipartFormWithLimits({})
 	}
 	if vs := r.Form[key]; len(vs) > 0 {
 		return vs[0]
@@ -1447,12 +1706,19 @@ func (r *Request) FormValue(key string) string {
 
 // PostFormValue returns the first value for the named component of the POST,
 // PUT, or PATCH request body. URL query parameters are ignored.
-// PostFormValue calls [Request.ParseMultipartForm] and [Request.ParseForm] if necessary and ignores
-// any errors returned by these functions.
+// PostFormValue calls [Request.ParseMultipartForm] or [Request.ParseForm]
+// if necessary and ignores any errors returned by these functions.
 // If key is not present, PostFormValue returns the empty string.
+//
+// When [Server.DisableImplicitMultipartForm] is true,
+// PostFormValue does not parse multipart forms.
 func (r *Request) PostFormValue(key string) string {
-	if r.PostForm == nil {
-		r.ParseMultipartForm(defaultMaxMemory)
+	switch {
+	case r.PostForm != nil:
+	case r.server != nil && r.server.disableImplicitMultipartForm():
+		r.ParseForm()
+	default:
+		r.ParseMultipartFormWithLimits({})
 	}
 	if vs := r.PostForm[key]; len(vs) > 0 {
 		return vs[0]
@@ -1461,13 +1727,13 @@ func (r *Request) PostFormValue(key string) string {
 }
 
 // FormFile returns the first file for the provided form key.
-// FormFile calls [Request.ParseMultipartForm] and [Request.ParseForm] if necessary.
+// FormFile calls [Request.ParseMultipartForm] if necessary.
 func (r *Request) FormFile(key string) (multipart.File, *multipart.FileHeader, error) {
 	if r.MultipartForm == multipartByReader {
 		return nil, nil, errors.New("http: multipart handled by MultipartReader")
 	}
 	if r.MultipartForm == nil {
-		err := r.ParseMultipartForm(defaultMaxMemory)
+		err := r.ParseMultipartFormWithLimits({})
 		if err != nil {
 			return nil, nil, err
 		}
@@ -1530,21 +1796,18 @@ func (r *Request) patIndex(name string) int {
 }
 
 func (r *Request) expectsContinue() bool {
-	return hasToken(r.Header.get("Expect"), "100-continue")
+	return httpguts.HeaderValuesContainsToken(r.Header["Expect"], "100-continue")
 }
 
 func (r *Request) wantsHttp10KeepAlive() bool {
 	if r.ProtoMajor != 1 || r.ProtoMinor != 0 {
 		return false
 	}
-	return hasToken(r.Header.get("Connection"), "keep-alive")
+	return httpguts.HeaderValuesContainsToken(r.Header["Connection"], "keep-alive")
 }
 
 func (r *Request) wantsClose() bool {
-	if r.Close {
-		return true
-	}
-	return hasToken(r.Header.get("Connection"), "close")
+	return r.Close || httpguts.HeaderValuesContainsToken(r.Header["Connection"], "close")
 }
 
 func (r *Request) closeBody() error {
@@ -1600,6 +1863,43 @@ func requestMethodUsuallyLacksBody(method string) bool {
 // requiresHTTP1 reports whether this request requires being sent on
 // an HTTP/1 connection.
 func (r *Request) requiresHTTP1() bool {
-	return hasToken(r.Header.Get("Connection"), "upgrade") &&
+	return httpguts.HeaderValuesContainsToken(r.Header["Connection"], "upgrade") &&
 		ascii.EqualFold(r.Header.Get("Upgrade"), "websocket")
+}
+
+func parseContentType(h Header, paramset []mediatype.Param) (mtype string, err error) {
+	// The Content-Type header is a singleton.
+	// If multiple Content-Type headers are present, we historically pick the first.
+	//
+	// RFC 9110 mentions multiple Content-Types as a possible request smuggling vector,
+	// but doesn't commit to a correct way to handle the situation:
+	// https://www.rfc-editor.org/info/rfc9110/#section-8.3-7
+	//
+	// The WHATWG MIME Sniffing standard uses the *last* header value,
+	// but this standard is targeted at browsers parsing responses,
+	// not servers parsing requests.
+	//
+	// For now, we're sticking with our historical behavior.
+	v := h.Get("Content-Type")
+	if v == "" {
+		return "", nil
+	}
+	mtype, params, err := mediatype.Parse(v)
+	if err != nil {
+		return "", err
+	}
+	if err := mediatype.ParseParams(params, paramset); err != nil {
+		return "", err
+	}
+	return mtype, nil
+}
+
+// requestQueryLimits lets ReverseProxy get at the query limits.
+//
+//go:linknamestd requestQueryLimits
+func requestQueryLimits(r *Request) url.QueryLimits {
+	if r.server != nil {
+		return r.server.queryLimits()
+	}
+	return {}
 }

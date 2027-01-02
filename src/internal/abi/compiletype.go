@@ -19,7 +19,7 @@ func StructFieldSize(ptrSize int) int { return 3 * ptrSize }
 
 // UncommonSize returns sizeof(UncommonType).  This currently does not depend on ptrSize.
 // This exported function is in an internal package, so it may change to depend on ptrSize in the future.
-func UncommonSize() uint64 { return 4 + 2 + 2 + 4 + 4 }
+func UncommonSize() uint64 { return 4 + 2 + 2 + 4 + 2 + 2 }
 
 // TFlagOff returns the offset of Type.TFlag for a compilation target with a given ptrSize
 func TFlagOff(ptrSize int) int { return 2*ptrSize + 4 }
@@ -50,7 +50,7 @@ func RTypeSize(kind Kind, ptrSize int) int {
 		}
 		return sz
 	case Interface: // reflect.interfaceType
-		return cs + 5*ptrSize
+		return cs + 4*ptrSize
 	default:
 		// just Sizeof(rtype)
 		return cs

@@ -4,6 +4,8 @@
 
 package net
 
+import "internal/bytealg"
+
 const hexDigit = "0123456789abcdef"
 
 // A HardwareAddr represents a physical hardware address.
@@ -103,10 +105,13 @@ error:
 }
 
 // MarshalText implements the [encoding.TextMarshaler] interface.
-// The encoding is the same as the one returned by [HardwareAddr.String].
-// This will be enabled in a future Go release; see issue #29678.
-// For backward compatibility invalid HardwareAddr values are
-// always encoded as base64 strings, with no error.
+// With 'GODEBUG=netmarshal=1', default starting in Go 1.30, the output
+// is the same as [HardwareAddr.String].
+// With 'GODEBUG=netmarshal=0', default in Go 1.28, the output
+// is the base64 encoding of underlying bytes.
+// When len(a) is zero, it returns an empty slice.
+// Invalid HardwareAddr values are always encoded as base64 strings
+// with no error.
 func (a HardwareAddr) MarshalText() ([]byte, error) {
 	// For backward compatibility, marshal as plain []byte.
 	if netmarshalOld() {
@@ -125,25 +130,34 @@ func (a HardwareAddr) MarshalText() ([]byte, error) {
 }
 
 // UnmarshalText implements the [encoding.TextUnmarshaler] interface.
-// In older Go versions the JSON encoding of HardwareAddr was
-// that of a []byte. In order to support new Go programs reading JSON
-// encodings produced by old Go programs, we support the []byte encoding.
+// See [ParseMAC] for supported formats, except that an empty slice
+// returns nil, and, for backwards compatibility, UnmarshalText treats
+// a string with no colon, dash, or dot delimiters to be the base64
+// encoding of the underlying HardwareAddr bytes,
+// See [HardwareAddr.MarshalText] for details.
 func (a *HardwareAddr) UnmarshalText(text []byte) error {
+	switch {
+	case len(text) == 0:
+		*a = nil
+		return nil
+	case len(text) > 2 && text[2] == ':': // the normal case, for speed
+	case bytealg.IndexByte(text, ':') >= 0:
+	case bytealg.IndexByte(text, '-') >= 0:
+	case bytealg.IndexByte(text, '.') >= 0:
+	default:
+		// No delimiters; try base64.
+		dst := make([]byte, len(text)/4*3)
+		n, ok := base64Decode(dst, text)
+		if ok {
+			*a = HardwareAddr(dst[:n])
+			return nil
+		}
+	}
+
 	hw, err := ParseMAC(string(text))
 	if err == nil {
 		*a = hw
 		return nil
 	}
-
-	// ParseMAC failed: try base64.
-
-	dst := make([]byte, len(text)/4*3)
-	n, ok := base64Decode(dst, text)
-	if ok {
-		*a = HardwareAddr(dst[:n])
-		return nil
-	}
-
-	// The base64 decode failed: return the ParseMAC error.
 	return err
 }

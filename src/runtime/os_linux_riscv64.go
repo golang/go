@@ -14,7 +14,7 @@ type riscvHWProbePairs = struct {
 	value uint64
 }
 
-//go:linkname internal_cpu_riscvHWProbe internal/cpu.riscvHWProbe
+//go:linknamestd internal_cpu_riscvHWProbe internal/cpu.riscvHWProbe
 func internal_cpu_riscvHWProbe(pairs []riscvHWProbePairs, flags uint) bool {
 	// sys_RISCV_HWPROBE is copied from golang.org/x/sys/unix/zsysnum_linux_riscv64.go.
 	const sys_RISCV_HWPROBE uintptr = 258

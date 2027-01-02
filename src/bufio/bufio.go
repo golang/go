@@ -214,6 +214,7 @@ func (b *Reader) Discard(n int) (discarded int, err error) {
 // If the underlying [Reader] can return a non-zero count with io.EOF,
 // then this Read method can do so as well; see the [io.Reader] docs.
 func (b *Reader) Read(p []byte) (n int, err error) {
+	b.lastRuneSize = -1
 	n = len(p)
 	if n == 0 {
 		if b.Buffered() > 0 {
@@ -234,7 +235,6 @@ func (b *Reader) Read(p []byte) (n int, err error) {
 			}
 			if n > 0 {
 				b.lastByte = int(p[n-1])
-				b.lastRuneSize = -1
 			}
 			return n, b.readErr()
 		}
@@ -258,7 +258,6 @@ func (b *Reader) Read(p []byte) (n int, err error) {
 	n = copy(p, b.buf[b.r:b.w])
 	b.r += n
 	b.lastByte = int(b.buf[b.r-1])
-	b.lastRuneSize = -1
 	return n, nil
 }
 
@@ -380,8 +379,8 @@ func (b *Reader) ReadSlice(delim byte) (line []byte, err error) {
 	// Handle last byte, if any.
 	if i := len(line) - 1; i >= 0 {
 		b.lastByte = int(line[i])
-		b.lastRuneSize = -1
 	}
+	b.lastRuneSize = -1
 
 	return
 }
@@ -415,6 +414,12 @@ func (b *Reader) ReadLine() (line []byte, isPrefix bool, err error) {
 			}
 			b.r--
 			line = line[:len(line)-1]
+			// The '\r' is unread now, so UnreadByte
+			// must unread the byte before it.
+			b.lastByte = -1
+			if len(line) > 0 {
+				b.lastByte = int(line[len(line)-1])
+			}
 		}
 		return line, true, nil
 	}

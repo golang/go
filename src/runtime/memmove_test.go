@@ -375,6 +375,7 @@ func BenchmarkMemmoveUnalignedSrcOverlap(b *testing.B) {
 }
 
 func TestMemclr(t *testing.T) {
+	t.Parallel()
 	size := 512
 	if testing.Short() {
 		size = 128 + 16
@@ -1363,6 +1364,20 @@ func BenchmarkMemmoveKnownSize512(b *testing.B) {
 func BenchmarkMemmoveKnownSize1024(b *testing.B) {
 	type T struct {
 		x [1024]int8
+	}
+	p := &T{}
+	q := &T{}
+
+	b.SetBytes(int64(unsafe.Sizeof(T{})))
+	for i := 0; i < b.N; i++ {
+		*p = *q
+	}
+
+	memclrSink = p.x[:]
+}
+func BenchmarkMemmoveKnownSize4096(b *testing.B) {
+	type T struct {
+		x [4096]int8
 	}
 	p := &T{}
 	q := &T{}

@@ -22,7 +22,7 @@ import (
 var maxExecDepth = initMaxExecDepth()
 
 func initMaxExecDepth() int {
-	if runtime.GOARCH == "wasm" {
+	if runtime.GOARCH == "wasm" || runtime.GOARCH == "wasm32" {
 		return 1000
 	}
 	return 100000
@@ -1131,7 +1131,14 @@ func (s *state) printValue(n parse.Node, v reflect.Value) {
 // is best for a call to formatted printer.
 func printableValue(v reflect.Value) (any, bool) {
 	if v.Kind() == reflect.Pointer {
-		v, _ = indirect(v) // fmt.Fprint handles nil.
+		var isNil bool
+		v, isNil = indirect(v) // fmt.Fprint handles nil.
+		if !isNil && !v.CanInterface() && v.CanAddr() {
+			// The value pointed to cannot be stored in an interface,
+			// so print the pointer to it; fmt.Fprint formats the
+			// value through the pointer.
+			v = v.Addr()
+		}
 	}
 	if !v.IsValid() {
 		return "<no value>", true
@@ -1146,6 +1153,9 @@ func printableValue(v reflect.Value) (any, bool) {
 				return nil, false
 			}
 		}
+	}
+	if !v.CanInterface() {
+		return nil, false
 	}
 	return v.Interface(), true
 }

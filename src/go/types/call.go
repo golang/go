@@ -197,12 +197,15 @@ func (check *Checker) callExpr(x *operand, call *ast.CallExpr) exprKind {
 		// conversion
 		check.nonGeneric(nil, x)
 		if !x.isValid() {
+			check.use(call.Args...)
+			x.expr = call
 			return conversion
 		}
 		T := x.typ()
 		x.invalidate()
 		// We cannot convert a value to an incomplete type; make sure it's complete.
 		if !check.isComplete(T) {
+			check.use(call.Args...)
 			x.expr = call
 			return conversion
 		}
@@ -267,6 +270,7 @@ func (check *Checker) callExpr(x *operand, call *ast.CallExpr) exprKind {
 	})
 	if err != nil {
 		check.errorf(x, InvalidCall, invalidOp+"cannot call %s: %s", x, err.format(check))
+		check.use(call.Args...)
 		x.invalidate()
 		x.expr = call
 		return statement
@@ -316,7 +320,14 @@ func (check *Checker) callExpr(x *operand, call *ast.CallExpr) exprKind {
 	}
 
 	// evaluate arguments
-	targetAt := func(i int) *target { return newTarget(sig.argType(i), "function parameter") }
+	targetAt := func(i int) *target {
+		// A target type must be fully known; it cannot be parameterized by the function's type parameters
+		// (type inference comes afterwards). go.dev/issue/#83529
+		if t := sig.argType(i); t != nil && (sig.tparams == nil || !isParameterized(sig.tparams.list(), t)) {
+			return newTarget(t, "function parameter")
+		}
+		return nil
+	}
 	args, atargs := check.genericExprList(targetAt, call.Args)
 	sig = check.arguments(call, sig, targs, xlist, args, atargs)
 
@@ -378,7 +389,7 @@ func (check *Checker) exprList(elist []ast.Expr) (xlist []*operand) {
 
 // genericExprList is like exprList but result operands may be uninstantiated or partially
 // instantiated generic functions (where constraint information is insufficient to infer
-// the missing type arguments) for Go 1.21 and later. Additionally, typeAt must return the
+// the missing type arguments) for Go 1.21 and later. Additionally, targetAt must return the
 // corresponding target type for each operand, or nil if none exists.
 // For each non-generic or uninstantiated generic operand, the corresponding targsList and
 // elements do not exist (targsList is nil) or the elements are nil.
@@ -1053,7 +1064,9 @@ func (check *Checker) use1(e ast.Expr, lhs bool) bool {
 				}
 			}
 		}
-		check.exprOrType(&x, n, true)
+		// Evaluate e rather than n so that any enclosing ParenExprs
+		// are also recorded in Info.Types.
+		check.exprOrType(&x, e, true)
 		if v != nil {
 			check.usedVars[v] = v_used // restore v.used
 		}

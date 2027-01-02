@@ -10,13 +10,17 @@ import (
 	"crypto/tls"
 	"errors"
 	"fmt"
+	"internal/nettrace"
 	"io"
 	"maps"
 	"math"
 	"net"
 	"net/http"
+	"net/http/httptrace"
+	"net/netip"
 	"reflect"
 	"slices"
+	"strconv"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -55,14 +59,18 @@ func TestTransportInitEndpointError(t *testing.T) {
 		activeConns: make(map[*clientConn]struct{}),
 	}
 
-	if err := tr.initEndpoint(); err == nil {
-		t.Fatal("initEndpoint() = nil, want error")
+	endpoint, err := tr.endpoint()
+	if err == nil {
+		t.Fatal("tr.endpoint() = nil, want error")
 	}
-	if tr.endpoint != nil {
-		t.Errorf("after failed initEndpoint, transport.endpoint = %v, want nil", tr.endpoint)
+	if endpoint != nil {
+		t.Errorf("after failed tr.endpoint(), returned endpoint = %v, want nil", endpoint)
+	}
+	if tr.lazyEndpoint != nil {
+		t.Errorf("after failed tr.endpoint(), transport.lazyEndpoint = %v, want nil", tr.lazyEndpoint)
 	}
 	if !conn.closed {
-		t.Errorf("after failed initEndpoint, the net.PacketConn was not closed")
+		t.Errorf("after failed tr.endpoint(), the net.PacketConn was not closed")
 	}
 
 	// dial must report the error rather than panicking on the nil endpoint.
@@ -70,6 +78,214 @@ func TestTransportInitEndpointError(t *testing.T) {
 	defer cancel()
 	if _, err := tr.dial(ctx, "127.0.0.1:443", &tls.Config{}, nil); err == nil {
 		t.Fatal("dial() = nil error, want error")
+	}
+}
+
+func TestTransportDialFallback(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		tr, e2 := newTestTransport(t)
+		srvAddr := e2.LocalAddr()
+		// Dialing without a context deadline falls back to subsequent resolved
+		// IPs when the first IP drops packets and reaches QUIC's timeout.
+		ctx := context.WithValue(t.Context(), nettrace.LookupIPAltResolverKey{}, func(ctx context.Context, network, host string) ([]net.IPAddr, error) {
+			unreachableIP := net.ParseIP("192.0.2.1")
+			srvIP := net.IP(srvAddr.Addr().AsSlice())
+			return []net.IPAddr{{IP: unreachableIP}, {IP: srvIP}}, nil
+		})
+		target := net.JoinHostPort("example.tld", strconv.Itoa(int(srvAddr.Port())))
+		cc, err := tr.dial(ctx, target, testTLSConfig, nil)
+		if err != nil {
+			t.Fatalf("dial() = %v", err)
+		}
+		defer cc.Close()
+		if _, err := e2.Accept(t.Context()); err != nil {
+			t.Fatalf("Accept() = %v", err)
+		}
+	})
+}
+
+func TestTransportDialPartialDeadline(t *testing.T) {
+	for _, tt := range []struct {
+		name        string
+		timeout     time.Duration
+		wantErr     error
+		wantElapsed time.Duration
+	}{{
+		// Equal split: 6s across 2 addresses gives the first 3s before falling back.
+		name:        "equal split",
+		timeout:     6 * time.Second,
+		wantElapsed: 3 * time.Second,
+	}, {
+		// Floor at 2s minimum: 3s across 2 addresses gives the first 2s and leaves 1s.
+		name:        "minimum floor",
+		timeout:     3 * time.Second,
+		wantElapsed: 2 * time.Second,
+	}, {
+		// Budget below 2s minimum: the first address gets the full 1.5s budget.
+		name:        "below minimum",
+		timeout:     1500 * time.Millisecond,
+		wantErr:     context.DeadlineExceeded,
+		wantElapsed: 1500 * time.Millisecond,
+	}} {
+		synctest.Subtest(t, tt.name, func(t *testing.T) {
+			tr, e2 := newTestTransport(t)
+			srvAddr := e2.LocalAddr()
+
+			ctx, cancel := context.WithTimeout(t.Context(), tt.timeout)
+			defer cancel()
+			ctx = context.WithValue(ctx, nettrace.LookupIPAltResolverKey{}, func(ctx context.Context, network, host string) ([]net.IPAddr, error) {
+				unreachableIP := net.ParseIP("192.0.2.1")
+				srvIP := net.IP(srvAddr.Addr().AsSlice())
+				return []net.IPAddr{{IP: unreachableIP}, {IP: srvIP}}, nil
+			})
+			target := net.JoinHostPort("example.tld", strconv.Itoa(int(srvAddr.Port())))
+			start := time.Now()
+			cc, err := tr.dial(ctx, target, testTLSConfig, nil)
+			elapsed := time.Since(start)
+			if !errors.Is(err, tt.wantErr) {
+				t.Fatalf("dial() err = %v, want %v", err, tt.wantErr)
+			}
+			if elapsed != tt.wantElapsed {
+				t.Errorf("dial() elapsed = %v, want %v", elapsed, tt.wantElapsed)
+			}
+			if tt.wantErr != nil {
+				return
+			}
+			defer cc.Close()
+			if _, err := e2.Accept(t.Context()); err != nil {
+				t.Fatalf("Accept() = %v", err)
+			}
+		})
+	}
+}
+
+func TestTransportDialResolveEmpty(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		tr, _ := newTestTransport(t)
+		ctx := context.WithValue(t.Context(), nettrace.LookupIPAltResolverKey{}, func(ctx context.Context, network, host string) ([]net.IPAddr, error) {
+			return nil, nil
+		})
+		if _, err := tr.dial(ctx, "example.tld:443", testTLSConfig, nil); err == nil {
+			t.Fatal("dial() = nil error, want error")
+		}
+	})
+}
+
+func TestTransportDialResolveCanceled(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		tr, _ := newTestTransport(t)
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+
+		ctx = context.WithValue(ctx, nettrace.LookupIPAltResolverKey{}, func(ctx context.Context, network, host string) ([]net.IPAddr, error) {
+			cancel()
+			<-ctx.Done()
+			return nil, ctx.Err()
+		})
+		if _, err := tr.dial(ctx, "example.tld:443", testTLSConfig, nil); !errors.Is(err, context.Canceled) {
+			t.Fatalf("dial() err = %v, want %v", err, context.Canceled)
+		}
+	})
+}
+
+func TestTransportDialTrace(t *testing.T) {
+	const unreachableIP = "192.0.2.1"
+	for _, tt := range []struct {
+		name       string
+		fn         func(ctx context.Context, tr *transport, srvAddr netip.AddrPort) (*clientConn, error)
+		wantErr    bool
+		wantEvents []string
+	}{{
+		name: "success",
+		fn: func(ctx context.Context, tr *transport, srvAddr netip.AddrPort) (*clientConn, error) {
+			return tr.dial(ctx, srvAddr.String(), testTLSConfig, nil)
+		},
+		wantEvents: []string{
+			"ConnectStart(udp,server)",
+			"TLSHandshakeStart",
+			"TLSHandshakeDone(complete=true,err=false)",
+			"ConnectDone(udp,server,err=false)",
+		},
+	}, {
+		name: "failure",
+		fn: func(ctx context.Context, tr *transport, srvAddr netip.AddrPort) (*clientConn, error) {
+			addr := net.JoinHostPort(unreachableIP, strconv.Itoa(int(srvAddr.Port())))
+			return tr.dial(ctx, addr, testTLSConfig, nil)
+		},
+		wantErr: true,
+		wantEvents: []string{
+			"ConnectStart(udp,unreachable)",
+			"TLSHandshakeStart",
+			"TLSHandshakeDone(complete=false,err=true)",
+			"ConnectDone(udp,unreachable,err=true)",
+		},
+	}, {
+		name: "multi-address fallback",
+		fn: func(ctx context.Context, tr *transport, srvAddr netip.AddrPort) (*clientConn, error) {
+			ctx = context.WithValue(ctx, nettrace.LookupIPAltResolverKey{}, func(ctx context.Context, network, host string) ([]net.IPAddr, error) {
+				return []net.IPAddr{
+					{IP: net.ParseIP(unreachableIP)},
+					{IP: net.IP(srvAddr.Addr().AsSlice())},
+				}, nil
+			})
+			target := net.JoinHostPort("example.tld", strconv.Itoa(int(srvAddr.Port())))
+			return tr.dial(ctx, target, testTLSConfig, nil)
+		},
+		wantEvents: []string{
+			"ConnectStart(udp,unreachable)",
+			"TLSHandshakeStart",
+			"TLSHandshakeDone(complete=false,err=true)",
+			"ConnectDone(udp,unreachable,err=true)",
+			"ConnectStart(udp,server)",
+			"TLSHandshakeStart",
+			"TLSHandshakeDone(complete=true,err=false)",
+			"ConnectDone(udp,server,err=false)",
+		},
+	}} {
+		synctest.Subtest(t, tt.name, func(t *testing.T) {
+			tr, e2 := newTestTransport(t)
+			srvAddr := e2.LocalAddr()
+			unreachableAddr := net.JoinHostPort(unreachableIP, strconv.Itoa(int(srvAddr.Port())))
+			formatAddr := func(addr string) string {
+				switch addr {
+				case srvAddr.String():
+					return "server"
+				case unreachableAddr:
+					return "unreachable"
+				default:
+					return addr
+				}
+			}
+			var events []string
+			trace := &httptrace.ClientTrace{
+				ConnectStart: func(network, addr string) {
+					events = append(events, fmt.Sprintf("ConnectStart(%s,%s)", network, formatAddr(addr)))
+				},
+				ConnectDone: func(network, addr string, err error) {
+					events = append(events, fmt.Sprintf("ConnectDone(%s,%s,err=%v)", network, formatAddr(addr), err != nil))
+				},
+				TLSHandshakeStart: func() {
+					events = append(events, "TLSHandshakeStart")
+				},
+				TLSHandshakeDone: func(state tls.ConnectionState, err error) {
+					events = append(events, fmt.Sprintf("TLSHandshakeDone(complete=%v,err=%v)", state.HandshakeComplete, err != nil))
+				},
+			}
+			ctx := httptrace.WithClientTrace(t.Context(), trace)
+			cc, err := tt.fn(ctx, tr, srvAddr)
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("dial() err = %v, wantErr = %v", err, tt.wantErr)
+			}
+			if err == nil {
+				defer cc.Close()
+				if _, err := e2.Accept(t.Context()); err != nil {
+					t.Fatalf("Accept() = %v", err)
+				}
+			}
+			if !slices.Equal(events, tt.wantEvents) {
+				t.Errorf("events = %v, want %v", events, tt.wantEvents)
+			}
+		})
 	}
 }
 
@@ -89,12 +305,13 @@ func TestTransportServerCreatesBidirectionalStream(t *testing.T) {
 func TestClientConnMethods(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var called bool
-		hook := func() {
+		hook := func() error {
 			t.Helper()
 			if called {
 				t.Error("state hook was unexpectedly called")
 			}
 			called = true
+			return nil
 		}
 		verifyHookWasCalled := func() {
 			t.Helper()
@@ -206,6 +423,125 @@ func TestClientConnMethods(t *testing.T) {
 		}
 		if inFlight := tc.cc.InFlight(); inFlight != 0 {
 			t.Errorf("after connection is closed, cc.InFlight() = %v, want 0", inFlight)
+		}
+	})
+}
+
+func TestClientConnGoaway(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		hookCalled := false
+		tc := newTestClientConnWithHook(t, func() error {
+			hookCalled = true
+			return nil
+		})
+		tc.greet()
+
+		req1, _ := http.NewRequest("GET", "https://example.com/1", nil)
+		rt1 := tc.roundTrip(req1)
+		st1 := tc.wantStream(streamTypeRequest)
+		st1.wantHeaders(nil)
+
+		req2, _ := http.NewRequest("GET", "https://example.com/2", nil)
+		rt2 := tc.roundTrip(req2)
+		st2 := tc.wantStream(streamTypeRequest)
+		st2.wantHeaders(nil)
+
+		// Server processes the first request (stream 0), but not the second one (stream 4).
+		tc.control.writeGoaway(4)
+		synctest.Wait()
+		if !hookCalled {
+			t.Errorf("state hook was not called after GOAWAY")
+		}
+		if err := tc.cc.Err(); err == nil {
+			t.Errorf("after GOAWAY, cc.Err() = nil, want error")
+		}
+		if avail := tc.cc.Available(); avail != 0 {
+			t.Errorf("after GOAWAY, cc.Available() = %v, want 0", avail)
+		}
+		req3, _ := http.NewRequest("GET", "https://example.com/3", nil)
+		if _, err := tc.cc.RoundTrip(req3); !errors.Is(err, errGoaway) {
+			t.Errorf("after GOAWAY, cc.RoundTrip() = %v, want %v", err, errGoaway)
+		}
+
+		st2.Reset(uint64(errH3RequestRejected))
+		if err := rt2.err(); !errors.Is(err, errRequestRejected) {
+			t.Errorf("rejected request: RoundTrip error = %v, want %v", err, errRequestRejected)
+		}
+
+		st1.writeHeaders(http.Header{":status": {"200"}})
+		rt1.wantStatus(200)
+	})
+}
+
+func TestClientConnGoawayInvalidID(t *testing.T) {
+	for _, tt := range []struct {
+		name       string
+		streamIDs  []int64
+		wantClosed bool
+	}{{
+		name:       "server-initiated stream",
+		streamIDs:  []int64{1},
+		wantClosed: true,
+	}, {
+		name:       "unidirectional stream",
+		streamIDs:  []int64{2},
+		wantClosed: true,
+	}, {
+		name:      "decreasing ID",
+		streamIDs: []int64{8, 4},
+	}, {
+		name:       "increasing ID",
+		streamIDs:  []int64{4, 8},
+		wantClosed: true,
+	}} {
+		synctest.Subtest(t, tt.name, func(t *testing.T) {
+			tc := newTestClientConn(t)
+			tc.greet()
+			for _, id := range tt.streamIDs {
+				tc.control.writeGoaway(id)
+			}
+			if tt.wantClosed {
+				tc.wantClosed("after GOAWAY with invalid stream ID", errH3IDError)
+			} else {
+				tc.wantNotClosed("after GOAWAY with valid stream IDs")
+			}
+		})
+	}
+}
+
+func TestClientConnGoawayConsumesReservation(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		called := false
+		tc := newTestClientConnWithHook(t, func() error {
+			called = true
+			return nil
+		})
+		tc.greet()
+
+		// The pool reserves the conn, then GOAWAY arrives before RoundTrip.
+		if err := tc.cc.Reserve(); err != nil {
+			t.Fatalf("cc.Reserve() = %v", err)
+		}
+		tc.control.writeGoaway(0)
+		synctest.Wait()
+		if !called {
+			t.Fatalf("state hook not called after GOAWAY")
+		}
+		if got := tc.cc.InFlight(); got != 1 {
+			t.Fatalf("after GOAWAY, cc.InFlight() = %v, want 1", got)
+		}
+
+		called = false
+		req, _ := http.NewRequest("GET", "https://example.com/", nil)
+		if _, err := tc.cc.RoundTrip(req); !errors.Is(err, errGoaway) {
+			t.Fatalf("cc.RoundTrip() = %v, want %v", err, errGoaway)
+		}
+		if got := tc.cc.InFlight(); got != 0 {
+			t.Fatalf("after RoundTrip, cc.InFlight() = %v, want 0", got)
+		}
+		// The pool must learn that the drained conn is now idle.
+		if !called {
+			t.Errorf("state hook not called after RoundTrip consumed the reservation and returned errGoaway")
 		}
 	})
 }
@@ -572,6 +908,14 @@ func (ts *testQUICStream) wantGoaway(wantID int64) {
 	}
 }
 
+func (ts *testQUICStream) writeGoaway(id int64) {
+	ts.t.Helper()
+	ts.writeVarint(int64(frameTypeGoaway))
+	ts.writeVarint(int64(sizeVarint(uint64(id))))
+	ts.writeVarint(id)
+	ts.Flush()
+}
+
 func (ts *testQUICStream) writePushPromise(pushID int64, h http.Header) {
 	ts.t.Helper()
 	headers := ts.encodeHeaders(h)
@@ -616,13 +960,18 @@ type testClientConn struct {
 	control *testQUICStream
 }
 
-func newTestClientConnWithHook(t testing.TB, stateHook func()) *testClientConn {
+func newTestTransport(t testing.TB) (*transport, *quic.Endpoint) {
 	e1, e2 := newQUICEndpointPair(t)
 	tr := &transport{
-		endpoint:    e1,
-		tr1:         new(http.Transport),
-		activeConns: make(map[*clientConn]struct{}),
+		lazyEndpoint: e1,
+		tr1:          new(http.Transport),
+		activeConns:  make(map[*clientConn]struct{}),
 	}
+	return tr, e2
+}
+
+func newTestClientConnWithHook(t testing.TB, stateHook func() error) *testClientConn {
+	tr, e2 := newTestTransport(t)
 
 	cc, err := tr.dial(t.Context(), e2.LocalAddr().String(), testTLSConfig, stateHook)
 	if err != nil {
@@ -669,13 +1018,19 @@ func (tc *testClientConn) greet() {
 
 type testRoundTrip struct {
 	t       testing.TB
+	donec   chan struct{}
 	resp    *http.Response
 	respErr error
 }
 
 func (rt *testRoundTrip) done() bool {
 	synctest.Wait()
-	return rt.resp != nil || rt.respErr != nil
+	select {
+	case <-rt.donec:
+		return true
+	default:
+		return false
+	}
 }
 
 func (rt *testRoundTrip) result() (*http.Response, error) {
@@ -758,8 +1113,12 @@ func (rt *testRoundTrip) wantBody(want []byte) {
 }
 
 func (tc *testClientConn) roundTrip(req *http.Request) *testRoundTrip {
-	rt := &testRoundTrip{t: tc.t}
+	rt := &testRoundTrip{
+		t:     tc.t,
+		donec: make(chan struct{}),
+	}
 	go func() {
+		defer close(rt.donec)
 		rt.resp, rt.respErr = tc.cc.RoundTrip(req)
 	}()
 	return rt

@@ -46,11 +46,6 @@ func getitab(inter *interfacetype, typ *_type, canfail bool) *itab {
 		throw("internal error - misuse of itab")
 	}
 
-	// Itabs are keyed by the underlying interface type; see
-	// internal/abi.InterfaceType.Under. An error message still names the
-	// interface type that was asked for, not the key.
-	key := inter.Underlying()
-
 	// easy case
 	if typ.TFlag&abi.TFlagUncommon == 0 {
 		if canfail {
@@ -67,20 +62,20 @@ func getitab(inter *interfacetype, typ *_type, canfail bool) *itab {
 	// Use atomic to ensure we see any previous writes done by the thread
 	// that updates the itabTable field (with atomic.Storep in itabAdd).
 	t := (*itabTableType)(atomic.Loadp(unsafe.Pointer(&itabTable)))
-	if m = t.find(key, typ); m != nil {
+	if m = t.find(inter, typ); m != nil {
 		goto finish
 	}
 
 	// Not found.  Grab the lock and try again.
 	lock(&itabLock)
-	if m = itabTable.find(key, typ); m != nil {
+	if m = itabTable.find(inter, typ); m != nil {
 		unlock(&itabLock)
 		goto finish
 	}
 
 	// Entry doesn't exist yet. Make a new entry & add it.
-	m = (*itab)(persistentalloc(unsafe.Sizeof(itab{})+uintptr(len(key.Methods)-1)*goarch.PtrSize, 0, &memstats.other_sys))
-	m.Inter = key
+	m = (*itab)(persistentalloc(unsafe.Sizeof(itab{})+uintptr(len(inter.Methods)-1)*goarch.PtrSize, 0, &memstats.other_sys))
+	m.Inter = inter
 	m.Type = typ
 	// The hash is used in type switches. However, compiler statically generates itab's
 	// for all interface/type pairs used in switches (which are added to itabTable
@@ -228,7 +223,7 @@ func itabInit(m *itab, firstTime bool) string {
 	// store emits no write barrier: on wasm a code pointer can look like a
 	// heap pointer and make the GC crash (see issue 80472).
 	methods := unsafe.Slice(&m.Fun[0], ni)
-	var fun0 unsafe.Pointer
+	var fun0 uintptr
 imethods:
 	for k := 0; k < ni; k++ {
 		i := &inter.Methods[k]
@@ -249,11 +244,11 @@ imethods:
 					pkgPath = rtyp.nameOff(x.PkgPath).Name()
 				}
 				if tname.IsExported() || pkgPath == ipkg {
-					ifn := rtyp.textOff(t.Ifn)
+					ifn := funcHandle(uintptr(rtyp.textOff(t.Ifn)))
 					if k == 0 {
 						fun0 = ifn // we'll set m.Fun[0] at the end
 					} else if firstTime {
-						methods[k] = uintptr(ifn)
+						methods[k] = ifn
 					}
 					continue imethods
 				}
@@ -264,7 +259,7 @@ imethods:
 		return iname
 	}
 	if firstTime {
-		m.Fun[0] = uintptr(fun0)
+		m.Fun[0] = fun0
 	}
 	return ""
 }
@@ -697,7 +692,7 @@ func reflect_ifaceE2I(inter *interfacetype, e eface, dst *iface) {
 	*dst = iface{assertE2I(inter, e._type), e.data}
 }
 
-//go:linkname reflectlite_ifaceE2I internal/reflectlite.ifaceE2I
+//go:linknamestd reflectlite_ifaceE2I internal/reflectlite.ifaceE2I
 func reflectlite_ifaceE2I(inter *interfacetype, e eface, dst *iface) {
 	*dst = iface{assertE2I(inter, e._type), e.data}
 }
@@ -722,7 +717,7 @@ var staticuint64s [256]uint64
 // getStaticuint64s is called by the reflect package to get a pointer
 // to the read-only array.
 //
-//go:linkname getStaticuint64s
+//go:linknamestd getStaticuint64s
 func getStaticuint64s() *[256]uint64 {
 	return &staticuint64s
 }

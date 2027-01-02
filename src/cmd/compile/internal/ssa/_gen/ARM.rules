@@ -62,17 +62,17 @@
 
 // TODO: optimize this for ARMv5 and ARMv6
 (Ctz32NonZero ...) => (Ctz32 ...)
-(Ctz16NonZero ...) => (Ctz32 ...)
-(Ctz8NonZero ...) => (Ctz32 ...)
+// Extend argument to ensure subsequent calculations have 32 correct bits.
+(Ctz(16|8)NonZero x) => (Ctz32 (ZeroExt(16|8)to32 x))
 
 // count trailing zero for ARMv5 and ARMv6
 // 32 - CLZ(x&-x - 1)
 (Ctz32 <t> x) && buildcfg.GOARM.Version<=6 =>
 	(RSBconst [32] (CLZ <t> (SUBconst <t> (AND <t> x (RSBconst <t> [0] x)) [1])))
 (Ctz16 <t> x) && buildcfg.GOARM.Version<=6 =>
-	(RSBconst [32] (CLZ <t> (SUBconst <typ.UInt32> (AND <typ.UInt32> (ORconst <typ.UInt32> [0x10000] x) (RSBconst <typ.UInt32> [0] (ORconst <typ.UInt32> [0x10000] x))) [1])))
+	(RSBconst [32] (CLZ <t> (SUBconst <typ.UInt32> (AND <typ.UInt32> y:(ORconst <typ.UInt32> [0x10000] x) (RSBconst <typ.UInt32> [0] y)) [1])))
 (Ctz8 <t> x) && buildcfg.GOARM.Version<=6 =>
-	(RSBconst [32] (CLZ <t> (SUBconst <typ.UInt32> (AND <typ.UInt32> (ORconst <typ.UInt32> [0x100] x) (RSBconst <typ.UInt32> [0] (ORconst <typ.UInt32> [0x100] x))) [1])))
+	(RSBconst [32] (CLZ <t> (SUBconst <typ.UInt32> (AND <typ.UInt32> y:(ORconst <typ.UInt32> [0x100] x) (RSBconst <typ.UInt32> [0] y)) [1])))
 
 // count trailing zero for ARMv7
 (Ctz32 <t> x) && buildcfg.GOARM.Version==7 => (CLZ <t> (RBIT <t> x))
@@ -473,15 +473,20 @@
 (MOVBUload [off] {sym} ptr (MOVBstore [off2] {sym2} ptr2 x _)) && sym == sym2 && off == off2 && ssa.IsSamePtr(ptr, ptr2) => (MOVBUreg x)
 (MOVHload [off] {sym} ptr (MOVHstore [off2] {sym2} ptr2 x _)) && sym == sym2 && off == off2 && ssa.IsSamePtr(ptr, ptr2) => (MOVHreg x)
 (MOVHUload [off] {sym} ptr (MOVHstore [off2] {sym2} ptr2 x _)) && sym == sym2 && off == off2 && ssa.IsSamePtr(ptr, ptr2) => (MOVHUreg x)
-(MOVWload [off] {sym} ptr (MOVWstore [off2] {sym2} ptr2 x _)) && sym == sym2 && off == off2 && ssa.IsSamePtr(ptr, ptr2) => x
+(MOVWload [off] {sym} ptr (MOVWstore [off2] {sym2} ptr2 x _)) && sym == sym2 && off == off2 && ssa.IsSamePtr(ptr, ptr2) && v.Type.HasPointers() == x.Type.HasPointers() => x
+(MOVWload [off] {sym} ptr (MOVWstore [off2] {sym2} ptr2 x mem)) && sym == sym2 && off == off2 && ssa.IsSamePtr(ptr, ptr2) && v.Type.HasPointers() != x.Type.HasPointers() => @v.Args[1].Block (Convert <v.Type> x mem)
 
 (MOVFload [off] {sym} ptr (MOVFstore [off2] {sym2} ptr2 x _)) && sym == sym2 && off == off2 && ssa.IsSamePtr(ptr, ptr2) => x
 (MOVDload [off] {sym} ptr (MOVDstore [off2] {sym2} ptr2 x _)) && sym == sym2 && off == off2 && ssa.IsSamePtr(ptr, ptr2) => x
 
-(MOVWloadidx ptr idx (MOVWstoreidx ptr2 idx x _)) && ssa.IsSamePtr(ptr, ptr2) => x
-(MOVWloadshiftLL ptr idx [c] (MOVWstoreshiftLL ptr2 idx [d] x _)) && c==d && ssa.IsSamePtr(ptr, ptr2) => x
-(MOVWloadshiftRL ptr idx [c] (MOVWstoreshiftRL ptr2 idx [d] x _)) && c==d && ssa.IsSamePtr(ptr, ptr2) => x
-(MOVWloadshiftRA ptr idx [c] (MOVWstoreshiftRA ptr2 idx [d] x _)) && c==d && ssa.IsSamePtr(ptr, ptr2) => x
+(MOVWloadidx ptr idx (MOVWstoreidx ptr2 idx x _)) && ssa.IsSamePtr(ptr, ptr2) && v.Type.HasPointers() == x.Type.HasPointers() => x
+(MOVWloadidx ptr idx (MOVWstoreidx ptr2 idx x mem)) && ssa.IsSamePtr(ptr, ptr2) && v.Type.HasPointers() != x.Type.HasPointers() => @v.Args[2].Block (Convert <v.Type> x mem)
+(MOVWloadshiftLL ptr idx [c] (MOVWstoreshiftLL ptr2 idx [d] x _)) && c==d && ssa.IsSamePtr(ptr, ptr2) && v.Type.HasPointers() == x.Type.HasPointers() => x
+(MOVWloadshiftLL ptr idx [c] (MOVWstoreshiftLL ptr2 idx [d] x mem)) && c==d && ssa.IsSamePtr(ptr, ptr2) && v.Type.HasPointers() != x.Type.HasPointers() => @v.Args[2].Block (Convert <v.Type> x mem)
+(MOVWloadshiftRL ptr idx [c] (MOVWstoreshiftRL ptr2 idx [d] x _)) && c==d && ssa.IsSamePtr(ptr, ptr2) && v.Type.HasPointers() == x.Type.HasPointers() => x
+(MOVWloadshiftRL ptr idx [c] (MOVWstoreshiftRL ptr2 idx [d] x mem)) && c==d && ssa.IsSamePtr(ptr, ptr2) && v.Type.HasPointers() != x.Type.HasPointers() => @v.Args[2].Block (Convert <v.Type> x mem)
+(MOVWloadshiftRA ptr idx [c] (MOVWstoreshiftRA ptr2 idx [d] x _)) && c==d && ssa.IsSamePtr(ptr, ptr2) && v.Type.HasPointers() == x.Type.HasPointers() => x
+(MOVWloadshiftRA ptr idx [c] (MOVWstoreshiftRA ptr2 idx [d] x mem)) && c==d && ssa.IsSamePtr(ptr, ptr2) && v.Type.HasPointers() != x.Type.HasPointers() => @v.Args[2].Block (Convert <v.Type> x mem)
 (MOVBUloadidx ptr idx (MOVBstoreidx ptr2 idx x _)) && ssa.IsSamePtr(ptr, ptr2) => (MOVBUreg x)
 (MOVBloadidx ptr idx (MOVBstoreidx ptr2 idx x _)) && ssa.IsSamePtr(ptr, ptr2) => (MOVBreg x)
 (MOVHUloadidx ptr idx (MOVHstoreidx ptr2 idx x _)) && ssa.IsSamePtr(ptr, ptr2) => (MOVHUreg x)
@@ -522,14 +527,13 @@
 (CMP x y) && ssa.CanonLessThan(x,y) => (InvertFlags (CMP y x))
 
 // don't extend after proper load
-// MOVWreg instruction is not emitted if src and dst registers are same, but it ensures the type.
-(MOVBreg x:(MOVBload _ _)) => (MOVWreg x)
-(MOVBUreg x:(MOVBUload _ _)) => (MOVWreg x)
-(MOVHreg x:(MOVBload _ _)) => (MOVWreg x)
-(MOVHreg x:(MOVBUload _ _)) => (MOVWreg x)
-(MOVHreg x:(MOVHload _ _)) => (MOVWreg x)
-(MOVHUreg x:(MOVBUload _ _)) => (MOVWreg x)
-(MOVHUreg x:(MOVHUload _ _)) => (MOVWreg x)
+(MOVBreg  x:(MOVBload  _ _)) && ssa.WidenType(x, v.Type) => x
+(MOVBUreg x:(MOVBUload _ _)) && ssa.WidenType(x, v.Type) => x
+(MOVHreg  x:(MOVBload  _ _)) && ssa.WidenType(x, v.Type) => x
+(MOVHreg  x:(MOVBUload _ _)) && ssa.WidenType(x, v.Type) => x
+(MOVHreg  x:(MOVHload  _ _)) && ssa.WidenType(x, v.Type) => x
+(MOVHUreg x:(MOVBUload _ _)) && ssa.WidenType(x, v.Type) => x
+(MOVHUreg x:(MOVHUload _ _)) && ssa.WidenType(x, v.Type) => x
 
 // fold extensions and ANDs together
 (MOVBUreg (ANDconst [c] x)) => (ANDconst [c&0xff] x)
@@ -538,13 +542,13 @@
 (MOVHreg (ANDconst [c] x)) && c & 0x8000 == 0 => (ANDconst [c&0x7fff] x)
 
 // fold double extensions
-(MOVBreg x:(MOVBreg _)) => (MOVWreg x)
-(MOVBUreg x:(MOVBUreg _)) => (MOVWreg x)
-(MOVHreg x:(MOVBreg _)) => (MOVWreg x)
-(MOVHreg x:(MOVBUreg _)) => (MOVWreg x)
-(MOVHreg x:(MOVHreg _)) => (MOVWreg x)
-(MOVHUreg x:(MOVBUreg _)) => (MOVWreg x)
-(MOVHUreg x:(MOVHUreg _)) => (MOVWreg x)
+(MOVBreg  x:(MOVBreg  _)) && ssa.WidenType(x, v.Type) => x
+(MOVBUreg x:(MOVBUreg _)) && ssa.WidenType(x, v.Type) => x
+(MOVHreg  x:(MOVBreg  _)) && ssa.WidenType(x, v.Type) => x
+(MOVHreg  x:(MOVBUreg _)) && ssa.WidenType(x, v.Type) => x
+(MOVHreg  x:(MOVHreg  _)) && ssa.WidenType(x, v.Type) => x
+(MOVHUreg x:(MOVBUreg _)) && ssa.WidenType(x, v.Type) => x
+(MOVHUreg x:(MOVHUreg _)) && ssa.WidenType(x, v.Type) => x
 
 // don't extend before store
 (MOVBstore [off] {sym} ptr (MOVBreg x) mem) => (MOVBstore [off] {sym} ptr x mem)
@@ -553,14 +557,6 @@
 (MOVBstore [off] {sym} ptr (MOVHUreg x) mem) => (MOVBstore [off] {sym} ptr x mem)
 (MOVHstore [off] {sym} ptr (MOVHreg x) mem) => (MOVHstore [off] {sym} ptr x mem)
 (MOVHstore [off] {sym} ptr (MOVHUreg x) mem) => (MOVHstore [off] {sym} ptr x mem)
-
-// if a register move has only 1 use, just use the same register without emitting instruction
-// MOVWnop doesn't emit instruction, only for ensuring the type.
-(MOVWreg x) && x.Uses == 1 => (MOVWnop x)
-
-// TODO: we should be able to get rid of MOVWnop all together.
-// But for now, this is enough to get rid of lots of them.
-(MOVWnop (MOVWconst [c])) => (MOVWconst [c])
 
 // mul by constant
 (MUL x (MOVWconst [c])) && int32(c) == -1 => (RSBconst [0] x)
@@ -787,7 +783,6 @@
 (MOVBUreg (MOVWconst [c])) => (MOVWconst [int32(uint8(c))])
 (MOVHreg (MOVWconst [c])) => (MOVWconst [int32(int16(c))])
 (MOVHUreg (MOVWconst [c])) => (MOVWconst [int32(uint16(c))])
-(MOVWreg (MOVWconst [c])) => (MOVWconst [c])
 // BFX: Width = c >> 8, LSB = c & 0xff, result = d << (32 - Width - LSB) >> (32 - Width)
 (BFX [c] (MOVWconst [d])) => (MOVWconst [d<<(32-uint32(c&0xff)-uint32(c>>8))>>(32-uint32(c>>8))])
 (BFXU [c] (MOVWconst [d])) => (MOVWconst [int32(uint32(d)<<(32-uint32(c&0xff)-uint32(c>>8))>>(32-uint32(c>>8)))])

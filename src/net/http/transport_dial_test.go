@@ -90,7 +90,8 @@ func TestTransportPoolConnHTTP2NoStrictMaxConcurrentRequests(t *testing.T) {
 		rt2.finish()
 		rt3.finish()
 
-		// With slots available on both connections, we prefer the oldest.
+		// With slots available on both connections, we prefer the one most recently
+		// added to the idle list.
 		rt4 := dt.roundTrip()
 		rt4.wantDone(c1, "HTTP/2.0")
 		rt5 := dt.roundTrip()
@@ -130,6 +131,7 @@ func TestTransportPoolConnHTTP2StrictMaxConcurrentRequests(t *testing.T) {
 
 		// Third request blocks waiting for a slot on the existing connection.
 		rt3 := dt.roundTrip()
+		dt.wantIdle()
 
 		// First request finishing unblocks the thirrd.
 		rt1.finish()
@@ -140,27 +142,157 @@ func TestTransportPoolConnHTTP2StrictMaxConcurrentRequests(t *testing.T) {
 	})
 }
 
-// A new request made while an HTTP/2 dial is in progress will start a second dial.
-func TestTransportPoolConnHTTP2Startup(t *testing.T) {
+// HTTP/1-only dials never coalesce.
+func TestTransportPoolConnHTTP1CoalescedDial(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		dt := newTransportDialTester(t, http2UnencryptedMode, func(srv *http.Server) {})
+		dt := newTransportDialTester(t, http1Mode, func(tr *http.Transport) {
+			tr.MaxConnsPerHost = 2
+		})
+
+		// Three requests start.
+		// The first two start dials, but the third is blocked by MaxConnsPerHost.
+		rt1 := dt.roundTrip()
+		c1 := dt.wantDial()
+		rt2 := dt.roundTrip()
+		c2 := dt.wantDial()
+		rt3 := dt.roundTrip()
+		dt.wantIdle()
+
+		// A dial fails.
+		// The error is delivered only to the RoundTrip associated with the dial.
+		// The third request can dial now.
+		c1.finish(errors.New("failed"))
+		rt1.wantError()
+		c3 := dt.wantDial()
+
+		// The other dials succeed.
+		c2.finish(nil)
+		rt2.wantDone(c2, "HTTP/1.1")
+		c3.finish(nil)
+		rt3.wantDone(c3, "HTTP/1.1")
+		// The error is delivered to the RoundTrip associated with the dial,
+		// plus the RoundTrip that has not dialed.
+		// The RoundTrip with its own dial keeps going.
+	})
+}
+
+// A new request made while an HTTP/2 dial is in progress will not start a second dial.
+func TestTransportPoolConnHTTP2CoalescedDialSuccess(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		dt := newTransportDialTester(t, http2UnencryptedMode)
 
 		// Two requests start.
-		// Since the second request starts before the first dial finishes, it starts a second dial.
+		// The second request coalesces behind the first.
 		rt1 := dt.roundTrip()
 		rt2 := dt.roundTrip()
 		c1 := dt.wantDial()
-		c2 := dt.wantDial()
 
-		// Both requests use the conn of the first dial to complete.
+		// Both requests use the new HTTP/2 conn.
 		c1.finish(nil)
 		rt1.wantDone(c1, "HTTP/2.0")
 		rt2.wantDone(c1, "HTTP/2.0")
 
 		rt1.finish()
 		rt2.finish()
-		c2.finish(nil)
 	})
+}
+
+func TestTransportPoolConnHTTP2CoalescedDialFailure(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		dt := newTransportDialTester(t, http2UnencryptedMode)
+
+		// Two requests start.
+		// The second request coalesces behind the first.
+		rt1 := dt.roundTrip()
+		rt2 := dt.roundTrip()
+		c1 := dt.wantDial()
+
+		// Both requests observe the error.
+		c1.finish(errors.New("error"))
+		rt1.wantError()
+		rt2.wantError()
+	})
+}
+
+func TestTransportPoolHTTP1IdleConnTimeout(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const timeout = 1 * time.Minute
+		dt := newTransportDialTester(t, http1Mode, func(tr *http.Transport) {
+			tr.IdleConnTimeout = timeout
+		})
+
+		rt1 := dt.roundTrip()
+		c1 := dt.wantDial()
+		c1.finish(nil)
+		rt1.wantDone(c1, "HTTP/1.1")
+		rt1.finish()
+
+		// Second request should reuse c1.
+		rt2 := dt.roundTrip()
+		rt2.wantDone(c1, "HTTP/1.1")
+		rt2.finish()
+
+		synctest.Sleep(timeout - time.Nanosecond)
+		c1.wantAlive()
+		synctest.Sleep(time.Nanosecond)
+		c1.wantClosed()
+	})
+}
+
+// A new request on an HTTP/2 connection with available streams must not be closed
+// by IdleConnTimeout due to an uninitialized idleAt timestamp.
+func TestTransportPoolHTTP2IdleConnTimeout(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const timeout = 1 * time.Minute
+		dt := newTransportDialTester(t, http2UnencryptedMode, func(tr *http.Transport) {
+			tr.IdleConnTimeout = timeout
+		})
+
+		rt1 := dt.roundTrip()
+		c1 := dt.wantDial()
+		c1.finish(nil)
+		rt1.wantDone(c1, "HTTP/2.0")
+
+		// Second request should reuse c1 since it has available concurrent streams.
+		rt2 := dt.roundTrip()
+		rt2.wantDone(c1, "HTTP/2.0")
+
+		rt1.finish()
+		rt2.finish()
+
+		synctest.Sleep(timeout - time.Nanosecond)
+		c1.wantAlive()
+		synctest.Sleep(time.Nanosecond)
+		c1.wantClosed()
+	})
+}
+
+// Issue 16208: Go 1.7 crashed after Transport.IdleConnTimeout if an
+// HTTP/2 connection was established but its caller no longer
+// wanted it. (Assuming the connection cache was enabled, which it is
+// by default)
+//
+// This test replicates these circumstances.
+func TestTransportPoolUnwantedIdleConn(t *testing.T) {
+	runSynctest(t, func(t *testing.T, mode testMode) {
+		const timeout = 1 * time.Minute
+		dt := newTransportDialTester(t, mode, func(tr *http.Transport) {
+			tr.IdleConnTimeout = timeout
+		})
+
+		rt1 := dt.roundTrip()
+		c1 := dt.wantDial()
+		rt1.cancel()
+		synctest.Wait()
+		rt1.wantError()
+		c1.finish(nil)
+		c1.wantAlive()
+
+		synctest.Sleep(timeout - time.Nanosecond)
+		c1.wantAlive()
+		synctest.Sleep(time.Nanosecond)
+		c1.wantClosed()
+	}, []testMode{http1Mode, http2UnencryptedMode})
 }
 
 // When a request finishes using an HTTP/1 connection,
@@ -261,6 +393,44 @@ func TestTransportPoolCancelRequestWithDisableKeepAlives(t *testing.T) {
 	})
 }
 
+// Canceling requests does not leak MaxConnsPerHost capacity.
+func TestTransportPoolCancelRequestWithMaxConnsPerHost(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		dt := newTransportDialTester(t, http1Mode, func(tr *http.Transport) {
+			tr.MaxConnsPerHost = 1
+		})
+
+		// First request is canceled while its dial is in progress.
+		rt1 := dt.roundTrip()
+		c1 := dt.wantDial()
+		rt1.cancel()
+		rt1.wantError()
+
+		// Second request can't dial, because the first dial is still in progress.
+		rt2 := dt.roundTrip()
+		dt.wantIdle()
+
+		// The first dial fails, which frees up capacity for the second request to dial.
+		c1.finish(errors.New("dial failed"))
+		c2 := dt.wantDial()
+		c2.finish(nil)
+		rt2.wantDone(c2, "HTTP/1.1")
+
+		// Third request can't dial, because the second request is using the only connection.
+		// It is canceled while waiting.
+		rt3 := dt.roundTrip()
+		dt.wantIdle()
+		rt3.cancel()
+		rt3.wantError()
+
+		// Fourth request uses the connection after the second request finishes.
+		rt2.finish()
+		rt4 := dt.roundTrip()
+		rt4.wantDone(c2, "HTTP/1.1")
+		rt4.finish()
+	})
+}
+
 // Connections are not reused after an error.
 func TestTransportPoolConnectionBroken(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
@@ -326,8 +496,6 @@ func TestTransportPoolClosesConnsPastMaxIdleConnsPerHost(t *testing.T) {
 	})
 }
 
-// Current (but probably wrong) behavior:
-// MaxIdleConnsPerHost doesn't apply to HTTP/2 connections.
 func TestTransportPoolMaxIdleConnsPerHostHTTP2(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		dt := newTransportDialTester(t, http2UnencryptedMode, func(srv *http.Server) {
@@ -351,15 +519,20 @@ func TestTransportPoolMaxIdleConnsPerHostHTTP2(t *testing.T) {
 		rt2.wantDone(c2, "HTTP/2.0")
 
 		// Both requests finish.
-		// We have two idle conns for this host, but we keep them both.
+		// We have two idle conns for this host, so we discard one.
 		rt1.finish()
 		rt2.finish()
 
-		// Two new requests use the existing connections.
+		c1.wantAlive()
+		c2.wantClosed()
+
+		// Two new requests use the existing connection and a new one.
 		rt3 := dt.roundTrip()
 		rt3.wantDone(c1, "HTTP/2.0")
 		rt4 := dt.roundTrip()
-		rt4.wantDone(c2, "HTTP/2.0")
+		c3 := dt.wantDial()
+		c3.finish(nil)
+		rt4.wantDone(c3, "HTTP/2.0")
 	})
 }
 
@@ -692,8 +865,10 @@ type transportDialTesterConn struct {
 	connID int        // distinguished Dials in logs
 	ready  chan error // sent on to complete the Dial
 	protos []string
-	closed chan struct{}
 	addr   string
+
+	closemu sync.Mutex
+	closed  bool
 
 	*nettest.Conn
 }
@@ -705,10 +880,9 @@ func newTransportDialTester(t *testing.T, mode testMode, opts ...any) *transport
 	}
 	dialer := func(addr string) (*transportDialTesterConn, error) {
 		c := &transportDialTesterConn{
-			t:      t,
-			ready:  make(chan error),
-			closed: make(chan struct{}),
-			addr:   addr,
+			t:     t,
+			ready: make(chan error),
+			addr:  addr,
 		}
 		// Notify the test that a Dial has started,
 		// and wait for the test to notify us that it should complete.
@@ -826,7 +1000,7 @@ func (rt *transportDialTesterRoundTrip) wantDone(c *transportDialTesterConn, wan
 	if rt.conn != c {
 		rt.t.Fatalf("RoundTrip %v: want on conn %v, got conn %v", rt.roundTripID, c.connID, rt.conn.connID)
 	}
-	if got, want := rt.res.Proto, wantProto; got != want {
+	if got, want := rt.res.Proto, wantProto; got != want && wantProto != "" {
 		rt.t.Fatalf("RoundTrip %v: got protocol %q, want %q", rt.roundTripID, got, want)
 	}
 }
@@ -883,6 +1057,16 @@ func (dt *transportDialTester) wantDial() *transportDialTesterConn {
 	return c
 }
 
+func (dt *transportDialTester) wantIdle() {
+	dt.t.Helper()
+	synctest.Wait()
+	dt.dialsMu.Lock()
+	defer dt.dialsMu.Unlock()
+	if len(dt.dials) > 0 {
+		dt.t.Fatalf("%v dials started, want none", len(dt.dials))
+	}
+}
+
 // finish completes a Dial.
 func (c *transportDialTesterConn) finish(err error) {
 	c.t.Helper()
@@ -894,9 +1078,9 @@ func (c *transportDialTesterConn) finish(err error) {
 func (c *transportDialTesterConn) wantClosed() {
 	c.t.Helper()
 	synctest.Wait()
-	select {
-	case <-c.closed:
-	default:
+	c.closemu.Lock()
+	defer c.closemu.Unlock()
+	if !c.closed {
 		c.t.Fatalf("Conn %v: not closed (want it to be)", c.connID)
 	}
 }
@@ -904,20 +1088,20 @@ func (c *transportDialTesterConn) wantClosed() {
 func (c *transportDialTesterConn) wantAlive() {
 	c.t.Helper()
 	synctest.Wait()
-	select {
-	case <-c.closed:
+	c.closemu.Lock()
+	defer c.closemu.Unlock()
+	if c.closed {
 		c.t.Fatalf("Conn %v: closed (want it to be alive)", c.connID)
-	default:
 	}
 }
 
 func (c *transportDialTesterConn) Close() error {
-	select {
-	case <-c.closed:
-	default:
+	c.closemu.Lock()
+	defer c.closemu.Unlock()
+	if !c.closed {
 		c.Conn.Close()
 		c.t.Logf("Conn %v: closed", c.connID)
-		close(c.closed)
+		c.closed = true
 	}
 	return nil
 }

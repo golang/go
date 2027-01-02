@@ -13,7 +13,7 @@ import (
 	"unsafe"
 )
 
-//go:linkname maps_typeString internal/runtime/maps.typeString
+//go:linknamestd maps_typeString internal/runtime/maps.typeString
 func maps_typeString(typ *abi.Type) string {
 	return toRType(typ).string()
 }

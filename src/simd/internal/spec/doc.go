@@ -106,13 +106,17 @@
 //
 // ### Width rounding
 //
-// Some operations would naturally result in an impossible vector size. For
-// example, converting a Float64x2 vector to float32s would naturally result in
+// Some shape constraints would naturally describe an impossible vector size.
+// For example, the shape Float32x{xL} where x is Float64x2 would naturally be
 // Float32x2, which is only 64 bits and thus smaller than the smallest vector
-// size. For operations like this, we use "width rounding".
+// size. For constraints like this, we use "width rounding".
 //
 // Width rounding is applied specifically by the vector expression form BaseNxL.
 // If NxL would be < 128, the result rounds L up to 128/N.
+//
+// Width rounding was used for conversions between element types of different
+// sizes, but those now keep the vector width the same. No operation currently
+// relies on width rounding, so it may be possible to remove this feature.
 //
 // ## Name and doc templates
 //
@@ -133,6 +137,28 @@
 // identifiers, the title filter can be used: ConvertTo{{.zE | title}}. This is
 // particularly useful for constructor functions and conversion functions where
 // types must appear in the name, such as LoadZ.
+//
+// ## API type docs
+//
+// The documentation of the API's vector and mask types also comes from spec.
+// An exported generic type whose underlying type is a [Vec] describes a family
+// of API types, one per instantiation of its type parameters:
+//
+//	// Vector is a {{.TW}}-bit SIMD vector of {{.TL}} {{.TE}}s.
+//	//
+//	//specgen:name {{.T}}
+//	type Vector[E Elt, W Width] Vec[E, W]
+//
+// specgen binds template variable T to each instantiated shape of the Vec, so
+// name and doc templates can use T, TE, TB, TN, TL, and TW just like the
+// variables of a function argument. The `//specgen:name` directive must produce
+// the API name of the shape, which is always {{.T}}, and occurrences of the
+// spec type's name in its doc are replaced with the API name, as with
+// functions.
+//
+// Generators should not emit their own documentation for these types: specdoc
+// fills it in from spec, keeping any target-specific implementation notes
+// (such as "CPU Feature:" or "Note:" paragraphs).
 //
 // ## The spec type system
 //

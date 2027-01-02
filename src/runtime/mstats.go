@@ -563,7 +563,7 @@ func readmemstats_m(stats *MemStats) {
 	copy(stats.BySize[:], bySize[:])
 }
 
-//go:linkname readGCStats runtime/debug.readGCStats
+//go:linknamestd readGCStats runtime/debug.readGCStats
 func readGCStats(pauses *[]uint64) {
 	systemstack(func() {
 		readGCStats_m(pauses)

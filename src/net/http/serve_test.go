@@ -1343,10 +1343,10 @@ func TestHTTP1ServerIdentityResponse(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		// Verify that the connection is closed when the declared Content-Length
 		// is larger than what the handler wrote.
-		st := newHTTP1ServerTest(t, func(w ResponseWriter, req *Request) {
+		st := newHTTP1ServerTest(t, HandlerFunc(func(w ResponseWriter, req *Request) {
 			w.Header().Set("Content-Length", "500")
 			w.Write([]byte("too short"))
-		})
+		}))
 
 		conn := st.dial()
 		conn.writeMessage(
@@ -1867,7 +1867,6 @@ func TestTLSServerWithoutTLSConn(t *testing.T) {
 }
 
 func TestServeTLS(t *testing.T) {
-	CondSkipHTTP2(t)
 	// Not parallel: uses global test hooks.
 	defer SetTestHookServerServe(nil)
 
@@ -1909,7 +1908,12 @@ func TestServeTLS(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer c.Close()
-	if got, want := c.ConnectionState().NegotiatedProtocol, "h2"; got != want {
+	wantProto := "h2"
+	if OmitHTTP2Server {
+		// Issue 84268: don't offer h2 without an HTTP/2 server.
+		wantProto = "http/1.1"
+	}
+	if got, want := c.ConnectionState().NegotiatedProtocol, wantProto; got != want {
 		t.Errorf("NegotiatedProtocol = %q; want %q", got, want)
 	}
 	if got, want := c.ConnectionState().NegotiatedProtocolIsMutual, true; got != want {
@@ -3169,6 +3173,12 @@ func TestHandlerPanicWithHijack(t *testing.T) {
 	}, []testMode{http1Mode})
 }
 
+func TestHandlerGoexit(t *testing.T) {
+	runNoSynctest(t, func(t *testing.T, mode testMode) {
+		testHandlerPanic(t, false, mode, nil, "goexit")
+	}, testNotParallel)
+}
+
 func testHandlerPanic(t *testing.T, withHijack bool, mode testMode, wrapper func(Handler) Handler, panicValue any) {
 	synctest.Test(t, func(t *testing.T) {
 		var handler Handler = HandlerFunc(func(w ResponseWriter, r *Request) {
@@ -3178,6 +3188,9 @@ func testHandlerPanic(t *testing.T, withHijack bool, mode testMode, wrapper func
 					t.Logf("unexpected error: %v", err)
 				}
 				defer rwc.Close()
+			}
+			if panicValue == "goexit" {
+				runtime.Goexit()
 			}
 			panic(panicValue)
 		})
@@ -3194,18 +3207,21 @@ func testHandlerPanic(t *testing.T, withHijack bool, mode testMode, wrapper func
 
 		_, err := cst.c.Get(cst.ts.URL)
 		if err == nil {
-			t.Logf("expected an error")
+			t.Errorf("expected an error")
 		}
 
 		cst.ts.Close()
 
 		synctest.Wait()
-		if panicValue == ErrAbortHandler {
+		switch panicValue {
+		case ErrAbortHandler, "goexit":
 			if got := logBuf.String(); got != "" {
 				t.Errorf("unexpected log output:\n%v", got)
 			}
-		} else if logBuf.String() == "" {
-			t.Errorf("nothing logged after panic; want something")
+		default:
+			if logBuf.String() == "" {
+				t.Errorf("nothing logged after panic; want something")
+			}
 		}
 	})
 }
@@ -3644,7 +3660,9 @@ func testRequestBodyLimit(t *testing.T, mode testMode) {
 
 // TestClientWriteShutdown tests that if the client shuts down the write
 // side of their TCP connection, the server doesn't send a 400 Bad Request.
-func TestClientWriteShutdown(t *testing.T) { runSynctest(t, testClientWriteShutdown, http3SkippedMode) }
+func TestClientWriteShutdown(t *testing.T) {
+	runSynctest(t, testClientWriteShutdown, testSkipMode{http3Mode})
+}
 func testClientWriteShutdown(t *testing.T, mode testMode) {
 	if runtime.GOOS == "plan9" {
 		t.Skip("skipping test; see https://golang.org/issue/17906")
@@ -5968,63 +5986,64 @@ func get(t *testing.T, c *Client, url string) string {
 // Tests that calls to Server.SetKeepAlivesEnabled(false) closes any
 // currently-open connections.
 func TestServerSetKeepAlivesEnabledClosesConns(t *testing.T) {
-	runSynctest(t, testServerSetKeepAlivesEnabledClosesConns, []testMode{http1Mode})
-}
-func testServerSetKeepAlivesEnabledClosesConns(t *testing.T, mode testMode) {
-	ts := newClientServerTest(t, mode, HandlerFunc(func(w ResponseWriter, r *Request) {
-		io.WriteString(w, r.RemoteAddr)
-	})).ts
+	synctest.Test(t, func(t *testing.T) {
+		st := newHTTP1ServerTest(t, nil)
 
-	c := ts.Client()
-	tr := c.Transport.(*Transport)
+		// conn1 never sends a request.
+		conn1 := st.dial()
 
-	get := func() string { return get(t, c, ts.URL) }
+		// conn2 sends a request and waits.
+		conn2 := st.dial()
+		conn2.writeMessage(joinCRLF(
+			"GET / HTTP/1.1",
+			"Host: example.tld",
+			"",
+		))
+		conn2.wantResponse("HTTP/1.1 200 OK", nil)
 
-	a1, a2 := get(), get()
-	if a1 == a2 {
-		t.Logf("made two requests from a single conn %q (as expected)", a1)
-	} else {
-		t.Errorf("server reported requests from %q and %q; expected same connection", a1, a2)
-	}
+		// conn3 is HTTP/1.0 with keepalive.
+		conn3 := st.dial()
+		conn3.writeMessage(joinCRLF(
+			"GET / HTTP/1.0",
+			"Connection: keep-alive",
+			"",
+		))
+		conn3.wantResponse("HTTP/1.0 200 OK", nil)
 
-	// The two requests should have used the same connection,
-	// and there should not have been a second connection that
-	// was created by racing dial against reuse.
-	// (The first get was completed when the second get started.)
-	if conns := tr.IdleConnStrsForTesting(); len(conns) != 1 {
-		t.Errorf("found %d idle conns (%q); want 1", len(conns), conns)
-	}
+		conn1.wantIdle()
+		conn2.wantIdle()
+		conn3.wantIdle()
+		st.ts.Config.SetKeepAlivesEnabled(false)
+		conn1.wantIdle() // new, unused conn; not closed
+		conn2.wantClosed()
+		conn3.wantClosed()
 
-	// SetKeepAlivesEnabled should discard idle conns.
-	ts.Config.SetKeepAlivesEnabled(false)
-
-	waitCondition(t, 10*time.Millisecond, func(d time.Duration) bool {
-		if conns := tr.IdleConnStrsForTesting(); len(conns) > 0 {
-			if d > 0 {
-				t.Logf("idle conns %v after SetKeepAlivesEnabled called = %q; waiting for empty", d, conns)
-			}
-			return false
-		}
-		return true
+		time.Sleep(6 * time.Second)
+		st.ts.Config.SetKeepAlivesEnabled(false)
+		conn1.wantClosed() // conn created >5s ago; closed
 	})
-
-	// If we make a third request it should use a new connection, but in general
-	// we have no way to verify that: the new connection could happen to reuse the
-	// exact same ports from the previous connection.
 }
 
-func TestServerShutdown(t *testing.T) { runNoSynctest(t, testServerShutdown, http3SkippedMode) }
+func TestServerShutdown(t *testing.T) { runNoSynctest(t, testServerShutdown) }
 func testServerShutdown(t *testing.T, mode testMode) {
 	var cst *clientServerTest
 
 	var once sync.Once
+	var connStatesMu sync.Mutex
+	connStates := map[net.Conn]ConnState{}
 	statesRes := make(chan map[ConnState]int, 1)
 	shutdownRes := make(chan error, 1)
 	gotOnShutdown := make(chan struct{})
 	handler := HandlerFunc(func(w ResponseWriter, r *Request) {
 		first := false
 		once.Do(func() {
-			statesRes <- cst.ts.Config.ExportAllConnsByState()
+			states := map[ConnState]int{}
+			connStatesMu.Lock()
+			for _, st := range connStates {
+				states[st]++
+			}
+			connStatesMu.Unlock()
+			statesRes <- states
 			go func() {
 				shutdownRes <- cst.ts.Config.Shutdown(context.Background())
 			}()
@@ -6038,6 +6057,8 @@ func testServerShutdown(t *testing.T, mode testMode) {
 			<-gotOnShutdown
 			// TODO(#59038): The HTTP/2 server empirically does not always reject new
 			// requests. As a workaround, loop until we see a failure.
+			// TODO(#70914): The HTTP/3 server also has the same quirk as the
+			// HTTP/2 server.
 			for !t.Failed() {
 				res, err := cst.c.Get(cst.ts.URL)
 				if err != nil {
@@ -6045,7 +6066,7 @@ func testServerShutdown(t *testing.T, mode testMode) {
 				}
 				out, _ := io.ReadAll(res.Body)
 				res.Body.Close()
-				if mode == http2Mode {
+				if mode == http2Mode || mode == http3Mode {
 					t.Logf("%v: unexpected success (%q). Listener should be closed before OnShutdown is called.", cst.ts.URL, out)
 					t.Logf("Retrying to work around https://go.dev/issue/59038.")
 					continue
@@ -6059,6 +6080,11 @@ func testServerShutdown(t *testing.T, mode testMode) {
 
 	cst = newClientServerTest(t, mode, handler, optRealNet, func(srv *httptest.Server) {
 		srv.Config.RegisterOnShutdown(func() { close(gotOnShutdown) })
+		srv.Config.ConnState = func(c net.Conn, st ConnState) {
+			connStatesMu.Lock()
+			defer connStatesMu.Unlock()
+			connStates[c] = st
+		}
 	})
 
 	out := get(t, cst.c, cst.ts.URL) // calls t.Fail on failure
@@ -6133,9 +6159,9 @@ func TestServerCloseDeadlock(t *testing.T) {
 }
 
 // Issue 17717: tests that Server.SetKeepAlivesEnabled is respected by
-// both HTTP/1 and HTTP/2.
+// HTTP/1, HTTP/2, and HTTP/3.
 func TestServerKeepAlivesEnabled(t *testing.T) {
-	runSynctest(t, testServerKeepAlivesEnabled, http3SkippedMode)
+	runSynctest(t, testServerKeepAlivesEnabled)
 }
 func testServerKeepAlivesEnabled(t *testing.T, mode testMode) {
 	cst := newClientServerTest(t, mode, HandlerFunc(func(w ResponseWriter, r *Request) {}))
@@ -6574,7 +6600,7 @@ func TestStripPortFromHost(t *testing.T) {
 	}
 }
 
-func TestServerContexts(t *testing.T) { runSynctest(t, testServerContexts, http3SkippedMode) }
+func TestServerContexts(t *testing.T) { runSynctest(t, testServerContexts) }
 func testServerContexts(t *testing.T, mode testMode) {
 	type baseKey struct{}
 	type connKey struct{}
@@ -7197,6 +7223,33 @@ func testMaxBytesHandler(t *testing.T, mode testMode, maxSize, requestSize int64
 	if buf.Len() != int(handlerN) {
 		t.Errorf("expected echo of size %d; got %d", handlerN, buf.Len())
 	}
+}
+
+func TestServerMaxBytesHeaderRace(t *testing.T) {
+	runSynctest(t, func(t *testing.T, mode testMode) {
+		cst := newClientServerTest(t, mode, MaxBytesHandler(HandlerFunc(func(w ResponseWriter, r *Request) {
+			var wg sync.WaitGroup
+			defer wg.Wait()
+			// MaxBytesHandler will hit its set limit when reading the request
+			// body. When this happens, it will make sure that the connection
+			// is closed after this response. In doing so, it will set
+			// "Connection: close" header. This must not race with any header
+			// that are explicitly set by the handler.
+			wg.Go(func() {
+				io.ReadAll(r.Body)
+			})
+			w.Header().Set("X-Test", "1")
+			w.WriteHeader(413)
+		}), 4))
+		res, err := cst.c.Post(cst.ts.URL, "text/plain", strings.NewReader("hello"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		if res.StatusCode != 413 {
+			t.Errorf("want status 413, got %v", res.Status)
+		}
+	})
 }
 
 func TestEarlyHints(t *testing.T) {
@@ -7845,7 +7898,11 @@ func TestServerConnectionReuse(t *testing.T) {
 				t.Skip(test.skip)
 			}
 			synctest.Test(t, func(t *testing.T) {
-				st := newHTTP1ServerTest(t, test.handler)
+				var handler Handler
+				if test.handler != nil {
+					handler = test.handler
+				}
+				st := newHTTP1ServerTest(t, handler)
 				conn := st.dial()
 				conn.writeMessage(test.message...)
 				resp := conn.readResponse()
@@ -8159,8 +8216,7 @@ func TestServerRequestBodyLength(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				handler := newTestHandler(t)
-				st := newHTTP1ServerTest(t, handler.ServeHTTP)
-				defer handler.Close() // return from handlers before server shutdown
+				st := newHTTP1ServerTest(t, handler)
 				conn := st.dial()
 				conn.conn.Write([]byte(test.message))
 				if test.closeWrite {
@@ -8212,14 +8268,14 @@ func TestServerRequestBodyLength(t *testing.T) {
 func TestServerRequestBodyCloseAfterPartialRead(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		closeErr := make(chan error, 1)
-		st := newHTTP1ServerTest(t, func(w ResponseWriter, req *Request) {
+		st := newHTTP1ServerTest(t, HandlerFunc(func(w ResponseWriter, req *Request) {
 			// Read part of the body, leaving the rest for Close to drain.
 			if _, err := io.ReadFull(req.Body, make([]byte, 2)); err != nil {
 				closeErr <- fmt.Errorf("reading request body: %v", err)
 				return
 			}
 			closeErr <- req.Body.Close()
-		})
+		}))
 		conn := st.dial()
 		conn.writeMessage(
 			"POST / HTTP/1.1",
@@ -8245,8 +8301,7 @@ func TestServerRequestBodyCloseAfterPartialRead(t *testing.T) {
 func TestServerAbortsWriteOnConnReadError(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		handler := newTestHandler(t)
-		st := newHTTP1ServerTest(t, handler.ServeHTTP)
-		defer handler.Close() // return from handlers before server shutdown
+		st := newHTTP1ServerTest(t, handler)
 		conn := st.dial()
 		conn.writeMessage(
 			"GET / HTTP/1.1",
@@ -8339,7 +8394,7 @@ func testServerIdleKeepAlive(t *testing.T, wrap func(net.Listener) net.Listener)
 		srv.Close()
 		<-srvDone
 	}()
-	defer handler.Close()
+	defer handler.Cleanup()
 
 	conn := li.NewConn()
 	defer conn.Close()
@@ -8387,8 +8442,7 @@ func TestServerIdleKeepAliveNonstandardTimeoutError(t *testing.T) {
 func TestServerCONNECTSuccess(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		handler := newTestHandler(t)
-		st := newHTTP1ServerTest(t, handler.ServeHTTP)
-		defer handler.Close() // return from handlers before server shutdown
+		st := newHTTP1ServerTest(t, handler)
 		conn := st.dial()
 		conn.writeMessage(
 			"CONNECT backend.example.tld:80 HTTP/1.1",
@@ -8426,8 +8480,7 @@ func TestServerCONNECTSuccess(t *testing.T) {
 func TestServerCONNECTFailure(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		handler := newTestHandler(t)
-		st := newHTTP1ServerTest(t, handler.ServeHTTP)
-		defer handler.Close() // return from handlers before server shutdown
+		st := newHTTP1ServerTest(t, handler)
 		conn := st.dial()
 		conn.writeMessage(
 			"CONNECT backend.example.tld:80 HTTP/1.1",
@@ -8525,4 +8578,451 @@ func TestHandleRequest(t *testing.T) {
 			t.Errorf("status = %d, want 200", w.Code)
 		}
 	})
+}
+
+func TestServerHandlerManyTrailers(t *testing.T) { runSynctest(t, testServerHandlerManyTrailers) }
+func testServerHandlerManyTrailers(t *testing.T, mode testMode) {
+	const numTrailers = 100000
+	trailerKey := func(i int) string {
+		return fmt.Sprintf("A-%d", i)
+	}
+
+	cst := newClientServerTest(t, mode, HandlerFunc(func(w ResponseWriter, r *Request) {
+		var trailers strings.Builder
+		for i := range numTrailers {
+			if i > 0 {
+				trailers.WriteString(", ")
+			}
+			trailers.WriteString(trailerKey(i))
+		}
+		w.Header().Set("Trailer", trailers.String())
+		w.WriteHeader(StatusOK)
+		w.Write([]byte("body"))
+		for i := range numTrailers {
+			w.Header().Set(trailerKey(i), strconv.Itoa(i))
+		}
+	}))
+
+	res, err := cst.c.Get(cst.ts.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	// It's okay if this fails because the server refuses to deal with this nonsense.
+	io.ReadAll(res.Body)
+}
+
+func TestServerRequestQueryLimits(t *testing.T) {
+	type multipartForm struct {
+		value map[string][]string
+	}
+	for _, test := range []struct {
+		name          string
+		server        *Server
+		method        string
+		query         string
+		post          string
+		multipart     *multipartForm
+		parse         func(*testing.T, *Request) error
+		wantErr       bool
+		wantForm      url.Values
+		wantQuery     url.Values
+		wantPostForm  url.Values
+		wantMultipart *multipartForm
+	}{{
+		name: "query at server limit",
+		server: {
+			QueryLimits: {MaxValueCount: 2},
+		},
+		method: "GET",
+		query:  "a=1&b=2",
+		parse: func(t *testing.T, req *Request) error {
+			return req.ParseQuery()
+		},
+		wantErr:   false,
+		wantQuery: {"a": {"1"}, "b": {"2"}},
+	}, {
+		name: "query over server limit",
+		server: {
+			QueryLimits: {MaxValueCount: 2},
+		},
+		method: "GET",
+		query:  "a=1&b=2&c=3",
+		parse: func(t *testing.T, req *Request) error {
+			return req.ParseQuery()
+		},
+		wantErr:   true,
+		wantQuery: {},
+	}, {
+		name: "query override server limit and allow",
+		server: {
+			QueryLimits: {MaxValueCount: 2},
+		},
+		method: "GET",
+		query:  "a=1&b=2&c=3",
+		parse: func(t *testing.T, req *Request) error {
+			return req.ParseQueryWithLimits({MaxValueCount: 3})
+		},
+		wantErr:   false,
+		wantQuery: {"a": {"1"}, "b": {"2"}, "c": {"3"}},
+	}, {
+		name: "query override server limit and deny",
+		server: {
+			QueryLimits: {MaxValueCount: 2},
+		},
+		method: "GET",
+		query:  "a=1&b=2",
+		parse: func(t *testing.T, req *Request) error {
+			return req.ParseQueryWithLimits({MaxValueCount: 1})
+		},
+		wantErr:   true,
+		wantQuery: {},
+	}, {
+		name: "post at server limit",
+		server: {
+			PostFormLimits: {MaxValueCount: 2},
+		},
+		method: "POST",
+		post:   "a=1&b=2",
+		parse: func(t *testing.T, req *Request) error {
+			return req.ParsePostForm()
+		},
+		wantPostForm: {"a": {"1"}, "b": {"2"}},
+	}, {
+		name: "post over server limit",
+		server: {
+			PostFormLimits: {MaxValueCount: 2},
+		},
+		method: "POST",
+		post:   "a=1&b=2&c=3",
+		parse: func(t *testing.T, req *Request) error {
+			return req.ParsePostForm()
+		},
+		wantErr:      true,
+		wantPostForm: {},
+	}, {
+		name: "post override server limit and allow",
+		server: {
+			PostFormLimits: {MaxValueCount: 2},
+		},
+		method: "POST",
+		post:   "a=1&b=2&c=3",
+		parse: func(t *testing.T, req *Request) error {
+			return req.ParsePostFormWithLimits({MaxValueCount: 3})
+		},
+		wantPostForm: {"a": {"1"}, "b": {"2"}, "c": {"3"}},
+	}, {
+		name: "post override server limit and deny",
+		server: {
+			PostFormLimits: {MaxValueCount: 2},
+		},
+		method: "POST",
+		post:   "a=1&b=2",
+		parse: func(t *testing.T, req *Request) error {
+			return req.ParsePostFormWithLimits({MaxValueCount: 1})
+		},
+		wantErr:      true,
+		wantPostForm: {},
+	}, {
+		name: "multipart at server limit",
+		server: {
+			MultipartFormLimits: {MaxPartCount: 2},
+		},
+		method: "POST",
+		multipart: {
+			value: {
+				"a": {"1", "2"},
+			},
+		},
+		parse: func(t *testing.T, req *Request) error {
+			return req.ParseMultipartForm(32 << 20)
+		},
+		wantQuery:    {},
+		wantForm:     {"a": {"1", "2"}},
+		wantPostForm: {"a": {"1", "2"}},
+		wantMultipart: {
+			value: {
+				"a": {"1", "2"},
+			},
+		},
+	}, {
+		name: "multipart over server limit",
+		server: {
+			MultipartFormLimits: {MaxPartCount: 2},
+		},
+		method: "POST",
+		multipart: {
+			value: {
+				"a": {"1", "2", "3"},
+			},
+		},
+		parse: func(t *testing.T, req *Request) error {
+			return req.ParseMultipartForm(32 << 20)
+		},
+		wantErr:      true,
+		wantQuery:    {},
+		wantForm:     {},
+		wantPostForm: {},
+	}, {
+		name: "multipart override server limit and allow",
+		server: {
+			MultipartFormLimits: {MaxPartCount: 2},
+		},
+		method: "POST",
+		multipart: {
+			value: {
+				"a": {"1", "2", "3"},
+			},
+		},
+		parse: func(t *testing.T, req *Request) error {
+			return req.ParseMultipartFormWithLimits({MaxPartCount: 3})
+		},
+		wantQuery:    {},
+		wantForm:     {"a": {"1", "2", "3"}},
+		wantPostForm: {"a": {"1", "2", "3"}},
+		wantMultipart: {
+			value: {
+				"a": {"1", "2", "3"},
+			},
+		},
+	}, {
+		name: "multipart override server limit and deny",
+		server: {
+			MultipartFormLimits: {MaxPartCount: 2},
+		},
+		method: "POST",
+		multipart: {
+			value: {
+				"a": {"1", "2"},
+			},
+		},
+		parse: func(t *testing.T, req *Request) error {
+			return req.ParseMultipartFormWithLimits({MaxPartCount: 1})
+		},
+		wantErr:      true,
+		wantQuery:    {},
+		wantForm:     {},
+		wantPostForm: {},
+	}, {
+		name: "ParseForm applies query limit",
+		server: {
+			QueryLimits: {MaxValueCount: 2},
+		},
+		method: "POST",
+		query:  "a=1&b=2&c=3",
+		parse: func(t *testing.T, req *Request) error {
+			return req.ParseForm()
+		},
+		wantErr:      true,
+		wantQuery:    {},
+		wantForm:     {},
+		wantPostForm: {},
+	}, {
+		name: "ParseForm applies post form limit",
+		server: {
+			PostFormLimits: {MaxValueCount: 2},
+		},
+		method: "POST",
+		post:   "a=1&b=2&c=3",
+		parse: func(t *testing.T, req *Request) error {
+			return req.ParseForm()
+		},
+		wantErr:      true,
+		wantQuery:    {},
+		wantForm:     {},
+		wantPostForm: {},
+	}, {
+		name: "FormFile applies multipart limit",
+		server: {
+			MultipartFormLimits: {MaxPartCount: 2},
+		},
+		method: "POST",
+		multipart: {
+			value: {
+				"a": {"1", "2", "3"},
+			},
+		},
+		parse: func(t *testing.T, req *Request) error {
+			// This form doesn't actually include any files,
+			// but really all we're testing is that it's rejected.
+			// wantMultipart being nil does that well enough.
+			_, _, err := req.FormFile("f")
+			return err
+		},
+		wantErr:      true,
+		wantQuery:    {},
+		wantForm:     {},
+		wantPostForm: {},
+	}, {
+		name: "FormValue applies query limit",
+		server: {
+			QueryLimits: {MaxValueCount: 2},
+		},
+		method: "POST",
+		query:  "a=1&b=2&c=3",
+		parse: func(t *testing.T, req *Request) error {
+			_ = req.FormValue("a")
+			return nil
+		},
+		wantQuery:    {},
+		wantForm:     {},
+		wantPostForm: {},
+	}, {
+		name: "FormValue applies post form limit",
+		server: {
+			PostFormLimits: {MaxValueCount: 2},
+		},
+		method: "POST",
+		post:   "a=1&b=2&c=3",
+		parse: func(t *testing.T, req *Request) error {
+			_ = req.FormValue("a")
+			return nil
+		},
+		wantQuery:    {},
+		wantForm:     {},
+		wantPostForm: {},
+	}, {
+		name: "FormValue applies multipart form limit",
+		server: {
+			MultipartFormLimits: {MaxPartCount: 2},
+		},
+		method: "POST",
+		multipart: {
+			value: {
+				"a": {"1", "2", "3"},
+			},
+		},
+		parse: func(t *testing.T, req *Request) error {
+			_ = req.FormValue("a")
+			return nil
+		},
+		wantQuery:    {},
+		wantForm:     {},
+		wantPostForm: {},
+	}, {
+		name: "DisableImplicitMultipartForm with FormValue",
+		server: {
+			DisableImplicitMultipartForm: true,
+		},
+		method: "POST",
+		query:  "q=1",
+		multipart: {
+			value: {
+				"m": {"1"},
+			},
+		},
+		parse: func(t *testing.T, req *Request) error {
+			_ = req.FormValue("a")
+			return nil
+		},
+		wantQuery:    {"q": {"1"}},
+		wantForm:     {"q": {"1"}},
+		wantPostForm: {},
+	}, {
+		name: "DisableImplicitMultipartForm with PostFormValue",
+		server: {
+			DisableImplicitMultipartForm: true,
+		},
+		method: "POST",
+		query:  "q=1",
+		multipart: {
+			value: {
+				"m": {"1"},
+			},
+		},
+		parse: func(t *testing.T, req *Request) error {
+			_ = req.PostFormValue("a")
+			return nil
+		},
+		wantQuery:    {"q": {"1"}},
+		wantForm:     {"q": {"1"}},
+		wantPostForm: {},
+	}, {
+		name: "DisableImplicitMultipartForm with FormFile",
+		server: {
+			DisableImplicitMultipartForm: true,
+		},
+		method: "POST",
+		query:  "q=1",
+		multipart: {
+			value: {
+				"m": {"1"},
+			},
+		},
+		parse: func(t *testing.T, req *Request) error {
+			_, _, _ = req.FormFile("a")
+			return nil
+		},
+		wantQuery:    {"q": {"1"}},
+		wantForm:     {"q": {"1"}, "m": {"1"}},
+		wantPostForm: {"m": {"1"}},
+		wantMultipart: {
+			value: {
+				"m": {"1"},
+			},
+		},
+	}} {
+		t.Run(test.name, func(t *testing.T) {
+			req, _ := NewRequest(test.method, "http://test.tld/", nil)
+			req.URL.RawQuery = test.query
+			if test.post != "" {
+				req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+				req.Body = io.NopCloser(strings.NewReader(test.post))
+			}
+			if test.multipart != nil {
+				if req.Body != nil {
+					t.Fatalf("set only one of post and multipart")
+				}
+				buf := &bytes.Buffer{}
+				w := multipart.NewWriter(buf)
+				w.SetBoundary("multipartboundary")
+				req.Header.Set("Content-Type", w.FormDataContentType())
+				for k, vs := range test.multipart.value {
+					for _, v := range vs {
+						pw, err := w.CreateFormField(k)
+						if err != nil {
+							t.Fatal(err)
+						}
+						if _, err := pw.Write([]byte(v)); err != nil {
+							t.Fatal(err)
+						}
+					}
+				}
+				if err := w.Close(); err != nil {
+					t.Fatal(err)
+				}
+				req.Body = io.NopCloser(buf)
+			}
+
+			// Associate request with server.
+			if test.server != nil {
+				test.server.Handler = HandlerFunc(func(ResponseWriter, *Request) {})
+				test.server.HandleRequest(nil, req)
+			}
+
+			err := test.parse(t, req)
+			if (err != nil) != test.wantErr {
+				t.Errorf("parsing: %v, want error:%v", err, test.wantErr)
+			}
+
+			if got, want := req.Form, test.wantForm; !reflect.DeepEqual(got, want) {
+				t.Errorf("req.Form:\ngot:  %q\nwant: %q", got, want)
+			}
+			if got, want := req.Query, test.wantQuery; !reflect.DeepEqual(got, want) {
+				t.Errorf("req.Query:\ngot:  %q\nwant: %q", got, want)
+			}
+			if got, want := req.PostForm, test.wantPostForm; !reflect.DeepEqual(got, want) {
+				t.Errorf("req.PostForm:\ngot:  %q\nwant: %q", got, want)
+			}
+			var gotMultipart *multipartForm
+			if got := req.MultipartForm; got != nil {
+				gotMultipart = &multipartForm{
+					value: got.Value,
+				}
+			}
+			if got, want := gotMultipart, test.wantMultipart; !reflect.DeepEqual(got, want) {
+				t.Errorf("req.MultipartForm:\ngot:  %q\nwant: %q", got, want)
+			}
+		})
+	}
 }

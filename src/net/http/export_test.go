@@ -28,6 +28,7 @@ var (
 	ExportErrRequestCanceled          = errRequestCanceled
 	ExportErrRequestCanceledConn      = errRequestCanceledConn
 	ExportErrServerClosedIdle         = errServerClosedIdle
+	ExportErrMissingFormBody          = errMissingFormBody
 	ExportServeFile                   = serveFile
 	ExportScanETag                    = scanETag
 	Export_shouldCopyHeaderOnRedirect = shouldCopyHeaderOnRedirect
@@ -60,6 +61,8 @@ func init() {
 	}
 }
 
+const OmitHTTP2Server = omitHTTP2Server
+
 func CondSkipHTTP2(t testing.TB) {
 	if omitHTTP2Server || omitHTTP2Client {
 		t.Skip("skipping HTTP/2 test when HTTP/2 server or client is omitted by build tag")
@@ -74,15 +77,6 @@ var (
 func SetReadLoopBeforeNextReadHook(f func()) {
 	unnilTestHook(&f)
 	testHookReadLoopBeforeNextRead = f
-}
-
-// SetPendingDialHooks sets the hooks that run before and after handling
-// pending dials.
-func SetPendingDialHooks(t *testing.T, before, after func()) {
-	t.Cleanup(func() {
-		testHookPrePendingDial, testHookPostPendingDial = nil, nil
-	})
-	testHookPrePendingDial, testHookPostPendingDial = before, after
 }
 
 func SetTestHookServerServe(fn func(*Server, net.Listener)) { testHookServerServe = fn }
@@ -105,49 +99,6 @@ func NewTestTimeoutHandler(handler Handler, ctx context.Context) Handler {
 
 func ResetCachedEnvironment() {
 	resetProxyConfig()
-}
-
-func (t *Transport) IdleConnKeysForTesting() (keys []string) {
-	for _, ent := range t.poolCopyEntries() {
-		ent.lock()
-		if len(ent.idleConns) > 0 {
-			keys = append(keys, ent.key.String())
-		}
-		ent.unlock(t)
-	}
-	slices.Sort(keys)
-	return
-}
-
-func (t *Transport) IdleConnKeyCountForTesting() int {
-	return len(t.IdleConnKeysForTesting())
-}
-
-func (t *Transport) IdleConnStrsForTesting() []string {
-	var ret []string
-	for _, ent := range t.poolCopyEntries() {
-		ent.lock()
-		for _, pconn := range ent.idleConns {
-			c := pconn.cc.NetConn()
-			if c == nil {
-				continue
-			}
-			ret = append(ret, c.LocalAddr().String()+"/"+c.RemoteAddr().String())
-		}
-		ent.unlock(t)
-	}
-	if t.h2Transport != nil {
-		ret = append(ret, t.h2Transport.IdleConnStrsForTesting()...)
-	}
-	slices.Sort(ret)
-	return ret
-}
-
-func (t *Transport) IdleConnCountForTesting(scheme, addr string) int {
-	key := connectMethodKey{"", scheme, addr, false}
-	ent := t.getLockedPoolEntry(key, false)
-	defer ent.unlock(t)
-	return len(ent.idleConns)
 }
 
 func (t *Transport) PoolEntryCountForTesting() int {
@@ -181,17 +132,6 @@ func (s *Server) ExportAllConnsIdle() bool {
 		}
 	}
 	return true
-}
-
-func (s *Server) ExportAllConnsByState() map[ConnState]int {
-	states := map[ConnState]int{}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for c := range s.activeConn {
-		st, _ := c.getState()
-		states[st] += 1
-	}
-	return states
 }
 
 func (r *Request) WithT(t *testing.T) *Request {
@@ -246,20 +186,31 @@ func (p *Protocols) SetHTTP3(ok bool) {
 	p.setHTTP3(ok)
 }
 
-type remapHTTP3Dialer struct {
+// http3DialerWithHook wraps an http3Transport to run a hook before dialing.
+// It is used by clientServerTest to remap target addresses to the test server,
+// and optionally to insert additional hooks in some tests.
+type http3DialerWithHook struct {
 	http3Transport
 	closeIdleConnectionser
-	remap func(string) string
+	hook func(addr string) (string, error)
 }
 
-func (d remapHTTP3Dialer) DialClientConn(ctx context.Context, addr string, proxy *url.URL, tlsConfig *tls.Config, hook func()) (RoundTripper, error) {
-	return d.http3Transport.DialClientConn(ctx, d.remap(addr), proxy, tlsConfig, hook)
+func (d http3DialerWithHook) DialClientConn(ctx context.Context, addr string, proxy *url.URL, tlsConfig *tls.Config, stateHook func() error) (RoundTripper, error) {
+	addr, err := d.hook(addr)
+	if err != nil {
+		return nil, err
+	}
+	return d.http3Transport.DialClientConn(ctx, addr, proxy, tlsConfig, stateHook)
 }
 
-func (t *Transport) SetHTTP3DialAddrForTesting(remap func(string) string) {
-	t.h3Transport = remapHTTP3Dialer{
+func (t *Transport) HTTP3Transport() http3Transport {
+	return t.h3Transport
+}
+
+func (t *Transport) AddHTTP3TestDialHook(hook func(addr string) (string, error)) {
+	t.h3Transport = http3DialerWithHook{
 		http3Transport:         t.h3Transport,
 		closeIdleConnectionser: t.h3Transport.(closeIdleConnectionser),
-		remap:                  remap,
+		hook:                   hook,
 	}
 }

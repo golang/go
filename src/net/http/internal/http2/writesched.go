@@ -35,6 +35,9 @@ type WriteScheduler interface {
 	// order they are Push'd, except RST_STREAM frames. No frames should be
 	// discarded except by CloseStream.
 	Pop() (wr FrameWriteRequest, ok bool)
+
+	// Unblock marks streamID (or all streams if 0) as eligible to write again.
+	Unblock(streamID uint32)
 }
 
 // OpenStreamOptions specifies extra options for WriteScheduler.OpenStream.

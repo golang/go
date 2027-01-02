@@ -89,5 +89,5 @@ func SetCrashOutput(f *os.File, opts CrashOptions) error {
 	return nil
 }
 
-//go:linkname runtime_setCrashFD runtime.setCrashFD
+//go:linknamestd runtime_setCrashFD runtime.setCrashFD
 func runtime_setCrashFD(uintptr) uintptr

@@ -171,7 +171,7 @@ func TestDontSelectECDSAWithRSAKey(t *testing.T) {
 		random:             make([]byte, 32),
 		cipherSuites:       []uint16{TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384},
 		compressionMethods: []uint8{compressionNone},
-		supportedCurves:    []CurveID{CurveP256},
+		supportedCurves:    []CurveID{CurveP384, CurveP256},
 		supportedPoints:    []uint8{pointFormatUncompressed},
 	}
 	serverConfig := testConfigServer()
@@ -196,7 +196,7 @@ func TestDontSelectRSAWithECDSAKey(t *testing.T) {
 		random:             make([]byte, 32),
 		cipherSuites:       []uint16{TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256},
 		compressionMethods: []uint8{compressionNone},
-		supportedCurves:    []CurveID{CurveP256},
+		supportedCurves:    []CurveID{CurveP384, CurveP256},
 		supportedPoints:    []uint8{pointFormatUncompressed},
 	}
 	serverConfig := testConfigServer()
@@ -219,7 +219,7 @@ func TestRenegotiationExtension(t *testing.T) {
 		random:                       make([]byte, 32),
 		secureRenegotiationSupported: true,
 		cipherSuites:                 []uint16{TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256},
-		supportedCurves:              []CurveID{CurveP256},
+		supportedCurves:              []CurveID{CurveP384},
 		supportedPoints:              []uint8{pointFormatUncompressed},
 	}
 
@@ -330,9 +330,9 @@ func TestTLSPointFormats(t *testing.T) {
 		supportedPoints     []uint8
 		wantSupportedPoints bool
 	}{
-		{"ECC", []uint16{TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256}, []CurveID{CurveP256}, []uint8{pointFormatUncompressed}, true},
-		{"ECC without ec_point_format", []uint16{TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256}, []CurveID{CurveP256}, nil, false},
-		{"ECC with extra values", []uint16{TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256}, []CurveID{CurveP256}, []uint8{13, 37, pointFormatUncompressed, 42}, true},
+		{"ECC", []uint16{TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256}, []CurveID{CurveP384}, []uint8{pointFormatUncompressed}, true},
+		{"ECC without ec_point_format", []uint16{TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256}, []CurveID{CurveP384}, nil, false},
+		{"ECC with extra values", []uint16{TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256}, []CurveID{CurveP384}, []uint8{13, 37, pointFormatUncompressed, 42}, true},
 		{"RSA", []uint16{TLS_RSA_WITH_AES_256_GCM_SHA384}, nil, nil, false},
 		{"RSA with ec_point_format", []uint16{TLS_RSA_WITH_AES_256_GCM_SHA384}, nil, []uint8{pointFormatUncompressed}, false},
 	}
@@ -1156,15 +1156,15 @@ func TestHandshakeServerGetCertificateExtensions(t *testing.T) {
 	testVersions := []uint16{VersionTLS12, VersionTLS13}
 	for _, vers := range testVersions {
 		t.Run(fmt.Sprintf("TLS version %04x", vers), func(t *testing.T) {
-			pk, _ := ecdh.P256().GenerateKey(rand.Reader)
+			pk, _ := ecdh.P384().GenerateKey(rand.Reader)
 			clientHello := &clientHelloMsg{
 				vers:                         vers,
 				random:                       make([]byte, 32),
 				cipherSuites:                 []uint16{TLS_AES_128_GCM_SHA256},
 				compressionMethods:           []uint8{compressionNone},
 				serverName:                   "test",
-				keyShares:                    []keyShare{{group: CurveP256, data: pk.PublicKey().Bytes()}},
-				supportedCurves:              []CurveID{CurveP256},
+				keyShares:                    []keyShare{{group: CurveP384, data: pk.PublicKey().Bytes()}},
+				supportedCurves:              []CurveID{CurveP384},
 				supportedSignatureAlgorithms: []SignatureScheme{ECDSAWithP256AndSHA256},
 			}
 
@@ -2041,7 +2041,7 @@ func TestAESCipherReorderingTLS13(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			hasAESGCMHardwareSupport = tc.serverHasAESGCM
-			pk, _ := ecdh.X25519().GenerateKey(rand.Reader)
+			pk, _ := ecdh.P384().GenerateKey(rand.Reader)
 			hs := &serverHandshakeStateTLS13{
 				c: &Conn{
 					config: &Config{},
@@ -2051,8 +2051,8 @@ func TestAESCipherReorderingTLS13(t *testing.T) {
 					cipherSuites:       tc.clientCiphers,
 					supportedVersions:  []uint16{VersionTLS13},
 					compressionMethods: []uint8{compressionNone},
-					keyShares:          []keyShare{{group: X25519, data: pk.PublicKey().Bytes()}},
-					supportedCurves:    []CurveID{X25519},
+					keyShares:          []keyShare{{group: CurveP384, data: pk.PublicKey().Bytes()}},
+					supportedCurves:    []CurveID{CurveP384},
 				},
 			}
 
@@ -2508,4 +2508,115 @@ func testHandshakeChangeRootCAsResumption(t *testing.T, version uint16) {
 
 	testResume(t, serverConfig, clientConfig, false)
 	testResume(t, serverConfig, clientConfig, true)
+}
+
+// TestHandshakeCrossSignedRootResumption tests that session resumption is
+// rejected when the original root is replaced by a root that cross-signed it.
+// See go.dev/issue/81287.
+func TestHandshakeCrossSignedRootResumption(t *testing.T) {
+	t.Run("TLS1.2", func(t *testing.T) {
+		testHandshakeCrossSignedRootResumption(t, VersionTLS12)
+	})
+	t.Run("TLS1.3", func(t *testing.T) {
+		testHandshakeCrossSignedRootResumption(t, VersionTLS13)
+	})
+}
+
+func testHandshakeCrossSignedRootResumption(t *testing.T, version uint16) {
+	now := time.Now()
+
+	// newRoot: self-signed root CA that cross-signs oldRoot.
+	newRootTmpl := &x509.Certificate{
+		Subject:               pkix.Name{CommonName: "New Root"},
+		NotBefore:             now.Add(-time.Hour * 24),
+		NotAfter:              now.Add(time.Hour * 24),
+		IsCA:                  true,
+		BasicConstraintsValid: true,
+	}
+	newRootDER, err := x509.CreateCertificate(rand.Reader, newRootTmpl, newRootTmpl, &testECDSAP521Key.PublicKey, testECDSAP521Key)
+	if err != nil {
+		t.Fatalf("CreateCertificate: %v", err)
+	}
+	newRoot, err := x509.ParseCertificate(newRootDER)
+	if err != nil {
+		t.Fatalf("ParseCertificate: %v", err)
+	}
+
+	// oldRoot: cross-signed by newRoot (oldRoot issued by newRoot).
+	oldRootTmpl := &x509.Certificate{
+		Subject:               pkix.Name{CommonName: "Old Root"},
+		NotBefore:             now.Add(-time.Hour * 24),
+		NotAfter:              now.Add(time.Hour * 24),
+		IsCA:                  true,
+		BasicConstraintsValid: true,
+	}
+	oldRootDER, err := x509.CreateCertificate(rand.Reader, oldRootTmpl, newRoot, &testRSA2048Key.PublicKey, testECDSAP521Key)
+	if err != nil {
+		t.Fatalf("CreateCertificate: %v", err)
+	}
+	oldRoot, err := x509.ParseCertificate(oldRootDER)
+	if err != nil {
+		t.Fatalf("ParseCertificate: %v", err)
+	}
+
+	// Leaf: issued by oldRoot.
+	leafTmpl := &x509.Certificate{
+		Subject:   pkix.Name{},
+		DNSNames:  []string{"example.com"},
+		NotBefore: now.Add(-time.Hour * 24),
+		NotAfter:  now.Add(time.Hour * 24),
+		KeyUsage:  x509.KeyUsageDigitalSignature,
+	}
+	leafDER, err := x509.CreateCertificate(rand.Reader, leafTmpl, oldRoot, &testECDSAP256Key.PublicKey, testRSA2048Key)
+	if err != nil {
+		t.Fatalf("CreateCertificate: %v", err)
+	}
+
+	// Server config: serve [leaf, oldRoot].
+	serverConfig := testConfigServer()
+	serverConfig.MaxVersion = version
+	serverConfig.Certificates = []Certificate{{
+		Certificate: [][]byte{leafDER, oldRootDER},
+		PrivateKey:  testECDSAP256Key,
+	}}
+	serverConfig.Time = func() time.Time {
+		return now
+	}
+
+	// Client config: initially trusts oldRoot.
+	clientConfig := testConfigClient()
+	clientConfig.MaxVersion = version
+	clientConfig.ClientSessionCache = NewLRUClientSessionCache(32)
+	clientConfig.RootCAs = x509.NewCertPool()
+	clientConfig.RootCAs.AddCert(oldRoot)
+	clientConfig.Time = func() time.Time {
+		return now
+	}
+	clientConfig.ServerName = "example.com"
+
+	testResume := func(t *testing.T, sc, cc *Config, expectResume bool) {
+		t.Helper()
+		ss, cs, err := testHandshake(t, cc, sc)
+		if err != nil {
+			t.Fatalf("handshake: %v", err)
+		}
+		if cs.DidResume != expectResume {
+			t.Fatalf("client DidResume = %v; want %v", cs.DidResume, expectResume)
+		}
+		if ss.DidResume != expectResume {
+			t.Fatalf("server DidResume = %v; want %v", ss.DidResume, expectResume)
+		}
+	}
+
+	// Initial connection and successful resumption with oldRoot trusted.
+	testResume(t, serverConfig, clientConfig, false)
+	testResume(t, serverConfig, clientConfig, true)
+
+	// Replace oldRoot with newRoot in the client trust store.
+	clientConfig = clientConfig.Clone()
+	clientConfig.RootCAs = x509.NewCertPool()
+	clientConfig.RootCAs.AddCert(newRoot)
+
+	// Resumption must fail even though oldRoot is cross-signed by newRoot.
+	testResume(t, serverConfig, clientConfig, false)
 }

@@ -11,24 +11,24 @@ import (
 	"unsafe"
 )
 
-//go:linkname secret_count runtime/secret.count
+//go:linknamestd secret_count runtime/secret.count
 func secret_count() int32 {
 	return getg().secret
 }
 
-//go:linkname secret_inc runtime/secret.inc
+//go:linknamestd secret_inc runtime/secret.inc
 func secret_inc() {
 	gp := getg()
 	gp.secret++
 }
 
-//go:linkname secret_dec runtime/secret.dec
+//go:linknamestd secret_dec runtime/secret.dec
 func secret_dec() {
 	gp := getg()
 	gp.secret--
 }
 
-//go:linkname secret_eraseSecrets runtime/secret.eraseSecrets
+//go:linknamestd secret_eraseSecrets runtime/secret.eraseSecrets
 func secret_eraseSecrets() {
 	// zero all the stack memory that might be dirtied with
 	// secrets. We do this from the systemstack so that we
@@ -78,7 +78,7 @@ func addSecret(p unsafe.Pointer, size uintptr) {
 // be copied and/or exit before the result is used, at which
 // point it may no longer be valid.
 //
-//go:linkname secret_getStack runtime/secret.getStack
+//go:linknamestd secret_getStack runtime/secret.getStack
 func secret_getStack() (uintptr, uintptr) {
 	gp := getg()
 	return gp.stack.lo, gp.stack.hi
@@ -114,7 +114,7 @@ func eraseSecretsSignalStk() {
 // return a slice of all Ms signal stacks
 // For testing only.
 //
-//go:linkname secret_appendSignalStacks runtime/secret.appendSignalStacks
+//go:linknamestd secret_appendSignalStacks runtime/secret.appendSignalStacks
 func secret_appendSignalStacks(sigstacks []stack) []stack {
 	// This is probably overkill, but it's what
 	// doAllThreadsSyscall does

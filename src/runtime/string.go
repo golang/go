@@ -392,7 +392,7 @@ func gostring(p *byte) string {
 
 // internal_syscall_gostring is a version of gostring for internal/syscall/unix.
 //
-//go:linkname internal_syscall_gostring internal/syscall/unix.gostring
+//go:linknamestd internal_syscall_gostring internal/syscall/unix.gostring
 func internal_syscall_gostring(p *byte) string {
 	return gostring(p)
 }

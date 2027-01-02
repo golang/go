@@ -9,7 +9,7 @@ import (
 	_ "unsafe"
 )
 
-//go:linkname dit_setEnabled crypto/subtle.setDITEnabled
+//go:linknamestd dit_setEnabled crypto/subtle.setDITEnabled
 func dit_setEnabled() bool {
 	g := getg()
 	g.ditWanted = true
@@ -17,7 +17,7 @@ func dit_setEnabled() bool {
 	return sys.EnableDIT()
 }
 
-//go:linkname dit_setDisabled crypto/subtle.setDITDisabled
+//go:linknamestd dit_setDisabled crypto/subtle.setDITDisabled
 func dit_setDisabled() {
 	g := getg()
 	g.ditWanted = false

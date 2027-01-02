@@ -8,6 +8,7 @@ package jsontext
 
 import (
 	"bytes"
+	"cmp"
 	"errors"
 	"fmt"
 	"io"
@@ -1140,6 +1141,33 @@ func TestResumableDecoder(t *testing.T) {
 				t.Fatalf("Decoder.ReadValue = %s, want %s", got, want)
 			}
 		})
+	}
+}
+
+// TestTruncatedRuneDecoder verifies that an invalid character is reported
+// the same regardless of whether the io.Reader splits it across reads.
+func TestTruncatedRuneDecoder(t *testing.T) {
+	for _, in := range []string{
+		"😂", "n😂", "-😂", "0.😂", "{😂", `{"k"😂`, `{"k":0😂`, "[0😂", "[0,😂", "\xf0\x9f",
+	} {
+		for _, read := range []func(*Decoder) error{
+			func(d *Decoder) error { _, err := d.ReadToken(); return err },
+			func(d *Decoder) error { _, err := d.ReadValue(); return err },
+			func(d *Decoder) error { _, err := d.ReadValue(); return cmp.Or(err, d.s.CheckEOF()) },
+		} {
+			readAll := func(r io.Reader) error {
+				for d := NewDecoder(r); ; {
+					if err := read(d); err != nil {
+						return err
+					}
+				}
+			}
+			got := readAll(iotest.OneByteReader(strings.NewReader(in)))
+			want := readAll(strings.NewReader(in))
+			if !equalError(got, want) {
+				t.Errorf("%q: error mismatch:\n\tgot  %v\n\twant %v", in, got, want)
+			}
+		}
 	}
 }
 

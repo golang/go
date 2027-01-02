@@ -169,6 +169,13 @@ func initIntrinsics(cfg *intrinsicBuildConfig) {
 		},
 		sys.ARM64, sys.Loong64, sys.MIPS, sys.MIPS64, sys.PPC64, sys.RISCV64)
 
+	addF("runtime", "vzeroupper",
+		func(s *state, n *ir.CallExpr, args []*ssa.Value) *ssa.Value {
+			s.vars[memVar] = s.newValue1(ssaop.OpAMD64VZEROUPPER, types.TypeMem, s.mem())
+			return nil
+		},
+		sys.AMD64)
+
 	/******** internal/runtime/sys ********/
 	add("internal/runtime/sys", "GetCallerPC",
 		func(s *state, n *ir.CallExpr, args []*ssa.Value) *ssa.Value {
@@ -665,7 +672,7 @@ func initIntrinsics(cfg *intrinsicBuildConfig) {
 			s.vars[memVar] = p1
 			return p0
 		},
-		sys.AMD64, sys.Loong64, sys.RISCV64)
+		sys.AMD64, sys.Loong64, sys.MIPS64, sys.RISCV64)
 	addF("internal/runtime/atomic", "And32",
 		func(s *state, n *ir.CallExpr, args []*ssa.Value) *ssa.Value {
 			v := s.newValue3(ssaop.OpAtomicAnd32value, types.NewTuple(types.Types[types.TUINT32], types.TypeMem), args[0], args[1], s.mem())
@@ -673,7 +680,7 @@ func initIntrinsics(cfg *intrinsicBuildConfig) {
 			s.vars[memVar] = p1
 			return p0
 		},
-		sys.AMD64, sys.Loong64, sys.RISCV64)
+		sys.AMD64, sys.Loong64, sys.MIPS64, sys.RISCV64)
 	addF("internal/runtime/atomic", "Or64",
 		func(s *state, n *ir.CallExpr, args []*ssa.Value) *ssa.Value {
 			v := s.newValue3(ssaop.OpAtomicOr64value, types.NewTuple(types.Types[types.TUINT64], types.TypeMem), args[0], args[1], s.mem())
@@ -681,7 +688,7 @@ func initIntrinsics(cfg *intrinsicBuildConfig) {
 			s.vars[memVar] = p1
 			return p0
 		},
-		sys.AMD64, sys.Loong64, sys.RISCV64)
+		sys.AMD64, sys.Loong64, sys.MIPS64, sys.RISCV64)
 	addF("internal/runtime/atomic", "Or32",
 		func(s *state, n *ir.CallExpr, args []*ssa.Value) *ssa.Value {
 			v := s.newValue3(ssaop.OpAtomicOr32value, types.NewTuple(types.Types[types.TUINT32], types.TypeMem), args[0], args[1], s.mem())
@@ -689,7 +696,7 @@ func initIntrinsics(cfg *intrinsicBuildConfig) {
 			s.vars[memVar] = p1
 			return p0
 		},
-		sys.AMD64, sys.Loong64, sys.RISCV64)
+		sys.AMD64, sys.Loong64, sys.MIPS64, sys.RISCV64)
 
 	// Aliases for atomic load operations
 	alias("internal/runtime/atomic", "Loadint32", "internal/runtime/atomic", "Load", all...)
@@ -1067,7 +1074,7 @@ func initIntrinsics(cfg *intrinsicBuildConfig) {
 		// On Power10, 16-bit rotate is not available so use BRH instruction
 		addF("math/bits", "ReverseBytes16",
 			func(s *state, n *ir.CallExpr, args []*ssa.Value) *ssa.Value {
-				return s.newValue1(ssaop.OpBswap16, types.Types[types.TUINT], args[0])
+				return s.newValue1(ssaop.OpBswap16, types.Types[types.TUINT16], args[0])
 			},
 			sys.PPC64)
 	}
@@ -1712,7 +1719,7 @@ func initIntrinsics(cfg *intrinsicBuildConfig) {
 	/******** crypto/internal/constanttime ********/
 	// We implement a superset of the Select promise:
 	// Select returns x if v != 0 and y if v == 0.
-	hasCMOV := []*sys.Arch{sys.ArchAMD64, sys.ArchARM64, sys.ArchLoong64, sys.ArchPPC64, sys.ArchPPC64LE, sys.ArchWasm}
+	hasCMOV := []*sys.Arch{sys.ArchAMD64, sys.ArchARM64, sys.ArchLoong64, sys.ArchPPC64, sys.ArchPPC64LE, sys.ArchWasm, sys.ArchWasm32}
 	if cfg.goriscv64 >= 23 {
 		hasCMOV = append(hasCMOV, sys.ArchRISCV64)
 	}
@@ -1742,11 +1749,95 @@ func initIntrinsics(cfg *intrinsicBuildConfig) {
 		},
 		all...)
 
-	if buildcfg.Experiment.SIMD {
-		// Only enable intrinsics, if SIMD experiment.
+	if buildcfg.Experiment.SIMDStable {
+		// Fixed-width SIMD intrinsics.
 		simdAMD64Intrinsics(addF)
 		simdARM64Intrinsics(addF)
 		initWasmSIMD()
+
+		for _, typ := range []string{
+			"Int8x16", "Int16x8", "Int32x4", "Int64x2",
+			"Uint8x16", "Uint16x8", "Uint32x4", "Uint64x2",
+			"Int8x32", "Int16x16", "Int32x8", "Int64x4",
+			"Uint8x32", "Uint16x16", "Uint32x8", "Uint64x4",
+		} {
+			addF(simdPackage, typ+".IsZero", opLen1(ssaop.OpIsZeroVec, types.Types[types.TBOOL]), sys.AMD64)
+		}
+		for _, t := range []struct {
+			name string
+			op   ssaop.Op
+			typ  *types.Type
+		}{
+			{"Float32x4", ssaop.OpIsNaNFloat32x4, types.TypeVec128},
+			{"Float32x8", ssaop.OpIsNaNFloat32x8, types.TypeVec256},
+			{"Float32x16", ssaop.OpIsNaNFloat32x16, types.TypeVec512},
+			{"Float64x2", ssaop.OpIsNaNFloat64x2, types.TypeVec128},
+			{"Float64x4", ssaop.OpIsNaNFloat64x4, types.TypeVec256},
+			{"Float64x8", ssaop.OpIsNaNFloat64x8, types.TypeVec512},
+		} {
+			addF(simdPackage, t.name+".IsNaN", opLen1(t.op, t.typ), sys.AMD64)
+		}
+
+		// sfp4 is intrinsic-if-constant, but otherwise it's complicated enough to just implement in Go.
+		sfp4 := func(method string, hwop ssaop.Op, vectype *types.Type) {
+			addF(simdPackage, method,
+				func(s *state, n *ir.CallExpr, args []*ssa.Value) *ssa.Value {
+					x, a, b, c, d, y := args[0], args[1], args[2], args[3], args[4], args[5]
+					if a.Op == ssaop.OpConst8 && b.Op == ssaop.OpConst8 && c.Op == ssaop.OpConst8 && d.Op == ssaop.OpConst8 {
+						z := select4FromPair(x, a, b, c, d, y, s, hwop, vectype)
+						if z != nil {
+							return z
+						}
+					}
+					return s.callResult(n, callNormal)
+				},
+				sys.AMD64)
+		}
+
+		sfp4("Int32x4.concatPermuteScalars", ssaop.OpconcatSelectedConstantInt32x4, types.TypeVec128)
+		sfp4("Uint32x4.concatPermuteScalars", ssaop.OpconcatSelectedConstantUint32x4, types.TypeVec128)
+		sfp4("Float32x4.concatPermuteScalars", ssaop.OpconcatSelectedConstantFloat32x4, types.TypeVec128)
+
+		sfp4("Int32x8.concatPermuteScalarsGrouped", ssaop.OpconcatSelectedConstantGroupedInt32x8, types.TypeVec256)
+		sfp4("Uint32x8.concatPermuteScalarsGrouped", ssaop.OpconcatSelectedConstantGroupedUint32x8, types.TypeVec256)
+		sfp4("Float32x8.concatPermuteScalarsGrouped", ssaop.OpconcatSelectedConstantGroupedFloat32x8, types.TypeVec256)
+
+		sfp4("Int32x16.concatPermuteScalarsGrouped", ssaop.OpconcatSelectedConstantGroupedInt32x16, types.TypeVec512)
+		sfp4("Uint32x16.concatPermuteScalarsGrouped", ssaop.OpconcatSelectedConstantGroupedUint32x16, types.TypeVec512)
+		sfp4("Float32x16.concatPermuteScalarsGrouped", ssaop.OpconcatSelectedConstantGroupedFloat32x16, types.TypeVec512)
+
+		// sfp2 is intrinsic-if-constant, but otherwise it's complicated enough to just implement in Go.
+		sfp2 := func(method string, hwop ssaop.Op, vectype *types.Type, cscimm func(i, j uint8) int64) {
+			addF(simdPackage, method,
+				func(s *state, n *ir.CallExpr, args []*ssa.Value) *ssa.Value {
+					x, a, b, y := args[0], args[1], args[2], args[3]
+					if a.Op == ssaop.OpConst8 && b.Op == ssaop.OpConst8 {
+						z := select2FromPair(x, a, b, y, s, hwop, vectype, cscimm)
+						if z != nil {
+							return z
+						}
+					}
+					return s.callResult(n, callNormal)
+				},
+				sys.AMD64)
+		}
+
+		sfp2("Uint64x2.concatPermuteScalars", ssaop.OpconcatSelectedConstantUint64x2, types.TypeVec128, cscimm2)
+		sfp2("Int64x2.concatPermuteScalars", ssaop.OpconcatSelectedConstantInt64x2, types.TypeVec128, cscimm2)
+		sfp2("Float64x2.concatPermuteScalars", ssaop.OpconcatSelectedConstantFloat64x2, types.TypeVec128, cscimm2)
+
+		sfp2("Uint64x4.concatPermuteScalarsGrouped", ssaop.OpconcatSelectedConstantGroupedUint64x4, types.TypeVec256, cscimm2g2)
+		sfp2("Int64x4.concatPermuteScalarsGrouped", ssaop.OpconcatSelectedConstantGroupedInt64x4, types.TypeVec256, cscimm2g2)
+		sfp2("Float64x4.concatPermuteScalarsGrouped", ssaop.OpconcatSelectedConstantGroupedFloat64x4, types.TypeVec256, cscimm2g2)
+
+		sfp2("Uint64x8.concatPermuteScalarsGrouped", ssaop.OpconcatSelectedConstantGroupedUint64x8, types.TypeVec512, cscimm2g4)
+		sfp2("Int64x8.concatPermuteScalarsGrouped", ssaop.OpconcatSelectedConstantGroupedInt64x8, types.TypeVec512, cscimm2g4)
+		sfp2("Float64x8.concatPermuteScalarsGrouped", ssaop.OpconcatSelectedConstantGroupedFloat64x8, types.TypeVec512, cscimm2g4)
+	}
+
+	if buildcfg.Experiment.SIMD {
+		// Experimental SIMD intrinsics: scalable vectors (SVE) and
+		// operations that are not part of the stable API.
 		simdARM64SVEIntrinsics(addF)
 		// Hand-written SVE infra intrinsic (not generated from a type op): vl
 		// reads the runtime vector length so the package can bound-check it.
@@ -1804,6 +1895,26 @@ func initIntrinsics(cfg *intrinsicBuildConfig) {
 		} {
 			addF(simdPackage, "Broadcast"+t.name, opLen1(t.op, types.TypeVec256), sys.ARM64)
 		}
+		// The exported Elem is a Go wrapper (see types_sve.go) that checks
+		// the index against the runtime length; elem is the access itself.
+		for _, t := range []struct {
+			name string
+			op   ssaop.Op
+			elem types.Kind
+		}{
+			{"Int8s", ssaop.OpElemInt8s, types.TINT8},
+			{"Uint8s", ssaop.OpElemUint8s, types.TUINT8},
+			{"Int16s", ssaop.OpElemInt16s, types.TINT16},
+			{"Uint16s", ssaop.OpElemUint16s, types.TUINT16},
+			{"Int32s", ssaop.OpElemInt32s, types.TINT32},
+			{"Uint32s", ssaop.OpElemUint32s, types.TUINT32},
+			{"Float32s", ssaop.OpElemFloat32s, types.TFLOAT32},
+			{"Int64s", ssaop.OpElemInt64s, types.TINT64},
+			{"Uint64s", ssaop.OpElemUint64s, types.TUINT64},
+			{"Float64s", ssaop.OpElemFloat64s, types.TFLOAT64},
+		} {
+			addF(simdPackage, t.name+".elem", opLen2(t.op, types.Types[t.elem]), sys.ARM64)
+		}
 
 		addF(simdPackage, "ClearAVXUpperBits",
 			func(s *state, n *ir.CallExpr, args []*ssa.Value) *ssa.Value {
@@ -1811,86 +1922,6 @@ func initIntrinsics(cfg *intrinsicBuildConfig) {
 				return nil
 			},
 			sys.AMD64)
-
-		addF(simdPackage, "Int8x16.IsZero", opLen1(ssaop.OpIsZeroVec, types.Types[types.TBOOL]), sys.AMD64)
-		addF(simdPackage, "Int16x8.IsZero", opLen1(ssaop.OpIsZeroVec, types.Types[types.TBOOL]), sys.AMD64)
-		addF(simdPackage, "Int32x4.IsZero", opLen1(ssaop.OpIsZeroVec, types.Types[types.TBOOL]), sys.AMD64)
-		addF(simdPackage, "Int64x2.IsZero", opLen1(ssaop.OpIsZeroVec, types.Types[types.TBOOL]), sys.AMD64)
-		addF(simdPackage, "Uint8x16.IsZero", opLen1(ssaop.OpIsZeroVec, types.Types[types.TBOOL]), sys.AMD64)
-		addF(simdPackage, "Uint16x8.IsZero", opLen1(ssaop.OpIsZeroVec, types.Types[types.TBOOL]), sys.AMD64)
-		addF(simdPackage, "Uint32x4.IsZero", opLen1(ssaop.OpIsZeroVec, types.Types[types.TBOOL]), sys.AMD64)
-		addF(simdPackage, "Uint64x2.IsZero", opLen1(ssaop.OpIsZeroVec, types.Types[types.TBOOL]), sys.AMD64)
-		addF(simdPackage, "Int8x32.IsZero", opLen1(ssaop.OpIsZeroVec, types.Types[types.TBOOL]), sys.AMD64)
-		addF(simdPackage, "Int16x16.IsZero", opLen1(ssaop.OpIsZeroVec, types.Types[types.TBOOL]), sys.AMD64)
-		addF(simdPackage, "Int32x8.IsZero", opLen1(ssaop.OpIsZeroVec, types.Types[types.TBOOL]), sys.AMD64)
-		addF(simdPackage, "Int64x4.IsZero", opLen1(ssaop.OpIsZeroVec, types.Types[types.TBOOL]), sys.AMD64)
-		addF(simdPackage, "Uint8x32.IsZero", opLen1(ssaop.OpIsZeroVec, types.Types[types.TBOOL]), sys.AMD64)
-		addF(simdPackage, "Uint16x16.IsZero", opLen1(ssaop.OpIsZeroVec, types.Types[types.TBOOL]), sys.AMD64)
-		addF(simdPackage, "Uint32x8.IsZero", opLen1(ssaop.OpIsZeroVec, types.Types[types.TBOOL]), sys.AMD64)
-		addF(simdPackage, "Uint64x4.IsZero", opLen1(ssaop.OpIsZeroVec, types.Types[types.TBOOL]), sys.AMD64)
-		addF(simdPackage, "Float32x4.IsNaN", opLen1(ssaop.OpIsNaNFloat32x4, types.TypeVec128), sys.AMD64)
-		addF(simdPackage, "Float32x8.IsNaN", opLen1(ssaop.OpIsNaNFloat32x8, types.TypeVec256), sys.AMD64)
-		addF(simdPackage, "Float32x16.IsNaN", opLen1(ssaop.OpIsNaNFloat32x16, types.TypeVec512), sys.AMD64)
-		addF(simdPackage, "Float64x2.IsNaN", opLen1(ssaop.OpIsNaNFloat64x2, types.TypeVec128), sys.AMD64)
-		addF(simdPackage, "Float64x4.IsNaN", opLen1(ssaop.OpIsNaNFloat64x4, types.TypeVec256), sys.AMD64)
-		addF(simdPackage, "Float64x8.IsNaN", opLen1(ssaop.OpIsNaNFloat64x8, types.TypeVec512), sys.AMD64)
-
-		// sfp4 is intrinsic-if-constant, but otherwise it's complicated enough to just implement in Go.
-		sfp4 := func(method string, hwop ssaop.Op, vectype *types.Type) {
-			addF(simdPackage, method,
-				func(s *state, n *ir.CallExpr, args []*ssa.Value) *ssa.Value {
-					x, a, b, c, d, y := args[0], args[1], args[2], args[3], args[4], args[5]
-					if a.Op == ssaop.OpConst8 && b.Op == ssaop.OpConst8 && c.Op == ssaop.OpConst8 && d.Op == ssaop.OpConst8 {
-						z := select4FromPair(x, a, b, c, d, y, s, hwop, vectype)
-						if z != nil {
-							return z
-						}
-					}
-					return s.callResult(n, callNormal)
-				},
-				sys.AMD64)
-		}
-
-		sfp4("Int32x4.ConcatPermuteScalars", ssaop.OpconcatSelectedConstantInt32x4, types.TypeVec128)
-		sfp4("Uint32x4.ConcatPermuteScalars", ssaop.OpconcatSelectedConstantUint32x4, types.TypeVec128)
-		sfp4("Float32x4.ConcatPermuteScalars", ssaop.OpconcatSelectedConstantFloat32x4, types.TypeVec128)
-
-		sfp4("Int32x8.ConcatPermuteScalarsGrouped", ssaop.OpconcatSelectedConstantGroupedInt32x8, types.TypeVec256)
-		sfp4("Uint32x8.ConcatPermuteScalarsGrouped", ssaop.OpconcatSelectedConstantGroupedUint32x8, types.TypeVec256)
-		sfp4("Float32x8.ConcatPermuteScalarsGrouped", ssaop.OpconcatSelectedConstantGroupedFloat32x8, types.TypeVec256)
-
-		sfp4("Int32x16.ConcatPermuteScalarsGrouped", ssaop.OpconcatSelectedConstantGroupedInt32x16, types.TypeVec512)
-		sfp4("Uint32x16.ConcatPermuteScalarsGrouped", ssaop.OpconcatSelectedConstantGroupedUint32x16, types.TypeVec512)
-		sfp4("Float32x16.ConcatPermuteScalarsGrouped", ssaop.OpconcatSelectedConstantGroupedFloat32x16, types.TypeVec512)
-
-		// sfp2 is intrinsic-if-constant, but otherwise it's complicated enough to just implement in Go.
-		sfp2 := func(method string, hwop ssaop.Op, vectype *types.Type, cscimm func(i, j uint8) int64) {
-			addF(simdPackage, method,
-				func(s *state, n *ir.CallExpr, args []*ssa.Value) *ssa.Value {
-					x, a, b, y := args[0], args[1], args[2], args[3]
-					if a.Op == ssaop.OpConst8 && b.Op == ssaop.OpConst8 {
-						z := select2FromPair(x, a, b, y, s, hwop, vectype, cscimm)
-						if z != nil {
-							return z
-						}
-					}
-					return s.callResult(n, callNormal)
-				},
-				sys.AMD64)
-		}
-
-		sfp2("Uint64x2.ConcatPermuteScalars", ssaop.OpconcatSelectedConstantUint64x2, types.TypeVec128, cscimm2)
-		sfp2("Int64x2.ConcatPermuteScalars", ssaop.OpconcatSelectedConstantInt64x2, types.TypeVec128, cscimm2)
-		sfp2("Float64x2.ConcatPermuteScalars", ssaop.OpconcatSelectedConstantFloat64x2, types.TypeVec128, cscimm2)
-
-		sfp2("Uint64x4.ConcatPermuteScalarsGrouped", ssaop.OpconcatSelectedConstantGroupedUint64x4, types.TypeVec256, cscimm2g2)
-		sfp2("Int64x4.ConcatPermuteScalarsGrouped", ssaop.OpconcatSelectedConstantGroupedInt64x4, types.TypeVec256, cscimm2g2)
-		sfp2("Float64x4.ConcatPermuteScalarsGrouped", ssaop.OpconcatSelectedConstantGroupedFloat64x4, types.TypeVec256, cscimm2g2)
-
-		sfp2("Uint64x8.ConcatPermuteScalarsGrouped", ssaop.OpconcatSelectedConstantGroupedUint64x8, types.TypeVec512, cscimm2g4)
-		sfp2("Int64x8.ConcatPermuteScalarsGrouped", ssaop.OpconcatSelectedConstantGroupedInt64x8, types.TypeVec512, cscimm2g4)
-		sfp2("Float64x8.ConcatPermuteScalarsGrouped", ssaop.OpconcatSelectedConstantGroupedFloat64x8, types.TypeVec512, cscimm2g4)
-
 	}
 }
 
@@ -2123,6 +2154,12 @@ func opLen4_31(op ssaop.Op, t *types.Type) func(s *state, n *ir.CallExpr, args [
 }
 
 func immJumpTable(s *state, idx *ssa.Value, intrinsicCall *ir.CallExpr, genOp func(*state, int)) *ssa.Value {
+	return immJumpTableValid(s, idx, intrinsicCall, nil, genOp, nil)
+}
+
+// immJumpTableValid emits a 256-entry jump table on idx. If valid is non-nil,
+// indices where valid(i) is false share a single block populated by genInvalid.
+func immJumpTableValid(s *state, idx *ssa.Value, intrinsicCall *ir.CallExpr, valid func(int) bool, genOp func(*state, int), genInvalid func(*state)) *ssa.Value {
 	if !idx.Type.IsKind(types.TUINT8) && !idx.Type.IsKind(types.TUINT64) {
 		panic("immJumpTable expects uint8 or uint64 value")
 	}
@@ -2133,11 +2170,12 @@ func immJumpTable(s *state, idx *ssa.Value, intrinsicCall *ir.CallExpr, genOp fu
 
 	if base.Ctxt.Retpoline {
 		// Note spectre=all implies retpoline which requires binary search instead of table switch.
-		return branchTableImm8(s, idx, intrinsicCall, genOp)
+		return branchTableN(s, idx, intrinsicCall, valid, genOp, genInvalid, 256, true)
 	}
 
 	// Make blocks we'll need.
 	bEnd := s.f.NewBlock(block.BlockPlain)
+	var bInvalid *ssa.Block
 
 	// We will exhaust 0-255, so no need to check the bounds.
 	t := types.Types[types.TUINTPTR]
@@ -2150,13 +2188,35 @@ func immJumpTable(s *state, idx *ssa.Value, intrinsicCall *ir.CallExpr, genOp fu
 	b.SetControl(idx)
 	targets := [256]*ssa.Block{}
 	for i := range 256 {
+		if valid != nil && !valid(i) {
+			if bInvalid == nil {
+				bInvalid = s.f.NewBlock(block.BlockPlain)
+			}
+			b.AddEdgeTo(bInvalid)
+			continue
+		}
 		t := s.f.NewBlock(block.BlockPlain)
 		targets[i] = t
 		b.AddEdgeTo(t)
 	}
 	s.endBlock()
 
+	if bInvalid != nil {
+		s.startBlock(bInvalid)
+		genInvalid(s)
+		if s.curBlock != nil {
+			if s.curBlock.Kind != block.BlockExit {
+				s.curBlock.AddEdgeTo(bEnd)
+			}
+			s.endBlock()
+		}
+	}
+
 	for i, t := range targets {
+		if t == nil {
+			// Invalid-index edge.
+			continue
+		}
 		s.startBlock(t)
 		genOp(s, i)
 		if t.Kind != block.BlockExit {
@@ -2170,14 +2230,10 @@ func immJumpTable(s *state, idx *ssa.Value, intrinsicCall *ir.CallExpr, genOp fu
 	return ret
 }
 
-func branchTableImm8(s *state, idx *ssa.Value, intrinsicCall *ir.CallExpr, genOp func(*state, int)) *ssa.Value {
-	return branchTableN(s, idx, intrinsicCall, genOp, 256, true)
-}
-
-func branchTableN(s *state, idx *ssa.Value, intrinsicCall *ir.CallExpr, genOp func(*state, int), immLimit uint64, preChecked bool) *ssa.Value {
+func branchTableN(s *state, idx *ssa.Value, intrinsicCall *ir.CallExpr, valid func(int) bool, genOp func(*state, int), genInvalid func(*state), immLimit uint64, preChecked bool) *ssa.Value {
 	// Make blocks we'll need.
 	bEnd := s.f.NewBlock(block.BlockPlain)
-	bPanic := s.f.NewBlock(block.BlockPlain)
+	var bInvalid *ssa.Block
 
 	jt := s.f.NewBlock(block.BlockPlain)
 
@@ -2186,19 +2242,16 @@ func branchTableN(s *state, idx *ssa.Value, intrinsicCall *ir.CallExpr, genOp fu
 
 	if !preChecked {
 		// Begin with a bounds check
+		bInvalid = s.f.NewBlock(block.BlockPlain)
 		width := s.uintptrConstant(immLimit)
 		cmp := s.newValue2(s.ssaOp(ir.OLT, t), types.Types[types.TBOOL], idx, width)
 		bb := s.endBlock()
 		bb.Kind = block.BlockIf
 		bb.SetControl(cmp)
 		bb.AddEdgeTo(jt)             // in range - use jump table
-		bb.AddEdgeTo(bPanic)         // out of range - panic
-		bb.Likely = ssa.BranchLikely // panic is unlikely
-
-		s.startBlock(bPanic)
-		s.rtcall(ir.Syms.PanicSimdImm, false, nil)
-	}
-	if s.curBlock != nil {
+		bb.AddEdgeTo(bInvalid)       // out of range - invalid
+		bb.Likely = ssa.BranchLikely // invalid index is unlikely
+	} else {
 		bb := s.endBlock()
 		bb.AddEdgeTo(jt)
 	}
@@ -2207,20 +2260,40 @@ func branchTableN(s *state, idx *ssa.Value, intrinsicCall *ir.CallExpr, genOp fu
 	jt.Kind = block.BlockPlain
 	jt.Pos = intrinsicCall.Pos()
 
-	branchTableNInner(s, idx, 0, immLimit, genOp, bEnd)
+	branchTableNInner(s, idx, 0, immLimit, valid, genOp, bEnd, &bInvalid)
+
+	if bInvalid != nil {
+		s.startBlock(bInvalid)
+		genInvalid(s)
+		if s.curBlock != nil {
+			if s.curBlock.Kind != block.BlockExit {
+				s.curBlock.AddEdgeTo(bEnd)
+			}
+			s.endBlock()
+		}
+	}
 
 	s.startBlock(bEnd)
 	ret := s.variable(intrinsicCall, intrinsicCall.Type())
 	return ret
 }
 
-func branchTableNInner(s *state, idx *ssa.Value, lowInclusive, len uint64, genOp func(*state, int), bEnd *ssa.Block) {
+func branchTableNInner(s *state, idx *ssa.Value, lowInclusive, len uint64, valid func(int) bool, genOp func(*state, int), bEnd *ssa.Block, bInvalid **ssa.Block) {
 	t := types.Types[types.TUINTPTR]
 	if len == 0 {
 		panic("empty branch table")
 	}
 	if len == 1 {
-		genOp(s, int(lowInclusive+len-1))
+		i := int(lowInclusive)
+		if valid != nil && !valid(i) {
+			if *bInvalid == nil {
+				*bInvalid = s.f.NewBlock(block.BlockPlain)
+			}
+			s.curBlock.AddEdgeTo(*bInvalid)
+			s.endBlock()
+			return
+		}
+		genOp(s, i)
 		if s.curBlock != nil { // if genOp was "panic" then curBlock is already ended and nil
 			if s.curBlock.Kind != block.BlockExit {
 				s.curBlock.AddEdgeTo(bEnd)
@@ -2240,9 +2313,9 @@ func branchTableNInner(s *state, idx *ssa.Value, lowInclusive, len uint64, genOp
 	bb.AddEdgeTo(bMatch)
 	bb.AddEdgeTo(bNext)
 	s.startBlock(bMatch)
-	branchTableNInner(s, idx, lowInclusive, len/2, genOp, bEnd)
+	branchTableNInner(s, idx, lowInclusive, len/2, valid, genOp, bEnd, bInvalid)
 	s.startBlock(bNext)
-	branchTableNInner(s, idx, lowInclusive+len/2, len-len/2, genOp, bEnd)
+	branchTableNInner(s, idx, lowInclusive+len/2, len-len/2, valid, genOp, bEnd, bInvalid)
 }
 
 // immJumpTableN emits a jump table to one of a number of indexed cases, from zero to n-1.
@@ -2254,7 +2327,9 @@ func immJumpTableN(s *state, idx *ssa.Value, intrinsicCall *ir.CallExpr, immLimi
 	}
 
 	if base.Flag.N != 0 || !Arch.LinkArch.CanJumpTable || base.Ctxt.Retpoline {
-		return branchTableN(s, idx, intrinsicCall, genOp, immLimit, false)
+		return branchTableN(s, idx, intrinsicCall, nil, genOp, func(s *state) {
+			s.rtcall(ir.Syms.PanicSimdImm, false, nil)
+		}, immLimit, false)
 	}
 
 	// Make blocks we'll need.
@@ -2362,6 +2437,22 @@ func opLen2Imm8_2I(op ssaop.Op, t *types.Type, offset int) func(s *state, n *ir.
 	}
 }
 
+// opLen2Imm8_21I is like opLen2Imm8_2I, but the receiver is the second
+// argument of op and the first argument of the method is the first.
+//
+//go:noinline
+func opLen2Imm8_21I(op ssaop.Op, t *types.Type, offset int) func(s *state, n *ir.CallExpr, args []*ssa.Value) *ssa.Value {
+	return func(s *state, n *ir.CallExpr, args []*ssa.Value) *ssa.Value {
+		if args[2].Op == ssaop.OpConst8 || args[2].Op == ssaop.OpConst64 {
+			return s.newValue2I(op, t, int64(int8(args[2].AuxInt<<int64(offset))), args[1], args[0])
+		}
+		return immJumpTable(s, args[2], n, func(sNew *state, idx int) {
+			// Encode as int8 due to requirement of AuxInt, check its comment for details.
+			s.vars[n] = sNew.newValue2I(op, t, int64(int8(idx<<offset)), args[1], args[0])
+		})
+	}
+}
+
 // Two immediates instead of just 1.  Offset is ignored, so it is a _ parameter instead.
 //
 //go:noinline
@@ -2374,15 +2465,18 @@ func opLen2Imm8_II(op ssaop.Op, t *types.Type, _ int) func(s *state, n *ir.CallE
 		four := s.constInt64(types.Types[types.TUINT8], 4)
 		shifted := s.newValue2(ssaop.OpLsh8x8, types.Types[types.TUINT8], args[2], four)
 		combined := s.newValue2(ssaop.OpAdd8, types.Types[types.TUINT8], args[1], shifted)
-		return immJumpTable(s, combined, n, func(sNew *state, idx int) {
-			// Encode as int8 due to requirement of AuxInt, check its comment for details.
-			// TODO for "zeroing" values, panic instead.
-			if idx & ^(3+3<<4) == 0 {
+		return immJumpTableValid(s, combined, n,
+			func(idx int) bool {
+				// TODO for "zeroing" values, panic instead.
+				return idx & ^(3+3<<4) == 0
+			},
+			func(sNew *state, idx int) {
+				// Encode as int8 due to requirement of AuxInt, check its comment for details.
 				s.vars[n] = sNew.newValue2I(op, t, int64(int8(idx)), args[0], args[3])
-			} else {
+			},
+			func(sNew *state) {
 				sNew.rtcall(ir.Syms.PanicSimdImm, false, nil)
-			}
-		})
+			})
 	}
 }
 
@@ -2453,6 +2547,53 @@ func opLen2Imm_2I(op ssaop.Op, t *types.Type, offset int, immMax uint64) func(s 
 	}
 }
 
+// opLen2Imm_21I is like opLen2Imm_2I, but the receiver is the second
+// argument of op and the first argument of the method is the first.
+//
+//go:noinline
+func opLen2Imm_21I(op ssaop.Op, t *types.Type, offset int, immMax uint64) func(s *state, n *ir.CallExpr, args []*ssa.Value) *ssa.Value {
+	return func(s *state, n *ir.CallExpr, args []*ssa.Value) *ssa.Value {
+		if (args[2].Op == ssaop.OpConst8 || args[2].Op == ssaop.OpConst64) && uint64(args[2].AuxInt) <= immMax {
+			return s.newValue2I(op, t, int64(int8(args[2].AuxInt<<int64(offset))), args[1], args[0])
+		}
+		return immJumpTableN(s, args[2], n, immMax+1, func(sNew *state, idx int) {
+			// Encode as int8 due to requirement of AuxInt, check its comment for details.
+			s.vars[n] = sNew.newValue2I(op, t, int64(int8(idx<<offset)), args[1], args[0])
+		})
+	}
+}
+
+// opLen2Imm_ConcatWindow implements ConcatWindow and ConcatWindowGrouped
+// (with operandOrder 21I, so args[0] is the low half x and args[1] is the
+// high half y). Indices 0..15 extract from concat(x, y), 16..31 shift in
+// zeros, 32 returns zero, and > 32 panics.
+// The hardware instruction takes indices 0..immMax directly: 31 for amd64's
+// VPALIGNR, and 15 for arm64's EXT (where 16..31 extract from concat(y, 0)
+// at index-16).
+//
+//go:noinline
+func opLen2Imm_ConcatWindow(op ssaop.Op, t *types.Type, offset int, immMax uint64) func(s *state, n *ir.CallExpr, args []*ssa.Value) *ssa.Value {
+	const limit = 32 // index limit returns zero; > limit panics
+	gen := func(s *state, idx uint64, x, y *ssa.Value) *ssa.Value {
+		switch {
+		case idx <= immMax:
+			// Encode as int8 due to requirement of AuxInt, check its comment for details.
+			return s.newValue2I(op, t, int64(int8(idx<<offset)), y, x)
+		case idx < limit:
+			return s.newValue2I(op, t, int64(int8((idx-16)<<offset)), s.newValue0(ssaop.OpZeroSIMD, t), y)
+		}
+		return s.newValue0(ssaop.OpZeroSIMD, t)
+	}
+	return func(s *state, n *ir.CallExpr, args []*ssa.Value) *ssa.Value {
+		if (args[2].Op == ssaop.OpConst8 || args[2].Op == ssaop.OpConst64) && uint64(args[2].AuxInt) <= limit {
+			return gen(s, uint64(args[2].AuxInt), args[0], args[1])
+		}
+		return immJumpTableN(s, args[2], n, limit+1, func(sNew *state, idx int) {
+			s.vars[n] = gen(sNew, uint64(idx), args[0], args[1])
+		})
+	}
+}
+
 //go:noinline
 func opLen3Imm8_2I(op ssaop.Op, t *types.Type, offset int) func(s *state, n *ir.CallExpr, args []*ssa.Value) *ssa.Value {
 	return func(s *state, n *ir.CallExpr, args []*ssa.Value) *ssa.Value {
@@ -2482,7 +2623,7 @@ func opLen4Imm8(op ssaop.Op, t *types.Type, offset int) func(s *state, n *ir.Cal
 //go:noinline
 func simdBroadcast(op ssaop.Op) func(s *state, n *ir.CallExpr, args []*ssa.Value) *ssa.Value {
 	return func(s *state, n *ir.CallExpr, args []*ssa.Value) *ssa.Value {
-		return s.newValue2(op, n.Type(), args[0], s.mem())
+		return s.newValue1(op, n.Type(), args[0])
 	}
 }
 
