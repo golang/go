@@ -411,8 +411,9 @@ func (z *Float) round(sbit uint) {
 	// m > 0 implies z.prec > 0 (checked by validate)
 
 	m := uint32(len(z.mant)) // present mantissa length in words
-	bits := m * _W           // present mantissa bits; bits > 0
-	if bits <= z.prec {
+	// A mantissa with a rounding bit may have MaxPrec+1 bits.
+	bits := uint64(m) * _W
+	if bits <= uint64(z.prec) {
 		// mantissa fits => nothing to do
 		return
 	}
@@ -431,8 +432,8 @@ func (z *Float) round(sbit uint) {
 	//   1     1        >  0.5, < 1.0
 
 	// bits > z.prec: mantissa too large => round
-	r := uint(bits - z.prec - 1) // rounding bit position; r >= 0
-	rbit := z.mant.bit(r) & 1    // rounding bit; be safe and ensure it's a single bit
+	r := uint(bits - uint64(z.prec) - 1) // rounding bit position; r >= 0
+	rbit := z.mant.bit(r) & 1            // rounding bit; be safe and ensure it's a single bit
 	// The sticky bit is only needed for rounding ToNearestEven
 	// or when the rounding bit is zero. Avoid computation otherwise.
 	if sbit == 0 && (rbit == 0 || z.mode == ToNearestEven) {
@@ -441,7 +442,7 @@ func (z *Float) round(sbit uint) {
 	sbit &= 1 // be safe and ensure it's a single bit
 
 	// cut off extra words
-	n := (z.prec + (_W - 1)) / _W // mantissa length in words for desired precision
+	n := (z.prec-1)/_W + 1 // mantissa length in words for desired precision
 	if m > n {
 		copy(z.mant, z.mant[m-n:]) // move n last words to front
 		z.mant = z.mant[:n]
