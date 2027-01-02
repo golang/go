@@ -36,6 +36,7 @@ import (
 	"cmd/internal/objabi"
 	"cmd/internal/src"
 	"cmd/internal/telemetry/counter"
+	"errors"
 	"flag"
 	"fmt"
 	"internal/buildcfg"
@@ -74,7 +75,7 @@ func Main(archInit func(*ssagen.ArchInfo)) {
 	archInit(&ssagen.Arch)
 
 	base.Ctxt = obj.Linknew(ssagen.Arch.LinkArch)
-	base.Ctxt.DiagFunc = base.Errorf
+	base.Ctxt.DiagFunc = base.Diagf
 	base.Ctxt.DiagFlush = base.FlushErrors
 	base.Ctxt.Bso = bufio.NewWriter(os.Stdout)
 
@@ -268,12 +269,14 @@ func Main(archInit func(*ssagen.ArchInfo)) {
 
 	noder.MakeWrappers(typecheck.Target) // must happen after inlining
 
+	// Must happen after inlining and MakeWrappers, see noder.DropUnusedImportedInsts.
+	noder.DropUnusedImportedInsts(typecheck.Target)
+
 	// Get variable capture right in for loops.
 	var transformed []loopvar.VarAndLoop
 	for _, fn := range typecheck.Target.Funcs {
 		transformed = append(transformed, loopvar.ForCapture(fn)...)
 	}
-	ir.CurFunc = nil
 
 	// Build init task, if needed.
 	pkginit.MakeTask()
@@ -281,6 +284,10 @@ func Main(archInit func(*ssagen.ArchInfo)) {
 	// Generate ABI wrappers. Must happen before escape analysis
 	// and doesn't benefit from dead-coding or inlining.
 	symABIs.GenABIWrappers()
+
+	// Preassign symbol indexes so that they're set when we emit export data,
+	// if it's emitted early. This depends on the results of GenABIWrappers.
+	preassignSymIdxs(symABIs)
 
 	deadlocals.Funcs(typecheck.Target.Funcs)
 
@@ -309,7 +316,8 @@ func Main(archInit func(*ssagen.ArchInfo)) {
 		ssagen.EnableNoWriteBarrierRecCheck()
 	}
 
-	ir.CurFunc = nil
+	base.Timer.Start("fe", "dumpexport")
+	dumpexport()
 
 	reflectdata.WriteBasicTypes()
 
@@ -396,7 +404,6 @@ func Main(archInit func(*ssagen.ArchInfo)) {
 	}
 
 	ssagen.CheckLargeStacks()
-	typecheck.CheckFuncStack()
 
 	if len(compilequeue) != 0 {
 		base.Fatalf("%d uncompiled functions", len(compilequeue))
@@ -415,11 +422,14 @@ func Main(archInit func(*ssagen.ArchInfo)) {
 	}
 }
 
-func writebench(filename string) error {
+func writebench(filename string) (err error) {
 	f, err := os.OpenFile(filename, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0666)
 	if err != nil {
 		return err
 	}
+	defer func() {
+		err = errors.Join(err, f.Close())
+	}()
 
 	var buf bytes.Buffer
 	fmt.Fprintln(&buf, "commit:", buildcfg.Version)
@@ -435,7 +445,7 @@ func writebench(filename string) error {
 		panic("bad writer")
 	}
 
-	return f.Close()
+	return nil
 }
 
 func makePos(b *src.PosBase, line, col uint) src.XPos {

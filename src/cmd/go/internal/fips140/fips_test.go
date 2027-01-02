@@ -5,16 +5,21 @@
 package fips140
 
 import (
+	"archive/zip"
+	"cmp"
 	"crypto/sha256"
 	"flag"
 	"fmt"
 	"internal/testenv"
+	"io"
 	"maps"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+
+	"cmd/go/internal/cfg"
 
 	"golang.org/x/mod/sumdb/dirhash"
 )
@@ -107,6 +112,79 @@ func TestSums(t *testing.T) {
 	}
 }
 
+// TestZipCompression checks that files with the same contents in different
+// snapshot zip files are compressed to the same bytes, so that git can store
+// each new zip file as a small delta against the previous ones.
+func TestZipCompression(t *testing.T) {
+	lib := filepath.Join(testenv.GOROOT(t), "lib/fips140")
+	files, err := filepath.Glob(filepath.Join(lib, "*.zip"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	type file struct {
+		name string
+		sum  [32]byte
+	}
+	type compressed struct {
+		zip string
+		sum [32]byte
+	}
+	// (trimmed path, uncompressed hash) => (zip file name, compressed hash)
+	seen := make(map[file]compressed)
+	// (zip file name A, zip file name B) => number of mismatching files
+	mismatches := make(map[[2]string]int)
+	for _, path := range files {
+		name := filepath.Base(path)
+		if name == "v1.0.1.zip" {
+			// Compressed by the Go 1.27 encoder before mkzip required Go 1.26.
+			continue
+		}
+		z, err := zip.OpenReader(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, f := range z.File {
+			rc, err := f.Open()
+			if err != nil {
+				t.Fatal(err)
+			}
+			contents, err := io.ReadAll(rc)
+			rc.Close()
+			if err != nil {
+				t.Fatal(err)
+			}
+			r, err := f.OpenRaw()
+			if err != nil {
+				t.Fatal(err)
+			}
+			raw, err := io.ReadAll(r)
+			if err != nil {
+				t.Fatal(err)
+			}
+			// golang.org/fips140@VERSION/fips140/VERSION/....
+			parts := strings.SplitN(f.Name, "/", 5)
+			k := file{parts[len(parts)-1], sha256.Sum256(contents)}
+			c := compressed{name, sha256.Sum256(raw)}
+			if prev, ok := seen[k]; ok {
+				if prev.sum != c.sum {
+					mismatches[[2]string{prev.zip, name}]++
+				}
+				continue
+			}
+			seen[k] = c
+		}
+		z.Close()
+	}
+
+	for _, pair := range slices.SortedFunc(maps.Keys(mismatches), func(a, b [2]string) int {
+		return cmp.Or(strings.Compare(a[0], b[0]), strings.Compare(a[1], b[1]))
+	}) {
+		t.Errorf("%d files with the same contents in %s and %s are compressed differently",
+			mismatches[pair], pair[0], pair[1])
+	}
+}
+
 func TestVerifyZipSum(t *testing.T) {
 	dir := t.TempDir()
 	zipfile := filepath.Join(dir, "v1.2.3.zip")
@@ -149,5 +227,42 @@ func TestVerifyZipSum(t *testing.T) {
 	// Missing sum file fails.
 	if err := verifyZipSum(zipfile, filepath.Join(dir, "does-not-exist.sum")); err == nil {
 		t.Errorf("expected error when sum file is missing")
+	}
+}
+
+func TestAliases(t *testing.T) {
+	lib := filepath.Join(testenv.GOROOT(t), "lib/fips140")
+	txts, err := filepath.Glob(filepath.Join(lib, "*.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(txts) == 0 {
+		t.Fatal("no *.txt files in GOROOT/lib/fips140")
+	}
+
+	defer func(origGOFIPS140, origVersion string, origTags []string) {
+		cfg.GOFIPS140 = origGOFIPS140
+		cfg.BuildContext.BuildTags = origTags
+		version = origVersion
+	}(cfg.GOFIPS140, version, cfg.BuildContext.BuildTags)
+
+	for _, txt := range txts {
+		alias := strings.TrimSuffix(filepath.Base(txt), ".txt")
+		data, err := os.ReadFile(txt)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := strings.TrimSpace(string(data))
+		if want == "" {
+			t.Errorf("%s is empty", txt)
+			continue
+		}
+		cfg.GOFIPS140 = alias
+		cfg.BuildContext.BuildTags = nil
+		version = ""
+		initVersion()
+		if version != want {
+			t.Errorf("initVersion(%q): version = %q, want %q", alias, version, want)
+		}
 	}
 }

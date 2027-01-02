@@ -1,0 +1,5 @@
+# CL 874324 moved _gen to ../internal/_gen. _gen had an ignored
+# directory in it, so keep ignoring that directory so people can
+# update without accidentally adding this previously-ignored
+# directory.
+./_gen/extern

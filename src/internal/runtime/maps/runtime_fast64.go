@@ -12,7 +12,7 @@ import (
 	"unsafe"
 )
 
-//go:linkname runtime_mapaccess1_fast64 runtime.mapaccess1_fast64
+//go:linknamestd runtime_mapaccess1_fast64 runtime.mapaccess1_fast64
 func runtime_mapaccess1_fast64(typ *abi.MapType, m *Map, key uint64) unsafe.Pointer {
 	p, _ := runtime_mapaccess2_fast64(typ, m, key)
 	return p
@@ -540,7 +540,7 @@ outer:
 	return slotElem
 }
 
-//go:linkname runtime_mapdelete_fast64 runtime.mapdelete_fast64
+//go:linknamestd runtime_mapdelete_fast64 runtime.mapdelete_fast64
 func runtime_mapdelete_fast64(typ *abi.MapType, m *Map, key uint64) {
 	if race.Enabled {
 		callerpc := sys.GetCallerPC()

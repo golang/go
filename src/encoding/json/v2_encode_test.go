@@ -9,6 +9,7 @@ package json
 import (
 	"bytes"
 	"encoding"
+	"errors"
 	"fmt"
 	"log"
 	"math"
@@ -471,6 +472,39 @@ func TestUnsupportedValueErrorValue(t *testing.T) {
 	}
 }
 
+// Issue 82079: UnsupportedValueError.Value should hold the value with the cycle.
+func TestUnsupportedValueErrorValueCycle(t *testing.T) {
+	tests := []struct {
+		CaseName
+		in   any
+		want reflect.Type
+	}{
+		{Name(""), pointerCycle, reflect.TypeFor[*PointerCycle]()},
+		{Name(""), pointerCycleIndirect, reflect.TypeFor[*PointerCycleIndirect]()},
+		{Name(""), mapCycle, reflect.TypeFor[map[string]any]()},
+		{Name(""), sliceCycle, reflect.TypeFor[[]any]()},
+		{Name(""), recursiveSliceCycle, reflect.TypeFor[RecursiveSlice]()},
+	}
+	for _, tt := range tests {
+		t.Run(tt.Name, func(t *testing.T) {
+			_, err := Marshal(tt.in)
+			uve, ok := err.(*UnsupportedValueError)
+			if !ok {
+				t.Fatalf("%s: Marshal error:\n\tgot:  %T\n\twant: %T", tt.Where, err, new(UnsupportedValueError))
+			}
+			if !uve.Value.IsValid() {
+				t.Fatalf("%s: UnsupportedValueError.Value is invalid", tt.Where)
+			}
+			if got := uve.Value.Type(); got != tt.want {
+				t.Fatalf("%s: UnsupportedValueError.Value.Type = %v, want %v", tt.Where, got, tt.want)
+			}
+			if got, want := uve.Str, "encountered a cycle via "+tt.want.String(); got != want {
+				t.Fatalf("%s: UnsupportedValueError.Str = %q, want %q", tt.Where, got, want)
+			}
+		})
+	}
+}
+
 // Issue 43207
 func TestMarshalTextFloatMap(t *testing.T) {
 	m := map[textfloat]string{
@@ -552,6 +586,49 @@ func TestRefValMarshal(t *testing.T) {
 	}
 	if got := string(b); got != want {
 		t.Errorf("Marshal:\n\tgot:  %s\n\twant: %s", got, want)
+	}
+}
+
+// A pointer-receiver MarshalJSON is called for a field reached through an
+// embedded pointer, even when the outer value is not addressable.
+// It is not called for a field of an unaddressable value with no pointer in between.
+func TestMarshalEmbeddedPointer(t *testing.T) {
+	type inner struct {
+		R Ref    `json:"r"`
+		A [1]Ref `json:"a"`
+	}
+	type outer struct{ *inner }
+	in := inner{R: 1, A: [1]Ref{2}}
+
+	type direct struct {
+		R Ref `json:"r"`
+	}
+	type directArr struct {
+		A [1]Ref `json:"a"`
+	}
+
+	tests := []struct {
+		name string
+		in   any
+		want string
+	}{
+		{"embedded pointer", outer{&in}, `{"r":"ref","a":["ref"]}`},
+		{"pointer to outer", &outer{&in}, `{"r":"ref","a":["ref"]}`},
+		{"unaddressable field", direct{R: 1}, `{"r":1}`},
+		{"addressable field", &direct{R: 1}, `{"r":"ref"}`},
+		{"unaddressable array", directArr{A: [1]Ref{2}}, `{"a":[2]}`},
+		{"addressable array", &directArr{A: [1]Ref{2}}, `{"a":["ref"]}`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			b, err := Marshal(tt.in)
+			if err != nil {
+				t.Fatalf("Marshal error: %v", err)
+			}
+			if got := string(b); got != tt.want {
+				t.Errorf("Marshal:\n\tgot:  %s\n\twant: %s", got, tt.want)
+			}
+		})
 	}
 }
 
@@ -832,6 +909,10 @@ func TestNilMarshal(t *testing.T) {
 		{Name(""), struct{ M encoding.TextMarshaler }{}, `{"M":null}`},
 		{Name(""), struct{ M encoding.TextMarshaler }{(*nilTextMarshaler)(nil)}, `{"M":"0zenil0"}`},
 		{Name(""), struct{ M any }{(*nilTextMarshaler)(nil)}, `{"M":null}`},
+		{Name(""), struct{ M interface{ Marshaler } }{(*nilJSONMarshaler)(nil)}, `{"M":"0zenil0"}`},
+		{Name(""), struct {
+			M interface{ encoding.TextMarshaler }
+		}{(*nilTextMarshaler)(nil)}, `{"M":"0zenil0"}`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.Name, func(t *testing.T) {
@@ -1194,6 +1275,40 @@ func TestStringKindTextMarshalerMapKey(t *testing.T) {
 	}
 }
 
+// ptrTextMarshalerString is a string kind that implements encoding.TextMarshaler
+// with a pointer receiver.
+type ptrTextMarshalerString string
+
+func (s *ptrTextMarshalerString) MarshalText() ([]byte, error) {
+	return []byte("P_" + string(*s)), nil
+}
+
+// Map keys of pointer kind are not used directly, so MarshalText is called
+// even if they point to a string kind, including when held in an interface.
+func TestPointerToStringKindTextMarshalerMapKey(t *testing.T) {
+	k1 := textMarshalerString("foo")
+	k2 := ptrTextMarshalerString("foo")
+	tests := []struct {
+		in   any
+		want string
+	}{
+		{map[*textMarshalerString]int{&k1: 1}, `{"X_foo":1}`},
+		{map[*ptrTextMarshalerString]int{&k2: 1}, `{"P_foo":1}`},
+		{map[ptrTextMarshalerString]int{"foo": 1}, `{"foo":1}`},
+		{map[encoding.TextMarshaler]int{&k1: 1}, `{"X_foo":1}`},
+		{map[encoding.TextMarshaler]int{&k2: 1}, `{"P_foo":1}`},
+	}
+	for _, tt := range tests {
+		got, err := Marshal(tt.in)
+		if err != nil {
+			t.Fatalf("Marshal(%T) error: %v", tt.in, err)
+		}
+		if string(got) != tt.want {
+			t.Errorf("Marshal(%T):\n\tgot:  %s\n\twant: %s", tt.in, got, tt.want)
+		}
+	}
+}
+
 var re = regexp.MustCompile
 
 // syntactic checks on form of marshaled floating point numbers.
@@ -1439,6 +1554,11 @@ func TestMarshalerError(t *testing.T) {
 	st := reflect.TypeOf(s)
 	const errText = "json: test error"
 
+	marshalError := func(v any) *MarshalerError {
+		_, err := Marshal(v)
+		return err.(*MarshalerError)
+	}
+
 	tests := []struct {
 		CaseName
 		err  *MarshalerError
@@ -1451,6 +1571,14 @@ func TestMarshalerError(t *testing.T) {
 		Name(""),
 		&MarshalerError{st, fmt.Errorf(errText), "TestMarshalerError"},
 		"json: error calling TestMarshalerError for type " + st.String() + ": " + errText,
+	}, {
+		Name(""),
+		marshalError(marshalJSONError("")), // non-addressable value
+		"json: error calling MarshalJSON for type " + reflect.TypeFor[marshalJSONError]().String() + ": MarshalJSON error",
+	}, {
+		Name(""),
+		marshalError(new(marshalJSONError(""))), // addressable value
+		"json: error calling MarshalJSON for type *" + reflect.TypeFor[marshalJSONError]().String() + ": MarshalJSON error",
 	}}
 
 	for _, tt := range tests {
@@ -1461,6 +1589,12 @@ func TestMarshalerError(t *testing.T) {
 			}
 		})
 	}
+}
+
+type marshalJSONError string
+
+func (marshalJSONError) MarshalJSON() ([]byte, error) {
+	return nil, errors.New("MarshalJSON error")
 }
 
 type marshaledValue string

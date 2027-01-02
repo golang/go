@@ -10,6 +10,7 @@ import (
 	"bytes"
 	"errors"
 	"io"
+	"unicode/utf8"
 
 	"encoding/json/internal/jsonflags"
 	"encoding/json/internal/jsonopts"
@@ -87,6 +88,11 @@ type decoderState struct {
 	jsonopts.Struct
 
 	StringCache *[256]string // only used when unmarshaling; identical to json.stringCache
+
+	// HasPriorErr is set after the first non-fatal error when unmarshaling.
+	// We construct only the first error (which is the one which will be returned to the user)
+	// and use a zero-allocation placeholder for subsequent errors.
+	HasPriorErr bool
 }
 
 // decodeBuffer is a buffer split into 4 segments:
@@ -134,6 +140,14 @@ func (d *Decoder) Reset(r io.Reader, opts ...Options) {
 	switch {
 	case d == nil:
 		panic("jsontext: invalid nil Decoder")
+	case r == nil:
+		// Reset with nil io.Reader is often used to avoid pinning memory
+		// when using the Decoder with a sync.Pool.
+		// A nil io.Reader is insufficient since that signals that the
+		// Decoder is operating in a purely buffered mode.
+		// Instead, use a wrapped nil interface so that method calls
+		// on Decoder eventually panic when calling the Read method.
+		r = struct{ io.Reader }{}
 	case d.s.Flags.Get(jsonflags.WithinArshalCall):
 		panic("jsontext: cannot reset Decoder passed to json.UnmarshalerFrom")
 	}
@@ -148,6 +162,7 @@ func (d *Decoder) Reset(r io.Reader, opts ...Options) {
 func (d *decoderState) reset(b []byte, r io.Reader, opts ...Options) {
 	d.state.reset()
 	d.decodeBuffer = decodeBuffer{buf: b, rd: r}
+	d.HasPriorErr = false
 	opts2 := jsonopts.Struct{} // avoid mutating d.Struct in case it is part of opts
 	opts2.Join(opts...)
 	d.Struct = opts2
@@ -174,6 +189,9 @@ var errBufferWriteAfterNext = errors.New("invalid bytes.Buffer.Write call after 
 func (d *decoderState) fetch() error {
 	if d.rd == nil {
 		return io.ErrUnexpectedEOF
+	}
+	if r, ok := d.rd.(struct{ io.Reader }); ok && r.Reader == nil {
+		panic("nil io.Reader")
 	}
 
 	// Inform objectNameStack that we are about to fetch new buffer content.
@@ -410,6 +428,27 @@ func (d *decoderState) checkDelim(delim byte, next Kind) error {
 	pos += jsonwire.ConsumeWhitespace(d.buf[pos:])
 	err := jsonwire.NewInvalidCharacterError(d.buf[pos:], where)
 	return wrapSyntacticError(d, err, pos, 0)
+}
+
+// fetchTruncatedCharacter fetches the remainder of an invalid character
+// that is truncated by the end of the buffer so that the reported error
+// does not depend on how the input happens to be buffered.
+func (d *decoderState) fetchTruncatedCharacter(err error) error {
+	if werr, ok := err.(*jsonwire.InvalidTextError); ok && werr.Truncated {
+		pos := len(d.buf) - 1 // a truncated character is always at the end
+		for pos > 0 && !utf8.RuneStart(d.buf[pos]) {
+			pos--
+		}
+		for !utf8.FullRune(d.buf[pos:]) {
+			absPos := d.baseOffset + int64(pos)
+			if d.fetch() != nil { // will mutate d.buf and invalidate pos
+				return err
+			}
+			pos = int(absPos - d.baseOffset)
+		}
+		return jsonwire.NewInvalidCharacterError(d.buf[pos:], werr.Where)
+	}
+	return err
 }
 
 // SkipValue is semantically equivalent to calling [Decoder.ReadValue] and discarding

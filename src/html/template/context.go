@@ -168,10 +168,22 @@ const (
 	// stateError is an infectious error state outside any valid
 	// HTML/CSS/JS construct.
 	stateError
-	// stateMetaContent occurs inside a HTML meta element content attribute.
-	stateMetaContent
-	// stateMetaContentURL occurs inside a "url=" tag in a HTML meta element content attribute.
-	stateMetaContentURL
+	// stateMetaRefreshStart occurs at the start of a meta refresh content
+	// attribute before any non-whitespace characters or actions have been seen.
+	stateMetaRefreshStart
+	// stateMetaRefreshTime occurs in the delay portion of a meta refresh
+	// content attribute after static digits or '.' characters.
+	stateMetaRefreshTime
+	// stateMetaRefreshDynTime occurs in the delay portion of a meta refresh
+	// content attribute after a template action.
+	stateMetaRefreshDynTime
+	// stateMetaRefreshTimeWS occurs after the delay and ASCII whitespace in a
+	// meta refresh content attribute, where a single ';' or ',' separator is
+	// still allowed.
+	stateMetaRefreshTimeWS
+	// stateMetaRefreshSep occurs after the delay and separator in a meta
+	// refresh content attribute, before static non-keyword URL content begins.
+	stateMetaRefreshSep
 	// stateDead marks unreachable code after a {{break}} or {{continue}}.
 	stateDead
 )
@@ -283,9 +295,33 @@ const (
 	elementTextarea
 	// elementTitle corresponds to the RCDATA <title> element.
 	elementTitle
-	// elementMeta corresponds to the HTML <meta> element.
+	// elementMeta corresponds to the HTML <meta> element before http-equiv
+	// or a dynamic content attribute has been seen.
 	elementMeta
+	// elementMetaDynContent corresponds to an HTML <meta> element where a
+	// content attribute containing a template action appeared before any
+	// http-equiv attribute.
+	elementMetaDynContent
+	// elementMetaRefresh corresponds to an HTML <meta> element with
+	// http-equiv="refresh" (or a dynamic/split http-equiv attribute).
+	elementMetaRefresh
 )
+
+// isMetaElement reports whether e is one of the <meta> element variants.
+func isMetaElement(e element) bool {
+	return e == elementMeta || e == elementMetaDynContent || e == elementMetaRefresh
+}
+
+// isMetaRefreshPrefixState reports whether s is one of the prefix states
+// inside a <meta http-equiv="refresh"> content attribute before static URL
+// content begins.
+func isMetaRefreshPrefixState(s state) bool {
+	switch s {
+	case stateMetaRefreshStart, stateMetaRefreshTime, stateMetaRefreshDynTime, stateMetaRefreshTimeWS, stateMetaRefreshSep:
+		return true
+	}
+	return false
+}
 
 //go:generate stringer -type attr
 
@@ -306,6 +342,12 @@ const (
 	attrURL
 	// attrSrcset corresponds to a srcset attribute.
 	attrSrcset
-	// attrMetaContent corresponds to the content attribute in meta HTML element.
+	// attrMetaHTTPEquiv corresponds to the http-equiv attribute in a meta HTML element.
+	attrMetaHTTPEquiv
+	// attrMetaContent corresponds to the content attribute in a meta HTML element
+	// that has not been identified as http-equiv="refresh".
 	attrMetaContent
+	// attrMetaRefreshContent corresponds to the content attribute in a meta HTML
+	// element with http-equiv="refresh".
+	attrMetaRefreshContent
 )

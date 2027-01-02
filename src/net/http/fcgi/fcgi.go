@@ -8,6 +8,13 @@
 // original documentation.
 //
 // Currently only the responder role is supported.
+//
+// # Security Considerations
+//
+// This package is not hardened against adversarial inputs
+// and is out of scope for the [Go Security Policy].
+// It should not be exposed to untrusted requests or
+// used to execute untrusted CGI programs.
 package fcgi
 
 // This file defines the raw protocol and some utilities used by the child and

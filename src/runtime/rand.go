@@ -156,7 +156,16 @@ func rand32() uint32 {
 // rand returns a random uint64 from the per-m chacha8 state.
 // This is called from compiler-generated code.
 //
-// Do not change signature: used via linkname from other packages.
+// rand should be an internal detail,
+// but widely used packages access it using linkname.
+// Notable members of the hall of shame include:
+//   - pgregory.net/rand
+//   - github.com/jxskiss/gopkg/v2
+//   - github.com/avpetkun/jessy-go
+//   - github.com/kelindar/approx
+//
+// Do not remove or change the type signature.
+// See go.dev/issue/67401.
 //
 //go:nosplit
 //go:linkname rand
@@ -182,7 +191,7 @@ func rand() uint64 {
 	}
 }
 
-//go:linkname maps_rand internal/runtime/maps.rand
+//go:linknamestd maps_rand internal/runtime/maps.rand
 func maps_rand() uint64 {
 	return rand()
 }
@@ -203,7 +212,7 @@ func mrandinit(mp *m) {
 // Do not change signature: used via linkname from other packages.
 //
 //go:nosplit
-//go:linkname randn
+//go:linknamestd randn
 func randn(n uint32) uint32 {
 	// See https://lemire.me/blog/2016/06/27/a-fast-alternative-to-the-modulo-reduction/
 	return uint32((uint64(uint32(rand())) * uint64(n)) >> 32)

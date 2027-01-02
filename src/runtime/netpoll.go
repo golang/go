@@ -112,6 +112,8 @@ type pollDesc struct {
 	wt      timer     // write deadline timer
 	wd      int64     // write deadline (a nanotime in the future, -1 when expired)
 	self    *pollDesc // storage for indirect interface. See (*pollDesc).makeArg.
+
+	wrt timer // write retry timer (not protected by lock), see poll_runtime_pollWaitWriteTimeout
 }
 
 // pollInfo is the bits needed by netpollcheckerr, stored atomically,
@@ -210,7 +212,7 @@ var (
 // netpollWaiters is accessed in tests
 //go:linkname netpollWaiters
 
-//go:linkname poll_runtime_pollServerInit internal/poll.runtime_pollServerInit
+//go:linknamestd poll_runtime_pollServerInit internal/poll.runtime_pollServerInit
 func poll_runtime_pollServerInit() {
 	netpollGenericInit()
 }
@@ -232,7 +234,7 @@ func netpollinited() bool {
 	return netpollInited.Load() != 0
 }
 
-//go:linkname poll_runtime_isPollServerDescriptor internal/poll.runtime_isPollServerDescriptor
+//go:linknamestd poll_runtime_isPollServerDescriptor internal/poll.runtime_isPollServerDescriptor
 
 // poll_runtime_isPollServerDescriptor reports whether fd is a
 // descriptor being used by netpoll.
@@ -240,7 +242,7 @@ func poll_runtime_isPollServerDescriptor(fd uintptr) bool {
 	return netpollIsPollDescriptor(fd)
 }
 
-//go:linkname poll_runtime_pollOpen internal/poll.runtime_pollOpen
+//go:linknamestd poll_runtime_pollOpen internal/poll.runtime_pollOpen
 func poll_runtime_pollOpen(fd uintptr) (*pollDesc, int) {
 	pd := pollcache.alloc()
 	lock(&pd.lock)
@@ -277,7 +279,7 @@ func poll_runtime_pollOpen(fd uintptr) (*pollDesc, int) {
 	return pd, 0
 }
 
-//go:linkname poll_runtime_pollClose internal/poll.runtime_pollClose
+//go:linknamestd poll_runtime_pollClose internal/poll.runtime_pollClose
 func poll_runtime_pollClose(pd *pollDesc) {
 	if !pd.closing {
 		throw("runtime: close polldesc w/o unblock")
@@ -319,7 +321,7 @@ func (c *pollCache) free(pd *pollDesc) {
 // prepares a descriptor for polling in mode, which is 'r' or 'w'.
 // This returns an error code; the codes are defined above.
 //
-//go:linkname poll_runtime_pollReset internal/poll.runtime_pollReset
+//go:linknamestd poll_runtime_pollReset internal/poll.runtime_pollReset
 func poll_runtime_pollReset(pd *pollDesc, mode int) int {
 	errcode := netpollcheckerr(pd, int32(mode))
 	if errcode != pollNoError {
@@ -338,7 +340,7 @@ func poll_runtime_pollReset(pd *pollDesc, mode int) int {
 // according to mode, which is 'r' or 'w'.
 // This returns an error code; the codes are defined above.
 //
-//go:linkname poll_runtime_pollWait internal/poll.runtime_pollWait
+//go:linknamestd poll_runtime_pollWait internal/poll.runtime_pollWait
 func poll_runtime_pollWait(pd *pollDesc, mode int) int {
 	errcode := netpollcheckerr(pd, int32(mode))
 	if errcode != pollNoError {
@@ -360,7 +362,24 @@ func poll_runtime_pollWait(pd *pollDesc, mode int) int {
 	return pollNoError
 }
 
-//go:linkname poll_runtime_pollWaitCanceled internal/poll.runtime_pollWaitCanceled
+// poll_runtime_pollWaitWriteTimeout implements internal/poll.runtime_pollWaitWriteTimeout.
+// It waits for write readiness like poll_runtime_pollWait, but also returns
+// pollNoError after timeout nanoseconds so the caller can retry the write.
+// The retry timer does not affect the write deadline.
+// See https://github.com/golang/go/issues/73919.
+//
+//go:linknamestd poll_runtime_pollWaitWriteTimeout internal/poll.runtime_pollWaitWriteTimeout
+func poll_runtime_pollWaitWriteTimeout(pd *pollDesc, timeout int64) int {
+	if errcode := netpollcheckerr(pd, 'w'); errcode != pollNoError {
+		return errcode
+	}
+	pd.wrt.modify(nanotime()+timeout, 0, netpollWriteRetry, pd.makeArg(), 0)
+	errcode := poll_runtime_pollWait(pd, 'w')
+	pd.wrt.stop()
+	return errcode
+}
+
+//go:linknamestd poll_runtime_pollWaitCanceled internal/poll.runtime_pollWaitCanceled
 func poll_runtime_pollWaitCanceled(pd *pollDesc, mode int) {
 	// This function is used only on windows after a failed attempt to cancel
 	// a pending async IO operation. Wait for ioready, ignore closing or timeouts.
@@ -368,7 +387,7 @@ func poll_runtime_pollWaitCanceled(pd *pollDesc, mode int) {
 	}
 }
 
-//go:linkname poll_runtime_pollSetDeadline internal/poll.runtime_pollSetDeadline
+//go:linknamestd poll_runtime_pollSetDeadline internal/poll.runtime_pollSetDeadline
 func poll_runtime_pollSetDeadline(pd *pollDesc, d int64, mode int) {
 	lock(&pd.lock)
 	if pd.closing {
@@ -448,7 +467,7 @@ func poll_runtime_pollSetDeadline(pd *pollDesc, d int64, mode int) {
 	netpollAdjustWaiters(delta)
 }
 
-//go:linkname poll_runtime_pollUnblock internal/poll.runtime_pollUnblock
+//go:linknamestd poll_runtime_pollUnblock internal/poll.runtime_pollUnblock
 func poll_runtime_pollUnblock(pd *pollDesc) {
 	lock(&pd.lock)
 	if pd.closing {
@@ -673,6 +692,21 @@ func netpollWriteDeadline(arg any, seq uintptr, delta int64) {
 	netpolldeadlineimpl(arg.(*pollDesc), seq, false, true)
 }
 
+// netpollWriteRetry is the write retry timer callback. It marks the poll
+// descriptor as ready for writing so a blocked write can retry.
+//
+// Unlike the deadline timers, it does not need a sequence check. If the wait
+// has already finished, the callback only causes a spurious write wakeup.
+// Callers of poll_runtime_pollWait for writing must handle such wakeups.
+func netpollWriteRetry(arg any, seq uintptr, delta int64) {
+	var waiters int32
+	wg := netpollunblock(arg.(*pollDesc), 'w', true, &waiters)
+	if wg != nil {
+		netpollgoready(wg, 0)
+	}
+	netpollAdjustWaiters(waiters)
+}
+
 // netpollAnyWaiters reports whether any goroutines are waiting for I/O.
 func netpollAnyWaiters() bool {
 	return netpollWaiters.Load() > 0
@@ -705,6 +739,7 @@ func (c *pollCache) alloc() *pollDesc {
 			lockInit(&pd.lock, lockRankPollDesc)
 			pd.rt.init(nil, nil)
 			pd.wt.init(nil, nil)
+			pd.wrt.init(nil, nil)
 			pd.link = c.first
 			c.first = pd
 		}

@@ -365,6 +365,12 @@ func analyze(fn *ir.Func) {
 				}
 				break
 			}
+		case ir.ODEFER:
+			// A deferred recover can return named results without
+			// executing an explicit ORETURN's move2heap copy.
+			for _, x := range namedRets {
+				x.Opt = nil
+			}
 		case ir.ORETURN:
 			n := n.(*ir.ReturnStmt)
 			for _, x := range n.Results {
@@ -459,6 +465,19 @@ func analyze(fn *ir.Func) {
 			continue
 		}
 
+		escapes := false
+		for _, a := range i.appends {
+			if a.Esc() != ir.EscNone {
+				escapes = true
+				break
+			}
+		}
+		if !escapes {
+			// Escape analysis already decided that no backing store here escapes,
+			// so the transition is between variables in the same frame, see #82126.
+			continue
+		}
+
 		// Commit point - at this point we've decided we *should*
 		// do the optimization.
 
@@ -468,7 +487,7 @@ func analyze(fn *ir.Func) {
 		if i.capUsed {
 			move.PreserveCapacity = true
 		}
-		move.RType = reflectdata.AppendElemRType(i.transition.Pos(), i.appends[0])
+		move.RType = reflectdata.AppendElemRType(fn, i.transition.Pos(), i.appends[0])
 		move.SetType(i.s.Type())
 		move.SetTypecheck(1)
 		as := ir.NewAssignStmt(i.transition.Pos(), i.s, move)

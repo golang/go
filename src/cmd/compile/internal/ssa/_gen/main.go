@@ -83,7 +83,8 @@ type arch struct {
 	fp32regmask        regMask
 	fp64regmask        regMask
 	simdregmask        regMask
-	specialregmask     regMask
+	simdmaskreg        regMask
+	specialregmask     regMask // see Config.SpecialRegMask
 	framepointerreg    int8
 	linkreg            int8
 	generic            bool
@@ -117,6 +118,7 @@ type comparableOpData struct {
 	symEffect         string // effect this op has on symbol in aux
 	scale             uint8  // amd64/386 indexed load scale
 	zeroUpperBits     uint8  // the op writes a 64-bit GPR whose upper N bits are always zero (0, 32, 48 or 56); for a tuple op, this holds for every integer result
+	zeroUpperVec      bool   // the op writes a vector register whose bits above the result's width are always zero
 }
 
 type opData struct {
@@ -145,6 +147,13 @@ type regInfo struct {
 	outputs []regMask
 }
 
+// clone returns a copy of r that shares no slices with r.
+func (r regInfo) clone() regInfo {
+	r.inputs = slices.Clone(r.inputs)
+	r.outputs = slices.Clone(r.outputs)
+	return r
+}
+
 type regMask struct {
 	v1, v2 uint64
 }
@@ -158,6 +167,11 @@ func regMaskAt(i uint) regMask {
 
 func (r regMask) empty() bool {
 	return r.v1 == 0 && r.v2 == 0
+}
+
+// intersects reports whether r and s have any registers in common.
+func (r regMask) intersects(s regMask) bool {
+	return r.v1&s.v1 != 0 || r.v2&s.v2 != 0
 }
 
 func (r regMask) hasReg(i uint) bool {
@@ -477,6 +491,9 @@ func genOp() {
 			if v.earlyOk {
 				fmt.Fprintln(w, simpleTitle("earlyOk: true,"))
 			}
+			if v.zeroUpperVec {
+				fmt.Fprintln(w, simpleTitle("zeroUpperVec: true,"))
+			}
 			if v.addrSinkArg0 {
 				fmt.Fprintln(w, simpleTitle("addrSinkArg0: true,"))
 			}
@@ -662,6 +679,9 @@ func genOp() {
 		}
 		if !a.simdregmask.empty() {
 			fmt.Fprintf(w, "var simdRegMask%s = %s{%s: %d, %s: %d}\n", a.name, splitOpPrefix+simpleTitle("regMask"), simpleTitle("v1"), a.simdregmask.v1, simpleTitle("v2"), a.simdregmask.v2)
+		}
+		if !a.simdmaskreg.empty() {
+			fmt.Fprintf(w, "var simdMaskReg%s = %s{%s: %d, %s: %d}\n", a.name, splitOpPrefix+simpleTitle("regMask"), simpleTitle("v1"), a.simdmaskreg.v1, simpleTitle("v2"), a.simdmaskreg.v2)
 		}
 		fmt.Fprintf(w, "var specialRegMask%s = %s{%s: %d, %s: %d}\n", a.name, splitOpPrefix+simpleTitle("regMask"), simpleTitle("v1"), a.specialregmask.v1, simpleTitle("v2"), a.specialregmask.v2)
 		fmt.Fprintf(w, "var framepointerReg%s = int8(%d)\n", a.name, a.framepointerreg)

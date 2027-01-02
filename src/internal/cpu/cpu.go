@@ -20,6 +20,13 @@ var CacheLineSize uintptr = CacheLinePadSize
 // HasAVX and HasAVX2 are only set if the OS does support XMM and YMM registers
 // in addition to the cpuid feature bit being set.
 // The struct is padded to avoid false sharing.
+//
+// The compiler replaces loads of the fields that the GOAMD64 level guarantees
+// (for example, HasAVX2 with GOAMD64=v3) with the constant true. So those
+// fields must never be set to false when the level guarantees them. mkoptions.go
+// generates both the compiler's list of these fields and the GODEBUG options,
+// which refuse to turn them off, and the runtime refuses to start on a CPU
+// without them.
 var X86 struct {
 	_                   CacheLinePad
 	HasAES              bool
@@ -58,6 +65,8 @@ var X86 struct {
 	HasSSE42            bool
 	HasVAES             bool
 	HasVPCLMULQDQ       bool
+	HasXGETBV1          bool // Supports XGETBV with ECX=1 (XINUSE bitmap)
+	HasXSAVEC           bool // Supports XSAVEC (XSAVE with compaction and init optimization)
 	_                   CacheLinePad
 }
 
@@ -178,14 +187,17 @@ var RISCV64 struct {
 }
 
 // CPU feature variables are accessed by assembly code in various packages.
+//
+// X86 is linkname (not linknamestd) for runtime/secret.TestCore's test program.
+//
 //go:linkname X86
-//go:linkname ARM
-//go:linkname ARM64
-//go:linkname Loong64
-//go:linkname MIPS64X
-//go:linkname PPC64
-//go:linkname S390X
-//go:linkname RISCV64
+//go:linknamestd ARM
+//go:linknamestd ARM64
+//go:linknamestd Loong64
+//go:linknamestd MIPS64X
+//go:linknamestd PPC64
+//go:linknamestd S390X
+//go:linknamestd RISCV64
 
 // doDerived, if non-nil, is called after processing GODEBUG to set "derived"
 // feature flags.

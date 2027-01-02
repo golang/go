@@ -1,7 +1,20 @@
-env GO111MODULE=off
+# Test behavior depends on GOEXPERIMENT=vetfiles (go.dev/issue/82464).
 
-! go test -c compile_binary/...
+env GO111MODULE=off
+env ORIG_GOEXPERIMENT=$GOEXPERIMENT
+
+# cmd/vet runs under go test -c (go.dev/cl/125215), and reports the
+# misplaced +build comment.
+env GOEXPERIMENT=$ORIG_GOEXPERIMENT,novetfiles
+! go test -c compile_binary
 stderr 'build comment'
+! exists compile_binary.test$GOEXE
+
+# The analysis driver does not run under go test -c.
+env GOEXPERIMENT=$ORIG_GOEXPERIMENT,vetfiles
+go test -c compile_binary
+! stderr 'build comment'
+exists compile_binary.test$GOEXE
 
 -- compile_binary/foo_test.go --
 // +build foo

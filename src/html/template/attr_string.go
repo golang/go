@@ -14,12 +14,14 @@ func _() {
 	_ = x[attrStyle-3]
 	_ = x[attrURL-4]
 	_ = x[attrSrcset-5]
-	_ = x[attrMetaContent-6]
+	_ = x[attrMetaHTTPEquiv-6]
+	_ = x[attrMetaContent-7]
+	_ = x[attrMetaRefreshContent-8]
 }
 
-const _attr_name = "attrNoneattrScriptattrScriptTypeattrStyleattrURLattrSrcsetattrMetaContent"
+const _attr_name = "attrNoneattrScriptattrScriptTypeattrStyleattrURLattrSrcsetattrMetaHTTPEquivattrMetaContentattrMetaRefreshContent"
 
-var _attr_index = [...]uint8{0, 8, 18, 32, 41, 48, 58, 73}
+var _attr_index = [...]uint8{0, 8, 18, 32, 41, 48, 58, 75, 90, 112}
 
 func (i attr) String() string {
 	idx := int(i) - 0

@@ -90,7 +90,7 @@ func osyield_no_g() {
 
 // This is exported via linkname to assembly in runtime/cgo.
 //
-//go:linkname exit
+//go:linknamestd exit
 //go:nosplit
 //go:cgo_unsafe_args
 func exit(code int32) {
@@ -363,7 +363,7 @@ func syscall_syscall(fn, a1, a2, a3 uintptr) (r1, r2, err uintptr) {
 }
 func syscall()
 
-//go:linkname syscall_syscallX syscall.syscallX
+//go:linknamestd syscall_syscallX syscall.syscallX
 //go:nosplit
 //go:cgo_unsafe_args
 func syscall_syscallX(fn, a1, a2, a3 uintptr) (r1, r2, err uintptr) {
@@ -389,7 +389,7 @@ func syscall_syscall6(fn, a1, a2, a3, a4, a5, a6 uintptr) (r1, r2, err uintptr) 
 }
 func syscall6()
 
-//go:linkname syscall_syscall6X syscall.syscall6X
+//go:linknamestd syscall_syscall6X syscall.syscall6X
 //go:nosplit
 //go:cgo_unsafe_args
 func syscall_syscall6X(fn, a1, a2, a3, a4, a5, a6 uintptr) (r1, r2, err uintptr) {
@@ -415,7 +415,7 @@ func syscall_syscall10(fn, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10 uintptr) (r1,
 }
 func syscall10()
 
-//go:linkname syscall_syscall10X syscall.syscall10X
+//go:linknamestd syscall_syscall10X syscall.syscall10X
 //go:nosplit
 //go:cgo_unsafe_args
 func syscall_syscall10X(fn, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10 uintptr) (r1, r2, err uintptr) {
@@ -450,7 +450,7 @@ func syscall_rawSyscall6(fn, a1, a2, a3, a4, a5, a6 uintptr) (r1, r2, err uintpt
 	return
 }
 
-//go:linkname syscall_rawSyscall6X syscall.rawSyscall6X
+//go:linknamestd syscall_rawSyscall6X syscall.rawSyscall6X
 //go:nosplit
 //go:cgo_unsafe_args
 func syscall_rawSyscall6X(fn, a1, a2, a3, a4, a5, a6 uintptr) (r1, r2, err uintptr) {
@@ -458,7 +458,7 @@ func syscall_rawSyscall6X(fn, a1, a2, a3, a4, a5, a6 uintptr) (r1, r2, err uintp
 	return
 }
 
-//go:linkname syscall_rawSyscall10X syscall.rawSyscall10X
+//go:linknamestd syscall_rawSyscall10X syscall.rawSyscall10X
 //go:nosplit
 //go:cgo_unsafe_args
 func syscall_rawSyscall10X(fn, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10 uintptr) (r1, r2, err uintptr) {

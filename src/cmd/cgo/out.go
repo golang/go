@@ -403,7 +403,12 @@ func dynimport(obj string) {
 			name := strings.Split(ss[0], "@")[0]
 			checkImportSymName(name)
 			checkImportSymName(ss[0])
-			fmt.Fprintf(stdout, "//go:cgo_import_dynamic %s %s %q\n", name, ss[0], strings.ToLower(ss[1]))
+			dll := strings.ToLower(ss[1])
+			checkImportSymName(dll)
+			if strings.Contains(dll, "/") || strings.Contains(dll, `\`) || strings.Contains(dll, "..") || strings.Contains(dll, ":") {
+				fatalf("dynamic library %q contains unsupported path characters", ss[1])
+			}
+			fmt.Fprintf(stdout, "//go:cgo_import_dynamic %s %s %q\n", name, ss[0], dll)
 		}
 		return
 	}
@@ -922,6 +927,12 @@ func (p *Package) packedAttribute() string {
 	return s + "))"
 }
 
+// genParamName returns the generated name for the parameter at the given
+// position in the C wrapper that cgo writes for an exported function.
+func genParamName(param string, position int) string {
+	return fmt.Sprintf("p%d", position)
+}
+
 // exportParamName returns the value of param as it should be
 // displayed in a c header file. If param contains any non-ASCII
 // characters, this function will return the character p followed by
@@ -1047,25 +1058,32 @@ func (p *Package) writeExports(fgo2, fm, fgcc, fgcch io.Writer) {
 		}
 
 		// Build the wrapper function compiled by gcc.
-		var s strings.Builder
-		fmt.Fprintf(&s, "%s %s(", gccResult, exp.ExpName)
-		if fn.Recv != nil {
-			s.WriteString(p.cgoType(fn.Recv.List[0].Type).C.String())
-			s.WriteString(" recv")
-		}
+		// The declaration in the header uses the Go parameter
+		// names, but the definition uses generated names so
+		// that a parameter cannot shadow a C type or variable
+		// used in the body of the wrapper (issue 44648).
+		cdecl := func(paramName func(aname string, i int) string) string {
+			var s strings.Builder
+			fmt.Fprintf(&s, "%s %s(", gccResult, exp.ExpName)
+			if fn.Recv != nil {
+				s.WriteString(p.cgoType(fn.Recv.List[0].Type).C.String())
+				s.WriteString(" recv")
+			}
 
-		if len(fntype.Params.List) > 0 {
-			forFieldList(fntype.Params,
-				func(i int, aname string, atype ast.Expr) {
-					if i > 0 || fn.Recv != nil {
-						s.WriteString(", ")
-					}
-					fmt.Fprintf(&s, "%s %s", p.cgoType(atype).C, exportParamName(aname, i))
-				})
-		} else {
-			s.WriteString("void")
+			if len(fntype.Params.List) > 0 {
+				forFieldList(fntype.Params,
+					func(i int, aname string, atype ast.Expr) {
+						if i > 0 || fn.Recv != nil {
+							s.WriteString(", ")
+						}
+						fmt.Fprintf(&s, "%s %s", p.cgoType(atype).C, paramName(aname, i))
+					})
+			} else {
+				s.WriteString("void")
+			}
+			s.WriteByte(')')
+			return s.String()
 		}
-		s.WriteByte(')')
 
 		if len(exp.Doc) > 0 {
 			fmt.Fprintf(fgcch, "\n%s", exp.Doc)
@@ -1073,11 +1091,11 @@ func (p *Package) writeExports(fgo2, fm, fgcc, fgcch io.Writer) {
 				fmt.Fprint(fgcch, "\n")
 			}
 		}
-		fmt.Fprintf(fgcch, "extern %s;\n", s.String())
+		fmt.Fprintf(fgcch, "extern %s;\n", cdecl(exportParamName))
 
 		fmt.Fprintf(fgcc, "extern void _cgoexp%s_%s(void *);\n", cPrefix, exp.ExpName)
 		fmt.Fprintf(fgcc, "\nCGO_NO_SANITIZE_THREAD")
-		fmt.Fprintf(fgcc, "\n%s\n", s.String())
+		fmt.Fprintf(fgcc, "\n%s\n", cdecl(genParamName))
 		fmt.Fprintf(fgcc, "{\n")
 		fmt.Fprintf(fgcc, "\tsize_t _cgo_ctxt = _cgo_wait_runtime_init_done();\n")
 		// The results part of the argument structure must be
@@ -1104,7 +1122,7 @@ func (p *Package) writeExports(fgo2, fm, fgcc, fgcch io.Writer) {
 		}
 		forFieldList(fntype.Params,
 			func(i int, aname string, atype ast.Expr) {
-				fmt.Fprintf(fgcc, "\t_cgo_a.p%d = %s;\n", i, exportParamName(aname, i))
+				fmt.Fprintf(fgcc, "\t_cgo_a.p%d = %s;\n", i, genParamName(aname, i))
 			})
 		fmt.Fprintf(fgcc, "\t_cgo_tsan_release();\n")
 		fmt.Fprintf(fgcc, "\tcrosscall2(_cgoexp%s_%s, &_cgo_a, %d, _cgo_ctxt);\n", cPrefix, exp.ExpName, off)
@@ -1617,12 +1635,6 @@ extern char* _cgo_topofstack(void);
 `
 
 // Prologue defining TSAN functions in C.
-const noTsanProlog = `
-#define CGO_NO_SANITIZE_THREAD
-#define _cgo_tsan_acquire()
-#define _cgo_tsan_release()
-`
-
 // This must match the TSAN code in runtime/cgo/libcgo.h.
 // This is used when the code is built with the C/C++ Thread SANitizer,
 // which is not the same as the Go race detector.
@@ -1645,7 +1657,16 @@ const noTsanProlog = `
 // we will be hiding races. But when using TSAN on mixed Go C/C++ code
 // it is more important to avoid false positives, which reduce confidence
 // in the tool, than to avoid false negatives.
-const yesTsanProlog = `
+const tsanProlog = `
+#undef _CGO_TSAN
+#if defined(__SANITIZE_THREAD__)
+#define _CGO_TSAN 1
+#elif defined(__has_feature)
+#if __has_feature(thread_sanitizer)
+#define _CGO_TSAN 1
+#endif
+#endif
+#ifdef _CGO_TSAN
 #line 1 "cgo-tsan-prolog"
 #define CGO_NO_SANITIZE_THREAD __attribute__ ((no_sanitize_thread))
 
@@ -1655,37 +1676,41 @@ extern void __tsan_acquire(void*);
 extern void __tsan_release(void*);
 
 __attribute__ ((unused))
-static void _cgo_tsan_acquire() {
+static void _cgo_tsan_acquire(void) {
 	__tsan_acquire(&_cgo_sync);
 }
 
 __attribute__ ((unused))
-static void _cgo_tsan_release() {
+static void _cgo_tsan_release(void) {
 	__tsan_release(&_cgo_sync);
 }
+#line 1 "cgo-generated-wrappers"
+#else
+#define CGO_NO_SANITIZE_THREAD
+#define _cgo_tsan_acquire()
+#define _cgo_tsan_release()
+#endif
 `
 
-// Set to yesTsanProlog if we see -fsanitize=thread in the flags for gcc.
-var tsanProlog = noTsanProlog
-
-// noMsanProlog is a prologue defining an MSAN function in C.
-// This is used when not compiling with -fsanitize=memory.
-const noMsanProlog = `
-#define _cgo_msan_write(addr, sz)
-`
-
-// yesMsanProlog is a prologue defining an MSAN function in C.
-// This is used when compiling with -fsanitize=memory.
+// msanProlog is a prologue defining an MSAN function in C.
 // See the comment above where _cgo_msan_write is called.
-const yesMsanProlog = `
+const msanProlog = `
+#undef _CGO_MSAN
+#if defined(__has_feature)
+#if __has_feature(memory_sanitizer)
+#define _CGO_MSAN 1
+#endif
+#endif
+#ifdef _CGO_MSAN
+#line 1 "cgo-msan-prolog"
 extern void __msan_unpoison(const volatile void *, size_t);
 
 #define _cgo_msan_write(addr, sz) __msan_unpoison((addr), (sz))
+#line 1 "cgo-generated-wrappers"
+#else
+#define _cgo_msan_write(addr, sz)
+#endif
 `
-
-// msanProlog is set to yesMsanProlog if we see -fsanitize=memory in the flags
-// for the C compiler.
-var msanProlog = noMsanProlog
 
 const builtinProlog = `
 #line 1 "cgo-builtin-prolog"

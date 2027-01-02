@@ -176,7 +176,7 @@ func (check *Checker) infer(posn positioner, tparams []*TypeParam, targs []Type,
 		if isParameterized(tparams, par.typ) || isParameterized(tparams, arg.typ()) {
 			// Function parameters are always typed. Arguments may be untyped.
 			// Collect the indices of untyped arguments and handle them later.
-			if isTyped(arg.typ()) {
+			if arg.isTyped() {
 				if !u.unify(par.typ, arg.typ(), assign) {
 					errorf(par.typ, arg.typ(), arg)
 					return nil
@@ -670,12 +670,12 @@ func coreTerm(tpar *TypeParam) (*term, bool) {
 	})
 	if n == 1 {
 		if debug {
-			u, _ := commonUnder(tpar, nil)
+			u := CommonUnderlying(tpar)
 			assert(single.typ.Underlying() == u)
 		}
 		return single, true
 	}
-	if typ, _ := commonUnder(tpar, nil); typ != nil {
+	if typ := CommonUnderlying(tpar); typ != nil {
 		// A core type is always an underlying type.
 		// If any term of tpar has a tilde, we don't
 		// have a precise core type and we must return

@@ -85,6 +85,18 @@ func notetsleep(n *note, ns int64) bool {
 	return false
 }
 
+//go:nosplit
+func semacreate(mp *m) {}
+
+func semasleep(ns int64) int32 {
+	throw("semasleep not supported by wasi")
+	return 0
+}
+
+func semawakeup(mp *m) {
+	throw("semawakeup not supported by wasi")
+}
+
 // same as runtime·notetsleep, but called on user g (not g0)
 func notetsleepg(n *note, ns int64) bool {
 	gp := getg()
@@ -115,3 +127,6 @@ func checkTimeouts() {}
 
 //go:wasmimport wasi_snapshot_preview1 sched_yield
 func sched_yield() errno
+
+func stealRunnextSleep(ns int64) {}
+func stealRunnextWake()          {}

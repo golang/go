@@ -67,8 +67,8 @@ func Clean(path string) string {
 	volLen := volumeNameLen(path)
 	path = path[volLen:]
 	if path == "" {
-		if volLen > 1 && IsPathSeparator(originalPath[0]) && IsPathSeparator(originalPath[1]) {
-			// should be UNC
+		if volLen > 1 && IsPathSeparator(originalPath[0]) {
+			// should be UNC or a device path
 			return FromSlash(originalPath)
 		}
 		return originalPath + "."
@@ -143,7 +143,7 @@ func IsLocal(path string) bool {
 }
 
 func unixIsLocal(path string) bool {
-	if IsAbs(path) || path == "" {
+	if IsAbs(path) || path == "" || stringslite.IndexByte(path, 0) >= 0 {
 		return false
 	}
 	hasDots := false

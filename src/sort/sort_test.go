@@ -7,6 +7,7 @@ package sort_test
 import (
 	"cmp"
 	"fmt"
+	"internal/reflectlite"
 	"internal/testenv"
 	"math"
 	"math/rand/v2"
@@ -100,6 +101,50 @@ func TestSlice(t *testing.T) {
 	if !SliceIsSorted(data[:], func(i, j int) bool { return data[i] < data[j] }) {
 		t.Errorf("sorted %v", stringsData)
 		t.Errorf("   got %v", data)
+	}
+}
+
+func TestSliceIsSortedNonSlice(t *testing.T) {
+	// SliceIsSorted must panic unless the test name ends in "slice".
+	tests := []struct {
+		name  string
+		value any
+	}{
+		{"nil interface", nil},
+		{"empty array", [2]string{}},
+		{"nil slice", []int64(nil)},
+		{"empty slice", []int{}},
+		{"non-empty slice", []int{1, 2}},
+		{"map", map[int]int{1: 10, 2: 20}},
+		{"string", "ab"},
+		{"chan", make(chan int)},
+		{"scalar", 2000},
+		{"slice pointer", (*[]int)(nil)},
+		{"array pointer", (*[3]int)(nil)},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			defer func() {
+				r := recover()
+				if strings.HasSuffix(tt.name, "slice") {
+					if r != nil {
+						t.Fatalf("unexpected panic: %v", r)
+					}
+					return
+				}
+				if r == nil {
+					t.Fatal("did not panic")
+				}
+				err, ok := r.(*reflectlite.ValueError)
+				if !ok {
+					t.Fatalf("panic value has type %T, want *reflectlite.ValueError", r)
+				}
+				if got, want := err.Method, "sort.SliceIsSorted"; got != want {
+					t.Fatalf("ValueError.Method = %q, want %q", got, want)
+				}
+			}()
+			SliceIsSorted(tt.value, func(i, j int) bool { return true })
+		})
 	}
 }
 
