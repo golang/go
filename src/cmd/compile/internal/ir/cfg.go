@@ -18,6 +18,10 @@ var (
 	// Note: the flag smallframes can update this value.
 	MaxImplicitStackVarSize = int64(64 * 1024)
 
+	// MaxStackIfaceDataSize is the maximum size of a value converted to an interface
+	// for which we will allocate the interface's data on the stack.
+	MaxStackIfaceDataSize = int64(1024)
+
 	// MaxSmallArraySize is the maximum size of an array which is considered small.
 	// Small arrays will be initialized directly with a sequence of constant stores.
 	// Large arrays will be initialized by copying from a static temp.
