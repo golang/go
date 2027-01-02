@@ -846,17 +846,25 @@ func StaticLoc(n ir.Node) (name *ir.Name, offset int64, ok bool) {
 // mayModifyPkgVar reports whether expression n may modify any
 // package-scope variables declared within the current package.
 func mayModifyPkgVar(n ir.Node) bool {
-	// safeLHS reports whether the assigned-to variable lhs is either a
-	// local variable or a global from another package.
-	safeLHS := func(lhs ir.Node) bool {
-		outer := ir.OuterValue(lhs)
-		// "*p = ..." should be safe if p is a local variable.
-		// TODO: Should ir.OuterValue handle this?
-		for outer.Op() == ir.ODEREF {
-			outer = outer.(*ir.StarExpr).X
+	// safeLHS reports whether the assigned-to variable lhs is known to be
+	// either a local variable or a global from another package.
+	var safeLHS func(lhs ir.Node) bool
+	safeLHS = func(lhs ir.Node) bool {
+		switch outer := ir.OuterValue(lhs); outer.Op() {
+		case ir.ONAME:
+			v := outer.(*ir.Name)
+			return !(v.Class == ir.PEXTERN && v.Sym().Pkg == types.LocalPkg)
+
+		case ir.ODEREF:
+			// "*p = ..." is only safe if we know what p points to.
+			switch ptr := ir.StaticValue(outer.(*ir.StarExpr).X); ptr.Op() {
+			case ir.OADDR:
+				return safeLHS(ptr.(*ir.AddrExpr).X)
+			case ir.ONEW, ir.OPTRLIT:
+				return true
+			}
 		}
-		v, ok := outer.(*ir.Name)
-		return ok && v.Op() == ir.ONAME && !(v.Class == ir.PEXTERN && v.Sym().Pkg == types.LocalPkg)
+		return false
 	}
 
 	return ir.Any(n, func(n ir.Node) bool {
@@ -885,6 +893,12 @@ func mayModifyPkgVar(n ir.Node) bool {
 				if !safeLHS(lhs) {
 					return true
 				}
+			}
+
+		case ir.ORANGE:
+			n := n.(*ir.RangeStmt)
+			if n.Key != nil && !safeLHS(n.Key) || n.Value != nil && !safeLHS(n.Value) {
+				return true
 			}
 		}
 
