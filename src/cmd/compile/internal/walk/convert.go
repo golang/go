@@ -193,7 +193,7 @@ func (w *walkState) dataWord(conv *ir.ConvExpr, init *ir.Nodes) ir.Node {
 		// n is a readonly global; use it directly.
 		diagnose("using global for interface value", n)
 		value = n
-	case conv.Esc() == ir.EscNone && fromType.Size() <= 1024:
+	case conv.Esc() == ir.EscNone && fromType.Size() <= ir.MaxStackIfaceDataSize:
 		// n does not escape. Use a stack temporary initialized to n.
 		diagnose("using stack temporary for interface value", n)
 		value = typecheck.TempAt(base.Pos, w.curfunc, fromType)

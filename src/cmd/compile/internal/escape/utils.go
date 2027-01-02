@@ -257,6 +257,16 @@ func HeapAllocReason(n ir.Node) string {
 		return "too large for stack"
 	}
 
+	if n.Op() == ir.OCONVIFACE {
+		// Walk allocates the data of large values on the heap even if the
+		// interface does not escape (see ../walk/convert.go:dataWord), so
+		// anything they point to must be on the heap too.
+		n := n.(*ir.ConvExpr)
+		if from := n.X.Type(); !from.IsInterface() && !types.IsDirectIface(from) && from.Size() > ir.MaxStackIfaceDataSize {
+			return "too large for stack"
+		}
+	}
+
 	if n.Op() == ir.OMAKESLICE {
 		n := n.(*ir.MakeExpr)
 
