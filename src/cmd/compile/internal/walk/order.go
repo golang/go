@@ -24,7 +24,8 @@ import (
 // order of evaluation. Makes walk easier, because it
 // can (after this runs) reorder at will within an expression.
 //
-// Rewrite m[k] op= r into m[k] = m[k] op r if op is / or %.
+// Rewrite m[k] op= r into m[k] = m[k] op r if op is / or %,
+// or if op is << or >> and r may be negative.
 //
 // Introduce temporaries as needed by runtime routines.
 // For example, the map runtime routines take the map key
@@ -753,11 +754,18 @@ func (o *orderState) stmt(walkstate *walkState, n ir.Node) {
 		n.X = o.expr(walkstate, n.X, nil)
 		n.Y = o.expr(walkstate, n.Y, nil)
 
-		if base.Flag.Cfg.Instrumenting || n.X.Op() == ir.OINDEXMAP && (n.AsOp == ir.ODIV || n.AsOp == ir.OMOD) {
+		mayPanic := false
+		switch n.AsOp {
+		case ir.ODIV, ir.OMOD:
+			mayPanic = true // r may be zero
+		case ir.OLSH, ir.ORSH:
+			mayPanic = n.Y.Type().IsSigned() && n.Y.Op() != ir.OLITERAL // r may be negative
+		}
+		if base.Flag.Cfg.Instrumenting || n.X.Op() == ir.OINDEXMAP && mayPanic {
 			// Rewrite m[k] op= r into m[k] = m[k] op r so
 			// that we can ensure that if op panics
-			// because r is zero, the panic happens before
-			// the map assignment.
+			// because of the value of r, the panic happens
+			// before the map assignment.
 			// DeepCopy is a big hammer here, but safeExpr
 			// makes sure there is nothing too deep being copied.
 			l1 := o.safeExpr(walkstate, n.X)
