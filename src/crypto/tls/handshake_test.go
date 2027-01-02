@@ -54,6 +54,8 @@ var (
 )
 
 func runTestAndUpdateIfNeeded(t *testing.T, name string, run func(t *testing.T, update bool)) {
+	// The recorded transcripts use the unrestricted group list.
+	setPolicy(t, "all", "all")
 	skipFIPS(t) // FIPS 140-3 mode changes the advertised parameters.
 
 	// Go+BoringCrypto's boring.RandReader ignores the testing override set by

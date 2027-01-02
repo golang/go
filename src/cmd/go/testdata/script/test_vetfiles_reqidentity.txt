@@ -1,0 +1,117 @@
+# The identity of an analyzer reached only through Requires derives
+# from the packages of the linked variables from which it is
+# reachable, so it depends on which of them are linked into the tool.
+# helper is required by beta (enabled for a) and gamma (enabled for b).
+
+[short] skip 'builds and runs an analysis tool'
+
+env GOEXPERIMENT=vetfiles
+
+# The tool links beta and gamma.
+! go test ./a ./b
+stderr 'a.go:1:1: beta: 1 imports analyzed$'
+stderr 'b.go:1:1: gamma: 1 imports analyzed$'
+
+# This tool links only gamma, so helper's identity differs, and b and
+# lib are analyzed again. Repeating it analyzes nothing.
+! go test -x ./b
+stderr 'b.go:1:1: gamma: 1 imports analyzed$'
+stderr -count=2 'analysistool.* .*analysis\.cfg'
+! go test -x ./b
+stderr 'b.go:1:1: gamma: 1 imports analyzed$'
+! stderr 'analysistool.* .*analysis\.cfg'
+
+-- go.mod --
+module example.com/m
+
+go 1.26
+-- helper/helper.go --
+// Package helper defines an analyzer whose result is the number of
+// direct imports that have its fact.
+package helper
+
+import (
+	"go/analysis"
+	"reflect"
+)
+
+type seen struct{ Path string }
+
+func (*seen) AFact() {}
+
+var Analyzer = &analysis.Analyzer{
+	Name:       "helper",
+	Doc:        "count the imports analyzed by helper",
+	FactTypes:  []analysis.Fact{new(seen)},
+	ResultType: reflect.TypeFor[int](),
+	Run: func(pass *analysis.Pass) (any, error) {
+		pass.ExportPackageFact(&seen{pass.Pkg.Path()})
+		n := 0
+		for _, imp := range pass.Pkg.Imports() {
+			if pass.ImportPackageFact(imp, new(seen)) {
+				n++
+			}
+		}
+		return n, nil
+	},
+}
+-- beta/beta.go --
+package beta
+
+import (
+	"go/analysis"
+
+	"example.com/m/helper"
+)
+
+var Analyzer = &analysis.Analyzer{
+	Name:     "beta",
+	Doc:      "report the result of helper",
+	Requires: []*analysis.Analyzer{helper.Analyzer},
+	Run: func(pass *analysis.Pass) (any, error) {
+		pass.Reportf(pass.Files[0].Package, "beta: %d imports analyzed", pass.ResultOf[helper.Analyzer])
+		return nil, nil
+	},
+}
+-- gamma/gamma.go --
+package gamma
+
+import (
+	"go/analysis"
+
+	"example.com/m/helper"
+)
+
+var Analyzer = &analysis.Analyzer{
+	Name:     "gamma",
+	Doc:      "report the result of helper",
+	Requires: []*analysis.Analyzer{helper.Analyzer},
+	Run: func(pass *analysis.Pass) (any, error) {
+		pass.Reportf(pass.Files[0].Package, "gamma: %d imports analyzed", pass.ResultOf[helper.Analyzer])
+		return nil, nil
+	},
+}
+-- lib/lib.go --
+package lib
+
+func F() {}
+-- a/a.go --
+package a
+
+import "example.com/m/lib"
+
+func G() { lib.F() }
+-- a/a_test.go --
+package a
+-- a/go.vet --
+enable . example.com/m/beta.Analyzer
+-- b/b.go --
+package b
+
+import "example.com/m/lib"
+
+func G() { lib.F() }
+-- b/b_test.go --
+package b
+-- b/go.vet --
+enable . example.com/m/gamma.Analyzer

@@ -1868,6 +1868,7 @@ type avxOptab struct {
 	bcstScale int8
 	memBytes  uint8
 	vsib      bool
+	noModRM   bool
 }
 
 var avxMap0F = [256][]*avxOptab{
@@ -3103,8 +3104,8 @@ var avxMap0F = [256][]*avxOptab{
 		{op: VPCMPEQD, args: [6]argType{argK_R, argKmask, argYmmEvex_N, argM}, vexP: 1, vexL: 1, opdigit: -1, ismem: 1, evex: true, dispScale: 32, bcstScale: 4},
 	},
 	119: {
-		{op: VZEROALL, vexL: 1, opdigit: -1, ismem: -1},
-		{op: VZEROUPPER, opdigit: -1, ismem: -1},
+		{op: VZEROALL, vexL: 1, opdigit: -1, ismem: -1, noModRM: true},
+		{op: VZEROUPPER, opdigit: -1, ismem: -1, noModRM: true},
 	},
 	120: {
 		{op: VCVTTPD2UDQ, args: [6]argType{argYmmEvex_R, argKmask, argZmm_B}, vexL: 2, vexW: 1, opdigit: -1, evex: true},

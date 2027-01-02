@@ -131,6 +131,8 @@ func panicrangestate(state int)
 
 // defer in range over func
 func deferrangefunc() interface{}
+func gorecoverat(frame interface{}) interface{}
+func recoverrangefunc() interface{}
 
 func rand() uint64
 func rand32() uint32
@@ -305,6 +307,7 @@ var loong64HasLAMCAS bool
 var loong64HasLAM_BH bool
 var loong64HasDBAR_HINTS bool
 var loong64HasLSX bool
+var loong64HasLASX bool
 var riscv64HasZbb bool
 
 func asanregisterglobals(unsafe.Pointer, uintptr)

@@ -2,7 +2,23 @@
 
 package runtime
 
+import "unsafe"
+
+// xRegs is the extended register state that asyncPreempt saves. See
+// preempt_xsave_amd64.go.
 type xRegs struct {
+	// 8-byte align buf, which scanRanges scans word by word if it holds an
+	// xRegsNoXSAVEC. The XSAVE area is 64-byte aligned by hand.
+	_ [0]uint64
+
+	// If useXSAVEC, buf holds a compacted XSAVE area, starting at base().
+	// Otherwise, it holds an xRegsNoXSAVEC.
+	buf [max(xsaveMaxSize+63, unsafe.Sizeof(xRegsNoXSAVEC{}))]byte
+}
+
+// xRegsNoXSAVEC is the extended register state that asyncPreempt saves on
+// CPUs without XSAVEC.
+type xRegsNoXSAVEC struct {
 	Z0  [64]byte
 	Z1  [64]byte
 	Z2  [64]byte
@@ -43,4 +59,11 @@ type xRegs struct {
 	K5  uint64
 	K6  uint64
 	K7  uint64
+
+	// upperNonzero is set by copyFrom (not asyncPreempt) if any of the saved
+	// bits above the low 128 of Y0-Y15 or Z0-Z15 are non-zero. If it's false,
+	// asyncPreempt restores only X0-X15 and clears the upper bits with
+	// VZEROUPPER, rather than leaving them in use. There's no equivalent in
+	// the XSAVEC path, since XRSTOR does this using XSTATE_BV.
+	upperNonzero bool
 }

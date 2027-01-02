@@ -10,5 +10,5 @@ import (
 
 // Functions below pushed from runtime.
 
-//go:linkname throw
+//go:linknamestd throw
 func throw(s string)

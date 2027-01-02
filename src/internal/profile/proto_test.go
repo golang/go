@@ -69,3 +69,43 @@ func (u *packedInts) encode(b *buffer) {
 	encodeUint64s(b, 1, u.uint64s)
 	encodeInt64s(b, 2, u.int64s)
 }
+
+func TestDecodeLargeFieldNumber(t *testing.T) {
+	// Unknown field numbers that exceed 32-bit signed int must be skipped
+	// without panicking (negative int conversion) or aliasing smaller fields.
+	// This specifically exercises 32-bit int truncation bugs on 32-bit
+	// platforms (such as 386 and arm).
+	for _, tc := range []struct {
+		name     string
+		fieldNum uint64
+		wireType uint64
+		payload  []byte
+	}{
+		{
+			name:     "sign_bit_set",
+			fieldNum: uint64(1) << 31,
+			wireType: 0,
+			payload:  []byte{0},
+		},
+		{
+			name:     "aliases_field_1_if_truncated",
+			fieldNum: (uint64(1) << 32) + 1,
+			wireType: 2,
+			payload:  []byte{1, 42},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var b buffer
+			encodeVarint(&b, tc.fieldNum<<3|tc.wireType)
+			b.data = append(b.data, tc.payload...)
+
+			dest := new(packedInts)
+			if err := unmarshal(b.data, dest); err != nil {
+				t.Fatalf("unmarshal(%s) error = %v", tc.name, err)
+			}
+			if len(dest.uint64s) != 0 || len(dest.int64s) != 0 {
+				t.Fatalf("unmarshal(%s) aliased known field: got uint64s=%v int64s=%v", tc.name, dest.uint64s, dest.int64s)
+			}
+		})
+	}
+}

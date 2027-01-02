@@ -273,8 +273,8 @@ func (priv *PrivateKey) precomputedIsConsistent() bool {
 		bigIntEqualToBytes(priv.Precomputed.Qinv, qInv)
 }
 
-// bigIntEqual reports whether a and b are equal, ignoring leading zero bytes in
-// b, and leaking only their bit length through timing side-channels.
+// bigIntEqualToBytes reports whether a and b are equal, ignoring leading zero
+// bytes in b, and leaking only their bit length through timing side-channels.
 func bigIntEqualToBytes(a *big.Int, b []byte) bool {
 	if a == nil || a.BitLen() > len(b)*8 {
 		return false
@@ -364,7 +364,7 @@ func GenerateKey(random io.Reader, bits int) (*PrivateKey, error) {
 	if fips140only.Enforced() && bits%2 == 1 {
 		return nil, errors.New("crypto/rsa: use of keys with odd size is not allowed in FIPS 140-only mode")
 	}
-	if fips140only.Enforced() && !fips140only.ApprovedRandomReader(random) {
+	if fips140only.Enforced() && !rand.IsDefaultReader(random) {
 		return nil, errors.New("crypto/rsa: only crypto/rand.Reader is allowed in FIPS 140-only mode")
 	}
 
@@ -599,9 +599,13 @@ func (priv *PrivateKey) precompute() (PrecomputedValues, error) {
 
 	// If the CRT values are already set, use them.
 	if priv.Precomputed.Dp != nil && priv.Precomputed.Dq != nil && priv.Precomputed.Qinv != nil {
-		k, err := rsa.NewPrivateKeyWithPrecomputation(priv.N.Bytes(), priv.E, priv.D.Bytes(),
-			priv.Primes[0].Bytes(), priv.Primes[1].Bytes(),
-			priv.Precomputed.Dp.Bytes(), priv.Precomputed.Dq.Bytes(), priv.Precomputed.Qinv.Bytes())
+		var k *rsa.PrivateKey
+		var err error
+		subtle.WithDataIndependentTiming(func() {
+			k, err = rsa.NewPrivateKeyWithPrecomputation(priv.N.Bytes(), priv.E, priv.D.Bytes(),
+				priv.Primes[0].Bytes(), priv.Primes[1].Bytes(),
+				priv.Precomputed.Dp.Bytes(), priv.Precomputed.Dq.Bytes(), priv.Precomputed.Qinv.Bytes())
+		})
 		if err != nil {
 			return precomputed, err
 		}
@@ -611,8 +615,12 @@ func (priv *PrivateKey) precompute() (PrecomputedValues, error) {
 		return precomputed, nil
 	}
 
-	k, err := rsa.NewPrivateKey(priv.N.Bytes(), priv.E, priv.D.Bytes(),
-		priv.Primes[0].Bytes(), priv.Primes[1].Bytes())
+	var k *rsa.PrivateKey
+	var err error
+	subtle.WithDataIndependentTiming(func() {
+		k, err = rsa.NewPrivateKey(priv.N.Bytes(), priv.E, priv.D.Bytes(),
+			priv.Primes[0].Bytes(), priv.Primes[1].Bytes())
+	})
 	if err != nil {
 		return precomputed, err
 	}
@@ -629,7 +637,11 @@ func (priv *PrivateKey) precompute() (PrecomputedValues, error) {
 func (priv *PrivateKey) precomputeLegacy() (PrecomputedValues, error) {
 	var precomputed PrecomputedValues
 
-	k, err := rsa.NewPrivateKeyWithoutCRT(priv.N.Bytes(), priv.E, priv.D.Bytes())
+	var k *rsa.PrivateKey
+	var err error
+	subtle.WithDataIndependentTiming(func() {
+		k, err = rsa.NewPrivateKeyWithoutCRT(priv.N.Bytes(), priv.E, priv.D.Bytes())
+	})
 	if err != nil {
 		return precomputed, err
 	}

@@ -126,11 +126,11 @@ func (int32Type) ConvertValue(v any) (Value, error) {
 		}
 		return int64(u64), nil
 	case reflect.String:
-		i, err := strconv.Atoi(rv.String())
+		i, err := strconv.ParseInt(rv.String(), 10, 32)
 		if err != nil {
 			return nil, fmt.Errorf("sql/driver: value %q can't be converted to int32", v)
 		}
-		return int64(i), nil
+		return i, nil
 	}
 	return nil, fmt.Errorf("sql/driver: unsupported value %v (type %T) converting to int32", v, v)
 }
@@ -269,9 +269,14 @@ func (defaultConverter) ConvertValue(v any) (Value, error) {
 		// indirect pointers
 		if rv.IsNil() {
 			return nil, nil
-		} else {
-			return defaultConverter{}.ConvertValue(rv.Elem().Interface())
 		}
+		rv = rv.Elem()
+		if !rv.CanInterface() {
+			// The value cannot be stored in an interface,
+			// so it is of no type that can be converted.
+			return nil, fmt.Errorf("unsupported type %s, a %s", rv.Type(), rv.Kind())
+		}
+		return defaultConverter{}.ConvertValue(rv.Interface())
 	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
 		return rv.Int(), nil
 	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32:

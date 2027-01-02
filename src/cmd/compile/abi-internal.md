@@ -735,6 +735,14 @@ implementation of reflection so that float32 arguments are passed correctly.
 
 Registers R18 - R29 and F13 - F31 are considered scratch registers.
 
+The floating-point registers F0 - F31 alias the lower VSX registers VS0 - VS31,
+and the vector registers V0 - V31 (the VMX/Altivec registers) alias the upper VSX
+registers VS32 - VS63. Together they form the 64-entry VSX register file used for
+SIMD operations. Currently ppc64 doesn't yet expose SIMD types (so vector args
+don't arise today). This is future work and when they do they'll follow the FP-arg
+convention (F1–F12 = low VSX bank VS1–VS12). None of V0 - V31 are preserved across
+a call; like F0 - F31 they are all caller-saved.
+
 #### Stack layout
 
 The stack pointer, R1, grows down and is aligned to 8 bytes in Go, but changed
@@ -872,6 +880,22 @@ s390x `BL` operation.
 #### Flags
 The s390x architecture maintains a single condition code (CC) field in the Program Status Word (PSW).
 Go-generated code sets and tests this condition code to control conditional branches.
+
+### wasm32 architecture
+
+The wasm32 architecture has 32-bit pointers and `int` values. It uses
+the WebAssembly backend with 64-bit integer locals. Its register size,
+stack alignment, and `int64` alignment are 8 bytes. Arguments and
+results are passed on the stack. The result sequence starts at a
+pointer-aligned offset, as specified by the general assignment algorithm.
+
+WebAssembly has no native program counter or link register. A wasm32
+function value stores a non-zero `call_indirect` table index in its
+code word. The runtime identifies resume points with 32-bit logical
+PCs. An 8-byte return-PC slot stores the logical PC in its low word
+and the function handle in its high word. The runtime uses both words
+to resume a suspended function. Keeping the handle separate avoids
+reserving a fixed high-address region for PCs.
 
 ## Future directions
 

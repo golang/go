@@ -23,7 +23,11 @@ const magicInput = "abcdefghijklmnopqrstuvwxyz0123"
 const magicReplace = "\n//go:cgo_ldflag \"-badflag\"\n//"
 
 const cSymbol = "BadSymbol" + magicInput + "Name"
-const cDefSource = "int " + cSymbol + " = 1;"
+const cDefSource = `
+#ifdef _WIN32
+__declspec(dllexport)
+#endif
+int ` + cSymbol + " = 1;"
 const cRefSource = "extern int " + cSymbol + "; int F() { return " + cSymbol + "; }"
 
 // goSource is the source code for the trivial Go file we use.

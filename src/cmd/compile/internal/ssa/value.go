@@ -80,7 +80,7 @@ func CanSSA(t *types.Type) bool {
 		// 4*Widthptr is an arbitrary constant. We want it
 		// to be at least 3*Widthptr so slices can be registerized.
 		// Too big and we'll introduce too much register pressure.
-		if !buildcfg.Experiment.SIMD {
+		if !buildcfg.Experiment.SIMDStable {
 			return false
 		}
 	}
@@ -109,7 +109,7 @@ func CanSSA(t *types.Type) bool {
 		// Special check for SIMD. If the composite type
 		// contains SIMD vectors we can return true
 		// if it pass the checks below.
-		if !buildcfg.Experiment.SIMD {
+		if !buildcfg.Experiment.SIMDStable {
 			return true
 		}
 		if t.Size() <= sizeLimit {
@@ -177,6 +177,13 @@ func (v *Value) AuxInt32() int32 {
 		v.Fatalf("op %s doesn't have an int32 aux field", v.Op)
 	}
 	return int32(v.AuxInt)
+}
+
+func (v *Value) AuxUInt32() uint32 {
+	if ssaop.OpcodeTable[v.Op].AuxType != ssaop.AuxTypeUInt32 {
+		v.Fatalf("op %s doesn't have a uint32 aux field", v.Op)
+	}
+	return uint32(v.AuxInt)
 }
 
 // AuxUnsigned returns v.AuxInt as an unsigned value for OpConst*.
@@ -285,6 +292,8 @@ func (v *Value) AuxString() string {
 		return fmt.Sprintf(" [%d]", v.AuxInt)
 	case ssaop.AuxTypeUInt8:
 		return fmt.Sprintf(" [%d]", v.AuxUInt8())
+	case ssaop.AuxTypeUInt32:
+		return fmt.Sprintf(" [%d]", v.AuxUInt32())
 	case ssaop.AuxTypeARM64BitField:
 		lsb := v.AuxArm64BitField().Lsb()
 		width := v.AuxArm64BitField().Width()
@@ -571,9 +580,30 @@ func (v *Value) IsGenericIntConst() bool {
 }
 
 // ResultReg returns the result register assigned to v, in cmd/internal/obj/$ARCH numbering.
+// Like Reg, for SIMD-typed results this is the width-specific register.
 // It is similar to Reg and Reg0, except that it is usable interchangeably for all Value Ops.
 // If you know v.Op, using Reg or Reg0 (as appropriate) will be more efficient.
 func (v *Value) ResultReg() int16 {
+	reg := v.Block.Func.RegAlloc[v.ID]
+	if reg == nil {
+		v.Fatalf("nil reg for value: %s\n%s\n", v.LongString(), v.Block.Func)
+	}
+	t := v.Type
+	if pair, ok := reg.(LocPair); ok {
+		reg = pair[0]
+		if t.IsTuple() {
+			t = t.FieldType(0)
+		}
+	}
+	if reg == nil {
+		v.Fatalf("nil reg0 for value: %s\n%s\n", v.LongString(), v.Block.Func)
+	}
+	return v.Block.Func.Config.simdObjReg(reg.(*ssabase.Register).ObjNum, t)
+}
+
+// ResultRegBase is like ResultReg, but returns the base arch register number
+// (Register.ObjNum). See RegBase.
+func (v *Value) ResultRegBase() int16 {
 	reg := v.Block.Func.RegAlloc[v.ID]
 	if reg == nil {
 		v.Fatalf("nil reg for value: %s\n%s\n", v.LongString(), v.Block.Func)
@@ -587,8 +617,26 @@ func (v *Value) ResultReg() int16 {
 	return reg.(*ssabase.Register).ObjNum
 }
 
-// Reg returns the register assigned to v, in cmd/internal/obj/$ARCH numbering.
+// Reg returns the register assigned to v, in cmd/internal/obj/$ARCH
+// numbering. For SIMD-typed values, this is the width-specific register for
+// v.Type (e.g., Y0 rather than X0 for a 256-bit vector on amd64), suitable for
+// use directly as an instruction operand. Because of this, comparing Reg
+// across values of different SIMD widths does not test whether they occupy
+// the same physical register; use RegBase for that.
 func (v *Value) Reg() int16 {
+	reg := v.Block.Func.RegAlloc[v.ID]
+	if reg == nil {
+		v.Fatalf("nil register for value: %s\n%s\n", v.LongString(), v.Block.Func)
+	}
+	return v.Block.Func.Config.simdObjReg(reg.(*ssabase.Register).ObjNum, v.Type)
+}
+
+// RegBase is like Reg, but returns the base arch register number
+// (Register.ObjNum, e.g., X0 on amd64 or F0 on arm64/ppc64) regardless of
+// v.Type. Use it to test whether two values occupy the same physical
+// register, or when an instruction needs a specific width that differs
+// from v.Type.
+func (v *Value) RegBase() int16 {
 	reg := v.Block.Func.RegAlloc[v.ID]
 	if reg == nil {
 		v.Fatalf("nil register for value: %s\n%s\n", v.LongString(), v.Block.Func)
@@ -597,21 +645,23 @@ func (v *Value) Reg() int16 {
 }
 
 // Reg0 returns the register assigned to the first output of v, in cmd/internal/obj/$ARCH numbering.
+// Like Reg, for SIMD-typed outputs this is the width-specific register.
 func (v *Value) Reg0() int16 {
 	reg := v.Block.Func.RegAlloc[v.ID].(LocPair)[0]
 	if reg == nil {
 		v.Fatalf("nil first register for value: %s\n%s\n", v.LongString(), v.Block.Func)
 	}
-	return reg.(*ssabase.Register).ObjNum
+	return v.Block.Func.Config.simdObjReg(reg.(*ssabase.Register).ObjNum, v.Type.FieldType(0))
 }
 
 // Reg1 returns the register assigned to the second output of v, in cmd/internal/obj/$ARCH numbering.
+// Like Reg, for SIMD-typed outputs this is the width-specific register.
 func (v *Value) Reg1() int16 {
 	reg := v.Block.Func.RegAlloc[v.ID].(LocPair)[1]
 	if reg == nil {
 		v.Fatalf("nil second register for value: %s\n%s\n", v.LongString(), v.Block.Func)
 	}
-	return reg.(*ssabase.Register).ObjNum
+	return v.Block.Func.Config.simdObjReg(reg.(*ssabase.Register).ObjNum, v.Type.FieldType(1))
 }
 
 // RegTmp returns the temporary register assigned to v, in cmd/internal/obj/$ARCH numbering.
@@ -636,8 +686,16 @@ func (v *Value) RegName() string {
 // Otherwise, nil is returned.
 func (v *Value) MemoryArg() *Value {
 	if v.Op == ssaop.OpPhi {
-		v.Fatalf("MemoryArg on Phi")
+		if v.Type.IsMemory() {
+			v.Fatalf("MemoryArg on Phi<mem> is ambiguous")
+		}
+
+		// The logic below would also return nil for non-memory Phis,
+		// since their arguments have the same non-memory type.
+		// But return explicitly to make this behavior clear.
+		return nil
 	}
+
 	na := len(v.Args)
 	if na == 0 {
 		return nil

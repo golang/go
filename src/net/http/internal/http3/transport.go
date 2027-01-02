@@ -12,8 +12,10 @@ import (
 	"math"
 	"net"
 	"net/http"
+	"net/http/httptrace"
 	"net/url"
 	"sync"
+	"time"
 
 	"golang.org/x/net/quic"
 )
@@ -30,11 +32,11 @@ type transport struct {
 	opts TransportOpts
 
 	mu sync.Mutex // Guards fields below.
-	// endpoint is the QUIC endpoint used by connections created by the
+	// lazyEndpoint is the QUIC endpoint used by connections created by the
 	// transport. If CloseIdleConnections is called when activeConns is empty,
-	// endpoint will be unset. If unset, endpoint will be initialized by any
+	// it will be unset. If unset, it will be initialized by any
 	// call to dial.
-	endpoint      *quic.Endpoint
+	lazyEndpoint  *quic.Endpoint
 	activeConns   map[*clientConn]struct{}
 	inFlightDials int
 }
@@ -50,6 +52,17 @@ func (t netHTTPTransport) Registered(tr1 *http.Transport) {
 	t.transport.tr1 = tr1
 }
 
+func (t netHTTPTransport) Close() error {
+	t.mu.Lock()
+	endpoint := t.lazyEndpoint
+	t.lazyEndpoint = nil
+	t.mu.Unlock()
+	if endpoint == nil {
+		return nil
+	}
+	return endpoint.Close(canceledCtx)
+}
+
 // RoundTrip is defined since Transport.RegisterProtocol takes in a
 // RoundTripper. However, this method will never be used as net/http's
 // dialClientConner interface does not have a RoundTrip method and will only
@@ -58,7 +71,11 @@ func (t netHTTPTransport) RoundTrip(*http.Request) (*http.Response, error) {
 	panic("netHTTPTransport.RoundTrip should never be called")
 }
 
-func (t netHTTPTransport) DialClientConn(ctx context.Context, addr string, _ *url.URL, tlsConfig *tls.Config, stateHook func()) (http.RoundTripper, error) {
+func (t netHTTPTransport) DialClientConn(ctx context.Context, addr string, proxy *url.URL, tlsConfig *tls.Config, stateHook func() error) (http.RoundTripper, error) {
+	if proxy != nil {
+		// TODO: Support HTTP/3 proxying.
+		return nil, fmt.Errorf("http3: proxy not supported: %w", errors.ErrUnsupported)
+	}
 	return t.transport.dial(ctx, addr, tlsConfig, stateHook)
 }
 
@@ -109,7 +126,7 @@ func (tr *transport) decInFlightDials() {
 	tr.inFlightDials--
 }
 
-func (tr *transport) initEndpoint() (err error) {
+func (tr *transport) endpoint() (_ *quic.Endpoint, err error) {
 	tr.mu.Lock()
 	defer tr.mu.Unlock()
 	// This might cause rare issues on Darwin. Unlike Linux, Darwin kernel
@@ -137,40 +154,116 @@ func (tr *transport) initEndpoint() (err error) {
 	// dual-stack binding to avoid this issue, and high socket churn is
 	// probably uncommon for regular use cases. However, finding a workaround
 	// for this eventually would be ideal.
-	if tr.endpoint == nil {
+	if tr.lazyEndpoint == nil {
 		quicConfig := newQUICConfig(tr.opts.QUICConfig, tr.tr1.TLSClientConfig)
 		if tr.opts.ListenQUIC != nil {
-			tr.endpoint, err = tr.opts.ListenQUIC(":0", quicConfig)
+			tr.lazyEndpoint, err = tr.opts.ListenQUIC(":0", quicConfig)
 		} else if tr.opts.ListenPacket != nil {
 			var conn net.PacketConn
 			conn, err = tr.opts.ListenPacket("udp", ":0")
 			if err != nil {
-				return err
+				return nil, err
 			}
-			tr.endpoint, err = quic.NewEndpoint(conn, quicConfig)
+			tr.lazyEndpoint, err = quic.NewEndpoint(conn, quicConfig)
 			if err != nil {
 				conn.Close()
 			}
 		} else {
-			tr.endpoint, err = quic.Listen("udp", ":0", quicConfig)
+			tr.lazyEndpoint, err = quic.Listen("udp", ":0", quicConfig)
 		}
 	}
-	return err
+	return tr.lazyEndpoint, err
+}
+
+func resolveTarget(ctx context.Context, target string) (host, port string, addrs []net.IPAddr, err error) {
+	host, port, err = net.SplitHostPort(target)
+	if err != nil {
+		return "", "", nil, err
+	}
+	addrs, err = net.DefaultResolver.LookupIPAddr(ctx, host)
+	if err != nil {
+		return "", "", nil, err
+	}
+	if len(addrs) == 0 {
+		return "", "", nil, &net.AddrError{Err: "no suitable address found", Addr: target}
+	}
+	return host, port, addrs, nil
+}
+
+// partialDeadlineContext returns a context whose deadline is the portion of
+// ctx's remaining deadline allocated to one of addrsRemaining pending dials,
+// mirroring net.partialDeadline.
+func partialDeadlineContext(ctx context.Context, addrsRemaining int) (context.Context, context.CancelFunc) {
+	deadline, ok := ctx.Deadline()
+	if !ok || addrsRemaining <= 1 {
+		return ctx, func() {}
+	}
+	const saneMinimum = 2 * time.Second
+	now := time.Now()
+	remaining := deadline.Sub(now)
+	if remaining <= saneMinimum {
+		return ctx, func() {}
+	}
+	timeout := max(remaining/time.Duration(addrsRemaining), saneMinimum)
+	return context.WithDeadline(ctx, now.Add(timeout))
 }
 
 // dial creates a new HTTP/3 client connection.
-func (tr *transport) dial(ctx context.Context, target string, tlsConfig *tls.Config, stateHook func()) (*clientConn, error) {
+func (tr *transport) dial(ctx context.Context, target string, tlsConfig *tls.Config, stateHook func() error) (*clientConn, error) {
 	tr.incInFlightDials()
 	defer tr.decInFlightDials()
 
-	if err := tr.initEndpoint(); err != nil {
-		return nil, err
-	}
-	qconn, err := tr.endpoint.Dial(ctx, "udp", target, newQUICConfig(tr.opts.QUICConfig, tlsConfig))
+	host, port, addrs, err := resolveTarget(ctx, target)
 	if err != nil {
 		return nil, err
 	}
-	return tr.newClientConn(ctx, qconn, stateHook)
+	endpoint, err := tr.endpoint()
+	if err != nil {
+		return nil, err
+	}
+	quicConfig := newQUICConfig(tr.opts.QUICConfig, tlsConfig)
+	if quicConfig.TLSConfig.ServerName == "" {
+		quicConfig.TLSConfig = quicConfig.TLSConfig.Clone()
+		quicConfig.TLSConfig.ServerName = host
+	}
+	trace := httptrace.ContextClientTrace(ctx)
+	var firstErr error
+	for i, ip := range addrs {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		dialCtx, cancel := partialDeadlineContext(ctx, len(addrs)-i)
+		addr := net.JoinHostPort(ip.String(), port)
+		if trace != nil {
+			if trace.ConnectStart != nil {
+				trace.ConnectStart("udp", addr)
+			}
+			if trace.TLSHandshakeStart != nil {
+				trace.TLSHandshakeStart()
+			}
+		}
+		qconn, err := endpoint.Dial(dialCtx, "udp", addr, quicConfig)
+		cancel()
+		if trace != nil {
+			if trace.TLSHandshakeDone != nil {
+				var state tls.ConnectionState
+				if err == nil {
+					state = qconn.ConnectionState()
+				}
+				trace.TLSHandshakeDone(state, err)
+			}
+			if trace.ConnectDone != nil {
+				trace.ConnectDone("udp", addr, err)
+			}
+		}
+		if err == nil {
+			return tr.newClientConn(ctx, qconn, stateHook)
+		}
+		if firstErr == nil {
+			firstErr = err
+		}
+	}
+	return nil, firstErr
 }
 
 // CloseIdleConnections is called by net/http.Transport.CloseIdleConnections
@@ -182,11 +275,11 @@ func (tr *transport) dial(ctx context.Context, target string, tlsConfig *tls.Con
 func (tr *transport) CloseIdleConnections() {
 	tr.mu.Lock()
 	defer tr.mu.Unlock()
-	if tr.endpoint == nil || len(tr.activeConns) > 0 || tr.inFlightDials > 0 {
+	if tr.lazyEndpoint == nil || len(tr.activeConns) > 0 || tr.inFlightDials > 0 {
 		return
 	}
-	tr.endpoint.Close(canceledCtx)
-	tr.endpoint = nil
+	tr.lazyEndpoint.Close(canceledCtx)
+	tr.lazyEndpoint = nil
 }
 
 // A clientConn is a client HTTP/3 connection.
@@ -206,8 +299,9 @@ type clientConn struct {
 	reserved int
 	active   int
 	closed   bool
+	goaway   bool // received GOAWAY frame from server.
 
-	stateHook func()
+	stateHook func() error
 }
 
 func (tr *transport) registerConn(cc *clientConn) {
@@ -219,11 +313,20 @@ func (tr *transport) registerConn(cc *clientConn) {
 func (tr *transport) unregisterConn(cc *clientConn) {
 	tr.mu.Lock()
 	defer tr.mu.Unlock()
-	delete(tr.activeConns, cc)
-	close(cc.unregistered)
+	if _, ok := tr.activeConns[cc]; ok {
+		delete(tr.activeConns, cc)
+		close(cc.unregistered)
+	}
 }
 
-func (tr *transport) newClientConn(ctx context.Context, qconn *quic.Conn, stateHook func()) (*clientConn, error) {
+func (tr *transport) maxResponseHeaderBytes() int64 {
+	if tr.tr1 != nil && tr.tr1.MaxResponseHeaderBytes > 0 {
+		return tr.tr1.MaxResponseHeaderBytes
+	}
+	return 10 << 20 // Matches HTTP/1 and HTTP/2 default of 10 MB.
+}
+
+func (tr *transport) newClientConn(ctx context.Context, qconn *quic.Conn, stateHook func() error) (*clientConn, error) {
 	cc := &clientConn{
 		tr:           tr,
 		unregistered: make(chan struct{}),
@@ -239,16 +342,12 @@ func (tr *transport) newClientConn(ctx context.Context, qconn *quic.Conn, stateH
 		tr.unregisterConn(cc)
 		return nil, fmt.Errorf("http3: cannot create control stream: %v", err)
 	}
-	controlStream.writeSettings()
+	controlStream.writeSettings(settingsMaxFieldSectionSize, tr.maxResponseHeaderBytes())
 	controlStream.Flush()
 
 	go func() {
 		cc.acceptStreams(qconn, cc)
-		cc.mu.Lock()
-		cc.closed = true
-		cc.mu.Unlock()
-		cc.maybeCallStateHook()
-		tr.unregisterConn(cc)
+		cc.handleClose()
 	}()
 	return cc, nil
 }
@@ -264,11 +363,26 @@ func (cc *clientConn) Close() error {
 	return err
 }
 
+func (cc *clientConn) Proto() int {
+	return 3
+}
+
+func (cc *clientConn) NetConn() net.Conn {
+	return quicNetConn{cc.qconn}
+}
+
+func (cc *clientConn) CloseWithError(err error) {
+	cc.Close()
+}
+
 func (cc *clientConn) Err() error {
 	cc.mu.Lock()
 	defer cc.mu.Unlock()
 	if cc.closed {
 		return errors.New("connection closed")
+	}
+	if cc.goaway {
+		return errGoaway
 	}
 	return nil
 }
@@ -278,6 +392,9 @@ func (cc *clientConn) Reserve() error {
 	defer cc.mu.Unlock()
 	if cc.closed {
 		return errors.New("connection closed")
+	}
+	if cc.goaway {
+		return errGoaway
 	}
 	cc.reserved++
 	return nil
@@ -296,7 +413,7 @@ func (cc *clientConn) Release() {
 func (cc *clientConn) Available() int {
 	cc.mu.Lock()
 	defer cc.mu.Unlock()
-	if cc.closed {
+	if cc.closed || cc.goaway {
 		return 0
 	}
 	// The general recommendation for HTTP/3 is to reuse the same connection
@@ -316,6 +433,27 @@ func (cc *clientConn) InFlight() int {
 		return 0
 	}
 	return cc.reserved + cc.active
+}
+
+func (cc *clientConn) handleClose() {
+	cc.mu.Lock()
+	alreadyClosed := cc.closed
+	cc.closed = true
+	cc.mu.Unlock()
+	if !alreadyClosed {
+		cc.tr.unregisterConn(cc)
+		cc.maybeCallStateHook()
+	}
+}
+
+func (cc *clientConn) decrActiveAndCallStateHook() {
+	cc.mu.Lock()
+	cc.active--
+	closed := cc.closed
+	cc.mu.Unlock()
+	if !closed {
+		cc.maybeCallStateHook()
+	}
 }
 
 func (cc *clientConn) maybeCallStateHook() {
@@ -343,6 +481,7 @@ func (cc *clientConn) handleControlStream(st *stream) error {
 		return err
 	}
 
+	lastGoawayID := int64(math.MaxInt64)
 	for {
 		ftype, err := st.readFrameHeader()
 		if err != nil {
@@ -359,8 +498,35 @@ func (cc *clientConn) handleControlStream(st *stream) error {
 				message: "CANCEL_PUSH received when no MAX_PUSH_ID has been sent",
 			}
 		case frameTypeGoaway:
-			// TODO: Wait for requests to complete before closing connection.
-			return errH3NoError
+			// TODO: Abort requests on streams at or above this ID with
+			// errRequestRejected, so they are retried even if the server
+			// doesn't reset them. For now, we rely on the server rejecting
+			// them with H3_REQUEST_REJECTED.
+			id, err := st.readVarint()
+			if err != nil {
+				return err
+			}
+			if err := st.endFrame(); err != nil {
+				return err
+			}
+			// "A client MUST treat receipt of a GOAWAY frame containing a stream ID
+			// of any other type as a connection error of type H3_ID_ERROR."
+			// https://www.rfc-editor.org/rfc/rfc9114.html#section-7.2.6-3
+			//
+			// "Receiving a GOAWAY containing a larger identifier than previously
+			// received MUST be treated as a connection error of type H3_ID_ERROR."
+			// https://www.rfc-editor.org/rfc/rfc9114.html#section-5.2-7
+			if id%4 != 0 || id > lastGoawayID {
+				return &connectionError{
+					code:    errH3IDError,
+					message: "invalid stream ID in GOAWAY",
+				}
+			}
+			lastGoawayID = id
+			cc.mu.Lock()
+			cc.goaway = true
+			cc.mu.Unlock()
+			cc.maybeCallStateHook()
 		default:
 			// Unknown frames are ignored.
 			if err := st.discardUnknownFrame(ftype); err != nil {
@@ -410,4 +576,5 @@ func (cc *clientConn) abort(err error) {
 	} else {
 		cc.qconn.Abort(err)
 	}
+	cc.handleClose()
 }

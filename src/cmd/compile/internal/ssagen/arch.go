@@ -39,12 +39,25 @@ type ArchInfo struct {
 	// SSAMarkMoves marks any MOVXconst ops that need to avoid clobbering flags.
 	SSAMarkMoves func(*State, *ssa.Block)
 
+	// SSAGenBlockStart, if non-nil, emits Progs at the start of a block,
+	// before its values. Used on Wasm to open structured control flow
+	// before the first block.
+	SSAGenBlockStart func(*State, *ssa.Block)
+
 	// SSAGenValue emits Prog(s) for the Value.
 	SSAGenValue func(*State, *ssa.Value)
 
 	// SSAGenBlock emits end-of-block Progs. SSAGenValue should be called
 	// for all values in the block before SSAGenBlock.
 	SSAGenBlock func(s *State, b, next *ssa.Block)
+
+	// SIMDObjReg, if non-nil, converts a base arch register number to the
+	// obj register operand needed for SIMD type t. Many SIMD architectures
+	// alias registers of different widths (such as Xn/Yn/Zn on amd64, Fn/Zn
+	// on arm64 SVE, or Fn/VSn on ppc64 VSX), so SSA tracks each register by
+	// a single base ObjNum and relies on SIMDObjReg to select the right obj
+	// register for t.
+	SIMDObjReg func(reg int16, t *types.Type) int16
 
 	// LoadRegResult emits instructions that loads register-assigned result
 	// at n+off (n is PPARAMOUT) to register reg. The result is already in

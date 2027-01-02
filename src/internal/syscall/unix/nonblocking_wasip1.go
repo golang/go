@@ -27,5 +27,5 @@ func HasNonblockFlag(flag int) bool {
 // to redefine the fd_fdstat_get host import or the fdstat struct it
 // populates.
 //
-//go:linkname fd_fdstat_get_flags syscall.fd_fdstat_get_flags
+//go:linknamestd fd_fdstat_get_flags syscall.fd_fdstat_get_flags
 func fd_fdstat_get_flags(fd int) (uint32, error)

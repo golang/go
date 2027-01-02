@@ -9,6 +9,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"internal/runtime/sys"
 	"io"
 	"iter"
 	"reflect"
@@ -1009,6 +1010,19 @@ func TestExecError(t *testing.T) {
 	}
 }
 
+// Issue 80718: format verbs in template name should not consume errorf format args.
+func TestIssue80718(t *testing.T) {
+	tmpl := Must(New("%s.tmpl").Option("missingkey=error").Parse("{{ .MissingKey }}"))
+	err := tmpl.Execute(io.Discard, map[string]string{})
+	if err == nil {
+		t.Fatal("expected error")
+	}
+	const want = `template: %s.tmpl:1:3: executing "%s.tmpl" at <.MissingKey>: map has no entry for key "MissingKey"`
+	if got := err.Error(); got != want {
+		t.Errorf("expected\n%q\ngot\n%q", want, got)
+	}
+}
+
 type CustomError struct{}
 
 func (*CustomError) Error() string { return "heyo !" }
@@ -1447,6 +1461,37 @@ func (e ErrorWriter) Write(p []byte) (int, error) {
 	return 0, alwaysError
 }
 
+// writeOnlyWriter hides the WriteString method of the embedded writer.
+type writeOnlyWriter struct {
+	io.Writer
+}
+
+type errorStringWriter struct {
+	ErrorWriter
+}
+
+func (e errorStringWriter) WriteString(s string) (int, error) {
+	return 0, alwaysError
+}
+
+func TestPrintString(t *testing.T) {
+	tmpl := Must(New("X").Parse("<{{.}}>"))
+
+	var b strings.Builder
+	if err := tmpl.Execute(writeOnlyWriter{&b}, "hello"); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := b.String(), "<hello>"; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+
+	tmpl = Must(New("X").Parse("{{.}}"))
+	err := tmpl.Execute(errorStringWriter{}, "hello")
+	if err == nil || err.Error() != alwaysErrorText {
+		t.Errorf("expected %q error; got %v", alwaysErrorText, err)
+	}
+}
+
 func TestExecuteGivesExecError(t *testing.T) {
 	// First, a non-execution error shouldn't be an ExecError.
 	tmpl, err := New("X").Parse("hello")
@@ -1782,6 +1827,12 @@ func TestExecutePanicDuringCall(t *testing.T) {
 		"doPanicVariadic": func(...any) string {
 			panic("custom panic string")
 		},
+		"doPanicCompare": func(reflect.Value, reflect.Value) (bool, error) {
+			panic("custom panic string")
+		},
+		"doPanicFormat": func(string, ...any) string {
+			panic("custom panic string")
+		},
 	}
 	tests := []struct {
 		name    string
@@ -1808,6 +1859,16 @@ func TestExecutePanicDuringCall(t *testing.T) {
 			"piped variadic func call panics",
 			"{{1 | doPanicVariadic}}", (*T)(nil),
 			`template: t:1:6: executing "t" at <doPanicVariadic>: error calling doPanicVariadic: custom panic string`,
+		},
+		{
+			"compare-like func call panics",
+			"{{doPanicCompare 1 2}}", (*T)(nil),
+			`template: t:1:2: executing "t" at <doPanicCompare 1 2>: error calling doPanicCompare: custom panic string`,
+		},
+		{
+			"printf-like func call panics",
+			`{{2 | doPanicFormat "%d"}}`, (*T)(nil),
+			`template: t:1:6: executing "t" at <doPanicFormat "%d">: error calling doPanicFormat: custom panic string`,
 		},
 		{
 			"direct method call panics",
@@ -1950,6 +2011,9 @@ func TestIssue31810(t *testing.T) {
 	// Works if the function is explicitly called.
 	const textCall = "{{ (call .)  }}"
 	tmpl, err = New("").Parse(textCall)
+	if err != nil {
+		t.Fatal(err)
+	}
 	b.Reset()
 	err = tmpl.Execute(&b, f)
 	if err != nil {
@@ -2040,6 +2104,225 @@ func BenchmarkExecuteVariadicFunc(b *testing.B) {
 	for b.Loop() {
 		if err := tmpl.Execute(io.Discard, "b"); err != nil {
 			b.Fatal(err)
+		}
+	}
+}
+
+func BenchmarkExecuteBuiltins(b *testing.B) {
+	data := map[string]any{
+		"S": "active",
+		"N": 3,
+		"L": []int{1, 2, 3},
+		"M": map[string]string{"k": "v"},
+	}
+	tmpls := []struct{ name, text string }{
+		{"eq", `{{if eq .S "active"}}y{{end}}`},
+		{"eqMulti", `{{if eq .S "a" "b" "active"}}y{{end}}`},
+		{"lt", `{{if lt .N 5}}y{{end}}`},
+		{"not", `{{if not .S}}y{{end}}`},
+		{"printf", `{{printf "%s-%d" .S .N}}`},
+		{"userFunc", `{{double .N}}`},
+	}
+	for _, tt := range tmpls {
+		tmpl := Must(New("t").Funcs(FuncMap{"double": func(n int) int { return 2 * n }}).Parse(tt.text))
+		b.Run(tt.name, func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				if err := tmpl.Execute(io.Discard, data); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
+}
+
+func TestExecuteBuiltinSignatureFuncs(t *testing.T) {
+	funcs := FuncMap{
+		"same": func(a, b reflect.Value) (bool, error) {
+			if a.Kind() != b.Kind() {
+				return false, fmt.Errorf("kinds differ: %s, %s", a.Kind(), b.Kind())
+			}
+			return a.Interface() == b.Interface(), nil
+		},
+		"anyOf": func(x reflect.Value, ys ...reflect.Value) (bool, error) {
+			for _, y := range ys {
+				if x.Interface() == y.Interface() {
+					return true, nil
+				}
+			}
+			return false, nil
+		},
+		"isStr": func(x reflect.Value) bool { return x.Kind() == reflect.String },
+		"fmt":   func(format string, args ...any) string { return fmt.Sprintf(format, args...) },
+	}
+	tests := []struct {
+		input, want, wantErr string
+	}{
+		{`{{same 1 1}} {{same "a" "b"}} {{1 | same 1}}`, "true false true", ""},
+		{`{{same 1 "a"}}`, "", "error calling same: kinds differ: int, string"},
+		{`{{anyOf 3 1 2 3}} {{anyOf 3}} {{3 | anyOf 1 2}}`, "true false false", ""},
+		{`{{isStr "a"}} {{isStr 1}} {{"a" | isStr}}`, "true false true", ""},
+		{`{{same .RV "s"}} {{isStr .RV}}`, "true true", ""},
+		{`{{eq nil nil}} {{not nil}}`, "true true", ""},
+		{`{{fmt "%s=%d" "a" 1}} {{1 | fmt "%d"}} {{"%%" | fmt}}`, "a=1 1 %", ""},
+	}
+	for _, tt := range tests {
+		tmpl := Must(New("t").Funcs(funcs).Parse(tt.input))
+		var b strings.Builder
+		err := tmpl.Execute(&b, struct{ RV reflect.Value }{reflect.ValueOf("s")})
+		if tt.wantErr != "" {
+			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+				t.Errorf("%s: got error %v, want %q", tt.input, err, tt.wantErr)
+			}
+			continue
+		}
+		if err != nil {
+			t.Errorf("%s: unexpected error: %v", tt.input, err)
+		} else if b.String() != tt.want {
+			t.Errorf("%s: got %q, want %q", tt.input, b.String(), tt.want)
+		}
+	}
+}
+
+func BenchmarkExecutePrintString(b *testing.B) {
+	type item struct{ Name, Value string }
+	data := []item{{"a", "1"}, {"b", "2"}, {"c", "3"}}
+	tmpl := Must(New("t").Parse(`{{range .}}{{.Name}}={{.Value}} {{end}}`))
+	b.ReportAllocs()
+	for b.Loop() {
+		if err := tmpl.Execute(io.Discard, data); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
+type benchLocale interface {
+	Tr(key string, args ...any) string
+}
+
+type benchLocaleImpl struct{}
+
+func (*benchLocaleImpl) Tr(key string, args ...any) string { return key }
+
+func BenchmarkExecuteMethodCall(b *testing.B) {
+	tmpl := Must(New("t").Parse(strings.Repeat(`<span>{{.Locale.Tr "key"}}</span>`, 20)))
+	data := &struct{ Locale benchLocale }{&benchLocaleImpl{}}
+	b.ReportAllocs()
+	for b.Loop() {
+		if err := tmpl.Execute(io.Discard, data); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
+// notInHeap is a type that may not be allocated in the heap, like a C
+// type whose definition cgo has not seen.
+type notInHeap struct {
+	_ sys.NotInHeap
+	X int
+}
+
+// notInHeapStringer is such a type with a String method.
+type notInHeapStringer struct {
+	_ sys.NotInHeap
+	X int
+}
+
+func (p *notInHeapStringer) String() string { return fmt.Sprint("stringer ", p.X) }
+
+type notInHeapData struct {
+	N  notInHeap
+	P  *notInHeap
+	A  [2]notInHeap
+	S  []notInHeap
+	T  notInHeapStringer
+	PT *notInHeapStringer
+}
+
+var (
+	notInHeapPointee  = notInHeap{X: 2}
+	notInHeapElems    = [2]notInHeap{{X: 5}, {X: 6}}
+	notInHeapStringee = notInHeapStringer{X: 8}
+
+	notInHeapTestData = notInHeapData{
+		N:  notInHeap{X: 1},
+		P:  &notInHeapPointee,
+		A:  [2]notInHeap{{X: 3}, {X: 4}},
+		S:  notInHeapElems[:],
+		T:  notInHeapStringer{X: 7},
+		PT: &notInHeapStringee,
+	}
+)
+
+// TestPrintNotInterfaceable tests that printing a value that cannot be
+// stored in an interface is an execution error rather than a panic, and
+// that a pointer to such a value is printed as fmt prints the pointer.
+func TestPrintNotInterfaceable(t *testing.T) {
+	exec := func(text string, data any) (string, error) {
+		t.Helper()
+		tmpl, err := New("X").Parse(text)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var buf strings.Builder
+		err = tmpl.Execute(&buf, data)
+		return buf.String(), err
+	}
+	const cantPrint = "can't print"
+
+	// A value obtained through an unexported field cannot be stored
+	// in an interface.
+	hidden := reflect.ValueOf(&struct {
+		x int
+		p *int
+	}{1, new(int)}).Elem()
+	for i := range hidden.NumField() {
+		_, err := exec("{{.}}", hidden.Field(i))
+		if err == nil || !strings.Contains(err.Error(), cantPrint) {
+			t.Errorf("printing unexported field %d: got error %v, want one containing %q", i, err, cantPrint)
+		}
+	}
+
+	data := &notInHeapTestData
+
+	// Self-check that the field we're testing with cannot be converted
+	// to an interface. Otherwise this test is not doing what we intend.
+	if reflect.ValueOf(data).Elem().FieldByName("N").CanInterface() {
+		t.Fatal("CanInterface reports true for a not-in-heap value")
+	}
+
+	// The fields and methods of such a value can be printed.
+	for _, tt := range []struct{ text, want string }{
+		{"{{.N.X}} {{.P.X}} {{(index .A 1).X}} {{range .S}}{{.X}}{{end}}", "1 2 4 56"},
+		{"{{.T}} {{.PT}} {{print .PT}}", "stringer 7 stringer 8 stringer 8"},
+	} {
+		got, err := exec(tt.text, data)
+		if err != nil || got != tt.want {
+			t.Errorf("%s: got %q, %v, want %q", tt.text, got, err, tt.want)
+		}
+	}
+
+	// A pointer to such a value is not dereferenced, and is instead
+	// printed as a pointer.
+	want := fmt.Sprint(data.P)
+	for _, text := range []string{"{{.P}}", "{{with .P}}{{.}}{{end}}"} {
+		if got, err := exec(text, data); err != nil || got != want {
+			t.Errorf("%s: got %q, %v, want %q", text, got, err, want)
+		}
+	}
+
+	// The value itself cannot be printed.
+	for _, text := range []string{
+		"{{.N}}",
+		"{{index .A 1}}",
+		"{{range .S}}{{.}}{{end}}",
+		"{{with .N}}{{.}}{{end}}",
+		"{{$x := .N}}{{$x}}",
+		"{{or .N 1}}",
+	} {
+		_, err := exec(text, data)
+		if err == nil || !strings.Contains(err.Error(), cantPrint) {
+			t.Errorf("%s: got error %v, want one containing %q", text, err, cantPrint)
 		}
 	}
 }

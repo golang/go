@@ -39,10 +39,14 @@ type Config struct {
 	Fp32RegMask    ssaop.RegMask      // floating point register mask
 	Fp64RegMask    ssaop.RegMask      // floating point register mask
 	SimdRegMask    ssaop.RegMask      // simd register mask; may be same as fpRegMask
-	SpecialRegMask ssaop.RegMask      // special register mask
-	IntParamRegs   []int8             // register numbers of integer param (in/out) registers
-	FloatParamRegs []int8             // register numbers of floating param (in/out) registers
-	ABI1           *abi.ABIConfig     // "ABIInternal" under development // TODO change comment when this becomes current
+	SimdMaskReg    ssaop.RegMask      // simd mask (predicate) register mask; empty if the arch has none
+	// SpecialRegMask is the set of registers that are allocatable only where
+	// an operation's register mask names them explicitly. The register allocator
+	// must not place a value in one of these merely because of its type.
+	SpecialRegMask ssaop.RegMask
+	IntParamRegs   []int8         // register numbers of integer param (in/out) registers
+	FloatParamRegs []int8         // register numbers of floating param (in/out) registers
+	ABI1           *abi.ABIConfig // "ABIInternal" under development // TODO change comment when this becomes current
 	ABI0           *abi.ABIConfig
 	FPReg          int8      // register number of frame pointer, -1 if not used
 	LinkReg        int8      // register number of link register if it is a general purpose register, -1 if not used
@@ -60,6 +64,14 @@ type Config struct {
 
 	// MulRecipes[x] = function to build v * x from v.
 	MulRecipes map[int64]mulRecipe
+
+	// SIMDObjReg, if non-nil, converts a base arch register number to the
+	// obj register operand needed for SIMD type t. Many SIMD architectures
+	// alias registers of different widths (such as Xn/Yn/Zn on amd64, Fn/Zn
+	// on arm64 SVE, or Fn/VSn on ppc64 VSX), so SSA tracks each register by
+	// a single base ObjNum and relies on SIMDObjReg to select the right obj
+	// register for t.
+	SIMDObjReg func(reg int16, t *types.Type) int16
 }
 
 type Frontend interface {
@@ -97,7 +109,7 @@ type Logger interface {
 	// Warnl writes compiler messages in the form expected by "errorcheck" tests
 	Warnl(pos src.XPos, fmt_ string, args ...any)
 
-	// Forwards the Debug flags from gc
+	// Debug_checknil reports whether nil-check debugging is enabled.
 	Debug_checknil() bool
 }
 
@@ -172,6 +184,16 @@ func (t *Types) SetTypPtrs() {
 	t.Vec256 = types.TypeVec256
 	t.Vec512 = types.TypeVec512
 	t.Mask = types.TypeMask
+}
+
+// simdObjReg converts a base arch register number to the obj register operand
+// for type t. If t is nil or not a SIMD type, or if c.SIMDObjReg is nil, reg
+// is returned unchanged.
+func (c *Config) simdObjReg(reg int16, t *types.Type) int16 {
+	if t != nil && t.IsSIMD() && c.SIMDObjReg != nil {
+		return c.SIMDObjReg(reg, t)
+	}
+	return reg
 }
 
 func (c *Config) HaveByteSwap(size int64) bool {

@@ -135,7 +135,7 @@ func newFileFromNewFile(fd uintptr, name string) *File {
 // This is used so that the File.pfd.close method calls [syscall.Closesocket]
 // instead of [syscall.CloseHandle].
 //
-//go:linkname net_newWindowsFile net.newWindowsFile
+//go:linknamestd net_newWindowsFile net.newWindowsFile
 func net_newWindowsFile(h syscall.Handle, name string) *File {
 	if h == syscall.InvalidHandle {
 		panic("invalid FD")

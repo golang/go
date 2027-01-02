@@ -50,16 +50,14 @@ func (t *ticksType) init() {
 // converting durations, not timestamps. Durations are usually going to be much larger, and so
 // the tiny error doesn't matter. The error is definitely going to be a problem when trying to
 // use this for timestamps, as it'll make those timestamps much less likely to line up.
-const minTimeForTicksPerSecond = 5_000_000*(1-osHasLowResClockInt) + 100_000_000*osHasLowResClockInt
+const minTimeForTicksPerSecond = 5_000_000
 
 // ticksPerSecond returns a conversion rate between the cputicks clock and the nanotime clock.
 //
 // Note: Clocks are hard. Using this as an actual conversion rate for timestamps is ill-advised
 // and should be avoided when possible. Use only for durations, where a tiny error term isn't going
 // to make a meaningful difference in even a 1ms duration. If an accurate timestamp is needed,
-// use nanotime instead. (The entire Windows platform is a broad exception to this rule, where nanotime
-// produces timestamps on such a coarse granularity that the error from this conversion is actually
-// preferable.)
+// use nanotime instead.
 //
 // The strategy for computing the conversion rate is to write down nanotime and cputicks as
 // early in process startup as possible. From then, we just need to wait until we get values
@@ -118,16 +116,16 @@ func ticksPerSecond() int64 {
 var envs []string
 var argslice []string
 
-//go:linkname syscall_runtime_envs syscall.runtime_envs
+//go:linknamestd syscall_runtime_envs syscall.runtime_envs
 func syscall_runtime_envs() []string { return append([]string{}, envs...) }
 
-//go:linkname syscall_Getpagesize syscall.Getpagesize
+//go:linknamestd syscall_Getpagesize syscall.Getpagesize
 func syscall_Getpagesize() int { return int(physPageSize) }
 
-//go:linkname os_runtime_args os.runtime_args
+//go:linknamestd os_runtime_args os.runtime_args
 func os_runtime_args() []string { return append([]string{}, argslice...) }
 
-//go:linkname syscall_Exit syscall.Exit
+//go:linknamestd syscall_Exit syscall.Exit
 //go:nosplit
 func syscall_Exit(code int) {
 	exit(int32(code))
@@ -138,7 +136,7 @@ var godebugUpdate atomic.Pointer[func(string, string)]
 var godebugEnv atomic.Pointer[string] // set by parsedebugvars
 var godebugNewIncNonDefault atomic.Pointer[func(string) func()]
 
-//go:linkname godebug_setUpdate internal/godebug.setUpdate
+//go:linknamestd godebug_setUpdate internal/godebug.setUpdate
 func godebug_setUpdate(update func(string, string)) {
 	p := new(func(string, string))
 	*p = update
@@ -146,7 +144,7 @@ func godebug_setUpdate(update func(string, string)) {
 	godebugNotify(false)
 }
 
-//go:linkname godebug_setNewIncNonDefault internal/godebug.setNewIncNonDefault
+//go:linknamestd godebug_setNewIncNonDefault internal/godebug.setNewIncNonDefault
 func godebug_setNewIncNonDefault(newIncNonDefault func(string) func()) {
 	p := new(func(string) func())
 	*p = newIncNonDefault
@@ -198,7 +196,7 @@ func godebugNotify(envChanged bool) {
 	}
 }
 
-//go:linkname syscall_runtimeSetenv syscall.runtimeSetenv
+//go:linknamestd syscall_runtimeSetenv syscall.runtimeSetenv
 func syscall_runtimeSetenv(key, value string) {
 	setenv_c(key, value)
 	if key == "GODEBUG" {
@@ -209,7 +207,7 @@ func syscall_runtimeSetenv(key, value string) {
 	}
 }
 
-//go:linkname syscall_runtimeUnsetenv syscall.runtimeUnsetenv
+//go:linknamestd syscall_runtimeUnsetenv syscall.runtimeUnsetenv
 func syscall_runtimeUnsetenv(key string) {
 	unsetenv_c(key)
 	if key == "GODEBUG" {
@@ -221,6 +219,7 @@ func syscall_runtimeUnsetenv(key string) {
 // writeErrStr writes a string to descriptor 2.
 // If SetCrashOutput(f) was called, it also writes to f.
 //
+//go:linknamestd writeErrStr
 //go:nosplit
 func writeErrStr(s string) {
 	writeErrData(unsafe.StringData(s), int32(len(s)))
@@ -250,7 +249,7 @@ func writeErrData(data *byte, n int32) {
 // Initialized to -1 in schedinit.
 var crashFD atomic.Uintptr
 
-//go:linkname setCrashFD
+//go:linknamestd setCrashFD
 func setCrashFD(fd uintptr) uintptr {
 	// Don't change the crash FD if a crash is already in progress.
 	//

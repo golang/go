@@ -235,10 +235,14 @@ type (
 )
 
 func (check *Checker) caseValues(x *operand, values []ast.Expr, seen valueMap) {
+	var T *target
+	if x.isValid() {
+		T = newTarget(x.typ(), "case")
+	}
 L:
 	for _, e := range values {
 		var v operand
-		check.expr(nil, &v, e)
+		check.expr(T, &v, e)
 		if !x.isValid() || !v.isValid() {
 			continue L
 		}
@@ -500,7 +504,7 @@ func (check *Checker) stmt(ctxt stmtContext, s ast.Stmt) {
 		}
 
 		Y := &ast.BasicLit{ValuePos: s.X.Pos(), Kind: token.INT, Value: "1"} // use x's position
-		check.binary(&x, nil, s.X, Y, op, s.TokPos)
+		check.binary(&x, nil, s.X, Y, op)
 		if !x.isValid() {
 			return
 		}
@@ -524,15 +528,19 @@ func (check *Checker) stmt(ctxt stmtContext, s ast.Stmt) {
 			// assignment operations
 			if len(s.Lhs) != 1 || len(s.Rhs) != 1 {
 				check.errorf(inNode(s, s.TokPos), MultiValAssignOp, "assignment operation %s requires single-valued expressions", s.Tok)
+				check.useLHS(s.Lhs...)
+				check.use(s.Rhs...)
 				return
 			}
 			op := assignOp(s.Tok)
 			if op == token.ILLEGAL {
 				check.errorf(atPos(s.TokPos), InvalidSyntaxTree, "unknown assignment operation %s", s.Tok)
+				check.useLHS(s.Lhs...)
+				check.use(s.Rhs...)
 				return
 			}
 			var x operand
-			check.binary(&x, nil, s.Lhs[0], s.Rhs[0], op, s.TokPos)
+			check.binary(&x, nil, s.Lhs[0], s.Rhs[0], op)
 			if !x.isValid() {
 				return
 			}
@@ -651,7 +659,7 @@ func (check *Checker) stmt(ctxt stmtContext, s ast.Stmt) {
 			x.mode_ = constant_
 			x.typ_ = Typ[Bool]
 			x.val = constant.MakeBool(true)
-			x.expr = &ast.Ident{NamePos: s.Body.Lbrace, Name: "true"}
+			x.expr = newIdent(s.Body.Lbrace, "true")
 		}
 
 		check.multipleDefaults(s.Body.List)
@@ -698,16 +706,16 @@ func (check *Checker) stmt(ctxt stmtContext, s ast.Stmt) {
 		case *ast.AssignStmt:
 			if len(guard.Lhs) != 1 || guard.Tok != token.DEFINE || len(guard.Rhs) != 1 {
 				check.error(s, InvalidSyntaxTree, "incorrect form of type switch guard")
+				check.useLHS(guard.Lhs...)
 				return
 			}
 
 			lhs, _ = guard.Lhs[0].(*ast.Ident)
 			if lhs == nil {
 				check.error(s, InvalidSyntaxTree, "incorrect form of type switch guard")
-				return
-			}
-
-			if lhs.Name == "_" {
+				check.useLHS(guard.Lhs[0])
+				// continue with lhs == nil so rhs and s.Body are still checked
+			} else if lhs.Name == "_" {
 				// _ := x.(type) is an invalid short variable declaration
 				check.softErrorf(lhs, NoNewVar, "no new variable on left side of :=")
 				lhs = nil // avoid declared and not used error below

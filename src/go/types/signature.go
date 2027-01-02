@@ -103,12 +103,13 @@ func NewSignatureType(recv *Var, recvTypeParams, typeParams []*TypeParam, params
 				// know that it is dealing with the append special case.)
 				s, _ = t.Underlying().(*Slice)
 			}
-			if S == nil {
-				S = s
-			} else if s == nil || !Identical(S, s) {
+			if s == nil || S != nil && !Identical(S, s) {
+				// t is not a slice or string type, or its slice
+				// type differs from the one of a preceding term
 				S = nil
 				break
 			}
+			S = s
 		}
 		if S == nil {
 			panic(fmt.Sprintf("got %s, want variadic parameter of slice or string type", last))
