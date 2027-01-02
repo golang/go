@@ -35,7 +35,7 @@ func (check *Checker) overflow(x *operand, opPos token.Pos) {
 	// their type after each constant operation.
 	// x.typ cannot be a type parameter (type
 	// parameters cannot be constant types).
-	if isTyped(x.typ()) {
+	if x.isTyped() {
 		check.representable(x, x.typ().Underlying().(*Basic))
 		return
 	}
@@ -290,6 +290,9 @@ func (check *Checker) representation(x *operand, typ *Basic) (constant.Value, Co
 	}
 	return v, 0
 }
+
+// TODO(gri) There is overlap with the code and error messages here
+//           and in conversions.go. Should simplify.
 
 func (check *Checker) invalidConversion(code Code, x *operand, target Type) {
 	msg := "cannot convert %s to type %s"

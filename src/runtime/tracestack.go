@@ -274,7 +274,7 @@ func fpTracebackPCs(fp unsafe.Pointer, pcBuf []uintptr) (i int) {
 	return i
 }
 
-//go:linkname pprof_fpunwindExpand
+//go:linknamestd pprof_fpunwindExpand
 func pprof_fpunwindExpand(dst, src []uintptr) int {
 	return fpunwindExpand(dst, src)
 }

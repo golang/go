@@ -1,0 +1,6 @@
+// Analyzers that go test runs (see go.dev/issue/82464).
+
+// In packages that import sync/atomic, directly or indirectly, go
+// test checks for common mistakes using the atomic analyzer.
+
+enable importers internal/analysis/suite/vet.Suite[atomic]

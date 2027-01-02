@@ -26,6 +26,7 @@ import (
 	"sync/atomic"
 	"syscall"
 	"testing"
+	"testing/synctest"
 	"time"
 	"unicode/utf16"
 	"unsafe"
@@ -204,7 +205,7 @@ func (rd *reparseData) pathBuffeLen() uint16 {
 // Windows REPARSE_DATA_BUFFER contains union member, and cannot be
 // translated into Go directly. _REPARSE_DATA_BUFFER type is to help
 // construct alternative versions of Windows REPARSE_DATA_BUFFER with
-// union part of SymbolicLinkReparseBuffer or MountPointReparseBuffer type.
+// different layouts for its union member.
 type _REPARSE_DATA_BUFFER struct {
 	header windows.REPARSE_DATA_BUFFER_HEADER
 	detail [syscall.MAXIMUM_REPARSE_DATA_BUFFER_SIZE]byte
@@ -224,6 +225,10 @@ func createDirLink(link string, rdb *_REPARSE_DATA_BUFFER) error {
 	}
 	defer syscall.CloseHandle(fd)
 
+	return setReparsePoint(fd, rdb)
+}
+
+func setReparsePoint(fd syscall.Handle, rdb *_REPARSE_DATA_BUFFER) error {
 	buflen := uint32(rdb.header.ReparseDataLength) + uint32(unsafe.Sizeof(rdb.header))
 	var bytesReturned uint32
 	return syscall.DeviceIoControl(fd, windows.FSCTL_SET_REPARSE_POINT,
@@ -539,23 +544,33 @@ func TestNetworkSymbolicLink(t *testing.T) {
 }
 
 func TestStatLxSymLink(t *testing.T) {
-	if _, err := exec.LookPath("wsl"); err != nil {
-		t.Skip("skipping: WSL not detected")
-	}
-
-	t.Chdir(t.TempDir())
-
+	tmpdir := t.TempDir()
 	const target = "target"
-	const link = "link"
-
-	_, err := testenv.Command(t, "wsl", "/bin/mkdir", target).Output()
-	if err != nil {
-		// This normally happens when WSL still doesn't have a distro installed to run on.
-		t.Skipf("skipping: WSL is not correctly installed: %v", err)
+	if err := os.Mkdir(filepath.Join(tmpdir, target), 0777); err != nil {
+		t.Fatal(err)
 	}
 
-	_, err = testenv.Command(t, "wsl", "/bin/ln", "-s", target, link).Output()
+	link := filepath.Join(tmpdir, "link")
+	f, err := os.Create(link)
 	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+
+	// Create the reparse point directly so the test doesn't depend on WSL.
+	// Version 1 stores the UTF-8 link target in the file data.
+	const IO_REPARSE_TAG_LX_SYMLINK = 0xA000001D
+	var rdb _REPARSE_DATA_BUFFER
+	rdb.header.ReparseTag = IO_REPARSE_TAG_LX_SYMLINK
+	rdb.header.ReparseDataLength = 4
+	rdb.detail[0] = 1
+	if err := setReparsePoint(syscall.Handle(f.Fd()), &rdb); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.WriteString(target); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
 		t.Fatal(err)
 	}
 
@@ -564,10 +579,9 @@ func TestStatLxSymLink(t *testing.T) {
 		t.Fatal(err)
 	}
 	if m := fi.Mode(); m&fs.ModeSymlink != 0 {
-		// This can happen depending on newer WSL versions when running as admin or in developer mode.
-		t.Skip("skipping: WSL created reparse tag IO_REPARSE_TAG_SYMLINK instead of an IO_REPARSE_TAG_LX_SYMLINK")
+		t.Fatalf("os.Lstat(%q).Mode() = %v, want ModeSymlink unset", link, m)
 	}
-	// Stat'ing a IO_REPARSE_TAG_LX_SYMLINK from outside WSL always return ERROR_CANT_ACCESS_FILE.
+	// Stat'ing an IO_REPARSE_TAG_LX_SYMLINK from outside WSL always returns ERROR_CANT_ACCESS_FILE.
 	// We check this condition to validate that os.Stat has tried to follow the link.
 	_, err = os.Stat(link)
 	const ERROR_CANT_ACCESS_FILE = syscall.Errno(1920)
@@ -1474,17 +1488,21 @@ func TestIllformedUTF16FileName(t *testing.T) {
 }
 
 func TestUTF16Alloc(t *testing.T) {
-	allowsPerRun := func(want int, f func()) {
+	allocsPerRun := func(want int, f func()) {
 		t.Helper()
 		got := int(testing.AllocsPerRun(5, f))
 		if got != want {
 			t.Errorf("got %d allocs, want %d", got, want)
 		}
 	}
-	allowsPerRun(1, func() {
+	allocsPerRun(1, func() {
 		syscall.UTF16ToString([]uint16{'a', 'b', 'c'})
 	})
-	allowsPerRun(1, func() {
+	want := 0
+	if testenv.OptimizationOff() {
+		want = 1
+	}
+	allocsPerRun(want, func() {
 		syscall.UTF16FromString("abc")
 	})
 }
@@ -1924,6 +1942,131 @@ func TestPipe(t *testing.T) {
 		}
 	}()
 	testReadWrite(t, r, w)
+}
+
+func TestPipeCloseInvalidHandle(t *testing.T) {
+	// Closing the same handle through distinct Files must return an error,
+	// not panic. See go.dev/issue/82273.
+	for _, first := range []string{"original", "new"} {
+		t.Run(first, func(t *testing.T) {
+			r, w, err := os.Pipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer r.Close()
+			defer w.Close()
+
+			for _, f := range []*os.File{r, w} {
+				other := os.NewFile(f.Fd(), f.Name())
+				defer other.Close()
+				if first == "new" {
+					f, other = other, f
+				}
+				if err := f.Close(); err != nil {
+					t.Fatal(err)
+				}
+				if err := other.Close(); !errors.Is(err, windows.ERROR_INVALID_HANDLE) {
+					t.Errorf("Close = %v; want ERROR_INVALID_HANDLE", err)
+				}
+			}
+		})
+	}
+}
+
+func TestPipeCloseRaceThreadReuse(t *testing.T) {
+	// A read can finish while Close is still canceling it. Starting a blocking
+	// operation on the same thread must not prevent that Close from returning.
+	// See go.dev/issue/74754.
+	t.Parallel()
+
+	for range 100 {
+		r, w, err := os.Pipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		r2, w2, err := os.Pipe()
+		if err != nil {
+			r.Close()
+			w.Close()
+			t.Fatal(err)
+		}
+		var wg sync.WaitGroup
+		wg.Go(func() {
+			runtime.LockOSThread()
+			defer runtime.UnlockOSThread()
+			defer r2.Close()
+			if _, err := io.Copy(io.Discard, r); !errors.Is(err, os.ErrClosed) {
+				t.Errorf("Read interrupted by Close = %v; want ErrClosed", err)
+			}
+			// Reuse the thread before waiting for Close to finish.
+			var b [1]byte
+			if _, err := r2.Read(b[:]); err != io.EOF {
+				t.Errorf("Read from second pipe = %v; want EOF", err)
+			}
+		})
+		wg.Go(func() {
+			defer w.Close()
+			for {
+				if _, err := w.Write([]byte("x")); err != nil {
+					return
+				}
+			}
+		})
+		time.Sleep(time.Millisecond) // Let reads and writes race with Close.
+		if err := r.Close(); err != nil {
+			t.Error(err)
+		}
+		// Release the second read only after Close returns.
+		w2.Close()
+		wg.Wait()
+	}
+}
+
+func TestPipeConcurrentReadWrite(t *testing.T) {
+	test := func(t *testing.T) {
+		t.Helper()
+		writers := make([]*os.File, 32)
+		started := make(chan struct{}, len(writers))
+		var wg sync.WaitGroup
+		defer wg.Wait()
+		for i := range writers {
+			r, w, err := os.Pipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer r.Close()
+			defer w.Close()
+			writers[i] = w
+			wg.Go(func() {
+				started <- struct{}{}
+				var b [1]byte
+				if _, err := io.ReadFull(r, b[:]); err != nil {
+					t.Error(err)
+				} else if b[0] != byte(i) {
+					t.Errorf("Read = %d; want %d", b[0], i)
+				}
+			})
+		}
+		for range writers {
+			<-started
+		}
+		runtime.GC()
+		for i, w := range writers {
+			if _, err := w.Write([]byte{byte(i)}); err != nil {
+				t.Error(err)
+			}
+			w.Close()
+		}
+		wg.Wait()
+	}
+	// Pipe I/O must keep working across GC and successive synctest bubbles.
+	for range 2 {
+		test(t)
+		runtime.GC()
+		runtime.GC()
+		synctest.Test(t, test)
+	}
+	test(t)
 }
 
 func TestNamedPipe(t *testing.T) {

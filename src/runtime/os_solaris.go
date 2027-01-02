@@ -29,7 +29,7 @@ type mOS struct {
 
 type libcFunc uintptr
 
-//go:linkname asmsysvicall6x runtime.asmsysvicall6
+//go:linknamestd asmsysvicall6x runtime.asmsysvicall6
 var asmsysvicall6x libcFunc // name to take addr of asmsysvicall6
 
 func asmsysvicall6() // declared for vet; do NOT call

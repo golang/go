@@ -132,6 +132,8 @@ func TestType_CanSeq(t *testing.T) {
 		{"uint64", reflect.TypeOf(uint64(1)), true},
 		{"*[4]int", reflect.TypeOf(&[4]int{}), true},
 		{"chan int64", reflect.TypeOf(make(chan int64)), true},
+		{"<-chan int64", reflect.TypeFor[<-chan int64](), true},
+		{"chan<- int64", reflect.TypeFor[chan<- int64](), false},
 		{"map[int]int", reflect.TypeOf(make(map[int]int)), true},
 		{"string", reflect.TypeOf(""), true},
 		{"[]int", reflect.TypeOf([]int{}), true},

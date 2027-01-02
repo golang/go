@@ -51,8 +51,8 @@ func memcombineLoads(f *ssa.Func, ptrAlignments []int8) {
 			if v.Op != ssaop.OpOr16 && v.Op != ssaop.OpOr32 && v.Op != ssaop.OpOr64 {
 				continue
 			}
-			if mark.Contains(v.ID) {
-				// marked - means it is not the root of an OR tree
+			if v.Uses == 1 && mark.Contains(v.ID) {
+				// A single-use argument belongs to its parent's OR tree.
 				continue
 			}
 			// Add the OR tree rooted at v to the order.
@@ -63,7 +63,8 @@ func memcombineLoads(f *ssa.Func, ptrAlignments []int8) {
 				x := order[i]
 				for j := 0; j < 2; j++ {
 					a := x.Args[j]
-					if a.Op == ssaop.OpOr16 || a.Op == ssaop.OpOr32 || a.Op == ssaop.OpOr64 {
+					// combineLoads cannot combine through shared values.
+					if a.Uses == 1 && (a.Op == ssaop.OpOr16 || a.Op == ssaop.OpOr32 || a.Op == ssaop.OpOr64) {
 						order = append(order, a)
 					}
 				}
@@ -137,7 +138,7 @@ func peelShift(v *ssa.Value) (exp *ssa.Value, shift int64) {
 	}
 
 	if v.Op == ssaop.OpLsh64x64 || v.Op == ssaop.OpLsh32x64 || v.Op == ssaop.OpLsh16x64 {
-		if imm, ok := getConst(v.Args[1]); ok {
+		if imm, ok := getConst(v.Args[1]); ok && 0 <= imm && imm < v.Type.Size()*8 {
 			return v.Args[0], imm
 		}
 	}
@@ -152,6 +153,11 @@ func splitPtr(ptr *ssa.Value) (BaseAddress, int64) {
 	var idx Index
 	var off int64
 	for {
+		if ptr.Op == ssaop.OpCopy {
+			// We can have OpCopy left from deadcode pass
+			ptr = ptr.Args[0]
+			continue
+		}
 		if ptr.Op == ssaop.OpOffPtr {
 			off += ptr.AuxInt
 			ptr = ptr.Args[0]
@@ -622,6 +628,7 @@ func combineStores(root *ssa.Value, ptrAlignments []int8) {
 		if val.Op != ssaop.OpConst64 {
 			return -1
 		}
+		// could be negative, callers will check
 		return val.AuxInt
 	}
 
@@ -854,8 +861,15 @@ func combineStores(root *ssa.Value, ptrAlignments []int8) {
 	// Check for writes in little-endian or big-endian order.
 	isLittleEndian := true
 	shift0 := shift(a[0].store, shiftBase)
+	if shift0 < 0 {
+		return
+	}
 	for i := 1; i < len(a); i++ {
-		if shift(a[i].store, shiftBase) != shift0+(a[i].offset-a[0].offset)*8 {
+		s := shift(a[i].store, shiftBase)
+		if s < 0 {
+			return
+		}
+		if s != shift0+(a[i].offset-a[0].offset)*8 {
 			isLittleEndian = false
 			break
 		}
@@ -864,7 +878,11 @@ func combineStores(root *ssa.Value, ptrAlignments []int8) {
 	shiftedSize := int64(0)
 	for i := 1; i < len(a); i++ {
 		shiftedSize += a[i].size
-		if shift(a[i].store, shiftBase) != shift0-shiftedSize*8 {
+		s := shift(a[i].store, shiftBase)
+		if s < 0 {
+			return
+		}
+		if s != shift0-shiftedSize*8 {
 			isBigEndian = false
 			break
 		}

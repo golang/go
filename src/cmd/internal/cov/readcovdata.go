@@ -84,8 +84,8 @@ func MakeCovDataReader(vis CovDataVisitor, indirs []string, verbosityLevel int, 
 
 type CovDataVisitor interface {
 	// Invoked at the start and end of a given pod (a pod here is a
-	// specific coverage meta-data files with the counter data files
-	// that correspond to it).
+	// specific coverage meta-data file together with its corresponding
+	// counter data files).
 	BeginPod(p pods.Pod)
 	EndPod(p pods.Pod)
 
@@ -113,7 +113,7 @@ type CovDataVisitor interface {
 	BeginPackage(pd *decodemeta.CoverageMetaDataDecoder, pkgIdx uint32)
 	EndPackage(pd *decodemeta.CoverageMetaDataDecoder, pkgIdx uint32)
 
-	// Invoked for each function  the package being visited.
+	// VisitFunc is invoked for each function in the package being visited.
 	VisitFunc(pkgIdx uint32, fnIdx uint32, fd *coverage.FuncDesc)
 
 	// Invoked when all counter + meta-data file processing is complete.

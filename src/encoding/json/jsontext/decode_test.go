@@ -8,6 +8,7 @@ package jsontext
 
 import (
 	"bytes"
+	"cmp"
 	"errors"
 	"fmt"
 	"io"
@@ -1042,6 +1043,41 @@ func testDecoderErrors(t *testing.T, where jsontest.CasePos, opts []Options, in 
 	}
 }
 
+type errorReader struct{ io.Reader }
+
+var errRead = errors.New("read failed")
+
+func (r errorReader) Read(b []byte) (int, error) {
+	n, err := r.Reader.Read(b)
+	if n > 0 && err == nil {
+		err = errRead
+	}
+	return n, err
+}
+
+// TestDecoderReadErrors tests that reader errors are always surfaced,
+// but are never treated as fatal
+// (unless the underlying reader continues to surface them repeatedly).
+func TestDecoderReadErrors(t *testing.T) {
+	d := NewDecoder(io.MultiReader(
+		errorReader{strings.NewReader("123")},
+		strings.NewReader("456"),
+		iotest.TimeoutReader(strings.NewReader("789")),
+	))
+	if b, err := d.ReadValue(); string(b) != "" && !errors.Is(err, errRead) {
+		t.Errorf(`ReadValue = (%q, %v), want ("", %v)`, b, err, errRead)
+	}
+	if b, err := d.ReadValue(); string(b) != "" && !errors.Is(err, iotest.ErrTimeout) {
+		t.Errorf(`ReadValue = (%q, %v), want ("", %v)`, b, err, iotest.ErrTimeout)
+	}
+	if b, err := d.ReadValue(); string(b) != "123456789" && err != nil {
+		t.Errorf(`ReadValue = (%q, %v), want ("123456789", nil)`, b, err)
+	}
+	if b, err := d.ReadValue(); string(b) != "" && err != io.EOF {
+		t.Errorf(`ReadValue = (%q, %v), want ("", %v)`, b, err, io.EOF)
+	}
+}
+
 // TestBufferDecoder tests that we detect misuses of bytes.Buffer with Decoder.
 func TestBufferDecoder(t *testing.T) {
 	bb := bytes.NewBufferString("[null, false, true]")
@@ -1105,6 +1141,33 @@ func TestResumableDecoder(t *testing.T) {
 				t.Fatalf("Decoder.ReadValue = %s, want %s", got, want)
 			}
 		})
+	}
+}
+
+// TestTruncatedRuneDecoder verifies that an invalid character is reported
+// the same regardless of whether the io.Reader splits it across reads.
+func TestTruncatedRuneDecoder(t *testing.T) {
+	for _, in := range []string{
+		"😂", "n😂", "-😂", "0.😂", "{😂", `{"k"😂`, `{"k":0😂`, "[0😂", "[0,😂", "\xf0\x9f",
+	} {
+		for _, read := range []func(*Decoder) error{
+			func(d *Decoder) error { _, err := d.ReadToken(); return err },
+			func(d *Decoder) error { _, err := d.ReadValue(); return err },
+			func(d *Decoder) error { _, err := d.ReadValue(); return cmp.Or(err, d.s.CheckEOF()) },
+		} {
+			readAll := func(r io.Reader) error {
+				for d := NewDecoder(r); ; {
+					if err := read(d); err != nil {
+						return err
+					}
+				}
+			}
+			got := readAll(iotest.OneByteReader(strings.NewReader(in)))
+			want := readAll(strings.NewReader(in))
+			if !equalError(got, want) {
+				t.Errorf("%q: error mismatch:\n\tgot  %v\n\twant %v", in, got, want)
+			}
+		}
 	}
 }
 
@@ -1349,11 +1412,29 @@ func TestDecoderReset(t *testing.T) {
 	})
 
 	t.Run("Test ability to reset nil reader", func(t *testing.T) {
-		defer func() {
-			if recover() != nil {
-				t.Fatalf("decoder.Reset(nil) shouldn`t panic")
-			}
-		}()
-		dec.Reset(nil)
+		checkPanic := func(want any, f func()) {
+			defer func() {
+				got := recover()
+				if got != want {
+					t.Errorf("panic: got %v, want %v", got, want)
+				}
+			}()
+			f()
+		}
+
+		// NewDecoder on a nil Writer should not panic.
+		checkPanic(nil, func() { NewDecoder(nil) })
+
+		// Reset(nil) on an Decoder with an internal io.Reader should not panic.
+		checkPanic(nil, func() {
+			dec.Reset(new(bytes.Buffer))
+			dec.Reset(nil)
+			dec.Reset(nil) // should be idempotent
+		})
+
+		// Subsequent Decoder method calls after Reset(nil) must panic.
+		checkPanic("nil io.Reader", func() { dec.ReadToken() })
+
+		// TODO: Calling methods on zero Decoder should also panic.
 	})
 }

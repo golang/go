@@ -1,0 +1,3 @@
+
+// check FIPS 140 Data Independent Timing (DIT) requirements
+enable ./... internal/analysis/fipsdit.Analyzer

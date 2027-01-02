@@ -10,7 +10,6 @@ import (
 	"bytes"
 	"context"
 	"fmt"
-	"go/build"
 	"internal/buildcfg"
 	"internal/cfg"
 	"internal/platform"
@@ -19,12 +18,15 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
+	"cmd/go/internal/build"
 	"cmd/go/internal/fsys"
 	"cmd/internal/pathcache"
+	"cmd/internal/quoted"
 )
 
 // Global build parameters (used during package load)
@@ -78,6 +80,7 @@ var (
 	BuildLinkshared        bool                    // -linkshared flag
 	BuildMSan              bool                    // -msan flag
 	BuildASan              bool                    // -asan flag
+	BuildTSan              bool                    // C/C++ TSAN enabled via C compiler flags
 	BuildCover             bool                    // -cover flag
 	BuildCoverMode         string                  // -covermode flag
 	BuildCoverPkg          []string                // -coverpkg flag
@@ -101,9 +104,12 @@ var (
 	ModFile    string // -modfile flag
 
 	CmdName string // "build", "install", "list", "mod tidy", etc.
+	TestC   bool   // go test -c flag
 
 	DebugActiongraph  string // -debug-actiongraph flag (undocumented, unstable)
 	DebugTrace        string // -debug-trace flag
+	DebugVetProfile   string // go test -debug-vetprofile: directory into which the analysis profile is written, if enabled
+	DebugVetHermetic  = true // go test -debug-vethermetic: fail analyzers that access files other than their inputs, read environment variables, or change directory
 	DebugRuntimeTrace string // -debug-runtime-trace flag (undocumented, unstable)
 
 	// GoPathError is set when GOPATH is not set. it contains an
@@ -124,18 +130,20 @@ func defaultContext() build.Context {
 	ctxt.GOOS = Goos
 	ctxt.GOARCH = Goarch
 
-	// Clear the GOEXPERIMENT-based tool tags, which we will recompute later.
-	var save []string
-	for _, tag := range ctxt.ToolTags {
-		if !strings.HasPrefix(tag, "goexperiment.") {
-			save = append(save, tag)
-		}
-	}
-	ctxt.ToolTags = save
-
+	// Recompute tool tags from the effective GOARCH and GO$GOARCH (including
+	// values from go.env); computeExperiment adds the goexperiment.* tags.
 	_, archEnv, _ := GetArchEnv()
-	if archEnv != "" {
+	ctxt.ToolTags = buildcfg.GogoarchTags(Goarch, archEnv)
+	// Also add the raw GOARCH.<GO$GOARCH> tag if GogoarchTags didn't produce
+	// it, except for comma-separated settings (GOARM=7,softfloat,
+	// GOARM64=v8.0,lse, GOWASM=satconv,stackswitch): a build tag can't
+	// contain a comma, and GogoarchTags already returns the tags for the
+	// individual parts.
+	if archEnv != "" && !strings.Contains(archEnv, ",") && !slices.Contains(ctxt.ToolTags, Goarch+"."+archEnv) {
 		ctxt.ToolTags = append(ctxt.ToolTags, Goarch+"."+archEnv)
+	}
+	if _, err := buildcfg.ParseGowasm(GOWASM); err != nil && buildcfg.Error == nil {
+		buildcfg.Error = err
 	}
 
 	// The go/build rule for whether cgo is enabled is:
@@ -146,12 +154,14 @@ func defaultContext() build.Context {
 	// Recreate that logic here with the new GOOS/GOARCH setting.
 	// We need to run steps 2 and 3 to determine what the default value
 	// of CgoEnabled would be for computing CGOChanged.
-	defaultCgoEnabled := false
+	defaultCgoEnabled := build.CgoDisabled
 	if buildcfg.DefaultCGO_ENABLED == "1" {
-		defaultCgoEnabled = true
+		defaultCgoEnabled = build.CgoEnabled
 	} else if buildcfg.DefaultCGO_ENABLED == "0" {
 	} else if runtime.GOARCH == ctxt.GOARCH && runtime.GOOS == ctxt.GOOS {
-		defaultCgoEnabled = platform.CgoSupported(ctxt.GOOS, ctxt.GOARCH)
+		if platform.CgoSupported(ctxt.GOOS, ctxt.GOARCH) {
+			defaultCgoEnabled = build.CgoEnabled
+		}
 		// Use built-in default cgo setting for GOOS/GOARCH.
 		// Note that ctxt.GOOS/GOARCH are derived from the preference list
 		// (1) environment, (2) go/env file, (3) runtime constants,
@@ -173,20 +183,29 @@ func defaultContext() build.Context {
 		// we automatically default cgo to off.
 		// This makes go builds work automatically on systems
 		// without a C compiler installed.
-		if ctxt.CgoEnabled {
+		if ctxt.CgoEnabled == build.CgoEnabled {
 			if os.Getenv("CC") == "" {
 				cc := DefaultCC(ctxt.GOOS, ctxt.GOARCH)
 				if _, err := pathcache.LookPath(cc); err != nil {
-					defaultCgoEnabled = false
+					defaultCgoEnabled = build.CgoDisabled
 				}
 			}
 		}
 	}
 	ctxt.CgoEnabled = defaultCgoEnabled
-	if v := Getenv("CGO_ENABLED"); v == "0" || v == "1" {
-		ctxt.CgoEnabled = v[0] == '1'
+	switch Getenv("CGO_ENABLED") {
+	case "0":
+		ctxt.CgoEnabled = build.CgoDisabled
+	case "1":
+		ctxt.CgoEnabled = build.CgoEnabled
+	case "bindings":
+		ctxt.CgoEnabled = build.CgoBindings
 	}
 	CGOChanged = ctxt.CgoEnabled != defaultCgoEnabled
+	BuildTSan = cgoTSanEnabled(ctxt)
+	if BuildTSan {
+		ctxt.ToolTags = append(ctxt.ToolTags, "tsan")
+	}
 
 	ctxt.OpenFile = func(path string) (io.ReadCloser, error) {
 		return fsys.Open(path)
@@ -206,6 +225,54 @@ func defaultContext() build.Context {
 	}
 
 	return ctxt
+}
+
+// cgoTSanEnabled reports whether C/C++ ThreadSanitizer (-fsanitize=thread)
+// is enabled for ctxt via CC, CGO_CPPFLAGS, or CGO_CFLAGS.
+func cgoTSanEnabled(ctxt build.Context) bool {
+	if ctxt.CgoEnabled != build.CgoEnabled {
+		return false
+	}
+	switch ctxt.GOOS {
+	case "darwin", "freebsd", "linux", "netbsd":
+	default:
+		return false
+	}
+	switch ctxt.GOARCH {
+	case "amd64", "arm64", "loong64", "ppc64le", "riscv64", "s390x":
+	default:
+		return false
+	}
+	tsan := false
+	for _, key := range []string{"CC", "CGO_CPPFLAGS", "CGO_CFLAGS"} {
+		v := Getenv(key)
+		if key == "CC" && v == "" {
+			v = DefaultCC(ctxt.GOOS, ctxt.GOARCH)
+		}
+		args, err := quoted.Split(v)
+		if err != nil {
+			continue
+		}
+		if key == "CC" && len(args) > 0 {
+			args = args[1:]
+		}
+		for _, arg := range args {
+			if list, ok := strings.CutPrefix(arg, "-fsanitize="); ok {
+				for s := range strings.SplitSeq(list, ",") {
+					if s == "thread" {
+						tsan = true
+					}
+				}
+			} else if list, ok := strings.CutPrefix(arg, "-fno-sanitize="); ok {
+				for s := range strings.SplitSeq(list, ",") {
+					if s == "thread" || s == "all" {
+						tsan = false
+					}
+				}
+			}
+		}
+	}
+	return tsan
 }
 
 func init() {
@@ -480,16 +547,31 @@ var (
 	GORISCV64, goRISCV64Changed = EnvOrAndChanged("GORISCV64", buildcfg.DefaultGORISCV64)
 	GOWASM, goWASMChanged       = EnvOrAndChanged("GOWASM", fmt.Sprint(buildcfg.GOWASM))
 
-	GOFIPS140, GOFIPS140Changed = EnvOrAndChanged("GOFIPS140", buildcfg.DefaultGOFIPS140)
-	GOPROXY, GOPROXYChanged     = EnvOrAndChanged("GOPROXY", "")
-	GOSUMDB, GOSUMDBChanged     = EnvOrAndChanged("GOSUMDB", "")
-	GOPRIVATE                   = Getenv("GOPRIVATE")
-	GONOPROXY, GONOPROXYChanged = EnvOrAndChanged("GONOPROXY", GOPRIVATE)
-	GONOSUMDB, GONOSUMDBChanged = EnvOrAndChanged("GONOSUMDB", GOPRIVATE)
-	GOINSECURE                  = Getenv("GOINSECURE")
-	GOVCS                       = Getenv("GOVCS")
-	GOAUTH, GOAUTHChanged       = EnvOrAndChanged("GOAUTH", "netrc")
+	GOFIPS140, GOFIPS140Changed                 = EnvOrAndChanged("GOFIPS140", buildcfg.DefaultGOFIPS140)
+	GOPROXY, GOPROXYChanged                     = EnvOrAndChanged("GOPROXY", "")
+	GOSUMDB, GOSUMDBChanged                     = EnvOrAndChanged("GOSUMDB", "")
+	GOPRIVATE                                   = Getenv("GOPRIVATE")
+	GONOPROXY, GONOPROXYChanged                 = EnvOrAndChanged("GONOPROXY", GOPRIVATE)
+	GONOSUMDB, GONOSUMDBChanged                 = EnvOrAndChanged("GONOSUMDB", GOPRIVATE)
+	GOINSECURE                                  = Getenv("GOINSECURE")
+	GORESTRICTEDBUILD, GORESTRICTEDBUILDChanged = EnvOrAndChanged("GORESTRICTEDBUILD", "0")
+	GOVCS                                       = Getenv("GOVCS")
+	GOAUTH, GOAUTHChanged                       = EnvOrAndChanged("GOAUTH", "netrc")
 )
+
+// RestrictedBuild reports whether GORESTRICTEDBUILD=1 is active for the current command.
+func RestrictedBuild() bool {
+	if GORESTRICTEDBUILD != "1" {
+		return false
+	}
+	switch CmdName {
+	case "build", "install", "list", "vet", "fix":
+		return true
+	case "test":
+		return TestC
+	}
+	return false
+}
 
 // EnvOrAndChanged returns the environment variable value
 // and reports whether it differs from the default value.

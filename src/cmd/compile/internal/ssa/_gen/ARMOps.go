@@ -194,8 +194,9 @@ func init() {
 		{name: "MULSF", argLength: 3, reg: fp31, asm: "MULSF", resultInArg0: true, earlyOk: true}, // arg0 - (arg1 * arg2)
 		{name: "MULSD", argLength: 3, reg: fp31, asm: "MULSD", resultInArg0: true, earlyOk: true}, // arg0 - (arg1 * arg2)
 
-		// FMULAD only exists on platforms with the VFPv4 instruction set.
+		// FMULAF and FMULAD only exist on platforms with the VFPv4 instruction set.
 		// Any use must be preceded by a successful check of runtime.arm_support_vfpv4.
+		{name: "FMULAF", argLength: 3, reg: fp31, asm: "FMULAF", resultInArg0: true}, // arg0 + (arg1 * arg2)
 		{name: "FMULAD", argLength: 3, reg: fp31, asm: "FMULAD", resultInArg0: true}, // arg0 + (arg1 * arg2)
 
 		{name: "AND", argLength: 2, reg: gp21, asm: "AND", commutative: true, earlyOk: true}, // arg0 & arg1
@@ -409,9 +410,6 @@ func init() {
 		{name: "MOVBUreg", argLength: 1, reg: gp11, asm: "MOVBU", earlyOk: true}, // move from arg0, unsign-extended from byte
 		{name: "MOVHreg", argLength: 1, reg: gp11, asm: "MOVHS", earlyOk: true},  // move from arg0, sign-extended from half
 		{name: "MOVHUreg", argLength: 1, reg: gp11, asm: "MOVHU", earlyOk: true}, // move from arg0, unsign-extended from half
-		{name: "MOVWreg", argLength: 1, reg: gp11, asm: "MOVW", earlyOk: true},   // move from arg0
-
-		{name: "MOVWnop", argLength: 1, reg: regInfo{inputs: []regMask{gp}, outputs: []regMask{gp}}, resultInArg0: true, earlyOk: true}, // nop, return arg0 in same register
 
 		{name: "MOVWF", argLength: 1, reg: gpfp, asm: "MOVWF", earlyOk: true},  // int32 -> float32
 		{name: "MOVWD", argLength: 1, reg: gpfp, asm: "MOVWD", earlyOk: true},  // int32 -> float64

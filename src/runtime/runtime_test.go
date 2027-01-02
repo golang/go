@@ -282,8 +282,10 @@ func TestTrailingZero(t *testing.T) {
 		n int64
 		z struct{}
 	}
-	if unsafe.Sizeof(T2{}) != 8+unsafe.Sizeof(uintptr(0)) {
-		t.Errorf("sizeof(%#v)==%d, want %d", T2{}, unsafe.Sizeof(T2{}), 8+unsafe.Sizeof(uintptr(0)))
+	align := unsafe.Alignof(T2{})
+	wantT2 := (uintptr(9) + align - 1) &^ (align - 1)
+	if unsafe.Sizeof(T2{}) != wantT2 {
+		t.Errorf("sizeof(%#v)==%d, want %d", T2{}, unsafe.Sizeof(T2{}), wantT2)
 	}
 	type T3 struct {
 		n byte
@@ -517,6 +519,51 @@ func BenchmarkOSYield(b *testing.B) {
 	for i := 0; i < b.N; i++ {
 		OSYield()
 	}
+}
+
+func BenchmarkUsleep(b *testing.B) {
+	benchN := func(n uint32) func(*testing.B) {
+		return func(b *testing.B) {
+			for b.Loop() {
+				Usleep(n)
+			}
+		}
+	}
+
+	b.Run("1", benchN(1))           // darwin osyield
+	b.Run("3", benchN(3))           // runqgrab
+	b.Run("20", benchN(20))         // sysmon min
+	b.Run("10000", benchN(10*1000)) // sysmon max
+}
+
+func BenchmarkStealRunnextSleep(b *testing.B) {
+	benchN := func(ns int64) func(*testing.B) {
+		return func(b *testing.B) {
+			for b.Loop() {
+				StealRunnextSleep(ns)
+			}
+		}
+	}
+
+	b.Run("3us", benchN(3000))
+}
+
+func BenchmarkNoteTSleep(b *testing.B) {
+	benchN := func(ns int64, fn func(n *Note, ns int64) bool) func(*testing.B) {
+		return func(b *testing.B) {
+			n := new(Note)
+			for b.Loop() {
+				NoteClear(n)
+				woke := fn(n, ns)
+				if woke {
+					b.Fatal("something woke note; we expected timeout")
+				}
+			}
+		}
+	}
+
+	b.Run("g0-100us", benchN(100*1000, NoteTSleepG0)) // stopTheWorldWithSema, forEachPInternal
+	b.Run("g-100us", benchN(100*1000, NoteTSleepG))
 }
 
 func BenchmarkMutexContention(b *testing.B) {

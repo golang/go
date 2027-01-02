@@ -914,3 +914,45 @@ func main() {
 		t.Errorf("NumStmt = %v, want %v", got, want)
 	}
 }
+
+// TestBigInit tests that even if there is a large initialization section
+// that the coverage variable is handled correctly. This was broken
+// by CL 817081 which for large initialization sections caused the
+// coverage variable to be initialized by an init function,
+// which failed since the variable was marked read-only.
+func TestBigInit(t *testing.T) {
+	testenv.MustHaveGoBuild(t)
+	t.Parallel()
+
+	var src strings.Builder
+	src.WriteString("package main\n\nimport \"fmt\"\n\n")
+	const n = 2500
+	for i := range n {
+		fmt.Fprintf(&src, "var v%d = %d\n", i, i)
+	}
+	src.WriteString("var f = func() int { return 1 }()\n\n")
+	fmt.Fprintf(&src, "func main() { fmt.Println(v0 + v%d + f - 1) }\n", n-1)
+
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "cover.go"), []byte(src.String()), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	exe := filepath.Join(dir, "cover.exe")
+	args := []string{"build", "-o", exe, "-cover"}
+	cmd := testenv.Command(t, testenv.GoToolPath(t), "build", "-o", exe, "-cover", "cover.go")
+	cmd.Dir = dir
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("go %v: %v\n%s", args, err, out)
+	}
+	cmd = testenv.Command(t, exe)
+	cmd = testenv.CleanCmdEnv(cmd)
+	cmd.Env = append(cmd.Env, "GOCOVERDIR="+dir)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if got, want := strings.TrimSpace(string(out)), fmt.Sprint(n-1); got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}

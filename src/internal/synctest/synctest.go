@@ -9,19 +9,31 @@ package synctest
 
 import (
 	"internal/abi"
+	"internal/runtime/atomic"
 	"unsafe"
 )
 
-//go:linkname Run
+//go:linknamestd Run
 func Run(f func())
 
-//go:linkname Wait
+//go:linknamestd Wait
 func Wait()
 
-// IsInBubble reports whether the current goroutine is in a bubble.
+// activeBubbles is the number of bubbles which may contain goroutines.
+// It is maintained by the runtime.
 //
-//go:linkname IsInBubble
-func IsInBubble() bool
+//go:linknamestd activeBubbles
+var activeBubbles atomic.Int32
+
+// IsInBubble reports whether the current goroutine is in a bubble.
+func IsInBubble() bool {
+	// Avoid calling into the runtime when there are no bubbles,
+	// which is always the case outside of tests using synctest.
+	return activeBubbles.Load() != 0 && isInBubble()
+}
+
+//go:linknamestd isInBubble
+func isInBubble() bool
 
 // Association is the state of a pointer's bubble association.
 type Association int
@@ -40,7 +52,7 @@ func Associate[T any](p *T) Association {
 	return Association(associate(unsafe.Pointer(escapedP)))
 }
 
-//go:linkname associate
+//go:linknamestd associate
 func associate(p unsafe.Pointer) int
 
 // Disassociate disassociates p from any bubble.
@@ -48,7 +60,7 @@ func Disassociate[T any](p *T) {
 	disassociate(unsafe.Pointer(p))
 }
 
-//go:linkname disassociate
+//go:linknamestd disassociate
 func disassociate(b unsafe.Pointer)
 
 // IsAssociated reports whether p is associated with the current bubble.
@@ -56,16 +68,16 @@ func IsAssociated[T any](p *T) bool {
 	return isAssociated(unsafe.Pointer(p))
 }
 
-//go:linkname isAssociated
+//go:linknamestd isAssociated
 func isAssociated(p unsafe.Pointer) bool
 
-//go:linkname acquire
+//go:linknamestd acquire
 func acquire() any
 
-//go:linkname release
+//go:linknamestd release
 func release(any)
 
-//go:linkname inBubble
+//go:linknamestd inBubble
 func inBubble(any, func())
 
 // A Bubble is a synctest bubble.
