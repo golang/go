@@ -214,3 +214,138 @@ func filterSrcsetElement(s string, left int, right int, b *strings.Builder) {
 	b.WriteString("#")
 	b.WriteString(filterFailsafe)
 }
+
+// parseMetaRefresh parses a <meta http-equiv="refresh"> content value
+// according to the WHATWG HTML "shared declarative refresh steps" algorithm
+// (https://html.spec.whatwg.org/multipage/semantics.html#shared-declarative-refresh-steps).
+//
+// It reports whether s is syntactically accepted as a declarative refresh and
+// returns the extracted URL substring (empty if s only specifies a delay).
+func parseMetaRefresh(s string) (valid bool, url string) {
+	i, n := 0, len(s)
+	// Step 3: Skip ASCII whitespace.
+	for i < n && isHTMLSpace(s[i]) {
+		i++
+	}
+	// Steps 5-6: Collect ASCII digits; if empty, next byte must be '.'.
+	digitStart := i
+	for i < n && '0' <= s[i] && s[i] <= '9' {
+		i++
+	}
+	if i == digitStart {
+		if i >= n || s[i] != '.' {
+			return false, ""
+		}
+	}
+	// Step 8: Collect remaining ASCII digits and '.'.
+	for i < n && (('0' <= s[i] && s[i] <= '9') || s[i] == '.') {
+		i++
+	}
+	// Step 10: If not at end, next byte must be ';', ',', or ASCII whitespace.
+	if i == n {
+		return true, ""
+	}
+	if s[i] != ';' && s[i] != ',' && !isHTMLSpace(s[i]) {
+		return false, ""
+	}
+	for i < n && isHTMLSpace(s[i]) {
+		i++
+	}
+	if i < n && (s[i] == ';' || s[i] == ',') {
+		i++
+	}
+	for i < n && isHTMLSpace(s[i]) {
+		i++
+	}
+	if i == n {
+		return true, ""
+	}
+	// Step 11: Extract urlString, skipping optional "url=" and matching quotes.
+	urlStart := i
+	skipQuotes := true
+	if s[i] == 'u' || s[i] == 'U' {
+		j := i + 1
+		if j < n && (s[j] == 'r' || s[j] == 'R') {
+			j++
+			if j < n && (s[j] == 'l' || s[j] == 'L') {
+				j++
+				for j < n && isHTMLSpace(s[j]) {
+					j++
+				}
+				if j < n && s[j] == '=' {
+					j++
+					for j < n && isHTMLSpace(s[j]) {
+						j++
+					}
+					i = j
+				} else {
+					skipQuotes = false
+				}
+			} else {
+				skipQuotes = false
+			}
+		} else {
+			skipQuotes = false
+		}
+	}
+	if !skipQuotes {
+		return true, s[urlStart:]
+	}
+	var quote byte
+	if i < n && (s[i] == '\'' || s[i] == '"') {
+		quote = s[i]
+		i++
+	}
+	u := s[i:]
+	if quote != 0 {
+		if q := strings.IndexByte(u, quote); q >= 0 {
+			u = u[:q]
+		}
+	}
+	return true, u
+}
+
+// metaRefreshFilter filters an action at the start of a <meta http-equiv="refresh">
+// content attribute.
+func metaRefreshFilter(args ...any) string {
+	s, t := stringify(args...)
+	if t == contentTypeURL {
+		return s
+	}
+	if valid, u := parseMetaRefresh(s); valid && u != "" && !isSafeURL(u) {
+		return "#" + filterFailsafe
+	}
+	return s
+}
+
+// metaRefreshTimeFilter filters an action in the delay portion of a
+// <meta http-equiv="refresh"> content attribute (or following an earlier action).
+func metaRefreshTimeFilter(args ...any) string {
+	s, t := stringify(args...)
+	if t == contentTypeURL {
+		return s
+	}
+	if valid, u := parseMetaRefresh("0" + s); valid {
+		if u != "" && !isSafeURL(u) {
+			return "#" + filterFailsafe
+		}
+		return s
+	}
+	if !isSafeURL(s) {
+		return "#" + filterFailsafe
+	}
+	return s
+}
+
+// metaRefreshURLFilter filters an action in the URL portion of a
+// <meta http-equiv="refresh"> content attribute, before static URL content.
+func metaRefreshURLFilter(args ...any) string {
+	s, t := stringify(args...)
+	if t == contentTypeURL {
+		return s
+	}
+	if _, u := parseMetaRefresh("0 " + s); !isSafeURL(u) {
+		return "#" + filterFailsafe
+	}
+	return s
+}

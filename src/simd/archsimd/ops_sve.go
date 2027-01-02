@@ -6,1074 +6,2691 @@ package archsimd
 
 /* Abs */
 
-// Abs computes the absolute value of each element.
+// Abs returns the elementwise absolute value of x.
 //
 // Asm: ZFABS, CPU Feature: SVE
-func (x Float32s) Abs() Float32s
+func (x Float32s) Abs() (z Float32s)
 
-// Abs computes the absolute value of each element.
+// Abs returns the elementwise absolute value of x.
 //
 // Asm: ZFABS, CPU Feature: SVE
-func (x Float64s) Abs() Float64s
+func (x Float64s) Abs() (z Float64s)
 
-// Abs computes the absolute value of each element.
+// Abs returns the elementwise absolute value of x.
 //
 // Asm: ZABS, CPU Feature: SVE
-func (x Int8s) Abs() Int8s
+func (x Int8s) Abs() (z Uint8s)
 
-// Abs computes the absolute value of each element.
+// Abs returns the elementwise absolute value of x.
 //
 // Asm: ZABS, CPU Feature: SVE
-func (x Int16s) Abs() Int16s
+func (x Int16s) Abs() (z Uint16s)
 
-// Abs computes the absolute value of each element.
+// Abs returns the elementwise absolute value of x.
 //
 // Asm: ZABS, CPU Feature: SVE
-func (x Int32s) Abs() Int32s
+func (x Int32s) Abs() (z Uint32s)
 
-// Abs computes the absolute value of each element.
+// Abs returns the elementwise absolute value of x.
 //
 // Asm: ZABS, CPU Feature: SVE
-func (x Int64s) Abs() Int64s
+func (x Int64s) Abs() (z Uint64s)
 
 /* Add */
 
-// Add adds corresponding elements of two vectors.
+// Add adds x and y elementwise.
+//
+//	z[i] = x[i] + y[i]
 //
 // Asm: ZFADD, CPU Feature: SVE
-func (x Float32s) Add(y Float32s) Float32s
+func (x Float32s) Add(y Float32s) (z Float32s)
 
-// Add adds corresponding elements of two vectors.
+// Add adds x and y elementwise.
+//
+//	z[i] = x[i] + y[i]
 //
 // Asm: ZFADD, CPU Feature: SVE
-func (x Float64s) Add(y Float64s) Float64s
+func (x Float64s) Add(y Float64s) (z Float64s)
 
-// Add adds corresponding elements of two vectors.
+// Add adds x and y elementwise.
+//
+//	z[i] = x[i] + y[i]
 //
 // Asm: ZADD, CPU Feature: SVE
-func (x Int8s) Add(y Int8s) Int8s
+func (x Int8s) Add(y Int8s) (z Int8s)
 
-// Add adds corresponding elements of two vectors.
+// Add adds x and y elementwise.
+//
+//	z[i] = x[i] + y[i]
 //
 // Asm: ZADD, CPU Feature: SVE
-func (x Int16s) Add(y Int16s) Int16s
+func (x Int16s) Add(y Int16s) (z Int16s)
 
-// Add adds corresponding elements of two vectors.
+// Add adds x and y elementwise.
+//
+//	z[i] = x[i] + y[i]
 //
 // Asm: ZADD, CPU Feature: SVE
-func (x Int32s) Add(y Int32s) Int32s
+func (x Int32s) Add(y Int32s) (z Int32s)
 
-// Add adds corresponding elements of two vectors.
+// Add adds x and y elementwise.
+//
+//	z[i] = x[i] + y[i]
 //
 // Asm: ZADD, CPU Feature: SVE
-func (x Int64s) Add(y Int64s) Int64s
+func (x Int64s) Add(y Int64s) (z Int64s)
 
-// Add adds corresponding elements of two vectors.
+// Add adds x and y elementwise.
+//
+//	z[i] = x[i] + y[i]
 //
 // Asm: ZADD, CPU Feature: SVE
-func (x Uint8s) Add(y Uint8s) Uint8s
+func (x Uint8s) Add(y Uint8s) (z Uint8s)
 
-// Add adds corresponding elements of two vectors.
+// Add adds x and y elementwise.
+//
+//	z[i] = x[i] + y[i]
 //
 // Asm: ZADD, CPU Feature: SVE
-func (x Uint16s) Add(y Uint16s) Uint16s
+func (x Uint16s) Add(y Uint16s) (z Uint16s)
 
-// Add adds corresponding elements of two vectors.
+// Add adds x and y elementwise.
+//
+//	z[i] = x[i] + y[i]
 //
 // Asm: ZADD, CPU Feature: SVE
-func (x Uint32s) Add(y Uint32s) Uint32s
+func (x Uint32s) Add(y Uint32s) (z Uint32s)
 
-// Add adds corresponding elements of two vectors.
+// Add adds x and y elementwise.
+//
+//	z[i] = x[i] + y[i]
 //
 // Asm: ZADD, CPU Feature: SVE
-func (x Uint64s) Add(y Uint64s) Uint64s
+func (x Uint64s) Add(y Uint64s) (z Uint64s)
 
 /* AddSaturated */
 
-// AddSaturated adds corresponding elements of two vectors with saturation.
+// AddSaturated adds x and y elementwise with saturation.
+//
+//	z[i] = sat(x[i] + y[i])
 //
 // Asm: ZSQADD, CPU Feature: SVE
-func (x Int8s) AddSaturated(y Int8s) Int8s
+func (x Int8s) AddSaturated(y Int8s) (z Int8s)
 
-// AddSaturated adds corresponding elements of two vectors with saturation.
+// AddSaturated adds x and y elementwise with saturation.
+//
+//	z[i] = sat(x[i] + y[i])
 //
 // Asm: ZSQADD, CPU Feature: SVE
-func (x Int16s) AddSaturated(y Int16s) Int16s
+func (x Int16s) AddSaturated(y Int16s) (z Int16s)
 
-// AddSaturated adds corresponding elements of two vectors with saturation.
+// AddSaturated adds x and y elementwise with saturation.
+//
+//	z[i] = sat(x[i] + y[i])
 //
 // Asm: ZSQADD, CPU Feature: SVE
-func (x Int32s) AddSaturated(y Int32s) Int32s
+func (x Int32s) AddSaturated(y Int32s) (z Int32s)
 
-// AddSaturated adds corresponding elements of two vectors with saturation.
+// AddSaturated adds x and y elementwise with saturation.
+//
+//	z[i] = sat(x[i] + y[i])
 //
 // Asm: ZSQADD, CPU Feature: SVE
-func (x Int64s) AddSaturated(y Int64s) Int64s
+func (x Int64s) AddSaturated(y Int64s) (z Int64s)
 
-// AddSaturated adds corresponding elements of two vectors with saturation.
+// AddSaturated adds x and y elementwise with saturation.
+//
+//	z[i] = sat(x[i] + y[i])
 //
 // Asm: ZUQADD, CPU Feature: SVE
-func (x Uint8s) AddSaturated(y Uint8s) Uint8s
+func (x Uint8s) AddSaturated(y Uint8s) (z Uint8s)
 
-// AddSaturated adds corresponding elements of two vectors with saturation.
+// AddSaturated adds x and y elementwise with saturation.
+//
+//	z[i] = sat(x[i] + y[i])
 //
 // Asm: ZUQADD, CPU Feature: SVE
-func (x Uint16s) AddSaturated(y Uint16s) Uint16s
+func (x Uint16s) AddSaturated(y Uint16s) (z Uint16s)
 
-// AddSaturated adds corresponding elements of two vectors with saturation.
+// AddSaturated adds x and y elementwise with saturation.
+//
+//	z[i] = sat(x[i] + y[i])
 //
 // Asm: ZUQADD, CPU Feature: SVE
-func (x Uint32s) AddSaturated(y Uint32s) Uint32s
+func (x Uint32s) AddSaturated(y Uint32s) (z Uint32s)
 
-// AddSaturated adds corresponding elements of two vectors with saturation.
+// AddSaturated adds x and y elementwise with saturation.
+//
+//	z[i] = sat(x[i] + y[i])
 //
 // Asm: ZUQADD, CPU Feature: SVE
-func (x Uint64s) AddSaturated(y Uint64s) Uint64s
+func (x Uint64s) AddSaturated(y Uint64s) (z Uint64s)
 
 /* And */
 
-// And performs a bitwise x & y.
+// And returns the bitwise AND of x and y.
+//
+//	z[i] = x[i] & y[i]
 //
 // Asm: ZAND, CPU Feature: SVE
-func (x Int8s) And(y Int8s) Int8s
+func (x Int8s) And(y Int8s) (z Int8s)
 
-// And performs a bitwise x & y.
+// And returns the bitwise AND of x and y.
+//
+//	z[i] = x[i] & y[i]
 //
 // Asm: ZAND, CPU Feature: SVE
-func (x Int16s) And(y Int16s) Int16s
+func (x Int16s) And(y Int16s) (z Int16s)
 
-// And performs a bitwise x & y.
+// And returns the bitwise AND of x and y.
+//
+//	z[i] = x[i] & y[i]
 //
 // Asm: ZAND, CPU Feature: SVE
-func (x Int32s) And(y Int32s) Int32s
+func (x Int32s) And(y Int32s) (z Int32s)
 
-// And performs a bitwise x & y.
+// And returns the bitwise AND of x and y.
+//
+//	z[i] = x[i] & y[i]
 //
 // Asm: ZAND, CPU Feature: SVE
-func (x Int64s) And(y Int64s) Int64s
+func (x Int64s) And(y Int64s) (z Int64s)
 
-// And performs a bitwise x & y.
+// And returns the bitwise AND of x and y.
+//
+//	z[i] = x[i] & y[i]
 //
 // Asm: ZAND, CPU Feature: SVE
-func (x Uint8s) And(y Uint8s) Uint8s
+func (x Uint8s) And(y Uint8s) (z Uint8s)
 
-// And performs a bitwise x & y.
+// And returns the bitwise AND of x and y.
+//
+//	z[i] = x[i] & y[i]
 //
 // Asm: ZAND, CPU Feature: SVE
-func (x Uint16s) And(y Uint16s) Uint16s
+func (x Uint16s) And(y Uint16s) (z Uint16s)
 
-// And performs a bitwise x & y.
+// And returns the bitwise AND of x and y.
+//
+//	z[i] = x[i] & y[i]
 //
 // Asm: ZAND, CPU Feature: SVE
-func (x Uint32s) And(y Uint32s) Uint32s
+func (x Uint32s) And(y Uint32s) (z Uint32s)
 
-// And performs a bitwise x & y.
+// And returns the bitwise AND of x and y.
+//
+//	z[i] = x[i] & y[i]
 //
 // Asm: ZAND, CPU Feature: SVE
-func (x Uint64s) And(y Uint64s) Uint64s
+func (x Uint64s) And(y Uint64s) (z Uint64s)
 
 /* AndNot */
 
-// AndNot performs a bitwise x &^ y.
+// AndNot returns the bitwise AND NOT of x and y.
+//
+//	z[i] = x[i] &^ y[i]
 //
 // Asm: ZBIC, CPU Feature: SVE
-func (x Int8s) AndNot(y Int8s) Int8s
+func (x Int8s) AndNot(y Int8s) (z Int8s)
 
-// AndNot performs a bitwise x &^ y.
+// AndNot returns the bitwise AND NOT of x and y.
+//
+//	z[i] = x[i] &^ y[i]
 //
 // Asm: ZBIC, CPU Feature: SVE
-func (x Int16s) AndNot(y Int16s) Int16s
+func (x Int16s) AndNot(y Int16s) (z Int16s)
 
-// AndNot performs a bitwise x &^ y.
+// AndNot returns the bitwise AND NOT of x and y.
+//
+//	z[i] = x[i] &^ y[i]
 //
 // Asm: ZBIC, CPU Feature: SVE
-func (x Int32s) AndNot(y Int32s) Int32s
+func (x Int32s) AndNot(y Int32s) (z Int32s)
 
-// AndNot performs a bitwise x &^ y.
+// AndNot returns the bitwise AND NOT of x and y.
+//
+//	z[i] = x[i] &^ y[i]
 //
 // Asm: ZBIC, CPU Feature: SVE
-func (x Int64s) AndNot(y Int64s) Int64s
+func (x Int64s) AndNot(y Int64s) (z Int64s)
 
-// AndNot performs a bitwise x &^ y.
+// AndNot returns the bitwise AND NOT of x and y.
+//
+//	z[i] = x[i] &^ y[i]
 //
 // Asm: ZBIC, CPU Feature: SVE
-func (x Uint8s) AndNot(y Uint8s) Uint8s
+func (x Uint8s) AndNot(y Uint8s) (z Uint8s)
 
-// AndNot performs a bitwise x &^ y.
+// AndNot returns the bitwise AND NOT of x and y.
+//
+//	z[i] = x[i] &^ y[i]
 //
 // Asm: ZBIC, CPU Feature: SVE
-func (x Uint16s) AndNot(y Uint16s) Uint16s
+func (x Uint16s) AndNot(y Uint16s) (z Uint16s)
 
-// AndNot performs a bitwise x &^ y.
+// AndNot returns the bitwise AND NOT of x and y.
+//
+//	z[i] = x[i] &^ y[i]
 //
 // Asm: ZBIC, CPU Feature: SVE
-func (x Uint32s) AndNot(y Uint32s) Uint32s
+func (x Uint32s) AndNot(y Uint32s) (z Uint32s)
 
-// AndNot performs a bitwise x &^ y.
+// AndNot returns the bitwise AND NOT of x and y.
+//
+//	z[i] = x[i] &^ y[i]
 //
 // Asm: ZBIC, CPU Feature: SVE
-func (x Uint64s) AndNot(y Uint64s) Uint64s
+func (x Uint64s) AndNot(y Uint64s) (z Uint64s)
 
 /* Ceil */
 
-// Ceil rounds elements up to the nearest integer.
+// Ceil returns the least integer value greater than or equal to each element
+// of x.
+//
+//	z[i] = ceil(x[i])
+//
+// Special cases follow IEEE 754: Ceil(±0) = ±0, Ceil(±Inf) = ±Inf, Ceil(x) = -0
+// for -1 < x < -0, and Ceil(NaN) = NaN. The sign and payload of a NaN result
+// are unspecified.
 //
 // Asm: ZFRINTP, CPU Feature: SVE
-func (x Float32s) Ceil() Float32s
+func (x Float32s) Ceil() (z Float32s)
 
-// Ceil rounds elements up to the nearest integer.
+// Ceil returns the least integer value greater than or equal to each element
+// of x.
+//
+//	z[i] = ceil(x[i])
+//
+// Special cases follow IEEE 754: Ceil(±0) = ±0, Ceil(±Inf) = ±Inf, Ceil(x) = -0
+// for -1 < x < -0, and Ceil(NaN) = NaN. The sign and payload of a NaN result
+// are unspecified.
 //
 // Asm: ZFRINTP, CPU Feature: SVE
-func (x Float64s) Ceil() Float64s
+func (x Float64s) Ceil() (z Float64s)
+
+/* ConcatEven */
+
+// ConcatEven concatenates the even-indexed elements of x and y.
+//
+//	z = {x[0], x[2], ..., x[n-2], y[0], y[2], ..., y[n-2]}, where n = x.Len()
+//
+// Asm: ZUZP1, CPU Feature: SVE
+func (x Int8s) ConcatEven(y Int8s) (z Int8s)
+
+// ConcatEven concatenates the even-indexed elements of x and y.
+//
+//	z = {x[0], x[2], ..., x[n-2], y[0], y[2], ..., y[n-2]}, where n = x.Len()
+//
+// Asm: ZUZP1, CPU Feature: SVE
+func (x Int16s) ConcatEven(y Int16s) (z Int16s)
+
+// ConcatEven concatenates the even-indexed elements of x and y.
+//
+//	z = {x[0], x[2], ..., x[n-2], y[0], y[2], ..., y[n-2]}, where n = x.Len()
+//
+// Asm: ZUZP1, CPU Feature: SVE
+func (x Int32s) ConcatEven(y Int32s) (z Int32s)
+
+// ConcatEven concatenates the even-indexed elements of x and y.
+//
+//	z = {x[0], x[2], ..., x[n-2], y[0], y[2], ..., y[n-2]}, where n = x.Len()
+//
+// Asm: ZUZP1, CPU Feature: SVE
+func (x Int64s) ConcatEven(y Int64s) (z Int64s)
+
+// ConcatEven concatenates the even-indexed elements of x and y.
+//
+//	z = {x[0], x[2], ..., x[n-2], y[0], y[2], ..., y[n-2]}, where n = x.Len()
+//
+// Asm: ZUZP1, CPU Feature: SVE
+func (x Uint8s) ConcatEven(y Uint8s) (z Uint8s)
+
+// ConcatEven concatenates the even-indexed elements of x and y.
+//
+//	z = {x[0], x[2], ..., x[n-2], y[0], y[2], ..., y[n-2]}, where n = x.Len()
+//
+// Asm: ZUZP1, CPU Feature: SVE
+func (x Uint16s) ConcatEven(y Uint16s) (z Uint16s)
+
+// ConcatEven concatenates the even-indexed elements of x and y.
+//
+//	z = {x[0], x[2], ..., x[n-2], y[0], y[2], ..., y[n-2]}, where n = x.Len()
+//
+// Asm: ZUZP1, CPU Feature: SVE
+func (x Uint32s) ConcatEven(y Uint32s) (z Uint32s)
+
+// ConcatEven concatenates the even-indexed elements of x and y.
+//
+//	z = {x[0], x[2], ..., x[n-2], y[0], y[2], ..., y[n-2]}, where n = x.Len()
+//
+// Asm: ZUZP1, CPU Feature: SVE
+func (x Uint64s) ConcatEven(y Uint64s) (z Uint64s)
+
+/* ConcatOdd */
+
+// ConcatOdd concatenates the odd-indexed elements of x and y.
+//
+//	z = {x[1], x[3], ..., x[n-1], y[1], y[3], ..., y[n-1]}, where n = x.Len()
+//
+// Asm: ZUZP2, CPU Feature: SVE
+func (x Int8s) ConcatOdd(y Int8s) (z Int8s)
+
+// ConcatOdd concatenates the odd-indexed elements of x and y.
+//
+//	z = {x[1], x[3], ..., x[n-1], y[1], y[3], ..., y[n-1]}, where n = x.Len()
+//
+// Asm: ZUZP2, CPU Feature: SVE
+func (x Int16s) ConcatOdd(y Int16s) (z Int16s)
+
+// ConcatOdd concatenates the odd-indexed elements of x and y.
+//
+//	z = {x[1], x[3], ..., x[n-1], y[1], y[3], ..., y[n-1]}, where n = x.Len()
+//
+// Asm: ZUZP2, CPU Feature: SVE
+func (x Int32s) ConcatOdd(y Int32s) (z Int32s)
+
+// ConcatOdd concatenates the odd-indexed elements of x and y.
+//
+//	z = {x[1], x[3], ..., x[n-1], y[1], y[3], ..., y[n-1]}, where n = x.Len()
+//
+// Asm: ZUZP2, CPU Feature: SVE
+func (x Int64s) ConcatOdd(y Int64s) (z Int64s)
+
+// ConcatOdd concatenates the odd-indexed elements of x and y.
+//
+//	z = {x[1], x[3], ..., x[n-1], y[1], y[3], ..., y[n-1]}, where n = x.Len()
+//
+// Asm: ZUZP2, CPU Feature: SVE
+func (x Uint8s) ConcatOdd(y Uint8s) (z Uint8s)
+
+// ConcatOdd concatenates the odd-indexed elements of x and y.
+//
+//	z = {x[1], x[3], ..., x[n-1], y[1], y[3], ..., y[n-1]}, where n = x.Len()
+//
+// Asm: ZUZP2, CPU Feature: SVE
+func (x Uint16s) ConcatOdd(y Uint16s) (z Uint16s)
+
+// ConcatOdd concatenates the odd-indexed elements of x and y.
+//
+//	z = {x[1], x[3], ..., x[n-1], y[1], y[3], ..., y[n-1]}, where n = x.Len()
+//
+// Asm: ZUZP2, CPU Feature: SVE
+func (x Uint32s) ConcatOdd(y Uint32s) (z Uint32s)
+
+// ConcatOdd concatenates the odd-indexed elements of x and y.
+//
+//	z = {x[1], x[3], ..., x[n-1], y[1], y[3], ..., y[n-1]}, where n = x.Len()
+//
+// Asm: ZUZP2, CPU Feature: SVE
+func (x Uint64s) ConcatOdd(y Uint64s) (z Uint64s)
+
+/* ConvertToInt32 */
+
+// ConvertToInt32 converts each element of x to int32.
+//
+//	z[i] = int32(x[i])
+//
+// When a conversion is inexact, this truncates the result (rounds toward zero).
+//
+// The handling of NaN and values whose truncated result is outside the
+// representable range of int32 is architecture-dependent. ARM64 and WASM map
+// NaN to 0 and saturate out-of-range values (including ±Inf). AMD64 returns
+// math.MinInt32 (the integer indefinite value) for NaN and all out-of-range
+// values.
+//
+//	trunc(x)          ARM64/WASM  AMD64
+//	----------------  ----------  --------
+//	NaN               0           MinInt32
+//	< MinInt32, -Inf  MinInt32    MinInt32
+//	> MaxInt32, +Inf  MaxInt32    MinInt32
+//
+// Asm: ZFCVTZS, CPU Feature: SVE
+func (x Float32s) ConvertToInt32() (z Int32s)
 
 /* Div */
 
-// Div divides elements of two vectors. Division by zero follows IEEE 754 and does not panic.
+// Div divides x by y elementwise.
+//
+//	z[i] = x[i] / y[i]
+//
+// Division by zero does not panic, and the result follows IEEE 754. That is,
+// dividing a non-zero value by zero results in +/- infinity, and dividing zero
+// by zero results in NaN.
 //
 // Asm: ZFDIV, CPU Feature: SVE
-func (x Float32s) Div(y Float32s) Float32s
+func (x Float32s) Div(y Float32s) (z Float32s)
 
-// Div divides elements of two vectors. Division by zero follows IEEE 754 and does not panic.
+// Div divides x by y elementwise.
+//
+//	z[i] = x[i] / y[i]
+//
+// Division by zero does not panic, and the result follows IEEE 754. That is,
+// dividing a non-zero value by zero results in +/- infinity, and dividing zero
+// by zero results in NaN.
 //
 // Asm: ZFDIV, CPU Feature: SVE
-func (x Float64s) Div(y Float64s) Float64s
+func (x Float64s) Div(y Float64s) (z Float64s)
 
-// Div divides corresponding elements of two vectors, truncating toward
-// zero. Division by zero yields zero rather than panicking, and dividing
-// the minimum signed value by -1 yields the minimum signed value.
+// Div divides x by y elementwise.
+//
+//	z[i] = x[i] / y[i]
+//
+// The result is rounded toward zero (truncated division), just like Go's /
+// operator. Also like Go's / operator, dividing MinInt32
+// by -1 results in MinInt32, since the true result is unrepresentable.
+// Unlike Go's / operator, division by zero does not panic and instead produces
+// a zero result for that element.
 //
 // Asm: ZSDIV, CPU Feature: SVE
-func (x Int32s) Div(y Int32s) Int32s
+func (x Int32s) Div(y Int32s) (z Int32s)
 
-// Div divides corresponding elements of two vectors, truncating toward
-// zero. Division by zero yields zero rather than panicking, and dividing
-// the minimum signed value by -1 yields the minimum signed value.
+// Div divides x by y elementwise.
+//
+//	z[i] = x[i] / y[i]
+//
+// The result is rounded toward zero (truncated division), just like Go's /
+// operator. Also like Go's / operator, dividing MinInt64
+// by -1 results in MinInt64, since the true result is unrepresentable.
+// Unlike Go's / operator, division by zero does not panic and instead produces
+// a zero result for that element.
 //
 // Asm: ZSDIV, CPU Feature: SVE
-func (x Int64s) Div(y Int64s) Int64s
+func (x Int64s) Div(y Int64s) (z Int64s)
 
-// Div divides corresponding elements of two vectors, truncating toward
-// zero. Division by zero yields zero rather than panicking, and dividing
-// the minimum signed value by -1 yields the minimum signed value.
+// Div divides x by y elementwise.
+//
+//	z[i] = x[i] / y[i]
+//
+// The result is rounded toward zero (truncated division), just like Go's /
+// operator.
+// Unlike Go's / operator, division by zero does not panic and instead produces
+// a zero result for that element.
 //
 // Asm: ZUDIV, CPU Feature: SVE
-func (x Uint32s) Div(y Uint32s) Uint32s
+func (x Uint32s) Div(y Uint32s) (z Uint32s)
 
-// Div divides corresponding elements of two vectors, truncating toward
-// zero. Division by zero yields zero rather than panicking, and dividing
-// the minimum signed value by -1 yields the minimum signed value.
+// Div divides x by y elementwise.
+//
+//	z[i] = x[i] / y[i]
+//
+// The result is rounded toward zero (truncated division), just like Go's /
+// operator.
+// Unlike Go's / operator, division by zero does not panic and instead produces
+// a zero result for that element.
 //
 // Asm: ZUDIV, CPU Feature: SVE
-func (x Uint64s) Div(y Uint64s) Uint64s
+func (x Uint64s) Div(y Uint64s) (z Uint64s)
 
 /* Equal */
 
-// Equal returns a mask whose elements indicate whether x == y.
+// Equal returns a mask indicating which elements of x and y are equal.
+//
+//	z[i] = x[i] == y[i]
+//
+// Like Go's == operator on floating-point values, this follows IEEE 754: the
+// result is false if either element is NaN, and +0 equals -0.
 //
 // Asm: ZFCMEQ, CPU Feature: SVE
-func (x Float32s) Equal(y Float32s) Mask32s
+func (x Float32s) Equal(y Float32s) (z Mask32s)
 
-// Equal returns a mask whose elements indicate whether x == y.
+// Equal returns a mask indicating which elements of x and y are equal.
+//
+//	z[i] = x[i] == y[i]
+//
+// Like Go's == operator on floating-point values, this follows IEEE 754: the
+// result is false if either element is NaN, and +0 equals -0.
 //
 // Asm: ZFCMEQ, CPU Feature: SVE
-func (x Float64s) Equal(y Float64s) Mask64s
+func (x Float64s) Equal(y Float64s) (z Mask64s)
 
-// Equal returns a mask whose elements indicate whether x == y.
+// Equal returns a mask indicating which elements of x and y are equal.
+//
+//	z[i] = x[i] == y[i]
 //
 // Asm: ZCMPEQ, CPU Feature: SVE
-func (x Int8s) Equal(y Int8s) Mask8s
+func (x Int8s) Equal(y Int8s) (z Mask8s)
 
-// Equal returns a mask whose elements indicate whether x == y.
+// Equal returns a mask indicating which elements of x and y are equal.
+//
+//	z[i] = x[i] == y[i]
 //
 // Asm: ZCMPEQ, CPU Feature: SVE
-func (x Int16s) Equal(y Int16s) Mask16s
+func (x Int16s) Equal(y Int16s) (z Mask16s)
 
-// Equal returns a mask whose elements indicate whether x == y.
+// Equal returns a mask indicating which elements of x and y are equal.
+//
+//	z[i] = x[i] == y[i]
 //
 // Asm: ZCMPEQ, CPU Feature: SVE
-func (x Int32s) Equal(y Int32s) Mask32s
+func (x Int32s) Equal(y Int32s) (z Mask32s)
 
-// Equal returns a mask whose elements indicate whether x == y.
+// Equal returns a mask indicating which elements of x and y are equal.
+//
+//	z[i] = x[i] == y[i]
 //
 // Asm: ZCMPEQ, CPU Feature: SVE
-func (x Int64s) Equal(y Int64s) Mask64s
+func (x Int64s) Equal(y Int64s) (z Mask64s)
 
-// Equal returns a mask whose elements indicate whether x == y.
+// Equal returns a mask indicating which elements of x and y are equal.
+//
+//	z[i] = x[i] == y[i]
 //
 // Asm: ZCMPEQ, CPU Feature: SVE
-func (x Uint8s) Equal(y Uint8s) Mask8s
+func (x Uint8s) Equal(y Uint8s) (z Mask8s)
 
-// Equal returns a mask whose elements indicate whether x == y.
+// Equal returns a mask indicating which elements of x and y are equal.
+//
+//	z[i] = x[i] == y[i]
 //
 // Asm: ZCMPEQ, CPU Feature: SVE
-func (x Uint16s) Equal(y Uint16s) Mask16s
+func (x Uint16s) Equal(y Uint16s) (z Mask16s)
 
-// Equal returns a mask whose elements indicate whether x == y.
+// Equal returns a mask indicating which elements of x and y are equal.
+//
+//	z[i] = x[i] == y[i]
 //
 // Asm: ZCMPEQ, CPU Feature: SVE
-func (x Uint32s) Equal(y Uint32s) Mask32s
+func (x Uint32s) Equal(y Uint32s) (z Mask32s)
 
-// Equal returns a mask whose elements indicate whether x == y.
+// Equal returns a mask indicating which elements of x and y are equal.
+//
+//	z[i] = x[i] == y[i]
 //
 // Asm: ZCMPEQ, CPU Feature: SVE
-func (x Uint64s) Equal(y Uint64s) Mask64s
+func (x Uint64s) Equal(y Uint64s) (z Mask64s)
 
 /* Floor */
 
-// Floor rounds elements down to the nearest integer.
+// Floor returns the greatest integer value less than or equal to each element
+// of x.
+//
+//	z[i] = floor(x[i])
+//
+// Special cases follow IEEE 754: Floor(±0) = ±0, Floor(±Inf) = ±Inf, and
+// Floor(NaN) = NaN. The sign and payload of a NaN result are unspecified.
 //
 // Asm: ZFRINTM, CPU Feature: SVE
-func (x Float32s) Floor() Float32s
+func (x Float32s) Floor() (z Float32s)
 
-// Floor rounds elements down to the nearest integer.
+// Floor returns the greatest integer value less than or equal to each element
+// of x.
+//
+//	z[i] = floor(x[i])
+//
+// Special cases follow IEEE 754: Floor(±0) = ±0, Floor(±Inf) = ±Inf, and
+// Floor(NaN) = NaN. The sign and payload of a NaN result are unspecified.
 //
 // Asm: ZFRINTM, CPU Feature: SVE
-func (x Float64s) Floor() Float64s
+func (x Float64s) Floor() (z Float64s)
 
 /* Greater */
 
-// Greater returns a mask whose elements indicate whether x > y.
+// Greater returns a mask indicating which elements of x are greater than y.
+//
+//	z[i] = x[i] > y[i]
+//
+// Like Go's > operator on floating-point values, this follows IEEE 754: the
+// result is false if either element is NaN, and +0 equals -0.
 //
 // Asm: ZFCMGT, CPU Feature: SVE
-func (x Float32s) Greater(y Float32s) Mask32s
+func (x Float32s) Greater(y Float32s) (z Mask32s)
 
-// Greater returns a mask whose elements indicate whether x > y.
+// Greater returns a mask indicating which elements of x are greater than y.
+//
+//	z[i] = x[i] > y[i]
+//
+// Like Go's > operator on floating-point values, this follows IEEE 754: the
+// result is false if either element is NaN, and +0 equals -0.
 //
 // Asm: ZFCMGT, CPU Feature: SVE
-func (x Float64s) Greater(y Float64s) Mask64s
+func (x Float64s) Greater(y Float64s) (z Mask64s)
 
-// Greater returns a mask whose elements indicate whether x > y.
+// Greater returns a mask indicating which elements of x are greater than y.
+//
+//	z[i] = x[i] > y[i]
 //
 // Asm: ZCMPGT, CPU Feature: SVE
-func (x Int8s) Greater(y Int8s) Mask8s
+func (x Int8s) Greater(y Int8s) (z Mask8s)
 
-// Greater returns a mask whose elements indicate whether x > y.
+// Greater returns a mask indicating which elements of x are greater than y.
+//
+//	z[i] = x[i] > y[i]
 //
 // Asm: ZCMPGT, CPU Feature: SVE
-func (x Int16s) Greater(y Int16s) Mask16s
+func (x Int16s) Greater(y Int16s) (z Mask16s)
 
-// Greater returns a mask whose elements indicate whether x > y.
+// Greater returns a mask indicating which elements of x are greater than y.
+//
+//	z[i] = x[i] > y[i]
 //
 // Asm: ZCMPGT, CPU Feature: SVE
-func (x Int32s) Greater(y Int32s) Mask32s
+func (x Int32s) Greater(y Int32s) (z Mask32s)
 
-// Greater returns a mask whose elements indicate whether x > y.
+// Greater returns a mask indicating which elements of x are greater than y.
+//
+//	z[i] = x[i] > y[i]
 //
 // Asm: ZCMPGT, CPU Feature: SVE
-func (x Int64s) Greater(y Int64s) Mask64s
+func (x Int64s) Greater(y Int64s) (z Mask64s)
 
-// Greater returns a mask whose elements indicate whether x > y.
+// Greater returns a mask indicating which elements of x are greater than y.
+//
+//	z[i] = x[i] > y[i]
 //
 // Asm: ZCMPHI, CPU Feature: SVE
-func (x Uint8s) Greater(y Uint8s) Mask8s
+func (x Uint8s) Greater(y Uint8s) (z Mask8s)
 
-// Greater returns a mask whose elements indicate whether x > y.
+// Greater returns a mask indicating which elements of x are greater than y.
+//
+//	z[i] = x[i] > y[i]
 //
 // Asm: ZCMPHI, CPU Feature: SVE
-func (x Uint16s) Greater(y Uint16s) Mask16s
+func (x Uint16s) Greater(y Uint16s) (z Mask16s)
 
-// Greater returns a mask whose elements indicate whether x > y.
+// Greater returns a mask indicating which elements of x are greater than y.
+//
+//	z[i] = x[i] > y[i]
 //
 // Asm: ZCMPHI, CPU Feature: SVE
-func (x Uint32s) Greater(y Uint32s) Mask32s
+func (x Uint32s) Greater(y Uint32s) (z Mask32s)
 
-// Greater returns a mask whose elements indicate whether x > y.
+// Greater returns a mask indicating which elements of x are greater than y.
+//
+//	z[i] = x[i] > y[i]
 //
 // Asm: ZCMPHI, CPU Feature: SVE
-func (x Uint64s) Greater(y Uint64s) Mask64s
+func (x Uint64s) Greater(y Uint64s) (z Mask64s)
 
 /* GreaterEqual */
 
-// GreaterEqual returns a mask whose elements indicate whether x >= y.
+// GreaterEqual returns a mask indicating which elements of x are greater than
+// or equal to y.
+//
+//	z[i] = x[i] >= y[i]
+//
+// Like Go's >= operator on floating-point values, this follows IEEE 754: the
+// result is false if either element is NaN, and +0 equals -0.
 //
 // Asm: ZFCMGE, CPU Feature: SVE
-func (x Float32s) GreaterEqual(y Float32s) Mask32s
+func (x Float32s) GreaterEqual(y Float32s) (z Mask32s)
 
-// GreaterEqual returns a mask whose elements indicate whether x >= y.
+// GreaterEqual returns a mask indicating which elements of x are greater than
+// or equal to y.
+//
+//	z[i] = x[i] >= y[i]
+//
+// Like Go's >= operator on floating-point values, this follows IEEE 754: the
+// result is false if either element is NaN, and +0 equals -0.
 //
 // Asm: ZFCMGE, CPU Feature: SVE
-func (x Float64s) GreaterEqual(y Float64s) Mask64s
+func (x Float64s) GreaterEqual(y Float64s) (z Mask64s)
 
-// GreaterEqual returns a mask whose elements indicate whether x >= y.
+// GreaterEqual returns a mask indicating which elements of x are greater than
+// or equal to y.
+//
+//	z[i] = x[i] >= y[i]
 //
 // Asm: ZCMPGE, CPU Feature: SVE
-func (x Int8s) GreaterEqual(y Int8s) Mask8s
+func (x Int8s) GreaterEqual(y Int8s) (z Mask8s)
 
-// GreaterEqual returns a mask whose elements indicate whether x >= y.
+// GreaterEqual returns a mask indicating which elements of x are greater than
+// or equal to y.
+//
+//	z[i] = x[i] >= y[i]
 //
 // Asm: ZCMPGE, CPU Feature: SVE
-func (x Int16s) GreaterEqual(y Int16s) Mask16s
+func (x Int16s) GreaterEqual(y Int16s) (z Mask16s)
 
-// GreaterEqual returns a mask whose elements indicate whether x >= y.
+// GreaterEqual returns a mask indicating which elements of x are greater than
+// or equal to y.
+//
+//	z[i] = x[i] >= y[i]
 //
 // Asm: ZCMPGE, CPU Feature: SVE
-func (x Int32s) GreaterEqual(y Int32s) Mask32s
+func (x Int32s) GreaterEqual(y Int32s) (z Mask32s)
 
-// GreaterEqual returns a mask whose elements indicate whether x >= y.
+// GreaterEqual returns a mask indicating which elements of x are greater than
+// or equal to y.
+//
+//	z[i] = x[i] >= y[i]
 //
 // Asm: ZCMPGE, CPU Feature: SVE
-func (x Int64s) GreaterEqual(y Int64s) Mask64s
+func (x Int64s) GreaterEqual(y Int64s) (z Mask64s)
 
-// GreaterEqual returns a mask whose elements indicate whether x >= y.
+// GreaterEqual returns a mask indicating which elements of x are greater than
+// or equal to y.
+//
+//	z[i] = x[i] >= y[i]
 //
 // Asm: ZCMPHS, CPU Feature: SVE
-func (x Uint8s) GreaterEqual(y Uint8s) Mask8s
+func (x Uint8s) GreaterEqual(y Uint8s) (z Mask8s)
 
-// GreaterEqual returns a mask whose elements indicate whether x >= y.
+// GreaterEqual returns a mask indicating which elements of x are greater than
+// or equal to y.
+//
+//	z[i] = x[i] >= y[i]
 //
 // Asm: ZCMPHS, CPU Feature: SVE
-func (x Uint16s) GreaterEqual(y Uint16s) Mask16s
+func (x Uint16s) GreaterEqual(y Uint16s) (z Mask16s)
 
-// GreaterEqual returns a mask whose elements indicate whether x >= y.
+// GreaterEqual returns a mask indicating which elements of x are greater than
+// or equal to y.
+//
+//	z[i] = x[i] >= y[i]
 //
 // Asm: ZCMPHS, CPU Feature: SVE
-func (x Uint32s) GreaterEqual(y Uint32s) Mask32s
+func (x Uint32s) GreaterEqual(y Uint32s) (z Mask32s)
 
-// GreaterEqual returns a mask whose elements indicate whether x >= y.
+// GreaterEqual returns a mask indicating which elements of x are greater than
+// or equal to y.
+//
+//	z[i] = x[i] >= y[i]
 //
 // Asm: ZCMPHS, CPU Feature: SVE
-func (x Uint64s) GreaterEqual(y Uint64s) Mask64s
+func (x Uint64s) GreaterEqual(y Uint64s) (z Mask64s)
+
+/* InterleaveHi */
+
+// InterleaveHi interleaves the elements of the high halves of x and y.
+//
+//	z = {x[n/2], y[n/2], x[n/2+1], y[n/2+1], ..., x[n-1], y[n-1]}, where n = x.Len()
+//
+// Asm: ZZIP2, CPU Feature: SVE
+func (x Int8s) InterleaveHi(y Int8s) (z Int8s)
+
+// InterleaveHi interleaves the elements of the high halves of x and y.
+//
+//	z = {x[n/2], y[n/2], x[n/2+1], y[n/2+1], ..., x[n-1], y[n-1]}, where n = x.Len()
+//
+// Asm: ZZIP2, CPU Feature: SVE
+func (x Int16s) InterleaveHi(y Int16s) (z Int16s)
+
+// InterleaveHi interleaves the elements of the high halves of x and y.
+//
+//	z = {x[n/2], y[n/2], x[n/2+1], y[n/2+1], ..., x[n-1], y[n-1]}, where n = x.Len()
+//
+// Asm: ZZIP2, CPU Feature: SVE
+func (x Int32s) InterleaveHi(y Int32s) (z Int32s)
+
+// InterleaveHi interleaves the elements of the high halves of x and y.
+//
+//	z = {x[n/2], y[n/2], x[n/2+1], y[n/2+1], ..., x[n-1], y[n-1]}, where n = x.Len()
+//
+// Asm: ZZIP2, CPU Feature: SVE
+func (x Int64s) InterleaveHi(y Int64s) (z Int64s)
+
+// InterleaveHi interleaves the elements of the high halves of x and y.
+//
+//	z = {x[n/2], y[n/2], x[n/2+1], y[n/2+1], ..., x[n-1], y[n-1]}, where n = x.Len()
+//
+// Asm: ZZIP2, CPU Feature: SVE
+func (x Uint8s) InterleaveHi(y Uint8s) (z Uint8s)
+
+// InterleaveHi interleaves the elements of the high halves of x and y.
+//
+//	z = {x[n/2], y[n/2], x[n/2+1], y[n/2+1], ..., x[n-1], y[n-1]}, where n = x.Len()
+//
+// Asm: ZZIP2, CPU Feature: SVE
+func (x Uint16s) InterleaveHi(y Uint16s) (z Uint16s)
+
+// InterleaveHi interleaves the elements of the high halves of x and y.
+//
+//	z = {x[n/2], y[n/2], x[n/2+1], y[n/2+1], ..., x[n-1], y[n-1]}, where n = x.Len()
+//
+// Asm: ZZIP2, CPU Feature: SVE
+func (x Uint32s) InterleaveHi(y Uint32s) (z Uint32s)
+
+// InterleaveHi interleaves the elements of the high halves of x and y.
+//
+//	z = {x[n/2], y[n/2], x[n/2+1], y[n/2+1], ..., x[n-1], y[n-1]}, where n = x.Len()
+//
+// Asm: ZZIP2, CPU Feature: SVE
+func (x Uint64s) InterleaveHi(y Uint64s) (z Uint64s)
+
+/* InterleaveLo */
+
+// InterleaveLo interleaves the elements of the low halves of x and y.
+//
+//	z = {x[0], y[0], x[1], y[1], ..., x[n/2-1], y[n/2-1]}, where n = x.Len()
+//
+// Asm: ZZIP1, CPU Feature: SVE
+func (x Int8s) InterleaveLo(y Int8s) (z Int8s)
+
+// InterleaveLo interleaves the elements of the low halves of x and y.
+//
+//	z = {x[0], y[0], x[1], y[1], ..., x[n/2-1], y[n/2-1]}, where n = x.Len()
+//
+// Asm: ZZIP1, CPU Feature: SVE
+func (x Int16s) InterleaveLo(y Int16s) (z Int16s)
+
+// InterleaveLo interleaves the elements of the low halves of x and y.
+//
+//	z = {x[0], y[0], x[1], y[1], ..., x[n/2-1], y[n/2-1]}, where n = x.Len()
+//
+// Asm: ZZIP1, CPU Feature: SVE
+func (x Int32s) InterleaveLo(y Int32s) (z Int32s)
+
+// InterleaveLo interleaves the elements of the low halves of x and y.
+//
+//	z = {x[0], y[0], x[1], y[1], ..., x[n/2-1], y[n/2-1]}, where n = x.Len()
+//
+// Asm: ZZIP1, CPU Feature: SVE
+func (x Int64s) InterleaveLo(y Int64s) (z Int64s)
+
+// InterleaveLo interleaves the elements of the low halves of x and y.
+//
+//	z = {x[0], y[0], x[1], y[1], ..., x[n/2-1], y[n/2-1]}, where n = x.Len()
+//
+// Asm: ZZIP1, CPU Feature: SVE
+func (x Uint8s) InterleaveLo(y Uint8s) (z Uint8s)
+
+// InterleaveLo interleaves the elements of the low halves of x and y.
+//
+//	z = {x[0], y[0], x[1], y[1], ..., x[n/2-1], y[n/2-1]}, where n = x.Len()
+//
+// Asm: ZZIP1, CPU Feature: SVE
+func (x Uint16s) InterleaveLo(y Uint16s) (z Uint16s)
+
+// InterleaveLo interleaves the elements of the low halves of x and y.
+//
+//	z = {x[0], y[0], x[1], y[1], ..., x[n/2-1], y[n/2-1]}, where n = x.Len()
+//
+// Asm: ZZIP1, CPU Feature: SVE
+func (x Uint32s) InterleaveLo(y Uint32s) (z Uint32s)
+
+// InterleaveLo interleaves the elements of the low halves of x and y.
+//
+//	z = {x[0], y[0], x[1], y[1], ..., x[n/2-1], y[n/2-1]}, where n = x.Len()
+//
+// Asm: ZZIP1, CPU Feature: SVE
+func (x Uint64s) InterleaveLo(y Uint64s) (z Uint64s)
+
+/* LookupOrZero */
+
+// LookupOrZero permutes x, returning 0 for out-of-range indices.
+//
+//	if indices[i] < x.Len() {
+//	    z[i] = x[indices[i]]
+//	} else {
+//	    z[i] = 0
+//	}
+//
+// Asm: ZTBL, CPU Feature: SVE
+func (x Int8s) LookupOrZero(indices Uint8s) (z Int8s)
+
+// LookupOrZero permutes x, returning 0 for out-of-range indices.
+//
+//	if indices[i] < x.Len() {
+//	    z[i] = x[indices[i]]
+//	} else {
+//	    z[i] = 0
+//	}
+//
+// Asm: ZTBL, CPU Feature: SVE
+func (x Uint8s) LookupOrZero(indices Uint8s) (z Uint8s)
 
 /* Max */
 
-// Max computes the maximum of each pair of corresponding elements in x and y.
+// Max returns the elementwise maximum of x and y.
+//
+//	z[i] = max(x[i], y[i])
+//
+// The handling of NaN and signed zeroes is architecture-dependent. ARM64 and
+// WASM follow the IEEE 754-2019 maximum algorithm, which also agrees with Go's
+// max built-in. AMD64 handles these differently. Notably, AMD64 is
+// non-commutative.
+//
+//	x     y     IEEE  AMD64
+//	----- ----- ----- -----
+//	NaN   y     NaN   y
+//	x     NaN   NaN   NaN
+//	-Inf  y     y     y
+//	x     -Inf  x     x
+//	+Inf  y     +Inf  +Inf
+//	x     +Inf  +Inf  +Inf
+//	+0    -0    +0    -0
+//	-0    +0    +0    +0
 //
 // Asm: ZFMAX, CPU Feature: SVE
-func (x Float32s) Max(y Float32s) Float32s
+func (x Float32s) Max(y Float32s) (z Float32s)
 
-// Max computes the maximum of each pair of corresponding elements in x and y.
+// Max returns the elementwise maximum of x and y.
+//
+//	z[i] = max(x[i], y[i])
+//
+// The handling of NaN and signed zeroes is architecture-dependent. ARM64 and
+// WASM follow the IEEE 754-2019 maximum algorithm, which also agrees with Go's
+// max built-in. AMD64 handles these differently. Notably, AMD64 is
+// non-commutative.
+//
+//	x     y     IEEE  AMD64
+//	----- ----- ----- -----
+//	NaN   y     NaN   y
+//	x     NaN   NaN   NaN
+//	-Inf  y     y     y
+//	x     -Inf  x     x
+//	+Inf  y     +Inf  +Inf
+//	x     +Inf  +Inf  +Inf
+//	+0    -0    +0    -0
+//	-0    +0    +0    +0
 //
 // Asm: ZFMAX, CPU Feature: SVE
-func (x Float64s) Max(y Float64s) Float64s
+func (x Float64s) Max(y Float64s) (z Float64s)
 
-// Max computes the maximum of each pair of corresponding elements in x and y.
+// Max returns the elementwise maximum of x and y.
+//
+//	z[i] = max(x[i], y[i])
 //
 // Asm: ZSMAX, CPU Feature: SVE
-func (x Int8s) Max(y Int8s) Int8s
+func (x Int8s) Max(y Int8s) (z Int8s)
 
-// Max computes the maximum of each pair of corresponding elements in x and y.
+// Max returns the elementwise maximum of x and y.
+//
+//	z[i] = max(x[i], y[i])
 //
 // Asm: ZSMAX, CPU Feature: SVE
-func (x Int16s) Max(y Int16s) Int16s
+func (x Int16s) Max(y Int16s) (z Int16s)
 
-// Max computes the maximum of each pair of corresponding elements in x and y.
+// Max returns the elementwise maximum of x and y.
+//
+//	z[i] = max(x[i], y[i])
 //
 // Asm: ZSMAX, CPU Feature: SVE
-func (x Int32s) Max(y Int32s) Int32s
+func (x Int32s) Max(y Int32s) (z Int32s)
 
-// Max computes the maximum of each pair of corresponding elements in x and y.
+// Max returns the elementwise maximum of x and y.
+//
+//	z[i] = max(x[i], y[i])
 //
 // Asm: ZSMAX, CPU Feature: SVE
-func (x Int64s) Max(y Int64s) Int64s
+func (x Int64s) Max(y Int64s) (z Int64s)
 
-// Max computes the maximum of each pair of corresponding elements in x and y.
+// Max returns the elementwise maximum of x and y.
+//
+//	z[i] = max(x[i], y[i])
 //
 // Asm: ZUMAX, CPU Feature: SVE
-func (x Uint8s) Max(y Uint8s) Uint8s
+func (x Uint8s) Max(y Uint8s) (z Uint8s)
 
-// Max computes the maximum of each pair of corresponding elements in x and y.
+// Max returns the elementwise maximum of x and y.
+//
+//	z[i] = max(x[i], y[i])
 //
 // Asm: ZUMAX, CPU Feature: SVE
-func (x Uint16s) Max(y Uint16s) Uint16s
+func (x Uint16s) Max(y Uint16s) (z Uint16s)
 
-// Max computes the maximum of each pair of corresponding elements in x and y.
+// Max returns the elementwise maximum of x and y.
+//
+//	z[i] = max(x[i], y[i])
 //
 // Asm: ZUMAX, CPU Feature: SVE
-func (x Uint32s) Max(y Uint32s) Uint32s
+func (x Uint32s) Max(y Uint32s) (z Uint32s)
 
-// Max computes the maximum of each pair of corresponding elements in x and y.
+// Max returns the elementwise maximum of x and y.
+//
+//	z[i] = max(x[i], y[i])
 //
 // Asm: ZUMAX, CPU Feature: SVE
-func (x Uint64s) Max(y Uint64s) Uint64s
+func (x Uint64s) Max(y Uint64s) (z Uint64s)
 
 /* Min */
 
-// Min computes the minimum of each pair of corresponding elements in x and y.
+// Min returns the elementwise minimum of x and y.
+//
+//	z[i] = min(x[i], y[i])
+//
+// The handling of NaN and signed zeroes is architecture-dependent. ARM64 and
+// WASM follow the IEEE 754-2019 minimum algorithm, which also agrees with Go's
+// min built-in. AMD64 handles these differently. Notably, AMD64 is
+// non-commutative.
+//
+//	x     y     IEEE  AMD64
+//	----- ----- ----- -----
+//	NaN   y     NaN   y
+//	x     NaN   NaN   NaN
+//	-Inf  y     -Inf  -Inf
+//	x     -Inf  -Inf  -Inf
+//	+Inf  y     y     y
+//	x     +Inf  x     x
+//	+0    -0    -0    -0
+//	-0    +0    -0    +0
 //
 // Asm: ZFMIN, CPU Feature: SVE
-func (x Float32s) Min(y Float32s) Float32s
+func (x Float32s) Min(y Float32s) (z Float32s)
 
-// Min computes the minimum of each pair of corresponding elements in x and y.
+// Min returns the elementwise minimum of x and y.
+//
+//	z[i] = min(x[i], y[i])
+//
+// The handling of NaN and signed zeroes is architecture-dependent. ARM64 and
+// WASM follow the IEEE 754-2019 minimum algorithm, which also agrees with Go's
+// min built-in. AMD64 handles these differently. Notably, AMD64 is
+// non-commutative.
+//
+//	x     y     IEEE  AMD64
+//	----- ----- ----- -----
+//	NaN   y     NaN   y
+//	x     NaN   NaN   NaN
+//	-Inf  y     -Inf  -Inf
+//	x     -Inf  -Inf  -Inf
+//	+Inf  y     y     y
+//	x     +Inf  x     x
+//	+0    -0    -0    -0
+//	-0    +0    -0    +0
 //
 // Asm: ZFMIN, CPU Feature: SVE
-func (x Float64s) Min(y Float64s) Float64s
+func (x Float64s) Min(y Float64s) (z Float64s)
 
-// Min computes the minimum of each pair of corresponding elements in x and y.
+// Min returns the elementwise minimum of x and y.
+//
+//	z[i] = min(x[i], y[i])
 //
 // Asm: ZSMIN, CPU Feature: SVE
-func (x Int8s) Min(y Int8s) Int8s
+func (x Int8s) Min(y Int8s) (z Int8s)
 
-// Min computes the minimum of each pair of corresponding elements in x and y.
+// Min returns the elementwise minimum of x and y.
+//
+//	z[i] = min(x[i], y[i])
 //
 // Asm: ZSMIN, CPU Feature: SVE
-func (x Int16s) Min(y Int16s) Int16s
+func (x Int16s) Min(y Int16s) (z Int16s)
 
-// Min computes the minimum of each pair of corresponding elements in x and y.
+// Min returns the elementwise minimum of x and y.
+//
+//	z[i] = min(x[i], y[i])
 //
 // Asm: ZSMIN, CPU Feature: SVE
-func (x Int32s) Min(y Int32s) Int32s
+func (x Int32s) Min(y Int32s) (z Int32s)
 
-// Min computes the minimum of each pair of corresponding elements in x and y.
+// Min returns the elementwise minimum of x and y.
+//
+//	z[i] = min(x[i], y[i])
 //
 // Asm: ZSMIN, CPU Feature: SVE
-func (x Int64s) Min(y Int64s) Int64s
+func (x Int64s) Min(y Int64s) (z Int64s)
 
-// Min computes the minimum of each pair of corresponding elements in x and y.
+// Min returns the elementwise minimum of x and y.
+//
+//	z[i] = min(x[i], y[i])
 //
 // Asm: ZUMIN, CPU Feature: SVE
-func (x Uint8s) Min(y Uint8s) Uint8s
+func (x Uint8s) Min(y Uint8s) (z Uint8s)
 
-// Min computes the minimum of each pair of corresponding elements in x and y.
+// Min returns the elementwise minimum of x and y.
+//
+//	z[i] = min(x[i], y[i])
 //
 // Asm: ZUMIN, CPU Feature: SVE
-func (x Uint16s) Min(y Uint16s) Uint16s
+func (x Uint16s) Min(y Uint16s) (z Uint16s)
 
-// Min computes the minimum of each pair of corresponding elements in x and y.
+// Min returns the elementwise minimum of x and y.
+//
+//	z[i] = min(x[i], y[i])
 //
 // Asm: ZUMIN, CPU Feature: SVE
-func (x Uint32s) Min(y Uint32s) Uint32s
+func (x Uint32s) Min(y Uint32s) (z Uint32s)
 
-// Min computes the minimum of each pair of corresponding elements in x and y.
+// Min returns the elementwise minimum of x and y.
+//
+//	z[i] = min(x[i], y[i])
 //
 // Asm: ZUMIN, CPU Feature: SVE
-func (x Uint64s) Min(y Uint64s) Uint64s
+func (x Uint64s) Min(y Uint64s) (z Uint64s)
 
 /* Mul */
 
-// Mul multiplies corresponding elements of two vectors, modulo 2ⁿ.
+// Mul returns the elementwise product of x and y.
+//
+//	z[i] = x[i] * y[i]
 //
 // Asm: ZFMUL, CPU Feature: SVE
-func (x Float32s) Mul(y Float32s) Float32s
+func (x Float32s) Mul(y Float32s) (z Float32s)
 
-// Mul multiplies corresponding elements of two vectors, modulo 2ⁿ.
+// Mul returns the elementwise product of x and y.
+//
+//	z[i] = x[i] * y[i]
 //
 // Asm: ZFMUL, CPU Feature: SVE
-func (x Float64s) Mul(y Float64s) Float64s
+func (x Float64s) Mul(y Float64s) (z Float64s)
 
-// Mul multiplies corresponding elements of two vectors, modulo 2ⁿ.
+// Mul returns the elementwise product of x and y.
+//
+//	z[i] = x[i] * y[i]
 //
 // Asm: ZMUL, CPU Feature: SVE
-func (x Int8s) Mul(y Int8s) Int8s
+func (x Int8s) Mul(y Int8s) (z Int8s)
 
-// Mul multiplies corresponding elements of two vectors, modulo 2ⁿ.
+// Mul returns the elementwise product of x and y.
+//
+//	z[i] = x[i] * y[i]
 //
 // Asm: ZMUL, CPU Feature: SVE
-func (x Int16s) Mul(y Int16s) Int16s
+func (x Int16s) Mul(y Int16s) (z Int16s)
 
-// Mul multiplies corresponding elements of two vectors, modulo 2ⁿ.
+// Mul returns the elementwise product of x and y.
+//
+//	z[i] = x[i] * y[i]
 //
 // Asm: ZMUL, CPU Feature: SVE
-func (x Int32s) Mul(y Int32s) Int32s
+func (x Int32s) Mul(y Int32s) (z Int32s)
 
-// Mul multiplies corresponding elements of two vectors, modulo 2ⁿ.
+// Mul returns the elementwise product of x and y.
+//
+//	z[i] = x[i] * y[i]
 //
 // Asm: ZMUL, CPU Feature: SVE
-func (x Int64s) Mul(y Int64s) Int64s
+func (x Int64s) Mul(y Int64s) (z Int64s)
 
-// Mul multiplies corresponding elements of two vectors, modulo 2ⁿ.
+// Mul returns the elementwise product of x and y.
+//
+//	z[i] = x[i] * y[i]
 //
 // Asm: ZMUL, CPU Feature: SVE
-func (x Uint8s) Mul(y Uint8s) Uint8s
+func (x Uint8s) Mul(y Uint8s) (z Uint8s)
 
-// Mul multiplies corresponding elements of two vectors, modulo 2ⁿ.
+// Mul returns the elementwise product of x and y.
+//
+//	z[i] = x[i] * y[i]
 //
 // Asm: ZMUL, CPU Feature: SVE
-func (x Uint16s) Mul(y Uint16s) Uint16s
+func (x Uint16s) Mul(y Uint16s) (z Uint16s)
 
-// Mul multiplies corresponding elements of two vectors, modulo 2ⁿ.
+// Mul returns the elementwise product of x and y.
+//
+//	z[i] = x[i] * y[i]
 //
 // Asm: ZMUL, CPU Feature: SVE
-func (x Uint32s) Mul(y Uint32s) Uint32s
+func (x Uint32s) Mul(y Uint32s) (z Uint32s)
 
-// Mul multiplies corresponding elements of two vectors, modulo 2ⁿ.
+// Mul returns the elementwise product of x and y.
+//
+//	z[i] = x[i] * y[i]
 //
 // Asm: ZMUL, CPU Feature: SVE
-func (x Uint64s) Mul(y Uint64s) Uint64s
+func (x Uint64s) Mul(y Uint64s) (z Uint64s)
 
 /* MulAdd */
 
-// MulAdd performs a fused (x * y) + z.
+// MulAdd returns x * y + z elementwise.
+//
+//	w[i] = x[i] * y[i] + z[i]
+//
+// This performs a fused multiply-add, computing x[i]*y[i] + z[i] with a single
+// rounding rather than two and no intermediate overflow, except on wasm, where
+// it rounds x[i]*y[i] before adding z[i].
 //
 // Asm: ZFMLA, CPU Feature: SVE
-func (x Float32s) MulAdd(y Float32s, z Float32s) Float32s
+func (x Float32s) MulAdd(y Float32s, z Float32s) (w Float32s)
 
-// MulAdd performs a fused (x * y) + z.
+// MulAdd returns x * y + z elementwise.
+//
+//	w[i] = x[i] * y[i] + z[i]
+//
+// This performs a fused multiply-add, computing x[i]*y[i] + z[i] with a single
+// rounding rather than two and no intermediate overflow, except on wasm, where
+// it rounds x[i]*y[i] before adding z[i].
 //
 // Asm: ZFMLA, CPU Feature: SVE
-func (x Float64s) MulAdd(y Float64s, z Float64s) Float64s
+func (x Float64s) MulAdd(y Float64s, z Float64s) (w Float64s)
 
-// MulAdd computes (x * y) + z.
+// MulAdd returns x * y + z elementwise.
+//
+//	w[i] = x[i] * y[i] + z[i]
 //
 // Asm: ZMLA, CPU Feature: SVE
-func (x Int8s) MulAdd(y Int8s, z Int8s) Int8s
+func (x Int8s) MulAdd(y Int8s, z Int8s) (w Int8s)
 
-// MulAdd computes (x * y) + z.
+// MulAdd returns x * y + z elementwise.
+//
+//	w[i] = x[i] * y[i] + z[i]
 //
 // Asm: ZMLA, CPU Feature: SVE
-func (x Int16s) MulAdd(y Int16s, z Int16s) Int16s
+func (x Int16s) MulAdd(y Int16s, z Int16s) (w Int16s)
 
-// MulAdd computes (x * y) + z.
+// MulAdd returns x * y + z elementwise.
+//
+//	w[i] = x[i] * y[i] + z[i]
 //
 // Asm: ZMLA, CPU Feature: SVE
-func (x Int32s) MulAdd(y Int32s, z Int32s) Int32s
+func (x Int32s) MulAdd(y Int32s, z Int32s) (w Int32s)
 
-// MulAdd computes (x * y) + z.
+// MulAdd returns x * y + z elementwise.
+//
+//	w[i] = x[i] * y[i] + z[i]
 //
 // Asm: ZMLA, CPU Feature: SVE
-func (x Int64s) MulAdd(y Int64s, z Int64s) Int64s
+func (x Int64s) MulAdd(y Int64s, z Int64s) (w Int64s)
 
-// MulAdd computes (x * y) + z.
+// MulAdd returns x * y + z elementwise.
+//
+//	w[i] = x[i] * y[i] + z[i]
 //
 // Asm: ZMLA, CPU Feature: SVE
-func (x Uint8s) MulAdd(y Uint8s, z Uint8s) Uint8s
+func (x Uint8s) MulAdd(y Uint8s, z Uint8s) (w Uint8s)
 
-// MulAdd computes (x * y) + z.
+// MulAdd returns x * y + z elementwise.
+//
+//	w[i] = x[i] * y[i] + z[i]
 //
 // Asm: ZMLA, CPU Feature: SVE
-func (x Uint16s) MulAdd(y Uint16s, z Uint16s) Uint16s
+func (x Uint16s) MulAdd(y Uint16s, z Uint16s) (w Uint16s)
 
-// MulAdd computes (x * y) + z.
+// MulAdd returns x * y + z elementwise.
+//
+//	w[i] = x[i] * y[i] + z[i]
 //
 // Asm: ZMLA, CPU Feature: SVE
-func (x Uint32s) MulAdd(y Uint32s, z Uint32s) Uint32s
+func (x Uint32s) MulAdd(y Uint32s, z Uint32s) (w Uint32s)
 
-// MulAdd computes (x * y) + z.
+// MulAdd returns x * y + z elementwise.
+//
+//	w[i] = x[i] * y[i] + z[i]
 //
 // Asm: ZMLA, CPU Feature: SVE
-func (x Uint64s) MulAdd(y Uint64s, z Uint64s) Uint64s
+func (x Uint64s) MulAdd(y Uint64s, z Uint64s) (w Uint64s)
 
 /* MulHigh */
 
-// MulHigh multiplies elements and stores the high part of the result.
+// MulHigh multiplies corresponding elements of x and y and returns the high
+// half of each double-width product.
+//
+//	z[i] = (x[i] * y[i]) >> 8
+//
+// The product is computed exactly, so no bits are lost before the shift.
 //
 // Asm: ZSMULH, CPU Feature: SVE
-func (x Int8s) MulHigh(y Int8s) Int8s
+func (x Int8s) MulHigh(y Int8s) (z Int8s)
 
-// MulHigh multiplies elements and stores the high part of the result.
+// MulHigh multiplies corresponding elements of x and y and returns the high
+// half of each double-width product.
+//
+//	z[i] = (x[i] * y[i]) >> 16
+//
+// The product is computed exactly, so no bits are lost before the shift.
 //
 // Asm: ZSMULH, CPU Feature: SVE
-func (x Int16s) MulHigh(y Int16s) Int16s
+func (x Int16s) MulHigh(y Int16s) (z Int16s)
 
-// MulHigh multiplies elements and stores the high part of the result.
+// MulHigh multiplies corresponding elements of x and y and returns the high
+// half of each double-width product.
+//
+//	z[i] = (x[i] * y[i]) >> 32
+//
+// The product is computed exactly, so no bits are lost before the shift.
 //
 // Asm: ZSMULH, CPU Feature: SVE
-func (x Int32s) MulHigh(y Int32s) Int32s
+func (x Int32s) MulHigh(y Int32s) (z Int32s)
 
-// MulHigh multiplies elements and stores the high part of the result.
+// MulHigh multiplies corresponding elements of x and y and returns the high
+// half of each double-width product.
+//
+//	z[i] = (x[i] * y[i]) >> 64
+//
+// The product is computed exactly, so no bits are lost before the shift.
 //
 // Asm: ZSMULH, CPU Feature: SVE
-func (x Int64s) MulHigh(y Int64s) Int64s
+func (x Int64s) MulHigh(y Int64s) (z Int64s)
 
-// MulHigh multiplies elements and stores the high part of the result.
+// MulHigh multiplies corresponding elements of x and y and returns the high
+// half of each double-width product.
+//
+//	z[i] = (x[i] * y[i]) >> 8
+//
+// The product is computed exactly, so no bits are lost before the shift.
 //
 // Asm: ZUMULH, CPU Feature: SVE
-func (x Uint8s) MulHigh(y Uint8s) Uint8s
+func (x Uint8s) MulHigh(y Uint8s) (z Uint8s)
 
-// MulHigh multiplies elements and stores the high part of the result.
+// MulHigh multiplies corresponding elements of x and y and returns the high
+// half of each double-width product.
+//
+//	z[i] = (x[i] * y[i]) >> 16
+//
+// The product is computed exactly, so no bits are lost before the shift.
 //
 // Asm: ZUMULH, CPU Feature: SVE
-func (x Uint16s) MulHigh(y Uint16s) Uint16s
+func (x Uint16s) MulHigh(y Uint16s) (z Uint16s)
 
-// MulHigh multiplies elements and stores the high part of the result.
+// MulHigh multiplies corresponding elements of x and y and returns the high
+// half of each double-width product.
+//
+//	z[i] = (x[i] * y[i]) >> 32
+//
+// The product is computed exactly, so no bits are lost before the shift.
 //
 // Asm: ZUMULH, CPU Feature: SVE
-func (x Uint32s) MulHigh(y Uint32s) Uint32s
+func (x Uint32s) MulHigh(y Uint32s) (z Uint32s)
 
-// MulHigh multiplies elements and stores the high part of the result.
+// MulHigh multiplies corresponding elements of x and y and returns the high
+// half of each double-width product.
+//
+//	z[i] = (x[i] * y[i]) >> 64
+//
+// The product is computed exactly, so no bits are lost before the shift.
 //
 // Asm: ZUMULH, CPU Feature: SVE
-func (x Uint64s) MulHigh(y Uint64s) Uint64s
+func (x Uint64s) MulHigh(y Uint64s) (z Uint64s)
 
 /* Neg */
 
 // Neg returns the elementwise negation of x.
 //
-// Asm: ZFNEG, CPU Feature: SVE
-func (x Float32s) Neg() Float32s
-
-// Neg returns the elementwise negation of x.
+//	z[i] = -x[i]
 //
 // Asm: ZFNEG, CPU Feature: SVE
-func (x Float64s) Neg() Float64s
+func (x Float32s) Neg() (z Float32s)
 
 // Neg returns the elementwise negation of x.
 //
-// Asm: ZNEG, CPU Feature: SVE
-func (x Int8s) Neg() Int8s
+//	z[i] = -x[i]
+//
+// Asm: ZFNEG, CPU Feature: SVE
+func (x Float64s) Neg() (z Float64s)
 
 // Neg returns the elementwise negation of x.
 //
+//	z[i] = -x[i]
+//
 // Asm: ZNEG, CPU Feature: SVE
-func (x Int16s) Neg() Int16s
+func (x Int8s) Neg() (z Int8s)
 
 // Neg returns the elementwise negation of x.
 //
+//	z[i] = -x[i]
+//
 // Asm: ZNEG, CPU Feature: SVE
-func (x Int32s) Neg() Int32s
+func (x Int16s) Neg() (z Int16s)
 
 // Neg returns the elementwise negation of x.
 //
+//	z[i] = -x[i]
+//
 // Asm: ZNEG, CPU Feature: SVE
-func (x Int64s) Neg() Int64s
+func (x Int32s) Neg() (z Int32s)
+
+// Neg returns the elementwise negation of x.
+//
+//	z[i] = -x[i]
+//
+// Asm: ZNEG, CPU Feature: SVE
+func (x Int64s) Neg() (z Int64s)
+
+/* Not */
+
+// Not returns the bitwise negation of x.
+//
+//	z[i] = ^x[i]
+//
+// Asm: ZNOT, CPU Feature: SVE
+func (x Int8s) Not() (z Int8s)
+
+// Not returns the bitwise negation of x.
+//
+//	z[i] = ^x[i]
+//
+// Asm: ZNOT, CPU Feature: SVE
+func (x Int16s) Not() (z Int16s)
+
+// Not returns the bitwise negation of x.
+//
+//	z[i] = ^x[i]
+//
+// Asm: ZNOT, CPU Feature: SVE
+func (x Int32s) Not() (z Int32s)
+
+// Not returns the bitwise negation of x.
+//
+//	z[i] = ^x[i]
+//
+// Asm: ZNOT, CPU Feature: SVE
+func (x Int64s) Not() (z Int64s)
+
+// Not returns the bitwise negation of x.
+//
+//	z[i] = ^x[i]
+//
+// Asm: ZNOT, CPU Feature: SVE
+func (x Uint8s) Not() (z Uint8s)
+
+// Not returns the bitwise negation of x.
+//
+//	z[i] = ^x[i]
+//
+// Asm: ZNOT, CPU Feature: SVE
+func (x Uint16s) Not() (z Uint16s)
+
+// Not returns the bitwise negation of x.
+//
+//	z[i] = ^x[i]
+//
+// Asm: ZNOT, CPU Feature: SVE
+func (x Uint32s) Not() (z Uint32s)
+
+// Not returns the bitwise negation of x.
+//
+//	z[i] = ^x[i]
+//
+// Asm: ZNOT, CPU Feature: SVE
+func (x Uint64s) Not() (z Uint64s)
 
 /* NotEqual */
 
-// NotEqual returns a mask whose elements indicate whether x != y.
+// NotEqual returns a mask indicating which elements of x and y are not equal.
+//
+//	z[i] = x[i] != y[i]
+//
+// Like Go's != operator on floating-point values, this follows IEEE 754: the
+// result is true if either element is NaN, and +0 equals -0.
 //
 // Asm: ZFCMNE, CPU Feature: SVE
-func (x Float32s) NotEqual(y Float32s) Mask32s
+func (x Float32s) NotEqual(y Float32s) (z Mask32s)
 
-// NotEqual returns a mask whose elements indicate whether x != y.
+// NotEqual returns a mask indicating which elements of x and y are not equal.
+//
+//	z[i] = x[i] != y[i]
+//
+// Like Go's != operator on floating-point values, this follows IEEE 754: the
+// result is true if either element is NaN, and +0 equals -0.
 //
 // Asm: ZFCMNE, CPU Feature: SVE
-func (x Float64s) NotEqual(y Float64s) Mask64s
+func (x Float64s) NotEqual(y Float64s) (z Mask64s)
 
-// NotEqual returns a mask whose elements indicate whether x != y.
+// NotEqual returns a mask indicating which elements of x and y are not equal.
+//
+//	z[i] = x[i] != y[i]
 //
 // Asm: ZCMPNE, CPU Feature: SVE
-func (x Int8s) NotEqual(y Int8s) Mask8s
+func (x Int8s) NotEqual(y Int8s) (z Mask8s)
 
-// NotEqual returns a mask whose elements indicate whether x != y.
+// NotEqual returns a mask indicating which elements of x and y are not equal.
+//
+//	z[i] = x[i] != y[i]
 //
 // Asm: ZCMPNE, CPU Feature: SVE
-func (x Int16s) NotEqual(y Int16s) Mask16s
+func (x Int16s) NotEqual(y Int16s) (z Mask16s)
 
-// NotEqual returns a mask whose elements indicate whether x != y.
+// NotEqual returns a mask indicating which elements of x and y are not equal.
+//
+//	z[i] = x[i] != y[i]
 //
 // Asm: ZCMPNE, CPU Feature: SVE
-func (x Int32s) NotEqual(y Int32s) Mask32s
+func (x Int32s) NotEqual(y Int32s) (z Mask32s)
 
-// NotEqual returns a mask whose elements indicate whether x != y.
+// NotEqual returns a mask indicating which elements of x and y are not equal.
+//
+//	z[i] = x[i] != y[i]
 //
 // Asm: ZCMPNE, CPU Feature: SVE
-func (x Int64s) NotEqual(y Int64s) Mask64s
+func (x Int64s) NotEqual(y Int64s) (z Mask64s)
 
-// NotEqual returns a mask whose elements indicate whether x != y.
+// NotEqual returns a mask indicating which elements of x and y are not equal.
+//
+//	z[i] = x[i] != y[i]
 //
 // Asm: ZCMPNE, CPU Feature: SVE
-func (x Uint8s) NotEqual(y Uint8s) Mask8s
+func (x Uint8s) NotEqual(y Uint8s) (z Mask8s)
 
-// NotEqual returns a mask whose elements indicate whether x != y.
+// NotEqual returns a mask indicating which elements of x and y are not equal.
+//
+//	z[i] = x[i] != y[i]
 //
 // Asm: ZCMPNE, CPU Feature: SVE
-func (x Uint16s) NotEqual(y Uint16s) Mask16s
+func (x Uint16s) NotEqual(y Uint16s) (z Mask16s)
 
-// NotEqual returns a mask whose elements indicate whether x != y.
+// NotEqual returns a mask indicating which elements of x and y are not equal.
+//
+//	z[i] = x[i] != y[i]
 //
 // Asm: ZCMPNE, CPU Feature: SVE
-func (x Uint32s) NotEqual(y Uint32s) Mask32s
+func (x Uint32s) NotEqual(y Uint32s) (z Mask32s)
 
-// NotEqual returns a mask whose elements indicate whether x != y.
+// NotEqual returns a mask indicating which elements of x and y are not equal.
+//
+//	z[i] = x[i] != y[i]
 //
 // Asm: ZCMPNE, CPU Feature: SVE
-func (x Uint64s) NotEqual(y Uint64s) Mask64s
+func (x Uint64s) NotEqual(y Uint64s) (z Mask64s)
+
+/* OnesCount */
+
+// OnesCount counts the number of one bits ("population count") in
+// each element.
+//
+//	z[i] = bits.OnesCount(x[i])
+//
+// Asm: ZCNT, CPU Feature: SVE
+func (x Int8s) OnesCount() (z Int8s)
+
+// OnesCount counts the number of one bits ("population count") in
+// each element.
+//
+//	z[i] = bits.OnesCount(x[i])
+//
+// Asm: ZCNT, CPU Feature: SVE
+func (x Int16s) OnesCount() (z Int16s)
+
+// OnesCount counts the number of one bits ("population count") in
+// each element.
+//
+//	z[i] = bits.OnesCount(x[i])
+//
+// Asm: ZCNT, CPU Feature: SVE
+func (x Int32s) OnesCount() (z Int32s)
+
+// OnesCount counts the number of one bits ("population count") in
+// each element.
+//
+//	z[i] = bits.OnesCount(x[i])
+//
+// Asm: ZCNT, CPU Feature: SVE
+func (x Int64s) OnesCount() (z Int64s)
+
+// OnesCount counts the number of one bits ("population count") in
+// each element.
+//
+//	z[i] = bits.OnesCount(x[i])
+//
+// Asm: ZCNT, CPU Feature: SVE
+func (x Uint8s) OnesCount() (z Uint8s)
+
+// OnesCount counts the number of one bits ("population count") in
+// each element.
+//
+//	z[i] = bits.OnesCount(x[i])
+//
+// Asm: ZCNT, CPU Feature: SVE
+func (x Uint16s) OnesCount() (z Uint16s)
+
+// OnesCount counts the number of one bits ("population count") in
+// each element.
+//
+//	z[i] = bits.OnesCount(x[i])
+//
+// Asm: ZCNT, CPU Feature: SVE
+func (x Uint32s) OnesCount() (z Uint32s)
+
+// OnesCount counts the number of one bits ("population count") in
+// each element.
+//
+//	z[i] = bits.OnesCount(x[i])
+//
+// Asm: ZCNT, CPU Feature: SVE
+func (x Uint64s) OnesCount() (z Uint64s)
 
 /* Or */
 
-// Or performs a bitwise x | y.
+// Or returns the bitwise OR of x and y.
+//
+//	z[i] = x[i] | y[i]
 //
 // Asm: ZORR, CPU Feature: SVE
-func (x Int8s) Or(y Int8s) Int8s
+func (x Int8s) Or(y Int8s) (z Int8s)
 
-// Or performs a bitwise x | y.
+// Or returns the bitwise OR of x and y.
+//
+//	z[i] = x[i] | y[i]
 //
 // Asm: ZORR, CPU Feature: SVE
-func (x Int16s) Or(y Int16s) Int16s
+func (x Int16s) Or(y Int16s) (z Int16s)
 
-// Or performs a bitwise x | y.
+// Or returns the bitwise OR of x and y.
+//
+//	z[i] = x[i] | y[i]
 //
 // Asm: ZORR, CPU Feature: SVE
-func (x Int32s) Or(y Int32s) Int32s
+func (x Int32s) Or(y Int32s) (z Int32s)
 
-// Or performs a bitwise x | y.
+// Or returns the bitwise OR of x and y.
+//
+//	z[i] = x[i] | y[i]
 //
 // Asm: ZORR, CPU Feature: SVE
-func (x Int64s) Or(y Int64s) Int64s
+func (x Int64s) Or(y Int64s) (z Int64s)
 
-// Or performs a bitwise x | y.
+// Or returns the bitwise OR of x and y.
+//
+//	z[i] = x[i] | y[i]
 //
 // Asm: ZORR, CPU Feature: SVE
-func (x Uint8s) Or(y Uint8s) Uint8s
+func (x Uint8s) Or(y Uint8s) (z Uint8s)
 
-// Or performs a bitwise x | y.
+// Or returns the bitwise OR of x and y.
+//
+//	z[i] = x[i] | y[i]
 //
 // Asm: ZORR, CPU Feature: SVE
-func (x Uint16s) Or(y Uint16s) Uint16s
+func (x Uint16s) Or(y Uint16s) (z Uint16s)
 
-// Or performs a bitwise x | y.
+// Or returns the bitwise OR of x and y.
+//
+//	z[i] = x[i] | y[i]
 //
 // Asm: ZORR, CPU Feature: SVE
-func (x Uint32s) Or(y Uint32s) Uint32s
+func (x Uint32s) Or(y Uint32s) (z Uint32s)
 
-// Or performs a bitwise x | y.
+// Or returns the bitwise OR of x and y.
+//
+//	z[i] = x[i] | y[i]
 //
 // Asm: ZORR, CPU Feature: SVE
-func (x Uint64s) Or(y Uint64s) Uint64s
+func (x Uint64s) Or(y Uint64s) (z Uint64s)
+
+/* ReduceMax */
+
+// ReduceMax returns the largest element of x.
+//
+//	z = max(x[0], x[1], ...)
+//
+// If any element is NaN, the result is NaN, and -0 is considered less than +0.
+// This matches Go's max built-in and the IEEE 754-2019 maximum operation. Note
+// that on AMD64 (and only AMD64), it differs from [Max].
+//
+// Asm: ZFMAXVS, CPU Feature: SVE
+func (x Float32s) ReduceMax() (z float32)
+
+// ReduceMax returns the largest element of x.
+//
+//	z = max(x[0], x[1], ...)
+//
+// If any element is NaN, the result is NaN, and -0 is considered less than +0.
+// This matches Go's max built-in and the IEEE 754-2019 maximum operation. Note
+// that on AMD64 (and only AMD64), it differs from [Max].
+//
+// Asm: ZFMAXVD, CPU Feature: SVE
+func (x Float64s) ReduceMax() (z float64)
+
+// ReduceMax returns the largest element of x.
+//
+//	z = max(x[0], x[1], ...)
+//
+// Asm: ZSMAXVB, CPU Feature: SVE
+func (x Int8s) ReduceMax() (z int8)
+
+// ReduceMax returns the largest element of x.
+//
+//	z = max(x[0], x[1], ...)
+//
+// Asm: ZSMAXVH, CPU Feature: SVE
+func (x Int16s) ReduceMax() (z int16)
+
+// ReduceMax returns the largest element of x.
+//
+//	z = max(x[0], x[1], ...)
+//
+// Asm: ZSMAXVS, CPU Feature: SVE
+func (x Int32s) ReduceMax() (z int32)
+
+// ReduceMax returns the largest element of x.
+//
+//	z = max(x[0], x[1], ...)
+//
+// Asm: ZSMAXVD, CPU Feature: SVE
+func (x Int64s) ReduceMax() (z int64)
+
+// ReduceMax returns the largest element of x.
+//
+//	z = max(x[0], x[1], ...)
+//
+// Asm: ZUMAXVB, CPU Feature: SVE
+func (x Uint8s) ReduceMax() (z uint8)
+
+// ReduceMax returns the largest element of x.
+//
+//	z = max(x[0], x[1], ...)
+//
+// Asm: ZUMAXVH, CPU Feature: SVE
+func (x Uint16s) ReduceMax() (z uint16)
+
+// ReduceMax returns the largest element of x.
+//
+//	z = max(x[0], x[1], ...)
+//
+// Asm: ZUMAXVS, CPU Feature: SVE
+func (x Uint32s) ReduceMax() (z uint32)
+
+// ReduceMax returns the largest element of x.
+//
+//	z = max(x[0], x[1], ...)
+//
+// Asm: ZUMAXVD, CPU Feature: SVE
+func (x Uint64s) ReduceMax() (z uint64)
+
+/* ReduceMin */
+
+// ReduceMin returns the smallest element of x.
+//
+//	z = min(x[0], x[1], ...)
+//
+// If any element is NaN, the result is NaN, and -0 is considered less than +0.
+// This matches Go's min built-in and the IEEE 754-2019 minimum operation. Note
+// that on AMD64 (and only AMD64), it differs from [Min].
+//
+// Asm: ZFMINVS, CPU Feature: SVE
+func (x Float32s) ReduceMin() (z float32)
+
+// ReduceMin returns the smallest element of x.
+//
+//	z = min(x[0], x[1], ...)
+//
+// If any element is NaN, the result is NaN, and -0 is considered less than +0.
+// This matches Go's min built-in and the IEEE 754-2019 minimum operation. Note
+// that on AMD64 (and only AMD64), it differs from [Min].
+//
+// Asm: ZFMINVD, CPU Feature: SVE
+func (x Float64s) ReduceMin() (z float64)
+
+// ReduceMin returns the smallest element of x.
+//
+//	z = min(x[0], x[1], ...)
+//
+// Asm: ZSMINVB, CPU Feature: SVE
+func (x Int8s) ReduceMin() (z int8)
+
+// ReduceMin returns the smallest element of x.
+//
+//	z = min(x[0], x[1], ...)
+//
+// Asm: ZSMINVH, CPU Feature: SVE
+func (x Int16s) ReduceMin() (z int16)
+
+// ReduceMin returns the smallest element of x.
+//
+//	z = min(x[0], x[1], ...)
+//
+// Asm: ZSMINVS, CPU Feature: SVE
+func (x Int32s) ReduceMin() (z int32)
+
+// ReduceMin returns the smallest element of x.
+//
+//	z = min(x[0], x[1], ...)
+//
+// Asm: ZSMINVD, CPU Feature: SVE
+func (x Int64s) ReduceMin() (z int64)
+
+// ReduceMin returns the smallest element of x.
+//
+//	z = min(x[0], x[1], ...)
+//
+// Asm: ZUMINVB, CPU Feature: SVE
+func (x Uint8s) ReduceMin() (z uint8)
+
+// ReduceMin returns the smallest element of x.
+//
+//	z = min(x[0], x[1], ...)
+//
+// Asm: ZUMINVH, CPU Feature: SVE
+func (x Uint16s) ReduceMin() (z uint16)
+
+// ReduceMin returns the smallest element of x.
+//
+//	z = min(x[0], x[1], ...)
+//
+// Asm: ZUMINVS, CPU Feature: SVE
+func (x Uint32s) ReduceMin() (z uint32)
+
+// ReduceMin returns the smallest element of x.
+//
+//	z = min(x[0], x[1], ...)
+//
+// Asm: ZUMINVD, CPU Feature: SVE
+func (x Uint64s) ReduceMin() (z uint64)
+
+/* ReduceSum */
+
+// ReduceSum returns the scalar sum of the elements of x.
+//
+// This uses repeated pairwise summation, which may affect the final precision
+// of the result.
+//
+//	z = ((x[0] + x[1]) + (x[2] + x[3])) + ...
+//
+// Asm: ZFADDVS, CPU Feature: SVE
+func (x Float32s) ReduceSum() (z float32)
+
+// ReduceSum returns the scalar sum of the elements of x.
+//
+// This uses repeated pairwise summation, which may affect the final precision
+// of the result.
+//
+//	z = ((x[0] + x[1]) + (x[2] + x[3])) + ...
+//
+// Asm: ZFADDVD, CPU Feature: SVE
+func (x Float64s) ReduceSum() (z float64)
+
+// ReduceSum returns the scalar sum of the elements of x.
+//
+//	z = x[0] + x[1] + ...
+//
+// Asm: ZUADDVD, CPU Feature: SVE
+func (x Int8s) ReduceSum() (z int8)
+
+// ReduceSum returns the scalar sum of the elements of x.
+//
+//	z = x[0] + x[1] + ...
+//
+// Asm: ZUADDVD, CPU Feature: SVE
+func (x Int16s) ReduceSum() (z int16)
+
+// ReduceSum returns the scalar sum of the elements of x.
+//
+//	z = x[0] + x[1] + ...
+//
+// Asm: ZUADDVD, CPU Feature: SVE
+func (x Int32s) ReduceSum() (z int32)
+
+// ReduceSum returns the scalar sum of the elements of x.
+//
+//	z = x[0] + x[1] + ...
+//
+// Asm: ZUADDVD, CPU Feature: SVE
+func (x Int64s) ReduceSum() (z int64)
+
+// ReduceSum returns the scalar sum of the elements of x.
+//
+//	z = x[0] + x[1] + ...
+//
+// Asm: ZUADDVD, CPU Feature: SVE
+func (x Uint8s) ReduceSum() (z uint8)
+
+// ReduceSum returns the scalar sum of the elements of x.
+//
+//	z = x[0] + x[1] + ...
+//
+// Asm: ZUADDVD, CPU Feature: SVE
+func (x Uint16s) ReduceSum() (z uint16)
+
+// ReduceSum returns the scalar sum of the elements of x.
+//
+//	z = x[0] + x[1] + ...
+//
+// Asm: ZUADDVD, CPU Feature: SVE
+func (x Uint32s) ReduceSum() (z uint32)
+
+// ReduceSum returns the scalar sum of the elements of x.
+//
+//	z = x[0] + x[1] + ...
+//
+// Asm: ZUADDVD, CPU Feature: SVE
+func (x Uint64s) ReduceSum() (z uint64)
 
 /* Round */
 
-// Round rounds elements to the nearest integer, rounding ties to even.
+// Round returns the nearest integer value to each element of x, rounding ties
+// to even.
+//
+//	z[i] = roundToEven(x[i])
+//
+// Special cases follow IEEE 754: Round(±0) = ±0, Round(±Inf) = ±Inf,
+// Round(x) = -0 for -0.5 <= x < -0, and Round(NaN) = NaN. The sign and payload
+// of a NaN result are unspecified.
 //
 // Asm: ZFRINTN, CPU Feature: SVE
-func (x Float32s) Round() Float32s
+func (x Float32s) Round() (z Float32s)
 
-// Round rounds elements to the nearest integer, rounding ties to even.
+// Round returns the nearest integer value to each element of x, rounding ties
+// to even.
+//
+//	z[i] = roundToEven(x[i])
+//
+// Special cases follow IEEE 754: Round(±0) = ±0, Round(±Inf) = ±Inf,
+// Round(x) = -0 for -0.5 <= x < -0, and Round(NaN) = NaN. The sign and payload
+// of a NaN result are unspecified.
 //
 // Asm: ZFRINTN, CPU Feature: SVE
-func (x Float64s) Round() Float64s
+func (x Float64s) Round() (z Float64s)
+
+/* ShiftAllLeft */
+
+// ShiftAllLeft shifts each element of x left by shift bits.
+// As in Go, if shift is greater than or equal to the element width, the
+// result is 0.
+//
+//	z[i] = x[i] << shift
+//
+// Asm: ZLSL, CPU Feature: SVE
+func (x Int8s) ShiftAllLeft(shift uint64) (z Int8s)
+
+// ShiftAllLeft shifts each element of x left by shift bits.
+// As in Go, if shift is greater than or equal to the element width, the
+// result is 0.
+//
+//	z[i] = x[i] << shift
+//
+// Asm: ZLSL, CPU Feature: SVE
+func (x Int16s) ShiftAllLeft(shift uint64) (z Int16s)
+
+// ShiftAllLeft shifts each element of x left by shift bits.
+// As in Go, if shift is greater than or equal to the element width, the
+// result is 0.
+//
+//	z[i] = x[i] << shift
+//
+// Asm: ZLSL, CPU Feature: SVE
+func (x Int32s) ShiftAllLeft(shift uint64) (z Int32s)
+
+// ShiftAllLeft shifts each element of x left by shift bits.
+// As in Go, if shift is greater than or equal to the element width, the
+// result is 0.
+//
+//	z[i] = x[i] << shift
+//
+// Asm: ZLSL, CPU Feature: SVE
+func (x Int64s) ShiftAllLeft(shift uint64) (z Int64s)
+
+// ShiftAllLeft shifts each element of x left by shift bits.
+// As in Go, if shift is greater than or equal to the element width, the
+// result is 0.
+//
+//	z[i] = x[i] << shift
+//
+// Asm: ZLSL, CPU Feature: SVE
+func (x Uint8s) ShiftAllLeft(shift uint64) (z Uint8s)
+
+// ShiftAllLeft shifts each element of x left by shift bits.
+// As in Go, if shift is greater than or equal to the element width, the
+// result is 0.
+//
+//	z[i] = x[i] << shift
+//
+// Asm: ZLSL, CPU Feature: SVE
+func (x Uint16s) ShiftAllLeft(shift uint64) (z Uint16s)
+
+// ShiftAllLeft shifts each element of x left by shift bits.
+// As in Go, if shift is greater than or equal to the element width, the
+// result is 0.
+//
+//	z[i] = x[i] << shift
+//
+// Asm: ZLSL, CPU Feature: SVE
+func (x Uint32s) ShiftAllLeft(shift uint64) (z Uint32s)
+
+// ShiftAllLeft shifts each element of x left by shift bits.
+// As in Go, if shift is greater than or equal to the element width, the
+// result is 0.
+//
+//	z[i] = x[i] << shift
+//
+// Asm: ZLSL, CPU Feature: SVE
+func (x Uint64s) ShiftAllLeft(shift uint64) (z Uint64s)
+
+/* ShiftAllRight */
+
+// ShiftAllRight arithmetically shifts each element of x right by shift bits.
+// As in Go, if shift is greater than or equal to the element width, the
+// result is 0 or -1, depending on the sign of the element.
+//
+//	z[i] = x[i] >> shift
+//
+// Asm: ZASR, CPU Feature: SVE
+func (x Int8s) ShiftAllRight(shift uint64) (z Int8s)
+
+// ShiftAllRight arithmetically shifts each element of x right by shift bits.
+// As in Go, if shift is greater than or equal to the element width, the
+// result is 0 or -1, depending on the sign of the element.
+//
+//	z[i] = x[i] >> shift
+//
+// Asm: ZASR, CPU Feature: SVE
+func (x Int16s) ShiftAllRight(shift uint64) (z Int16s)
+
+// ShiftAllRight arithmetically shifts each element of x right by shift bits.
+// As in Go, if shift is greater than or equal to the element width, the
+// result is 0 or -1, depending on the sign of the element.
+//
+//	z[i] = x[i] >> shift
+//
+// Asm: ZASR, CPU Feature: SVE
+func (x Int32s) ShiftAllRight(shift uint64) (z Int32s)
+
+// ShiftAllRight arithmetically shifts each element of x right by shift bits.
+// As in Go, if shift is greater than or equal to the element width, the
+// result is 0 or -1, depending on the sign of the element.
+//
+//	z[i] = x[i] >> shift
+//
+// Asm: ZASR, CPU Feature: SVE
+func (x Int64s) ShiftAllRight(shift uint64) (z Int64s)
+
+// ShiftAllRight logically shifts each element of x right by shift bits.
+// As in Go, if shift is greater than or equal to the element width, the
+// result is 0.
+//
+//	z[i] = x[i] >> shift
+//
+// Asm: ZLSR, CPU Feature: SVE
+func (x Uint8s) ShiftAllRight(shift uint64) (z Uint8s)
+
+// ShiftAllRight logically shifts each element of x right by shift bits.
+// As in Go, if shift is greater than or equal to the element width, the
+// result is 0.
+//
+//	z[i] = x[i] >> shift
+//
+// Asm: ZLSR, CPU Feature: SVE
+func (x Uint16s) ShiftAllRight(shift uint64) (z Uint16s)
+
+// ShiftAllRight logically shifts each element of x right by shift bits.
+// As in Go, if shift is greater than or equal to the element width, the
+// result is 0.
+//
+//	z[i] = x[i] >> shift
+//
+// Asm: ZLSR, CPU Feature: SVE
+func (x Uint32s) ShiftAllRight(shift uint64) (z Uint32s)
+
+// ShiftAllRight logically shifts each element of x right by shift bits.
+// As in Go, if shift is greater than or equal to the element width, the
+// result is 0.
+//
+//	z[i] = x[i] >> shift
+//
+// Asm: ZLSR, CPU Feature: SVE
+func (x Uint64s) ShiftAllRight(shift uint64) (z Uint64s)
+
+/* ShiftLeft */
+
+// ShiftLeft shifts x[i] left by shift[i] bits.
+// As in Go, if shift[i] is greater than or equal to the element width, the
+// result is 0.
+//
+//	z[i] = x[i] << shift[i]
+//
+// Asm: ZLSL, CPU Feature: SVE
+func (x Int8s) ShiftLeft(shift Uint8s) (z Int8s)
+
+// ShiftLeft shifts x[i] left by shift[i] bits.
+// As in Go, if shift[i] is greater than or equal to the element width, the
+// result is 0.
+//
+//	z[i] = x[i] << shift[i]
+//
+// Asm: ZLSL, CPU Feature: SVE
+func (x Int16s) ShiftLeft(shift Uint16s) (z Int16s)
+
+// ShiftLeft shifts x[i] left by shift[i] bits.
+// As in Go, if shift[i] is greater than or equal to the element width, the
+// result is 0.
+//
+//	z[i] = x[i] << shift[i]
+//
+// Asm: ZLSL, CPU Feature: SVE
+func (x Int32s) ShiftLeft(shift Uint32s) (z Int32s)
+
+// ShiftLeft shifts x[i] left by shift[i] bits.
+// As in Go, if shift[i] is greater than or equal to the element width, the
+// result is 0.
+//
+//	z[i] = x[i] << shift[i]
+//
+// Asm: ZLSL, CPU Feature: SVE
+func (x Int64s) ShiftLeft(shift Uint64s) (z Int64s)
+
+// ShiftLeft shifts x[i] left by shift[i] bits.
+// As in Go, if shift[i] is greater than or equal to the element width, the
+// result is 0.
+//
+//	z[i] = x[i] << shift[i]
+//
+// Asm: ZLSL, CPU Feature: SVE
+func (x Uint8s) ShiftLeft(shift Uint8s) (z Uint8s)
+
+// ShiftLeft shifts x[i] left by shift[i] bits.
+// As in Go, if shift[i] is greater than or equal to the element width, the
+// result is 0.
+//
+//	z[i] = x[i] << shift[i]
+//
+// Asm: ZLSL, CPU Feature: SVE
+func (x Uint16s) ShiftLeft(shift Uint16s) (z Uint16s)
+
+// ShiftLeft shifts x[i] left by shift[i] bits.
+// As in Go, if shift[i] is greater than or equal to the element width, the
+// result is 0.
+//
+//	z[i] = x[i] << shift[i]
+//
+// Asm: ZLSL, CPU Feature: SVE
+func (x Uint32s) ShiftLeft(shift Uint32s) (z Uint32s)
+
+// ShiftLeft shifts x[i] left by shift[i] bits.
+// As in Go, if shift[i] is greater than or equal to the element width, the
+// result is 0.
+//
+//	z[i] = x[i] << shift[i]
+//
+// Asm: ZLSL, CPU Feature: SVE
+func (x Uint64s) ShiftLeft(shift Uint64s) (z Uint64s)
+
+/* ShiftRight */
+
+// ShiftRight arithmetically shifts x[i] right by shift[i] bits.
+// As in Go, if shift[i] is greater than or equal to the element width, the
+// result is 0 or -1, depending on the sign of the element.
+//
+//	z[i] = x[i] >> shift[i]
+//
+// Asm: ZASR, CPU Feature: SVE
+func (x Int8s) ShiftRight(shift Uint8s) (z Int8s)
+
+// ShiftRight arithmetically shifts x[i] right by shift[i] bits.
+// As in Go, if shift[i] is greater than or equal to the element width, the
+// result is 0 or -1, depending on the sign of the element.
+//
+//	z[i] = x[i] >> shift[i]
+//
+// Asm: ZASR, CPU Feature: SVE
+func (x Int16s) ShiftRight(shift Uint16s) (z Int16s)
+
+// ShiftRight arithmetically shifts x[i] right by shift[i] bits.
+// As in Go, if shift[i] is greater than or equal to the element width, the
+// result is 0 or -1, depending on the sign of the element.
+//
+//	z[i] = x[i] >> shift[i]
+//
+// Asm: ZASR, CPU Feature: SVE
+func (x Int32s) ShiftRight(shift Uint32s) (z Int32s)
+
+// ShiftRight arithmetically shifts x[i] right by shift[i] bits.
+// As in Go, if shift[i] is greater than or equal to the element width, the
+// result is 0 or -1, depending on the sign of the element.
+//
+//	z[i] = x[i] >> shift[i]
+//
+// Asm: ZASR, CPU Feature: SVE
+func (x Int64s) ShiftRight(shift Uint64s) (z Int64s)
+
+// ShiftRight logically shifts x[i] right by shift[i] bits.
+// As in Go, if shift[i] is greater than or equal to the element width, the
+// result is 0.
+//
+//	z[i] = x[i] >> shift[i]
+//
+// Asm: ZLSR, CPU Feature: SVE
+func (x Uint8s) ShiftRight(shift Uint8s) (z Uint8s)
+
+// ShiftRight logically shifts x[i] right by shift[i] bits.
+// As in Go, if shift[i] is greater than or equal to the element width, the
+// result is 0.
+//
+//	z[i] = x[i] >> shift[i]
+//
+// Asm: ZLSR, CPU Feature: SVE
+func (x Uint16s) ShiftRight(shift Uint16s) (z Uint16s)
+
+// ShiftRight logically shifts x[i] right by shift[i] bits.
+// As in Go, if shift[i] is greater than or equal to the element width, the
+// result is 0.
+//
+//	z[i] = x[i] >> shift[i]
+//
+// Asm: ZLSR, CPU Feature: SVE
+func (x Uint32s) ShiftRight(shift Uint32s) (z Uint32s)
+
+// ShiftRight logically shifts x[i] right by shift[i] bits.
+// As in Go, if shift[i] is greater than or equal to the element width, the
+// result is 0.
+//
+//	z[i] = x[i] >> shift[i]
+//
+// Asm: ZLSR, CPU Feature: SVE
+func (x Uint64s) ShiftRight(shift Uint64s) (z Uint64s)
 
 /* Sqrt */
 
-// Sqrt computes the square root of each element.
+// Sqrt returns the elementwise square root of x.
+//
+//	z[i] = sqrt(x[i])
+//
+// The result is correctly rounded. Sqrt(+Inf) = +Inf, Sqrt(±0) = ±0, and
+// Sqrt(x) is NaN if x < 0 or x is NaN. The sign and payload of a NaN result
+// are unspecified.
 //
 // Asm: ZFSQRT, CPU Feature: SVE
-func (x Float32s) Sqrt() Float32s
+func (x Float32s) Sqrt() (z Float32s)
 
-// Sqrt computes the square root of each element.
+// Sqrt returns the elementwise square root of x.
+//
+//	z[i] = sqrt(x[i])
+//
+// The result is correctly rounded. Sqrt(+Inf) = +Inf, Sqrt(±0) = ±0, and
+// Sqrt(x) is NaN if x < 0 or x is NaN. The sign and payload of a NaN result
+// are unspecified.
 //
 // Asm: ZFSQRT, CPU Feature: SVE
-func (x Float64s) Sqrt() Float64s
+func (x Float64s) Sqrt() (z Float64s)
 
 /* Sub */
 
-// Sub subtracts corresponding elements of two vectors.
+// Sub subtracts y from x elementwise.
+//
+//	z[i] = x[i] - y[i]
 //
 // Asm: ZFSUB, CPU Feature: SVE
-func (x Float32s) Sub(y Float32s) Float32s
+func (x Float32s) Sub(y Float32s) (z Float32s)
 
-// Sub subtracts corresponding elements of two vectors.
+// Sub subtracts y from x elementwise.
+//
+//	z[i] = x[i] - y[i]
 //
 // Asm: ZFSUB, CPU Feature: SVE
-func (x Float64s) Sub(y Float64s) Float64s
+func (x Float64s) Sub(y Float64s) (z Float64s)
 
-// Sub subtracts corresponding elements of two vectors.
+// Sub subtracts y from x elementwise.
+//
+//	z[i] = x[i] - y[i]
 //
 // Asm: ZSUB, CPU Feature: SVE
-func (x Int8s) Sub(y Int8s) Int8s
+func (x Int8s) Sub(y Int8s) (z Int8s)
 
-// Sub subtracts corresponding elements of two vectors.
+// Sub subtracts y from x elementwise.
+//
+//	z[i] = x[i] - y[i]
 //
 // Asm: ZSUB, CPU Feature: SVE
-func (x Int16s) Sub(y Int16s) Int16s
+func (x Int16s) Sub(y Int16s) (z Int16s)
 
-// Sub subtracts corresponding elements of two vectors.
+// Sub subtracts y from x elementwise.
+//
+//	z[i] = x[i] - y[i]
 //
 // Asm: ZSUB, CPU Feature: SVE
-func (x Int32s) Sub(y Int32s) Int32s
+func (x Int32s) Sub(y Int32s) (z Int32s)
 
-// Sub subtracts corresponding elements of two vectors.
+// Sub subtracts y from x elementwise.
+//
+//	z[i] = x[i] - y[i]
 //
 // Asm: ZSUB, CPU Feature: SVE
-func (x Int64s) Sub(y Int64s) Int64s
+func (x Int64s) Sub(y Int64s) (z Int64s)
 
-// Sub subtracts corresponding elements of two vectors.
+// Sub subtracts y from x elementwise.
+//
+//	z[i] = x[i] - y[i]
 //
 // Asm: ZSUB, CPU Feature: SVE
-func (x Uint8s) Sub(y Uint8s) Uint8s
+func (x Uint8s) Sub(y Uint8s) (z Uint8s)
 
-// Sub subtracts corresponding elements of two vectors.
+// Sub subtracts y from x elementwise.
+//
+//	z[i] = x[i] - y[i]
 //
 // Asm: ZSUB, CPU Feature: SVE
-func (x Uint16s) Sub(y Uint16s) Uint16s
+func (x Uint16s) Sub(y Uint16s) (z Uint16s)
 
-// Sub subtracts corresponding elements of two vectors.
+// Sub subtracts y from x elementwise.
+//
+//	z[i] = x[i] - y[i]
 //
 // Asm: ZSUB, CPU Feature: SVE
-func (x Uint32s) Sub(y Uint32s) Uint32s
+func (x Uint32s) Sub(y Uint32s) (z Uint32s)
 
-// Sub subtracts corresponding elements of two vectors.
+// Sub subtracts y from x elementwise.
+//
+//	z[i] = x[i] - y[i]
 //
 // Asm: ZSUB, CPU Feature: SVE
-func (x Uint64s) Sub(y Uint64s) Uint64s
+func (x Uint64s) Sub(y Uint64s) (z Uint64s)
 
 /* SubSaturated */
 
-// SubSaturated subtracts corresponding elements of two vectors with saturation.
+// SubSaturated subtracts y from x elementwise with saturation.
+//
+//	z[i] = sat(x[i] - y[i])
 //
 // Asm: ZSQSUB, CPU Feature: SVE
-func (x Int8s) SubSaturated(y Int8s) Int8s
+func (x Int8s) SubSaturated(y Int8s) (z Int8s)
 
-// SubSaturated subtracts corresponding elements of two vectors with saturation.
+// SubSaturated subtracts y from x elementwise with saturation.
+//
+//	z[i] = sat(x[i] - y[i])
 //
 // Asm: ZSQSUB, CPU Feature: SVE
-func (x Int16s) SubSaturated(y Int16s) Int16s
+func (x Int16s) SubSaturated(y Int16s) (z Int16s)
 
-// SubSaturated subtracts corresponding elements of two vectors with saturation.
+// SubSaturated subtracts y from x elementwise with saturation.
+//
+//	z[i] = sat(x[i] - y[i])
 //
 // Asm: ZSQSUB, CPU Feature: SVE
-func (x Int32s) SubSaturated(y Int32s) Int32s
+func (x Int32s) SubSaturated(y Int32s) (z Int32s)
 
-// SubSaturated subtracts corresponding elements of two vectors with saturation.
+// SubSaturated subtracts y from x elementwise with saturation.
+//
+//	z[i] = sat(x[i] - y[i])
 //
 // Asm: ZSQSUB, CPU Feature: SVE
-func (x Int64s) SubSaturated(y Int64s) Int64s
+func (x Int64s) SubSaturated(y Int64s) (z Int64s)
 
-// SubSaturated subtracts corresponding elements of two vectors with saturation.
+// SubSaturated subtracts y from x elementwise with saturation.
+//
+//	z[i] = sat(x[i] - y[i])
 //
 // Asm: ZUQSUB, CPU Feature: SVE
-func (x Uint8s) SubSaturated(y Uint8s) Uint8s
+func (x Uint8s) SubSaturated(y Uint8s) (z Uint8s)
 
-// SubSaturated subtracts corresponding elements of two vectors with saturation.
+// SubSaturated subtracts y from x elementwise with saturation.
+//
+//	z[i] = sat(x[i] - y[i])
 //
 // Asm: ZUQSUB, CPU Feature: SVE
-func (x Uint16s) SubSaturated(y Uint16s) Uint16s
+func (x Uint16s) SubSaturated(y Uint16s) (z Uint16s)
 
-// SubSaturated subtracts corresponding elements of two vectors with saturation.
+// SubSaturated subtracts y from x elementwise with saturation.
+//
+//	z[i] = sat(x[i] - y[i])
 //
 // Asm: ZUQSUB, CPU Feature: SVE
-func (x Uint32s) SubSaturated(y Uint32s) Uint32s
+func (x Uint32s) SubSaturated(y Uint32s) (z Uint32s)
 
-// SubSaturated subtracts corresponding elements of two vectors with saturation.
+// SubSaturated subtracts y from x elementwise with saturation.
+//
+//	z[i] = sat(x[i] - y[i])
 //
 // Asm: ZUQSUB, CPU Feature: SVE
-func (x Uint64s) SubSaturated(y Uint64s) Uint64s
+func (x Uint64s) SubSaturated(y Uint64s) (z Uint64s)
 
 /* Trunc */
 
-// Trunc truncates elements towards zero.
+// Trunc returns the integer value of each element of x, rounded toward zero.
+//
+//	z[i] = trunc(x[i])
+//
+// Special cases follow IEEE 754: Trunc(±0) = ±0, Trunc(±Inf) = ±Inf,
+// Trunc(x) = -0 for -1 < x < -0, and Trunc(NaN) = NaN. The sign and payload of
+// a NaN result are unspecified.
 //
 // Asm: ZFRINTZ, CPU Feature: SVE
-func (x Float32s) Trunc() Float32s
+func (x Float32s) Trunc() (z Float32s)
 
-// Trunc truncates elements towards zero.
+// Trunc returns the integer value of each element of x, rounded toward zero.
+//
+//	z[i] = trunc(x[i])
+//
+// Special cases follow IEEE 754: Trunc(±0) = ±0, Trunc(±Inf) = ±Inf,
+// Trunc(x) = -0 for -1 < x < -0, and Trunc(NaN) = NaN. The sign and payload of
+// a NaN result are unspecified.
 //
 // Asm: ZFRINTZ, CPU Feature: SVE
-func (x Float64s) Trunc() Float64s
+func (x Float64s) Trunc() (z Float64s)
 
 /* Xor */
 
-// Xor performs a bitwise x ^ y.
+// Xor returns the bitwise XOR of x and y.
+//
+//	z[i] = x[i] ^ y[i]
 //
 // Asm: ZEOR, CPU Feature: SVE
-func (x Int8s) Xor(y Int8s) Int8s
+func (x Int8s) Xor(y Int8s) (z Int8s)
 
-// Xor performs a bitwise x ^ y.
+// Xor returns the bitwise XOR of x and y.
+//
+//	z[i] = x[i] ^ y[i]
 //
 // Asm: ZEOR, CPU Feature: SVE
-func (x Int16s) Xor(y Int16s) Int16s
+func (x Int16s) Xor(y Int16s) (z Int16s)
 
-// Xor performs a bitwise x ^ y.
+// Xor returns the bitwise XOR of x and y.
+//
+//	z[i] = x[i] ^ y[i]
 //
 // Asm: ZEOR, CPU Feature: SVE
-func (x Int32s) Xor(y Int32s) Int32s
+func (x Int32s) Xor(y Int32s) (z Int32s)
 
-// Xor performs a bitwise x ^ y.
+// Xor returns the bitwise XOR of x and y.
+//
+//	z[i] = x[i] ^ y[i]
 //
 // Asm: ZEOR, CPU Feature: SVE
-func (x Int64s) Xor(y Int64s) Int64s
+func (x Int64s) Xor(y Int64s) (z Int64s)
 
-// Xor performs a bitwise x ^ y.
+// Xor returns the bitwise XOR of x and y.
+//
+//	z[i] = x[i] ^ y[i]
 //
 // Asm: ZEOR, CPU Feature: SVE
-func (x Uint8s) Xor(y Uint8s) Uint8s
+func (x Uint8s) Xor(y Uint8s) (z Uint8s)
 
-// Xor performs a bitwise x ^ y.
+// Xor returns the bitwise XOR of x and y.
+//
+//	z[i] = x[i] ^ y[i]
 //
 // Asm: ZEOR, CPU Feature: SVE
-func (x Uint16s) Xor(y Uint16s) Uint16s
+func (x Uint16s) Xor(y Uint16s) (z Uint16s)
 
-// Xor performs a bitwise x ^ y.
+// Xor returns the bitwise XOR of x and y.
+//
+//	z[i] = x[i] ^ y[i]
 //
 // Asm: ZEOR, CPU Feature: SVE
-func (x Uint32s) Xor(y Uint32s) Uint32s
+func (x Uint32s) Xor(y Uint32s) (z Uint32s)
 
-// Xor performs a bitwise x ^ y.
+// Xor returns the bitwise XOR of x and y.
+//
+//	z[i] = x[i] ^ y[i]
 //
 // Asm: ZEOR, CPU Feature: SVE
-func (x Uint64s) Xor(y Uint64s) Uint64s
+func (x Uint64s) Xor(y Uint64s) (z Uint64s)
 
-// BitsToInt8 reinterprets the bits of a Uint8s vector as a Int8s vector
-func (x Uint8s) BitsToInt8() Int8s
+// BitsToInt8 reinterprets the bits of each element of x as type int8.
+func (x Uint8s) BitsToInt8() (z Int8s)
 
-// ConvertToInt8 converts a Uint8s vector to a Int8s vector
-func (x Uint8s) ConvertToInt8() Int8s
+// ConvertToInt8 converts each element of x to int8.
+//
+//	z[i] = int8(x[i])
+//
+// This wraps unrepresentable values.
+func (x Uint8s) ConvertToInt8() (z Int8s)
 
-// ConvertToUint8 converts a Int8s vector to a Uint8s vector
-func (x Int8s) ConvertToUint8() Uint8s
+// ConvertToUint8 converts each element of x to uint8.
+//
+//	z[i] = uint8(x[i])
+//
+// This wraps unrepresentable values.
+func (x Int8s) ConvertToUint8() (z Uint8s)
 
-// ToBits reinterprets the bits of a Int8s vector as a Uint8s vector
-func (x Int8s) ToBits() Uint8s
+// ToBits reinterprets the bits of each element of x as type uint8.
+func (x Int8s) ToBits() (z Uint8s)
 
-// ReshapeToUint16s reinterprets the bits of a Uint8s vector as a Uint16s vector
-func (x Uint8s) ReshapeToUint16s() Uint16s
+// ReshapeToUint16s reinterprets the bits of x as a Uint16s vector.
+//
+// Both the vector elements and the bits of each element are interpreted in
+// little endian order.
+//
+//	⋯     x[3]      x[2]      x[1]      x[0]
+//	⋯ | 7  .. 0 | 7  .. 0 | 7  .. 0 | 7  .. 0 |
+//	⋯ | 15     ....     0 | 15     ....     0 |
+//	⋯          z[1]                z[0]
+func (x Uint8s) ReshapeToUint16s() (z Uint16s)
 
-// ReshapeToUint32s reinterprets the bits of a Uint8s vector as a Uint32s vector
-func (x Uint8s) ReshapeToUint32s() Uint32s
+// ReshapeToUint32s reinterprets the bits of x as a Uint32s vector.
+//
+// Both the vector elements and the bits of each element are interpreted in
+// little endian order.
+//
+//	⋯     x[7]      x[6]      x[5]      x[4]      x[3]      x[2]      x[1]      x[0]
+//	⋯ | 7  .. 0 | 7  .. 0 | 7  .. 0 | 7  .. 0 | 7  .. 0 | 7  .. 0 | 7  .. 0 | 7  .. 0 |
+//	⋯ | 31               ....               0 | 31               ....               0 |
+//	⋯                    z[1]                                    z[0]
+func (x Uint8s) ReshapeToUint32s() (z Uint32s)
 
-// ReshapeToUint64s reinterprets the bits of a Uint8s vector as a Uint64s vector
-func (x Uint8s) ReshapeToUint64s() Uint64s
+// ReshapeToUint64s reinterprets the bits of x as a Uint64s vector.
+//
+// Both the vector elements and the bits of each element are interpreted in
+// little endian order.
+//
+//	⋯    x[15]     x[14]    ⋯     x[9]      x[8]      x[7]      x[6]    ⋯     x[1]      x[0]
+//	⋯ | 7  .. 0 | 7  .. 0 | ⋯ | 7  .. 0 | 7  .. 0 | 7  .. 0 | 7  .. 0 | ⋯ | 7  .. 0 | 7  .. 0 |
+//	⋯ | 63                 ....                 0 | 63                 ....                 0 |
+//	⋯                      z[1]                                        z[0]
+func (x Uint8s) ReshapeToUint64s() (z Uint64s)
 
-// BitsToInt16 reinterprets the bits of a Uint16s vector as a Int16s vector
-func (x Uint16s) BitsToInt16() Int16s
+// BitsToInt16 reinterprets the bits of each element of x as type int16.
+func (x Uint16s) BitsToInt16() (z Int16s)
 
-// ConvertToInt16 converts a Uint16s vector to a Int16s vector
-func (x Uint16s) ConvertToInt16() Int16s
+// ConvertToInt16 converts each element of x to int16.
+//
+//	z[i] = int16(x[i])
+//
+// This wraps unrepresentable values.
+func (x Uint16s) ConvertToInt16() (z Int16s)
 
-// ConvertToUint16 converts a Int16s vector to a Uint16s vector
-func (x Int16s) ConvertToUint16() Uint16s
+// ConvertToUint16 converts each element of x to uint16.
+//
+//	z[i] = uint16(x[i])
+//
+// This wraps unrepresentable values.
+func (x Int16s) ConvertToUint16() (z Uint16s)
 
-// ToBits reinterprets the bits of a Int16s vector as a Uint16s vector
-func (x Int16s) ToBits() Uint16s
+// ToBits reinterprets the bits of each element of x as type uint16.
+func (x Int16s) ToBits() (z Uint16s)
 
-// ReshapeToUint8s reinterprets the bits of a Uint16s vector as a Uint8s vector
-func (x Uint16s) ReshapeToUint8s() Uint8s
+// ReshapeToUint8s reinterprets the bits of x as a Uint8s vector.
+//
+// Both the vector elements and the bits of each element are interpreted in
+// little endian order.
+//
+//	⋯          x[1]                x[0]
+//	⋯ | 15     ....     0 | 15     ....     0 |
+//	⋯ | 7  .. 0 | 7  .. 0 | 7  .. 0 | 7  .. 0 |
+//	⋯     z[3]      z[2]      z[1]      z[0]
+func (x Uint16s) ReshapeToUint8s() (z Uint8s)
 
-// ReshapeToUint32s reinterprets the bits of a Uint16s vector as a Uint32s vector
-func (x Uint16s) ReshapeToUint32s() Uint32s
+// ReshapeToUint32s reinterprets the bits of x as a Uint32s vector.
+//
+// Both the vector elements and the bits of each element are interpreted in
+// little endian order.
+//
+//	⋯     x[3]      x[2]      x[1]      x[0]
+//	⋯ | 15 .. 0 | 15 .. 0 | 15 .. 0 | 15 .. 0 |
+//	⋯ | 31     ....     0 | 31     ....     0 |
+//	⋯          z[1]                z[0]
+func (x Uint16s) ReshapeToUint32s() (z Uint32s)
 
-// ReshapeToUint64s reinterprets the bits of a Uint16s vector as a Uint64s vector
-func (x Uint16s) ReshapeToUint64s() Uint64s
+// ReshapeToUint64s reinterprets the bits of x as a Uint64s vector.
+//
+// Both the vector elements and the bits of each element are interpreted in
+// little endian order.
+//
+//	⋯     x[7]      x[6]      x[5]      x[4]      x[3]      x[2]      x[1]      x[0]
+//	⋯ | 15 .. 0 | 15 .. 0 | 15 .. 0 | 15 .. 0 | 15 .. 0 | 15 .. 0 | 15 .. 0 | 15 .. 0 |
+//	⋯ | 63               ....               0 | 63               ....               0 |
+//	⋯                    z[1]                                    z[0]
+func (x Uint16s) ReshapeToUint64s() (z Uint64s)
 
-// BitsToFloat32 reinterprets the bits of a Uint32s vector as a Float32s vector
-func (x Uint32s) BitsToFloat32() Float32s
+// BitsToFloat32 reinterprets the bits of each element of x as type float32.
+func (x Uint32s) BitsToFloat32() (z Float32s)
 
-// ToBits reinterprets the bits of a Float32s vector as a Uint32s vector
-func (x Float32s) ToBits() Uint32s
+// ToBits returns the IEEE 754 binary representation of each element of x.
+func (x Float32s) ToBits() (z Uint32s)
 
-// BitsToInt32 reinterprets the bits of a Uint32s vector as a Int32s vector
-func (x Uint32s) BitsToInt32() Int32s
+// BitsToInt32 reinterprets the bits of each element of x as type int32.
+func (x Uint32s) BitsToInt32() (z Int32s)
 
-// ConvertToInt32 converts a Uint32s vector to a Int32s vector
-func (x Uint32s) ConvertToInt32() Int32s
+// ConvertToInt32 converts each element of x to int32.
+//
+//	z[i] = int32(x[i])
+//
+// This wraps unrepresentable values.
+func (x Uint32s) ConvertToInt32() (z Int32s)
 
-// ConvertToUint32 converts a Int32s vector to a Uint32s vector
-func (x Int32s) ConvertToUint32() Uint32s
+// ConvertToUint32 converts each element of x to uint32.
+//
+//	z[i] = uint32(x[i])
+//
+// This wraps unrepresentable values.
+func (x Int32s) ConvertToUint32() (z Uint32s)
 
-// ToBits reinterprets the bits of a Int32s vector as a Uint32s vector
-func (x Int32s) ToBits() Uint32s
+// ToBits reinterprets the bits of each element of x as type uint32.
+func (x Int32s) ToBits() (z Uint32s)
 
-// ReshapeToUint8s reinterprets the bits of a Uint32s vector as a Uint8s vector
-func (x Uint32s) ReshapeToUint8s() Uint8s
+// ReshapeToUint8s reinterprets the bits of x as a Uint8s vector.
+//
+// Both the vector elements and the bits of each element are interpreted in
+// little endian order.
+//
+//	⋯                    x[1]                                    x[0]
+//	⋯ | 31               ....               0 | 31               ....               0 |
+//	⋯ | 7  .. 0 | 7  .. 0 | 7  .. 0 | 7  .. 0 | 7  .. 0 | 7  .. 0 | 7  .. 0 | 7  .. 0 |
+//	⋯     z[7]      z[6]      z[5]      z[4]      z[3]      z[2]      z[1]      z[0]
+func (x Uint32s) ReshapeToUint8s() (z Uint8s)
 
-// ReshapeToUint16s reinterprets the bits of a Uint32s vector as a Uint16s vector
-func (x Uint32s) ReshapeToUint16s() Uint16s
+// ReshapeToUint16s reinterprets the bits of x as a Uint16s vector.
+//
+// Both the vector elements and the bits of each element are interpreted in
+// little endian order.
+//
+//	⋯          x[1]                x[0]
+//	⋯ | 31     ....     0 | 31     ....     0 |
+//	⋯ | 15 .. 0 | 15 .. 0 | 15 .. 0 | 15 .. 0 |
+//	⋯     z[3]      z[2]      z[1]      z[0]
+func (x Uint32s) ReshapeToUint16s() (z Uint16s)
 
-// ReshapeToUint64s reinterprets the bits of a Uint32s vector as a Uint64s vector
-func (x Uint32s) ReshapeToUint64s() Uint64s
+// ReshapeToUint64s reinterprets the bits of x as a Uint64s vector.
+//
+// Both the vector elements and the bits of each element are interpreted in
+// little endian order.
+//
+//	⋯     x[3]      x[2]      x[1]      x[0]
+//	⋯ | 31 .. 0 | 31 .. 0 | 31 .. 0 | 31 .. 0 |
+//	⋯ | 63     ....     0 | 63     ....     0 |
+//	⋯          z[1]                z[0]
+func (x Uint32s) ReshapeToUint64s() (z Uint64s)
 
-// BitsToFloat64 reinterprets the bits of a Uint64s vector as a Float64s vector
-func (x Uint64s) BitsToFloat64() Float64s
+// BitsToFloat64 reinterprets the bits of each element of x as type float64.
+func (x Uint64s) BitsToFloat64() (z Float64s)
 
-// ToBits reinterprets the bits of a Float64s vector as a Uint64s vector
-func (x Float64s) ToBits() Uint64s
+// ToBits returns the IEEE 754 binary representation of each element of x.
+func (x Float64s) ToBits() (z Uint64s)
 
-// BitsToInt64 reinterprets the bits of a Uint64s vector as a Int64s vector
-func (x Uint64s) BitsToInt64() Int64s
+// BitsToInt64 reinterprets the bits of each element of x as type int64.
+func (x Uint64s) BitsToInt64() (z Int64s)
 
-// ConvertToInt64 converts a Uint64s vector to a Int64s vector
-func (x Uint64s) ConvertToInt64() Int64s
+// ConvertToInt64 converts each element of x to int64.
+//
+//	z[i] = int64(x[i])
+//
+// This wraps unrepresentable values.
+func (x Uint64s) ConvertToInt64() (z Int64s)
 
-// ConvertToUint64 converts a Int64s vector to a Uint64s vector
-func (x Int64s) ConvertToUint64() Uint64s
+// ConvertToUint64 converts each element of x to uint64.
+//
+//	z[i] = uint64(x[i])
+//
+// This wraps unrepresentable values.
+func (x Int64s) ConvertToUint64() (z Uint64s)
 
-// ToBits reinterprets the bits of a Int64s vector as a Uint64s vector
-func (x Int64s) ToBits() Uint64s
+// ToBits reinterprets the bits of each element of x as type uint64.
+func (x Int64s) ToBits() (z Uint64s)
 
-// ReshapeToUint8s reinterprets the bits of a Uint64s vector as a Uint8s vector
-func (x Uint64s) ReshapeToUint8s() Uint8s
+// ReshapeToUint8s reinterprets the bits of x as a Uint8s vector.
+//
+// Both the vector elements and the bits of each element are interpreted in
+// little endian order.
+//
+//	⋯                      x[1]                                        x[0]
+//	⋯ | 63                 ....                 0 | 63                 ....                 0 |
+//	⋯ | 7  .. 0 | 7  .. 0 | ⋯ | 7  .. 0 | 7  .. 0 | 7  .. 0 | 7  .. 0 | ⋯ | 7  .. 0 | 7  .. 0 |
+//	⋯    z[15]     z[14]    ⋯     z[9]      z[8]      z[7]      z[6]    ⋯     z[1]      z[0]
+func (x Uint64s) ReshapeToUint8s() (z Uint8s)
 
-// ReshapeToUint16s reinterprets the bits of a Uint64s vector as a Uint16s vector
-func (x Uint64s) ReshapeToUint16s() Uint16s
+// ReshapeToUint16s reinterprets the bits of x as a Uint16s vector.
+//
+// Both the vector elements and the bits of each element are interpreted in
+// little endian order.
+//
+//	⋯                    x[1]                                    x[0]
+//	⋯ | 63               ....               0 | 63               ....               0 |
+//	⋯ | 15 .. 0 | 15 .. 0 | 15 .. 0 | 15 .. 0 | 15 .. 0 | 15 .. 0 | 15 .. 0 | 15 .. 0 |
+//	⋯     z[7]      z[6]      z[5]      z[4]      z[3]      z[2]      z[1]      z[0]
+func (x Uint64s) ReshapeToUint16s() (z Uint16s)
 
-// ReshapeToUint32s reinterprets the bits of a Uint64s vector as a Uint32s vector
-func (x Uint64s) ReshapeToUint32s() Uint32s
+// ReshapeToUint32s reinterprets the bits of x as a Uint32s vector.
+//
+// Both the vector elements and the bits of each element are interpreted in
+// little endian order.
+//
+//	⋯          x[1]                x[0]
+//	⋯ | 63     ....     0 | 63     ....     0 |
+//	⋯ | 31 .. 0 | 31 .. 0 | 31 .. 0 | 31 .. 0 |
+//	⋯     z[3]      z[2]      z[1]      z[0]
+func (x Uint64s) ReshapeToUint32s() (z Uint32s)

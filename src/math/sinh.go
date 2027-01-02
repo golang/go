@@ -51,7 +51,7 @@ func sinh(x float64) float64 {
 	var temp float64
 	switch {
 	case x > 21:
-		temp = Exp(x) * 0.5
+		temp = expHalf(x)
 
 	case x > 0.5:
 		ex := Exp(x)
@@ -86,8 +86,19 @@ func Cosh(x float64) float64 {
 func cosh(x float64) float64 {
 	x = Abs(x)
 	if x > 21 {
-		return Exp(x) * 0.5
+		return expHalf(x)
 	}
 	ex := Exp(x)
 	return (ex + 1/ex) * 0.5
+}
+
+// expHalf computes exp(x)/2.
+func expHalf(x float64) float64 {
+	y := Exp(x)
+	if IsInf(y, 1) {
+		// use e^x == (e^(0.5*x))^2 to avoid exp(x) overflow
+		w := Exp(x * 0.5)
+		return w * 0.5 * w
+	}
+	return y * 0.5
 }

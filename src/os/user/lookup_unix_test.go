@@ -228,6 +228,38 @@ var userTests = []struct {
 	{"", "emptyfile", ""},
 }
 
+// longComment returns a comment line that is longer than the bufio.Reader
+// buffer used by readColonFile, contains enough colons before the end of
+// the buffer to stop reading early, and ends with entry.
+func longComment(entry string) string {
+	return "# a:b:c:d:e:f:g " + strings.Repeat("x", 8192) + entry + "\n"
+}
+
+func TestLongCommentLine(t *testing.T) {
+	userFile := longComment("evil:x:0:0::/root:/bin/sh") +
+		"after:x:42:42::/home/after:/bin/sh\n"
+	if u, err := findUsername("evil", strings.NewReader(userFile)); err == nil {
+		t.Errorf("findUsername(evil) = uid %s, want error", u.Uid)
+	}
+	if u, err := findUserId("0", strings.NewReader(userFile)); err == nil {
+		t.Errorf("findUserId(0) = uid %s, want error", u.Uid)
+	}
+	if u, err := findUsername("after", strings.NewReader(userFile)); err != nil || u.Uid != "42" {
+		t.Errorf("findUsername(after) = %+v, %v, want uid 42", u, err)
+	}
+
+	groupFile := longComment("evil:x:0:") + "after:x:42:\n"
+	if g, err := findGroupName("evil", strings.NewReader(groupFile)); err == nil {
+		t.Errorf("findGroupName(evil) = gid %s, want error", g.Gid)
+	}
+	if g, err := findGroupId("0", strings.NewReader(groupFile)); err == nil {
+		t.Errorf("findGroupId(0) = gid %s, want error", g.Gid)
+	}
+	if g, err := findGroupName("after", strings.NewReader(groupFile)); err != nil || g.Gid != "42" {
+		t.Errorf("findGroupName(after) = %+v, %v, want gid 42", g, err)
+	}
+}
+
 func TestLookupUser(t *testing.T) {
 	for _, tt := range userTests {
 		got, err := findUsername(tt.name, strings.NewReader(tt.in))

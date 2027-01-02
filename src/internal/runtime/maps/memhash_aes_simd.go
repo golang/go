@@ -18,12 +18,12 @@ func memHash32AES(k uint32, seed uintptr) uintptr {
 	state = state.SetElem(0, uint64(seed)).SetElem(1, uint64(k))
 
 	hash := state.
-		AsUint8x16().
+		ReshapeToUint8s().
 		AESEncryptOneRound(archsimd.LoadUint32x4Array((*[4]uint32)(unsafe.Pointer(&aeskeysched[0])))).
 		AESEncryptOneRound(archsimd.LoadUint32x4Array((*[4]uint32)(unsafe.Pointer(&aeskeysched[16])))).
 		AESEncryptOneRound(archsimd.LoadUint32x4Array((*[4]uint32)(unsafe.Pointer(&aeskeysched[32])))).
-		AsUint64x2().
-		GetElem(0)
+		ReshapeToUint64s().
+		Elem(0)
 	return uintptr(hash)
 }
 
@@ -32,12 +32,12 @@ func memHash64AES(k uint64, seed uintptr) uintptr {
 	state = state.SetElem(0, uint64(seed)).SetElem(1, k)
 
 	hash := state.
-		AsUint8x16().
+		ReshapeToUint8s().
 		AESEncryptOneRound(archsimd.LoadUint32x4Array((*[4]uint32)(unsafe.Pointer(&aeskeysched[0])))).
 		AESEncryptOneRound(archsimd.LoadUint32x4Array((*[4]uint32)(unsafe.Pointer(&aeskeysched[16])))).
 		AESEncryptOneRound(archsimd.LoadUint32x4Array((*[4]uint32)(unsafe.Pointer(&aeskeysched[32])))).
-		AsUint64x2().
-		GetElem(0)
+		ReshapeToUint64s().
+		Elem(0)
 	return uintptr(hash)
 }
 

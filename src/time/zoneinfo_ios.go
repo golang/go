@@ -27,7 +27,7 @@ func gorootZoneSource(goroot string) (string, bool) {
 	}
 	for _, r := range roots {
 		var st syscall.Stat_t
-		fd, err := syscall.Open(r, syscall.O_RDONLY, 0)
+		fd, err := syscall.Open(r, syscall.O_RDONLY|syscall.O_CLOEXEC, 0)
 		if err != nil {
 			continue
 		}

@@ -469,6 +469,14 @@ func orderMakeSliceCopy(curfunc *ir.Func, s []ir.Node) {
 		return
 	}
 
+	// The rewrite evaluates s as an operand of the allocation, before the
+	// length check of the make, which can panic. Evaluating s or m early
+	// must not be observable, so neither may have side effects (calls,
+	// receives, or operations that can panic). See issue 82708.
+	if ir.AnySideEffects(as.X) || ir.AnySideEffects(cp.Y) {
+		return
+	}
+
 	safe := false
 	if dst := nonAddrTakenName(as.X); dst != nil {
 		safe = !containsName(cp.Y, dst)
@@ -864,7 +872,7 @@ func (o *orderState) stmt(walkstate *walkState, n ir.Node) {
 
 		// discard results; double-check for no side effects
 		for _, result := range n.ReturnVars {
-			if staticinit.AnySideEffects(result) {
+			if ir.AnySideEffects(result) {
 				base.FatalfAt(result.Pos(), "inlined call result has side effects: %v", result)
 			}
 		}
@@ -1418,6 +1426,8 @@ func (o *orderState) expr1(walkstate *walkState, n, lhs ir.Node) ir.Node {
 		if isAppendOfMake(n) {
 			n.Args[0] = o.expr(walkstate, n.Args[0], nil) // order x
 			mk := n.Args[1].(*ir.MakeExpr)
+			// Preserve make([]T, y) init, see #83209.
+			o.init(walkstate, mk)
 			mk.Len = o.expr(walkstate, mk.Len, nil) // order y
 		} else {
 			o.exprList(walkstate, n.Args)

@@ -21,11 +21,10 @@ import (
 	"go/parser"
 	"go/token"
 	"go/types"
+	"go/types/exportdata"
 	"log"
 	"os"
 	"strings"
-
-	"golang.org/x/tools/go/gcexportdata"
 )
 
 const message = `export is a tool to write type information of Go programs.
@@ -53,6 +52,7 @@ type config struct {
 	ImportMap   map[string]string // maps import path to package path
 	PackageFile map[string]string // maps package path to file of type information
 	Output      string            // where to write file of type information
+	TrimPath    string            // rewrites for source file paths, as in -trimpath
 }
 
 func main() {
@@ -83,12 +83,13 @@ func export(configFile string) error {
 	fset := token.NewFileSet()
 	var files []*ast.File
 	for _, name := range cfg.GoFiles {
-		// cmd/compile prefixes paths in std with "$GOROOT"; do the same here.
+		// cmd/compile rewrites paths with -trimpath and prefixes paths in std
+		// with "$GOROOT"; do the same here.
 		src, err := os.ReadFile(name)
 		if err != nil {
 			return err
 		}
-		name = objabi.AbsFile("", name, "") // name is an absolute path
+		name = objabi.AbsFile("", name, cfg.TrimPath) // name is an absolute path
 		f, err := parser.ParseFile(fset, name, src, parser.SkipObjectResolution)
 		if err != nil {
 			return err
@@ -106,15 +107,11 @@ func export(configFile string) error {
 	}
 
 	// Write export data.
-	f, err := os.Create(cfg.Output)
+	data, err := exportdata.Encode(fset, pkg, exportdata.EncodeOptions{})
 	if err != nil {
 		return err
 	}
-	if err := gcexportdata.Write(f, fset, pkg); err != nil {
-		f.Close() // ignore error
-		return err
-	}
-	return f.Close()
+	return os.WriteFile(cfg.Output, data, 0666)
 }
 
 func readConfig(filename string) (*config, error) {
@@ -151,12 +148,11 @@ func makeTypesImporter(cfg *config, fset *token.FileSet) types.Importer {
 		if !ok {
 			return nil, fmt.Errorf("can't resolve export %s", pkgPath)
 		}
-		f, err := os.Open(cfgPath)
+		data, err := os.ReadFile(cfgPath)
 		if err != nil {
 			return nil, err
 		}
-		defer f.Close()
-		return gcexportdata.Read(f, fset, imports, pkgPath)
+		return exportdata.Decode(fset, pkgPath, data, exportdata.PackagesFromMap(imports), exportdata.DecodeOptions{})
 	})
 }
 

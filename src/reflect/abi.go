@@ -166,6 +166,10 @@ func (a *abiSeq) addRcvr(rcvr *abi.Type) (*abiStep, bool) {
 	// The receiver is always one word.
 	a.valueStart = append(a.valueStart, len(a.steps))
 	var ok, ptr bool
+	// The receiver is passed the way it is stored in an interface. A
+	// pointer to a not-in-heap type is not direct-iface, so it is passed
+	// as a pointer to the pointer, which is an ordinary GC pointer, unlike
+	// the same pointer passed as an argument (see regAssign).
 	if !rcvr.IsDirectIface() || rcvr.Pointers() {
 		ok = a.assignIntN(0, goarch.PtrSize, 1, 0b1)
 		ptr = true
@@ -197,7 +201,16 @@ func (a *abiSeq) addRcvr(rcvr *abi.Type) (*abiStep, bool) {
 // complete register-assignment algorithm for the Go ABI.
 func (a *abiSeq) regAssign(t *abi.Type, offset uintptr) bool {
 	switch Kind(t.Kind()) {
-	case UnsafePointer, Pointer, Chan, Map, Func:
+	case Pointer:
+		if !t.Pointers() {
+			// A pointer to a not-in-heap type is not a GC pointer.
+			// It may hold any bit pattern, so it must travel as an
+			// integer and never be shown to the garbage collector.
+			// The compiler passes it the same way.
+			return a.assignIntN(offset, t.Size(), 1, 0b0)
+		}
+		return a.assignIntN(offset, t.Size(), 1, 0b1)
+	case UnsafePointer, Chan, Map, Func:
 		return a.assignIntN(offset, t.Size(), 1, 0b1)
 	case Bool, Int, Uint, Int8, Uint8, Int16, Uint16, Int32, Uint32, Uintptr:
 		return a.assignIntN(offset, t.Size(), 1, 0b0)
@@ -219,6 +232,11 @@ func (a *abiSeq) regAssign(t *abi.Type, offset uintptr) bool {
 	case Interface:
 		return a.assignIntN(offset, goarch.PtrSize, 2, 0b10)
 	case Slice:
+		if !t.Pointers() {
+			// Likewise the data pointer of a slice of a
+			// not-in-heap type.
+			return a.assignIntN(offset, goarch.PtrSize, 3, 0b000)
+		}
 		return a.assignIntN(offset, goarch.PtrSize, 3, 0b001)
 	case Array:
 		tt := (*arrayType)(unsafe.Pointer(t))
@@ -385,6 +403,18 @@ func dumpPtrBitMap(b abi.IntArgRegBitmap) {
 }
 
 func newAbiDesc(t *funcType, rcvr *abi.Type) abiDesc {
+	// For ABIs that pass arguments in floating-point registers, the
+	// compiler also passes SIMD values in vector registers, but reflect
+	// doesn't support this yet (see checkNoSIMD). ABIs that pass arguments
+	// in memory (for example, wasm) pass SIMD values in memory, too, so
+	// they work. This checks the constant rather than floatArgRegs because
+	// what matters is how the compiler passes arguments, which tests that
+	// change floatArgRegs don't change.
+	if abi.FloatArgRegs > 0 {
+		checkNoSIMD(t)
+	}
+	checkInOutAllocatable(t)
+
 	// We need to add space for this argument to
 	// the frame so that it can spill args into it.
 	//
@@ -465,6 +495,78 @@ func newAbiDesc(t *funcType, rcvr *abi.Type) abiDesc {
 	// is accurate.
 	out.stackBytes -= retOffset
 	return abiDesc{in, out, stackCallArgsSize, retOffset, spill, stackPtrs, inRegPtrs, outRegPtrs}
+}
+
+// checkNoSIMD panics if any parameter or result of t is, or contains, a SIMD
+// vector or mask type.
+//
+// The compiler passes each SIMD value in a single vector register, but the
+// register assignment algorithm in this file doesn't model that, and
+// abi.RegArgs can't hold a whole vector register. For now, just panic if we
+// see this.
+//
+// A method receiver is not checked: it is always passed as a single
+// pointer-shaped word (see addRcvr), so methods such as String that take only
+// a SIMD receiver can still be called.
+//
+// TODO(go.dev/issue/83549): Support SIMD values in reflect calls.
+func checkNoSIMD(t *funcType) {
+	for _, arg := range t.InSlice() {
+		if containsSIMD(arg) {
+			panicSIMD(t)
+		}
+	}
+	for _, res := range t.OutSlice() {
+		if containsSIMD(res) {
+			panicSIMD(t)
+		}
+	}
+}
+
+// checkInOutAllocatable panics if any parameter or result of t has a
+// not-in-heap type.
+//
+// To call a function, or to run a function made by MakeFunc, reflect
+// copies each argument and result between Values and the argument
+// frame, and the Values of results and of MakeFunc arguments refer to
+// memory that reflect allocates. A value of not-in-heap type may not
+// be copied like that.
+//
+// A method receiver is not checked: it is always passed as a single
+// pointer-shaped word (see addRcvr), which for a value receiver points
+// to the value where it is.
+func checkInOutAllocatable(t *funcType) {
+	for _, arg := range t.InSlice() {
+		mustBeAllocatable("function with parameter of type", arg)
+	}
+	for _, res := range t.OutSlice() {
+		mustBeAllocatable("function with result of type", res)
+	}
+}
+
+func panicSIMD(t *funcType) {
+	panic("reflect: function type " + stringFor(&t.Type) +
+		" has SIMD vector parameters or results, which reflect does not support")
+}
+
+// containsSIMD reports whether t is a SIMD vector or mask type, or an array or
+// struct that contains one.
+func containsSIMD(t *abi.Type) bool {
+	if t.UFlags()&abi.UFlagSIMD != 0 {
+		return true
+	}
+	switch t.Kind() {
+	case abi.Array:
+		return containsSIMD(t.Elem())
+	case abi.Struct:
+		st := (*structType)(unsafe.Pointer(t))
+		for i := range st.Fields {
+			if containsSIMD(st.Fields[i].Typ) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // intFromReg loads an argSize sized integer from reg and places it at to.

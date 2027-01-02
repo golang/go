@@ -80,7 +80,7 @@ type poolLocal struct {
 
 // from runtime
 //
-//go:linkname runtime_randn runtime.randn
+//go:linknamestd runtime_randn runtime.randn
 func runtime_randn(n uint32) uint32
 
 var poolRaceHash [128]uint64

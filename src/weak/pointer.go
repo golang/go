@@ -91,8 +91,8 @@ func (p Pointer[T]) Value() *T {
 
 // Implemented in runtime.
 
-//go:linkname runtime_registerWeakPointer
+//go:linknamestd runtime_registerWeakPointer
 func runtime_registerWeakPointer(unsafe.Pointer) unsafe.Pointer
 
-//go:linkname runtime_makeStrongFromWeak
+//go:linknamestd runtime_makeStrongFromWeak
 func runtime_makeStrongFromWeak(unsafe.Pointer) unsafe.Pointer

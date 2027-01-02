@@ -149,7 +149,7 @@ func TestAfterFuncStarvation(t *testing.T) {
 	// Even if GOMAXPROCS=1, we expect the runtime to eventually schedule
 	// the AfterFunc goroutine instead of the runnable channel goroutine.
 	// However, in https://go.dev/issue/65178 this was observed to live-lock
-	// on wasip1/wasm and js/wasm after <10000 runs.
+	// on wasip1 and js/wasm after <10000 runs.
 	defer runtime.GOMAXPROCS(runtime.GOMAXPROCS(1))
 
 	var (
@@ -259,6 +259,22 @@ func BenchmarkTimerStopped(b *testing.B) {
 			select {
 			case <-timer.C:
 				b.Error("stopped timer fired")
+				return
+			default:
+			}
+		}
+	})
+}
+
+func BenchmarkTimerDrained(b *testing.B) {
+	b.ReportAllocs()
+	benchmark(b, func(pb *testing.PB) {
+		timer := NewTimer(0)
+		<-timer.C
+		for pb.Next() {
+			select {
+			case <-timer.C:
+				b.Error("drained timer fired again")
 				return
 			default:
 			}

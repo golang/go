@@ -387,24 +387,28 @@ func gcMemoryLimit(gcPercent int) {
 	for i := increment; i < maxTarget; i += increment {
 		target <- i
 
-		// Check to make sure the memory limit is maintained.
-		// We're just sampling here so if it transiently goes over we might miss it.
-		// The internal accounting is inconsistent anyway, so going over by a few
-		// pages is certainly possible. Just make sure we're within some bound.
-		// Note that to avoid flakiness due to #52433 (especially since we're allocating
-		// somewhat heavily here) this bound is kept loose. In practice the Go runtime
-		// should do considerably better than this bound.
+		// Allow some slack for imprecise accounting and the heavy allocation rate.
 		bound := int64(myLimit + 16<<20)
 		if runtime.GOOS == "darwin" {
 			bound += 48 << 20 // Be more lax on Darwin, see issue 73136.
 		}
+		// A delayed mark termination can cause a transient overshoot (#52433).
+		// Keep allocating at the same target until we're back within the bound,
+		// but fail if we stay above it for a full sampling window.
+		const window = 200 * time.Millisecond
 		start := time.Now()
-		for time.Since(start) < 200*time.Millisecond {
+		var overSince time.Time
+		for time.Since(start) < window || !overSince.IsZero() {
 			metrics.Read(m[:])
 			retained := int64(m[0].Value.Uint64() - m[1].Value.Uint64())
-			if retained > bound {
+			switch {
+			case retained <= bound:
+				overSince = time.Time{}
+			case overSince.IsZero():
+				overSince = time.Now()
+			case time.Since(overSince) >= window:
 				print("retained=", retained, " limit=", myLimit, " bound=", bound, "\n")
-				panic("exceeded memory limit by more than bound allows")
+				panic("retained memory stayed above bound for a full sampling window")
 			}
 			runtime.Gosched()
 		}

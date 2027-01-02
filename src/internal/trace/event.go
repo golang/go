@@ -57,7 +57,7 @@ const (
 	// (identified via ResourceKind). A range that has begun but has not ended
 	// is considered active.
 	//
-	// EvRangeBegin and EvRangeEnd will share the same name, and an End will always
+	// EventRangeBegin and EventRangeEnd will share the same name, and an End will always
 	// follow a Begin on the same instance of the resource. The associated
 	// resource ID can be obtained from the Event. ResourceNone indicates the
 	// range is globally scoped. That is, any goroutine/proc/thread can start or
@@ -70,7 +70,8 @@ const (
 	EventRangeActive
 	EventRangeEnd
 
-	// EvTaskBegin and EvTaskEnd are a pair of events representing a runtime/trace.Task.
+	// EventTaskBegin and EventTaskEnd are a pair of events representing a
+	// runtime/trace.Task.
 	EventTaskBegin
 	EventTaskEnd
 
@@ -128,10 +129,9 @@ const maxTime = Time(math.MaxInt64)
 // The actual absolute value of the timestamp is only meaningful in
 // relation to other timestamps from the same clock.
 //
-// BUG: Timestamps coming from traces on Windows platforms are
-// only comparable with timestamps from the same trace. Timestamps
-// across traces cannot be compared, because the system clock is
-// not used as of Go 1.22.
+// BUG: Timestamps from traces recorded on Windows before Go 1.28 are
+// only comparable with timestamps from the same trace, because those
+// versions did not use the system clock for trace timestamps.
 //
 // BUG: Traces produced by Go versions 1.21 and earlier cannot be
 // compared with timestamps from other traces taken on the same
@@ -230,7 +230,7 @@ type Task struct {
 	// This can be used to associate the beginning of a task with its end.
 	ID TaskID
 
-	// ParentID is the ID of the parent task.
+	// Parent is the ID of the parent task.
 	Parent TaskID
 
 	// Type is the taskType that was passed to runtime/trace.NewTask.

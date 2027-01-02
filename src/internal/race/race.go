@@ -15,44 +15,44 @@ const Enabled = true
 
 // Functions below pushed from runtime.
 
-//go:linkname Acquire
+//go:linknamestd Acquire
 func Acquire(addr unsafe.Pointer)
 
-//go:linkname Release
+//go:linknamestd Release
 func Release(addr unsafe.Pointer)
 
-//go:linkname ReleaseMerge
+//go:linknamestd ReleaseMerge
 func ReleaseMerge(addr unsafe.Pointer)
 
-//go:linkname Disable
+//go:linknamestd Disable
 func Disable()
 
-//go:linkname Enable
+//go:linknamestd Enable
 func Enable()
 
-//go:linkname Read
+//go:linknamestd Read
 func Read(addr unsafe.Pointer)
 
-//go:linkname ReadPC
+//go:linknamestd ReadPC
 func ReadPC(addr unsafe.Pointer, callerpc, pc uintptr)
 
-//go:linkname ReadObjectPC
+//go:linknamestd ReadObjectPC
 func ReadObjectPC(t *abi.Type, addr unsafe.Pointer, callerpc, pc uintptr)
 
-//go:linkname Write
+//go:linknamestd Write
 func Write(addr unsafe.Pointer)
 
-//go:linkname WritePC
+//go:linknamestd WritePC
 func WritePC(addr unsafe.Pointer, callerpc, pc uintptr)
 
-//go:linkname WriteObjectPC
+//go:linknamestd WriteObjectPC
 func WriteObjectPC(t *abi.Type, addr unsafe.Pointer, callerpc, pc uintptr)
 
-//go:linkname ReadRange
+//go:linknamestd ReadRange
 func ReadRange(addr unsafe.Pointer, len int)
 
-//go:linkname WriteRange
+//go:linknamestd WriteRange
 func WriteRange(addr unsafe.Pointer, len int)
 
-//go:linkname Errors
+//go:linknamestd Errors
 func Errors() int

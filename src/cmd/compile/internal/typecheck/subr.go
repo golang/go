@@ -254,10 +254,40 @@ func assignconvfn(n ir.Node, t *types.Type, context func() string) ir.Node {
 		op = ir.OCONV
 	}
 
-	r := ir.NewConvExpr(base.Pos, op, t, n)
-	r.SetTypecheck(1)
+	r := newConvExpr(base.Pos, op, t, n)
 	r.SetImplicit(true)
 	return r
+}
+
+// newConvExpr returns a new type-checked conversion of n to type t with
+// operation op. Conversions that typecheck creates itself, rather than
+// type checking a conversion expression, must be created here.
+func newConvExpr(pos src.XPos, op ir.Op, t *types.Type, n ir.Node) *ir.ConvExpr {
+	if op == ir.OCONVIFACE {
+		checkConvIface(pos, n.Type())
+	}
+	r := ir.NewConvExpr(pos, op, t, n)
+	r.SetTypecheck(1)
+	return r
+}
+
+// checkConvIface reports an error if a value of type t may not be
+// converted to an interface. The conversion makes a copy of the value
+// for the interface to hold, which is not allowed for a value of
+// not-in-heap type.
+//
+// Every OCONVIFACE node is either a conversion expression, checked by
+// tcConv, or created by newConvExpr, which both call this.
+func checkConvIface(pos src.XPos, t *types.Type) {
+	if t.IsInterface() {
+		return
+	}
+	// The not-in-heap bit of a type is only final once its size has
+	// been computed.
+	types.CalcSize(t)
+	if t.NotInHeap() {
+		base.ErrorfAt(pos, 0, "%v is incomplete (or unallocatable); conversion to interface disallowed", t)
+	}
 }
 
 // Is type src assignment compatible to type dst?

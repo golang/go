@@ -1,0 +1,492 @@
+# Tests of suites, selectors, and negation in annotation-driven
+# analysis in go test (GOEXPERIMENT=vetfiles).
+# Each test analyzer reports its name on the package declaration
+# of the first file.
+
+[short] skip 'builds and runs an analysis tool'
+
+env GOEXPERIMENT=vetfiles
+
+# Suite[*] enables all members; repeated elements are one member.
+! go test ./all
+stderr -count=1 'all.go:1:1: alpha$'
+stderr -count=1 'all.go:1:1: beta$'
+stderr -count=1 'all.go:1:1: gamma$'
+stderr 'all[/\\]go.vet:1:1: \tfrom analyzer "alpha" \(example.com/m/checks.Suite\[alpha\]\), enabled here$'
+
+# Negating a selected member.
+! go test ./negmember
+stderr 'negmember.go:1:1: alpha$'
+! stderr 'negmember.go:1:1: beta$'
+stderr 'negmember.go:1:1: gamma$'
+
+# Negating the same analyzer (pointer) through another name.
+! go test ./negpointer
+stderr 'negpointer.go:1:1: alpha$'
+stderr 'negpointer.go:1:1: beta$'
+! stderr 'negpointer.go:1:1: gamma$'
+
+# Selecting members; an analyzer enabled by two references runs and
+# is reported once, attributed to the first (most specific) annotation.
+! go test ./select
+stderr -count=1 'select.go:1:1: alpha$'
+stderr 'select.go:1:1: beta$'
+! stderr 'select.go:1:1: gamma$'
+stderr 'select[/\\]go.vet:1:1: \tfrom analyzer "alpha" \(example.com/m/checks.Suite\[alpha\]\), enabled here$'
+
+# Negating a whole suite disables its members, however they are enabled.
+go test ./negsuite
+! stderr alpha
+
+# Negating an analyzer through another variable of the same value...
+! go test ./negalias
+stderr 'negalias.go:1:1: alpha$'
+! stderr 'negalias.go:1:1: gamma$'
+
+# ...or a suite through another suite that shares members. (Though the
+# negation is of a whole variable, it does not match textually.)
+! go test ./negsuitealias
+stderr 'negsuitealias.go:1:1: alpha$'
+! stderr 'negsuitealias.go:1:1: beta$'
+! stderr 'negsuitealias.go:1:1: gamma$'
+
+# A "." negation applies only to its own package; a negation in an
+# ancestor wins over a subdirectory's enable.
+! go test ./tree/...
+stderr 'tree[/\\]tree.go:1:1: alpha$'
+! stderr 'tree.go:1:1: beta$'
+stderr 'sub[/\\]sub.go:1:1: beta$'
+stderr 'sub[/\\]sub.go:1:1: gamma$'
+! stderr 'sub[/\\]sub.go:1:1: alpha$'
+stderr 'subsub[/\\]subsub.go:1:1: alpha$'
+stderr 'subsub[/\\]subsub.go:1:1: beta$'
+stderr 'sub2[/\\]sub2.go:1:1: beta$'
+! stderr 'sub2.go:1:1: gamma$'
+stderr 'inner[/\\]inner.go:1:1: beta$'
+! stderr 'inner.go:1:1: gamma$'
+
+# An "importers" declaration applies to the importers of its package,
+# including its external test package, but not to the package itself
+# (nor to its test variant).
+! go test ./xt
+stderr 'xt_test.go:1:1: alpha$'
+! stderr 'xt.go:1:1: alpha$'
+
+# An explicit -vet flag selects analyzers by name, whether those of
+# the vet suite or those declared by the user.
+! go test -vet=alpha ./all
+stderr 'all.go:1:1: alpha$'
+! stderr 'all.go:1:1: beta$'
+! stderr 'all.go:1:1: gamma$'
+go test -vet=bools ./all
+! stderr 'alpha|beta|gamma'
+! go test -vet=bools,gamma ./all
+stderr 'all.go:1:1: gamma$'
+! stderr 'all.go:1:1: alpha$'
+
+# The -vet flag only disables: a name selected by -vet does not
+# override the user's negations of it, by reference or by name; since
+# the negated analyzer is not enabled, selecting it is an error...
+! go test -vet=beta ./negmember
+stderr '-vet: not the name of any enabled analyzer: beta$'
+! stderr 'negmember.go:1:1: beta$'
+! go test -vet=gamma ./negname
+stderr '-vet: not the name of any enabled analyzer: gamma$'
+! stderr 'negname.go:1:1: gamma$'
+
+# ...nor does it enable an analyzer of the vet suite that no go.vet
+# file enables: a name that is not that of an enabled analyzer is an
+# error.
+! go test -vet=nonesuch ./all
+stderr '-vet: not the name of any enabled analyzer: nonesuch$'
+! go test -vet=unusedresult ./all
+stderr '-vet: not the name of any enabled analyzer: unusedresult$'
+! go test -vet=nonesuch,alpha,unusedresult ./all
+stderr '-vet: not the name of any enabled analyzer: nonesuch, unusedresult$'
+
+# Without GOEXPERIMENT=vetfiles, -vet accepts only the names of vet analyzers.
+env GOEXPERIMENT=novetfiles
+! go test -vet=alpha ./all
+stderr '-vet argument must be a supported analyzer or a distinguished value; found alpha'
+env GOEXPERIMENT=vetfiles
+
+# An analyzer that accesses a file that is not among its inputs (here,
+# one in the package directory) fails (its results would be cached
+# incorrectly), with a hint and the analyzer's part of the stack; an
+# access to a temporary file, or a stat of an ancestor directory of the
+# package's files, is not reported. -debug-vethermetic=false allows it.
+# The failure is cached, like any other (see strictalpha below).
+! go test ./strict
+stderr -count=1 'analysis of example.com/m/strict by strict failed: analyzers must not access files other than their inputs, such as .*strict[/\\]strict.cfg'
+stderr 'use -debug-vethermetic=false to skip check'
+stderr 'example.com/m/checks.strictRun'
+! stderr 'gotestchecker.runPass|internal/testlog'
+! stderr 'TempDir|tmpfile'
+! go test ./strict
+stderr -count=1 'analysis of example.com/m/strict by strict failed: analyzers must not access files'
+go test -debug-vethermetic=false ./strict
+
+# Accesses outside the package directory are reported too: here, an
+# analyzer that reads the go.mod file at the module root.
+! go test ./strictup
+stderr -count=1 'analysis of example.com/m/strictup by strictup failed: analyzers must not access files other than their inputs, such as .*go.mod'
+stderr 'example.com/m/checks.strictUpRun'
+go test -debug-vethermetic=false ./strictup
+
+# Reading an environment variable is reported too: here, by an
+# analyzer that reads a file in the user's home directory, whose name
+# os.UserHomeDir obtains from the environment.
+! go test ./stricthome
+stderr -count=1 'analysis of example.com/m/stricthome by stricthome failed: analyzer behavior must not depend on arbitrary environment variables, such as (HOME|USERPROFILE|home) '
+stderr 'example.com/m/checks.strictHomeRun'
+! stderr 'gotestchecker.runPass|internal/testlog|hermeticLogger'
+go test -debug-vethermetic=false ./stricthome
+
+# Changing the working directory is reported too, even if it is
+# promptly restored. (Its call of os.Getwd, which reads $PWD, is
+# allowed.)
+! go test ./strictcd
+stderr -count=1 'analysis of example.com/m/strictcd by strictcd failed: analyzers must not change the working directory'
+stderr 'example.com/m/checks.strictCdRun'
+! stderr 'gotestchecker.runPass|internal/testlog|hermeticLogger'
+! stderr 'environment variable'
+go test -debug-vethermetic=false ./strictcd
+
+# An access by a goroutine started by an analyzer is also reported, but
+# it cannot be blamed on the analyzer's pass, so the tool fails.
+! go test ./strictgo
+stderr -count=1 'analyzers must not access files other than their inputs, such as .*strictgo[/\\]strict.cfg'
+stderr 'example.com/m/checks.strictGoRun'
+! stderr 'analysis of'
+go test -debug-vethermetic=false ./strictgo
+
+# The failure of a prerequisite that is not itself an output (here,
+# strict, required by strictreq) is reported, and its dependent pass
+# is skipped, so its diagnostics are not reported.
+! go test ./strictreq
+stderr -count=1 'analysis of example.com/m/strictreq by strict failed: analyzers must not access files other than their inputs, such as .*strictreq[/\\]strict.cfg'
+! stderr 'strictreq.go:1:1: strictreq'
+! go test -debug-vethermetic=false ./strictreq
+stderr 'strictreq.go:1:1: strictreq'
+! stderr 'analysis of'
+
+# An unrelated analyzer (alpha) of the same package is unaffected.
+! go test ./strictalpha
+stderr -count=1 'analysis of example.com/m/strictalpha by bad failed: analyzers must not access files other than their inputs, such as .*strictalpha[/\\]strict.cfg'
+stderr 'example.com/m/badcheck.badRun'
+stderr 'strictalpha.go:1:1: alpha'
+
+# The cached failure does not outlive a fix to the culprit, as the fix
+# changes its identity.
+cp badcheck/badcheck.go.fixed badcheck/badcheck.go
+! go test ./strictalpha
+stderr 'strictalpha.go:1:1: alpha'
+! stderr 'analysis of'
+
+-- go.mod --
+module example.com/m
+
+go 1.26
+-- checks/checks.go --
+// Package checks defines a suite of analyzers.
+package checks
+
+import (
+	"go/analysis"
+)
+
+func mk(name string) *analysis.Analyzer {
+	return &analysis.Analyzer{
+		Name: name,
+		Doc:  "report the analyzer name",
+		Run: func(pass *analysis.Pass) (any, error) {
+			pass.Reportf(pass.Files[0].Package, "%s", pass.Analyzer.Name)
+			return nil, nil
+		},
+	}
+}
+
+var (
+	Alpha = mk("alpha")
+	Beta  = mk("beta")
+	Gamma = mk("gamma")
+
+	AlsoGamma = Gamma // another variable of the same analyzer
+)
+
+var Suite = []*analysis.Analyzer{Alpha, Beta, Gamma, Alpha}
+
+var Pair = []*analysis.Analyzer{Beta, Gamma} // another suite, sharing members
+-- all/all.go --
+package all
+-- all/go.vet --
+enable . example.com/m/checks.Suite[*]
+-- negmember/negmember.go --
+package negmember
+-- negmember/go.vet --
+enable   . example.com/m/checks.Suite[*]
+disable . example.com/m/checks.Suite[beta]
+-- negpointer/negpointer.go --
+package negpointer
+-- negpointer/go.vet --
+enable   . example.com/m/checks.Suite[*]
+disable . example.com/m/checks.Gamma
+-- select/select.go --
+package select_
+-- select/go.vet --
+enable . example.com/m/checks.Suite[alpha,beta]
+enable . example.com/m/checks.Alpha
+-- negsuite/negsuite.go --
+package negsuite
+-- negsuite/go.vet --
+enable   . example.com/m/checks.Alpha
+disable . example.com/m/checks.Suite[*]
+-- negalias/negalias.go --
+package negalias
+-- negalias/go.vet --
+enable  . example.com/m/checks.Alpha
+enable  . example.com/m/checks.AlsoGamma
+disable . example.com/m/checks.Gamma
+-- negsuitealias/negsuitealias.go --
+package negsuitealias
+-- negsuitealias/go.vet --
+enable  . example.com/m/checks.Suite[*]
+disable . example.com/m/checks.Pair[*]
+-- tree/go.vet --
+enable   ./... example.com/m/checks.Alpha
+enable   ./... example.com/m/checks.Suite[beta]
+disable .     example.com/m/checks.Suite[beta]
+-- tree/tree.go --
+package tree
+-- tree/sub/go.vet --
+disable . example.com/m/checks.Alpha
+enable   . example.com/m/checks.Gamma
+-- tree/sub/sub.go --
+package sub
+-- tree/sub/subsub/subsub.go --
+package subsub
+-- tree/sub2/go.vet --
+disable ./... example.com/m/checks.Gamma
+-- tree/sub2/sub2.go --
+package sub2
+-- tree/sub2/inner/go.vet --
+enable . example.com/m/checks.Gamma
+-- tree/sub2/inner/inner.go --
+package inner
+-- xt/go.vet --
+enable importers example.com/m/checks.Alpha
+-- xt/xt.go --
+package xt
+-- xt/xt_test.go --
+package xt_test
+
+import _ "example.com/m/xt"
+-- negname/negname.go --
+package negname
+-- negname/go.vet --
+enable  . example.com/m/checks.Suite[*]
+disable . "gamma"
+-- checks/strict.go --
+package checks
+
+import (
+	"go/analysis"
+	"os"
+	"path/filepath"
+)
+
+// Strict is a non-hermetic analyzer: it reads a configuration file
+// next to the package's files. It also writes a temporary file, and
+// resolves the symbolic links in the name of a file of the package,
+// which are allowed.
+var Strict = &analysis.Analyzer{
+	Name: "strict",
+	Doc:  "read a configuration file",
+	Run:  strictRun,
+}
+
+func strictRun(pass *analysis.Pass) (any, error) {
+	if f, err := os.CreateTemp("", "tmpfile"); err == nil {
+		f.Close()
+		os.Remove(f.Name())
+	}
+	file := pass.Fset.File(pass.Files[0].Pos()).Name()
+	if _, err := filepath.EvalSymlinks(file); err != nil {
+		return nil, err
+	}
+	os.ReadFile(filepath.Join(filepath.Dir(file), "strict.cfg"))
+	return nil, nil
+}
+-- strict/go.vet --
+enable . example.com/m/checks.Strict
+-- strict/strict.go --
+package strict
+-- strict/strict.cfg --
+config
+-- checks/strictreq.go --
+package checks
+
+import "go/analysis"
+
+// StrictReq requires the non-hermetic Strict analyzer.
+var StrictReq = &analysis.Analyzer{
+	Name:     "strictreq",
+	Doc:      "report the analyzer name, requiring strict",
+	Requires: []*analysis.Analyzer{Strict},
+	Run: func(pass *analysis.Pass) (any, error) {
+		pass.Reportf(pass.Files[0].Package, "%s", pass.Analyzer.Name)
+		return nil, nil
+	},
+}
+-- strictreq/go.vet --
+enable . example.com/m/checks.StrictReq
+-- strictreq/strictreq.go --
+package strictreq
+-- strictreq/strict.cfg --
+config
+-- checks/strictgo.go --
+package checks
+
+import (
+	"go/analysis"
+	"os"
+	"path/filepath"
+)
+
+// StrictGo is a non-hermetic analyzer that reads a configuration file
+// in a goroutine that it starts.
+var StrictGo = &analysis.Analyzer{
+	Name: "strictgo",
+	Doc:  "read a configuration file in another goroutine",
+	Run:  strictGoRun,
+}
+
+func strictGoRun(pass *analysis.Pass) (any, error) {
+	dir := filepath.Dir(pass.Fset.File(pass.Files[0].Pos()).Name())
+	done := make(chan struct{})
+	go func() {
+		os.ReadFile(filepath.Join(dir, "strict.cfg"))
+		close(done)
+	}()
+	<-done
+	return nil, nil
+}
+-- strictgo/go.vet --
+enable . example.com/m/checks.StrictGo
+-- strictgo/strictgo.go --
+package strictgo
+-- strictgo/strict.cfg --
+config
+-- badcheck/badcheck.go --
+// Package badcheck declares a non-hermetic analyzer.
+package badcheck
+
+import (
+	"go/analysis"
+	"os"
+	"path/filepath"
+)
+
+var Bad = &analysis.Analyzer{
+	Name: "bad",
+	Doc:  "read a configuration file",
+	Run:  badRun,
+}
+
+func badRun(pass *analysis.Pass) (any, error) {
+	dir := filepath.Dir(pass.Fset.File(pass.Files[0].Pos()).Name())
+	os.ReadFile(filepath.Join(dir, "strict.cfg"))
+	return nil, nil
+}
+-- badcheck/badcheck.go.fixed --
+// Package badcheck declares a formerly non-hermetic analyzer.
+package badcheck
+
+import "go/analysis"
+
+var Bad = &analysis.Analyzer{
+	Name: "bad",
+	Doc:  "do nothing",
+	Run:  badRun,
+}
+
+func badRun(pass *analysis.Pass) (any, error) {
+	return nil, nil
+}
+-- strictalpha/go.vet --
+enable . example.com/m/checks.Alpha
+enable . example.com/m/badcheck.Bad
+-- strictalpha/strictalpha.go --
+package strictalpha
+-- strictalpha/strict.cfg --
+config
+-- checks/strictout.go --
+package checks
+
+import (
+	"go/analysis"
+	"os"
+	"path/filepath"
+)
+
+// StrictUp is a non-hermetic analyzer that reads the go.mod file of
+// the module, in the parent directory of the package.
+var StrictUp = &analysis.Analyzer{
+	Name: "strictup",
+	Doc:  "read the go.mod file",
+	Run:  strictUpRun,
+}
+
+func strictUpRun(pass *analysis.Pass) (any, error) {
+	dir := filepath.Dir(pass.Fset.File(pass.Files[0].Pos()).Name())
+	os.ReadFile(filepath.Join(dir, "..", "go.mod"))
+	return nil, nil
+}
+
+// StrictHome is a non-hermetic analyzer that reads a configuration
+// file in the user's home directory. (Its first disallowed operation
+// is the reading of an environment variable by os.UserHomeDir.)
+var StrictHome = &analysis.Analyzer{
+	Name: "stricthome",
+	Doc:  "read a configuration file in the home directory",
+	Run:  strictHomeRun,
+}
+
+func strictHomeRun(pass *analysis.Pass) (any, error) {
+	if home, err := os.UserHomeDir(); err == nil {
+		os.ReadFile(filepath.Join(home, ".strictrc"))
+	}
+	return nil, nil
+}
+
+// StrictCd is a non-hermetic analyzer that temporarily changes the
+// working directory to that of the package.
+var StrictCd = &analysis.Analyzer{
+	Name: "strictcd",
+	Doc:  "change the working directory",
+	Run:  strictCdRun,
+}
+
+func strictCdRun(pass *analysis.Pass) (any, error) {
+	wd, err := os.Getwd()
+	if err != nil {
+		return nil, err
+	}
+	dir := filepath.Dir(pass.Fset.File(pass.Files[0].Pos()).Name())
+	if err := os.Chdir(dir); err != nil {
+		return nil, err
+	}
+	return nil, os.Chdir(wd)
+}
+-- strictup/go.vet --
+enable . example.com/m/checks.StrictUp
+-- strictup/strictup.go --
+package strictup
+-- stricthome/go.vet --
+enable . example.com/m/checks.StrictHome
+-- stricthome/stricthome.go --
+package stricthome
+-- strictcd/go.vet --
+enable . example.com/m/checks.StrictCd
+-- strictcd/strictcd.go --
+package strictcd

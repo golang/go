@@ -201,8 +201,7 @@ The -export flag causes list to set the Export field to the name of a
 file containing up-to-date export data for the given package,
 and the BuildID field to the build ID of the exported package.
 The Export file encodes complete type information for the package's
-public API. To decode it, use the golang.org/x/tools/go/gcexportdata
-package.
+public API. To decode it, use the go/types/exportdata package.
 
 The -find flag causes list to identify the named packages but not
 resolve their dependencies: the Imports and Deps lists will be empty.

@@ -251,11 +251,10 @@ func (st *relocSymState) relocsym(s loader.Sym, P []byte) {
 		}
 
 		// We need to be able to reference dynimport symbols when linking against
-		// shared libraries, and AIX, Darwin, OpenBSD and Solaris always need it.
-		if !target.IsAIX() && !target.IsDarwin() && !target.IsSolaris() && !target.IsOpenbsd() && rs != 0 && rst == sym.SDYNIMPORT && !target.IsDynlinkingGo() && !ldr.AttrSubSymbol(rs) {
-			if !(target.IsPPC64() && target.IsExternal() && ldr.SymName(rs) == ".TOC.") {
-				st.err.Errorf(s, "unhandled relocation for %s (type %d (%s) rtype %d (%s))", ldr.SymName(rs), rst, rst, rt, sym.RelocName(target.Arch, rt))
-			}
+		// shared libraries, and dynamic-linking platforms (AIX, Darwin, ELF, Windows)
+		// reference libc/DLL imports directly from runtime and runtime/cgo.
+		if !target.IsAIX() && !target.IsDarwin() && !target.IsElf() && !target.IsWindows() && rs != 0 && rst == sym.SDYNIMPORT && !target.IsDynlinkingGo() && !ldr.AttrSubSymbol(rs) {
+			st.err.Errorf(s, "unhandled relocation for %s (type %d (%s) rtype %d (%s))", ldr.SymName(rs), rst, rst, rt, sym.RelocName(target.Arch, rt))
 		}
 		if rs != 0 && rst != sym.STLSBSS && !weak && rt != objabi.R_METHODOFF && !ldr.AttrReachable(rs) {
 			st.err.Errorf(s, "unreachable sym in relocation: %s", ldr.SymName(rs))
@@ -339,7 +338,7 @@ func (st *relocSymState) relocsym(s loader.Sym, P []byte) {
 				}
 				break
 			}
-			if target.IsPIE() && target.IsElf() {
+			if (target.IsPIE() || target.IsExe()) && target.IsElf() {
 				// We are linking the final executable, so we
 				// can optimize any TLS IE relocation to LE.
 				if thearch.TLSIEtoLE == nil {
@@ -501,8 +500,8 @@ func (st *relocSymState) relocsym(s loader.Sym, P []byte) {
 			// to the start of the first text section, even if there are multiple.
 			if sect.Name == ".text" {
 				o = ldr.SymValue(rs) - int64(Segtext.Sections[0].Vaddr) + r.Add()
-				if target.IsWasm() {
-					// On Wasm, textoff (e.g. in the method table) is just the function index,
+				if target.IsWasm() && target.Arch.PtrSize == 8 {
+					// On GOARCH=wasm, textoff (e.g. in the method table) is just the function index,
 					// whereas the "PC" (rs's Value), relative to section start, is
 					// function index << 16 + block index (see ../wasm/asm.go:assignAddress).
 					if o&(1<<16-1) != 0 {
@@ -1102,7 +1101,7 @@ func writeBlocks(ctxt *Link, out *OutBuf, sem chan int, ldr *loader.Loader, syms
 		}
 
 		// Start the block output operator.
-		if ctxt.Out.isMmapped() {
+		if out.isMmapped() {
 			o := out.View(uint64(out.Offset() + written))
 			sem <- 1
 			wg.Add(1)
@@ -1181,17 +1180,17 @@ func writeBlock(ctxt *Link, out *OutBuf, ldr *loader.Loader, syms []loader.Sym, 
 type writeFn func(*Link, *OutBuf, int64, int64)
 
 // writeParallel handles scheduling parallel execution of data write functions.
-func writeParallel(wg *sync.WaitGroup, fn writeFn, ctxt *Link, seek, vaddr, length uint64) {
-	if ctxt.Out.isMmapped() {
-		out := ctxt.Out.View(seek)
+func writeParallel(wg *sync.WaitGroup, fn writeFn, ctxt *Link, out *OutBuf, seek, vaddr, length uint64) {
+	if out.isMmapped() {
+		out := out.View(seek)
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
 			fn(ctxt, out, int64(vaddr), int64(length))
 		}()
 	} else {
-		ctxt.Out.SeekSet(int64(seek))
-		fn(ctxt, ctxt.Out, int64(vaddr), int64(length))
+		out.SeekSet(int64(seek))
+		fn(ctxt, out, int64(vaddr), int64(length))
 	}
 }
 
@@ -2132,7 +2131,7 @@ func (state *dodataState) allocateDataSections(ctxt *Link) {
 	var segro *sym.Segment
 	if ctxt.IsELF && ctxt.LinkMode == LinkInternal {
 		segro = &Segrodata
-	} else if ctxt.HeadType == objabi.Hwindows {
+	} else if ctxt.HeadType == objabi.Hwindows || ctxt.IsWasm() && ctxt.Arch.PtrSize == 4 {
 		segro = &Segrodata
 	} else {
 		segro = &Segtext
@@ -2768,7 +2767,7 @@ func (ctxt *Link) textaddress() {
 	// not require trampoline generation.
 	big := false
 	for _, s := range ctxt.Textp {
-		sect, n, va = assignAddress(ctxt, sect, n, s, va, false, big)
+		sect, n, va = assignAddress(ctxt, sect, n, s, va, false, big, 0)
 		if va-start >= limit {
 			big = true
 			break
@@ -2785,6 +2784,15 @@ func (ctxt *Link) textaddress() {
 			}
 		}
 		va = start
+
+		// Split text sections start at the largest alignment of any
+		// text symbol; see assignAddress.
+		var maxAlign int32
+		if splitTextSections(ctxt) {
+			for _, s := range ctxt.Textp {
+				maxAlign = max(maxAlign, ldr.SymAlign(s))
+			}
+		}
 
 		ntramps := 0
 		var curPkg string
@@ -2804,7 +2812,7 @@ func (ctxt *Link) textaddress() {
 					}
 					// We do not pass big to assignAddress here, as this
 					// can result in side effects such as section splitting.
-					sect, n, vaTmp = assignAddress(ctxt, sect, n, curSym, vaTmp, false, false)
+					sect, n, vaTmp = assignAddress(ctxt, sect, n, curSym, vaTmp, false, false, 0)
 					vaTmp += maxSizeTrampolines(ctxt, ldr, curSym, false)
 				}
 			}
@@ -2815,7 +2823,7 @@ func (ctxt *Link) textaddress() {
 			}
 
 			// Assign actual address for current symbol.
-			sect, n, va = assignAddress(ctxt, sect, n, s, va, false, big)
+			sect, n, va = assignAddress(ctxt, sect, n, s, va, false, big, maxAlign)
 
 			// Resolve jumps, adding trampolines if they are needed.
 			trampoline(ctxt, s)
@@ -2827,7 +2835,7 @@ func (ctxt *Link) textaddress() {
 					// Already set in assignAddress
 					continue
 				}
-				sect, n, va = assignAddress(ctxt, sect, n, tramp, va, true, big)
+				sect, n, va = assignAddress(ctxt, sect, n, tramp, va, true, big, maxAlign)
 			}
 		}
 
@@ -2862,10 +2870,13 @@ func (ctxt *Link) textaddress() {
 		// that we have final addresses for the text symbols.
 		collectSEH(ctxt)
 	}
+	collectCgoUnwind(ctxt)
 }
 
 // assigns address for a text symbol, returns (possibly new) section, its number, and the address.
-func assignAddress(ctxt *Link, sect *sym.Section, n int, s loader.Sym, va uint64, isTramp, big bool) (*sym.Section, int, uint64) {
+// maxAlign is the largest alignment of any text symbol, used when a new
+// text section is split off.
+func assignAddress(ctxt *Link, sect *sym.Section, n int, s loader.Sym, va uint64, isTramp, big bool, maxAlign int32) (*sym.Section, int, uint64) {
 	ldr := ctxt.loader
 	if thearch.AssignAddress != nil {
 		return thearch.AssignAddress(ldr, sect, n, s, va, isTramp)
@@ -2907,18 +2918,19 @@ func assignAddress(ctxt *Link, sect *sym.Section, n int, s loader.Sym, va uint64
 		}
 
 		if va-sect.Vaddr+funcsize+maxSizeTrampolines(ctxt, ldr, s, isTramp) > textSizelimit {
-			sectAlign := int32(thearch.Funcalign)
+			// Align the next text section to the largest alignment of any
+			// function it may hold. (*Link).address later rounds the section
+			// start up to its final alignment, and symbol addresses assigned
+			// here would no longer match their section if that moved it. This
+			// happens with PCALIGN directives larger than Funcalign.
+			sectAlign := max(int32(thearch.Funcalign), maxAlign)
 			if ctxt.IsPPC64() {
-				// Align the next text section to the worst case function alignment likely
-				// to be encountered when processing function symbols. The start address
-				// is rounded against the final alignment of the text section later on in
-				// (*Link).address. This may happen due to usage of PCALIGN directives
-				// larger than Funcalign, or usage of ISA 3.1 prefixed instructions
-				// (see ISA 3.1 Book I 1.9).
+				// ISA 3.1 prefixed instructions can also raise the
+				// alignment (see ISA 3.1 Book I 1.9).
 				const ppc64maxFuncalign = 64
-				sectAlign = ppc64maxFuncalign
-				va = uint64(Rnd(int64(va), ppc64maxFuncalign))
+				sectAlign = max(sectAlign, ppc64maxFuncalign)
 			}
+			va = uint64(Rnd(int64(va), int64(sectAlign)))
 
 			// Set the length for the previous text section
 			sect.Length = va - sect.Vaddr
@@ -3019,16 +3031,25 @@ func (ctxt *Link) address() []*sym.Segment {
 		va = uint64(Rnd(int64(va), int64(s.Align)))
 		s.Vaddr = va
 		va += s.Length
-		if ctxt.IsWasm() && i == 0 {
-			// On Wasm, functions are not in the linear memory.
-			// Start the data address at wasmMinDataAddr.
+		if ctxt.IsWasm() && ctxt.Arch.PtrSize == 8 && i == 0 {
+			// On GOARCH=wasm, PCs have the high bit set, so reset the data address.
 			// (The second and later sections in Segtext are
 			// actually rodata. Probably we should put them in
 			// Segrodata.)
 			va = wasmMinDataAddr
 		}
 	}
+	// Record Segtext.Length while va still marks the end of text.
+	// On wasm32, text occupies a logical PC range at the top of the
+	// 32-bit address space by default. The reset below moves va to
+	// the start of the linear memory layout, beginning with Segrodata.
 	Segtext.Length = va - uint64(*FlagTextAddr)
+	if ctxt.IsWasm() && ctxt.Arch.PtrSize == 4 {
+		// wasm32 PCs are above linear memory. Keep data and the
+		// allocator below them, since user code can hold a PC in
+		// unsafe.Pointer. The Wasm memory section enforces the limit.
+		va = wasmMinDataAddr
+	}
 
 	if len(Segrodata.Sections) > 0 {
 		// align to page boundary so as not to mix
@@ -3213,6 +3234,9 @@ func (ctxt *Link) address() []*sym.Segment {
 		if sect := ldr.SymSect(s); sect != nil {
 			ldr.AddToSymValue(s, int64(sect.Vaddr))
 		}
+		for sub := ldr.SubSym(s); sub != 0; sub = ldr.SubSym(sub) {
+			ldr.AddToSymValue(sub, ldr.SymValue(s))
+		}
 	}
 
 	if ctxt.BuildMode == BuildModeShared {
@@ -3325,6 +3349,28 @@ func (ctxt *Link) address() []*sym.Segment {
 		}
 	}
 
+	if ctxt.IsDarwin() {
+		// Now that we have symbol addresses, write the Mach-O symbol table.
+		// This goes to the LINKEDIT segment, which is before the DWARF segment
+		// when split DWARF is used. See also asmbMacho in macho.go.
+		machosymtab(ctxt)
+		if *FlagSplitDWARF && ctxt.IsInternal() {
+			// Shift the DWARF segment's Vaddr to after the LINKEDIT segment.
+			symtabSz := ldr.SymSize(ldr.Lookup(".machosymtab", 0))
+			symstrSz := ldr.SymSize(ldr.Lookup(".machosymstr", 0))
+			off := Rnd(symtabSz+symstrSz, *FlagRound)
+			Segdwarf.Vaddr += uint64(off)
+			for _, s := range Segdwarf.Sections {
+				s.Vaddr += uint64(off)
+			}
+			for _, si := range dwarfp {
+				for _, s := range si.syms {
+					ldr.AddToSymValue(s, off)
+				}
+			}
+		}
+	}
+
 	return order
 }
 
@@ -3333,6 +3379,17 @@ func (ctxt *Link) address() []*sym.Segment {
 func (ctxt *Link) layout(order []*sym.Segment) uint64 {
 	var prev *sym.Segment
 	for _, seg := range order {
+		if seg == &Segdwarf && *FlagSplitDWARF && ctxt.IsInternal() {
+			// Segdwarf is written to a separate file, starting after the Mach-O header
+			// and the __LINKEDIT segment (symbol table).
+			ldr := ctxt.loader
+			symtabSz := ldr.SymSize(ldr.Lookup(".machosymtab", 0))
+			symstrSz := ldr.SymSize(ldr.Lookup(".machosymstr", 0))
+			off := Rnd(int64(HEADR), *FlagRound)
+			seg.Fileoff = uint64(Rnd(off+symtabSz+symstrSz, *FlagRound))
+			seg.Filelen = seg.Length
+			continue
+		}
 		if prev == nil {
 			seg.Fileoff = uint64(HEADR)
 		} else {

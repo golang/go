@@ -20,6 +20,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -1733,6 +1734,25 @@ func TestRootNonPermissionMode(t *testing.T) {
 	}
 }
 
+func TestRootOpenFileUnsupportedFlags(t *testing.T) {
+	dir := makefs(t, []string{
+		"file",
+	})
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	all := os.ExportRootUnsupportedOpenFlags
+	for all != 0 {
+		flags := all & -all // next flag bit in all
+		all ^= flags
+		if _, err := root.OpenFile("file", os.O_RDONLY|flags, 0); !errors.Is(err, syscall.EINVAL) {
+			t.Errorf("r.OpenFile(file, O_RDONLY|0x%x, 0) = %v, want EINVAL", flags, err)
+		}
+	}
+}
+
 func TestRootUseAfterClose(t *testing.T) {
 	r, err := os.OpenRoot(t.TempDir())
 	if err != nil {
@@ -1800,7 +1820,7 @@ func TestRootConcurrentClose(t *testing.T) {
 				first = false
 			}
 			f.Close()
-			if runtime.GOARCH == "wasm" {
+			if runtime.GOARCH == "wasm" || runtime.GOARCH == "wasm32" {
 				// TODO(go.dev/issue/71134) can lead to goroutine starvation.
 				runtime.Gosched()
 			}
@@ -2025,8 +2045,8 @@ func TestRootName(t *testing.T) {
 // TestRootNoLstat verifies that we do not use lstat (possibly escaping the root)
 // when reading directories in a Root.
 func TestRootNoLstat(t *testing.T) {
-	if runtime.GOARCH == "wasm" {
-		t.Skip("wasm lacks fstatat")
+	if runtime.GOOS == "js" {
+		t.Skip("js lacks fstatat")
 	}
 
 	dir := makefs(t, []string{
@@ -2193,7 +2213,7 @@ func runRootMultiTest2(t *testing.T, f func(*testing.T, *rootMultiTest) (string,
 		if desc.ref.template != "BASE" {
 			return false
 		}
-		if desc.kind == testFileSymlink && desc.target.ref.template != "BASE" {
+		if desc.kind.isLink() && desc.target.ref.template != "BASE" {
 			return false
 		}
 		return true
@@ -2390,7 +2410,7 @@ func newRootTest(t *testing.T, source, target testFileDesc, inRoot bool) *rootMu
 		if desc.kind == testFileUnused {
 			return "", nil
 		}
-		fi = desc.create(t, dir, name, name)
+		fi = desc.create(t, filepath.Join(dir, desc.ref.subdir), name, name)
 		path = desc.ref.path(dir, name)
 		if !inRoot && !filepath.IsAbs(path) {
 			path = dir + "/" + path
@@ -2406,16 +2426,20 @@ func newRootTest(t *testing.T, source, target testFileDesc, inRoot bool) *rootMu
 type testFileKind int
 
 const (
-	testFileUnused  = testFileKind(iota)
-	testFileAbsent  // file does not exist
-	testFileFile    // regular file
-	testFileDir     // directory
-	testFileSymlink // symlink
+	testFileUnused   = testFileKind(iota)
+	testFileAbsent   // file does not exist
+	testFileFile     // regular file
+	testFileDir      // directory
+	testFileSymlink  // symlink
+	testFileJunction // Windows directory junction
 	testFileMax
 
 	// testFileError represents a path which fails during resolution,
 	// such as "a/b" where "a" does not exist.
 	testFileError
+
+	// testFileLoop represents a symlink or junction pointing to itself.
+	testFileLoop
 )
 
 func (kind testFileKind) String() string {
@@ -2430,11 +2454,19 @@ func (kind testFileKind) String() string {
 		return "dir"
 	case testFileSymlink:
 		return "symlink"
+	case testFileJunction:
+		return "junction"
 	case testFileError:
 		return "error"
+	case testFileLoop:
+		return "loop"
 	default:
 		return fmt.Sprintf("testFileKind(%d)", kind)
 	}
+}
+
+func (kind testFileKind) isLink() bool {
+	return kind == testFileSymlink || kind == testFileJunction
 }
 
 // testFileRef is a kind of reference to a file.
@@ -2457,6 +2489,9 @@ type testFileRef struct {
 	// Absolute path templates start with /ROOT.
 	template string
 
+	// subdir is an optional subdirectory within ROOT where the file is created.
+	subdir string
+
 	// escapes indicates whether the path escapes the current directory.
 	escapes bool
 }
@@ -2475,6 +2510,25 @@ var testFileRefs = []testFileRef{
 // testFileLimitedRefs is a smaller set of references which do not exercise path escapes
 // (see allTestFileDescs).
 var testFileLimitedRefs = testFileRefs[0:2]
+
+// testFileSubdirRefs are references to a file created inside ROOT/DIR.
+var testFileSubdirRefs = []testFileRef{
+	{escapes: false, name: "db", template: "DIR/BASE", subdir: "DIR"},
+	{escapes: false, name: "dbs", template: "DIR/BASE/", subdir: "DIR"},
+}
+
+// testFileParentRefs are references to the file's parent directory.
+var testFileParentRefs = []testFileRef{
+	{escapes: false, name: "dot", template: "."},
+	{escapes: false, name: "dots", template: "./"},
+}
+
+// testFileGrandparentRefs are references to the parent of the file's parent directory.
+// Used with testFileSubdirRefs, where ".." refers to ROOT without escaping.
+var testFileGrandparentRefs = []testFileRef{
+	{escapes: false, name: "p", template: ".."},
+	{escapes: false, name: "ps", template: "../"},
+}
 
 // path creates a path using the template.
 //
@@ -2503,11 +2557,13 @@ func (ref testFileRef) hasSlashSuffix() bool {
 type testFileDesc struct {
 	kind   testFileKind
 	ref    testFileRef
-	target *testFileDesc // symlink target, nil when kind is not testFileSymlink
+	target *testFileDesc // symlink or junction target, nil when !kind.isLink()
 }
 
 var rootComprehensive = flag.Bool("root_comprehensive", false,
 	"run many more os.Root test variations (slow, uncertain value)")
+
+var createJunction func(t *testing.T, link, target string)
 
 // allTestFileDescs returns an iterator over all the testFileDescs we use in tests.
 func allTestFileDescs() iter.Seq[testFileDesc] {
@@ -2517,7 +2573,7 @@ func allTestFileDescs() iter.Seq[testFileDesc] {
 	// When the kind is symlink, the desc contains a reference type and file kind for
 	// the link target as well. We only exercise one level of symlink (although we
 	// could do more), so this means a testFileDesc effectively contains four axes of
-	// variation: ref, kind, symlink ref, symlink kind.
+	// variation: ref, kind, link ref, link kind.
 	//
 	// For example:
 	//
@@ -2531,9 +2587,10 @@ func allTestFileDescs() iter.Seq[testFileDesc] {
 	// but this is quite a few tests and gets quite slow. So by default we exclude
 	// some variations. We test:
 	//
-	//   - every reference to every kind, except symlink
-	//   - direct and direct/ references to a symlink to every reference to a file
-	//   - a direct reference to a symlink to a direct reference to every kind (except file)
+	//   - direct and direct/ references to a symlink or junction
+	//     to every reference to a file
+	//   - a direct reference to a symlink or junction
+	//     to a direct reference to every kind (except file)
 	//
 	// The full set of variations may be enabled with the -comprehensive_root_tests flag.
 
@@ -2541,7 +2598,7 @@ func allTestFileDescs() iter.Seq[testFileDesc] {
 		// Every type of reference to every type of file, except symlink.
 		for _, ref := range testFileRefs {
 			for kind := range testFileMax {
-				if kind == testFileUnused || kind == testFileSymlink {
+				if kind == testFileUnused || kind.isLink() {
 					continue
 				}
 				desc := testFileDesc{
@@ -2559,22 +2616,92 @@ func allTestFileDescs() iter.Seq[testFileDesc] {
 		if !*rootComprehensive {
 			refs = testFileLimitedRefs
 		}
-		for _, ref := range refs {
-			for linkKind := range testFileMax {
-				if linkKind == testFileUnused || linkKind == testFileSymlink {
-					continue
+		for _, kind := range []testFileKind{testFileSymlink, testFileJunction} {
+			if kind == testFileJunction && runtime.GOOS != "windows" {
+				continue
+			}
+			for _, ref := range refs {
+				for linkKind := range testFileMax {
+					if linkKind == testFileUnused || linkKind.isLink() {
+						continue
+					}
+
+					linkRefs := testFileRefs
+					if !*rootComprehensive && linkKind != testFileFile && linkKind != testFileDir {
+						linkRefs = testFileLimitedRefs
+					}
+					for _, linkRef := range linkRefs {
+						desc := testFileDesc{
+							kind: kind,
+							ref:  ref,
+							target: &testFileDesc{
+								kind: linkKind,
+								ref:  linkRef,
+							},
+						}
+						if !yield(desc) {
+							return
+						}
+					}
 				}
 
-				linkRefs := testFileRefs
-				if !*rootComprehensive && linkKind != testFileFile && linkKind != testFileDir {
-					linkRefs = testFileLimitedRefs
+				// Link pointing to itself (cycle).
+				loopRefs := testFileRefs
+				if !*rootComprehensive {
+					loopRefs = testFileLimitedRefs
 				}
-				for _, linkRef := range linkRefs {
+				for _, linkRef := range loopRefs {
 					desc := testFileDesc{
-						kind: testFileSymlink,
+						kind: kind,
 						ref:  ref,
 						target: &testFileDesc{
-							kind: linkKind,
+							kind: testFileLoop,
+							ref:  linkRef,
+						},
+					}
+					if !yield(desc) {
+						return
+					}
+				}
+
+				// Link pointing to its parent directory (".").
+				for _, linkRef := range testFileParentRefs {
+					desc := testFileDesc{
+						kind: kind,
+						ref:  ref,
+						target: &testFileDesc{
+							kind: testFileDir,
+							ref:  linkRef,
+						},
+					}
+					if !yield(desc) {
+						return
+					}
+				}
+			}
+
+			// Links inside a subdirectory (ROOT/DIR):
+			// pointing to self, to parent dir ("." -> ROOT/DIR), and to grandparent dir (".." -> ROOT).
+			for _, ref := range testFileSubdirRefs {
+				for _, linkRef := range testFileLimitedRefs {
+					desc := testFileDesc{
+						kind: kind,
+						ref:  ref,
+						target: &testFileDesc{
+							kind: testFileLoop,
+							ref:  linkRef,
+						},
+					}
+					if !yield(desc) {
+						return
+					}
+				}
+				for _, linkRef := range slices.Concat(testFileParentRefs, testFileGrandparentRefs) {
+					desc := testFileDesc{
+						kind: kind,
+						ref:  ref,
+						target: &testFileDesc{
+							kind: testFileDir,
 							ref:  linkRef,
 						},
 					}
@@ -2600,7 +2727,7 @@ func allTestFileDescs() iter.Seq[testFileDesc] {
 // So, open "file1/", where file1 is a symlink to "DIR/../file2", where file2 is a directory.
 func (desc testFileDesc) String() string {
 	s := desc.ref.name + strings.ToUpper(desc.kind.String()[:1])
-	if desc.kind == testFileSymlink {
+	if desc.kind.isLink() {
 		s += desc.target.String()
 	}
 	return s
@@ -2615,6 +2742,9 @@ func (desc testFileDesc) escapes() bool {
 	if desc.kind == testFileSymlink {
 		return desc.target.escapes()
 	}
+	if desc.kind == testFileJunction {
+		return true
+	}
 	return false
 }
 
@@ -2628,7 +2758,7 @@ func (desc testFileDesc) lescapes() bool {
 		// On Windows, a trailing slash does not cause symlink resolution.
 		return false
 	}
-	if desc.ref.hasSlashSuffix() && desc.kind == testFileSymlink {
+	if desc.ref.hasSlashSuffix() && desc.kind.isLink() {
 		return desc.target.escapes()
 	}
 	return false
@@ -2636,7 +2766,7 @@ func (desc testFileDesc) lescapes() bool {
 
 // finalKind reports the kind of the file after following all symlinks.
 func (desc testFileDesc) finalKind() testFileKind {
-	if desc.kind == testFileSymlink {
+	if desc.kind.isLink() {
 		return desc.target.finalKind()
 	}
 	return desc.kind
@@ -2645,11 +2775,11 @@ func (desc testFileDesc) finalKind() testFileKind {
 func (desc testFileDesc) lfinalKind() testFileKind {
 	switch runtime.GOOS {
 	case "windows":
-		if desc.ref.hasSlashSuffix() && desc.kind == testFileSymlink && desc.target.kind != testFileDir {
+		if desc.ref.hasSlashSuffix() && desc.kind.isLink() && desc.target.kind != testFileDir {
 			return testFileError
 		}
 	default:
-		if desc.ref.hasSlashSuffix() && desc.kind == testFileSymlink {
+		if desc.ref.hasSlashSuffix() && desc.kind.isLink() {
 			return desc.target.finalKind()
 		}
 	}
@@ -2676,6 +2806,11 @@ func (desc testFileDesc) isError() bool {
 				return true
 			}
 			return isError(*desc.target, hasSuffix)
+		case testFileJunction:
+			if desc.target.kind == testFileFile || (hasSuffix && desc.target.kind != testFileDir) {
+				return true
+			}
+			return isError(*desc.target, hasSuffix)
 		default:
 			return hasSuffix
 		}
@@ -2684,11 +2819,16 @@ func (desc testFileDesc) isError() bool {
 }
 
 func (desc testFileDesc) isSymlinkToDir() bool {
-	if desc.kind != testFileSymlink {
+	if !desc.kind.isLink() {
 		return false
 	}
 	if desc.ref.escapes {
 		return false
+	}
+	if desc.kind == testFileJunction {
+		// Windows junctions are always directory links, regardless of what the
+		// target of the junction might be.
+		return true
 	}
 	if desc.finalKind() == testFileDir {
 		return true
@@ -2704,7 +2844,7 @@ func (desc testFileDesc) anySlashSuffix() bool {
 	if len(name) > 0 && os.IsPathSeparator(name[len(name)-1]) {
 		return true
 	}
-	if desc.kind == testFileSymlink {
+	if desc.kind.isLink() {
 		return desc.target.anySlashSuffix()
 	}
 	return false
@@ -2740,25 +2880,51 @@ func (desc testFileDesc) create(t *testing.T, dir, base, token string) (fi os.Fi
 			t.Fatal(err)
 		}
 	case testFileDir:
-		// Directory. We create a subdir within the directory named "c_"+token.
-		// (The "c_" prefix is to distinguish this subdir from any files that may
-		// have the same name as the token.)
-		if err := os.Mkdir(path, 0o777); err != nil {
-			t.Fatal(err)
+		// Directory. When the reference is "." or "./", the directory is
+		// dir itself; when ".." or "../", its parent (both already exist).
+		switch desc.ref.template {
+		case ".", "./":
+			path = dir
+		case "..", "../":
+			path = filepath.Dir(dir)
+		default:
+			if err := os.Mkdir(path, 0o777); err != nil {
+				t.Fatal(err)
+			}
 		}
 	case testFileSymlink:
-		// Symlink. We create a symlink target named "s_"+base.
+		// Symlink. We create a symlink target named "s_"+base
+		// (or base itself for a symlink loop).
 		if runtime.GOOS == "plan9" {
 			t.Skip("symlinks not supported on " + runtime.GOOS)
 		}
-		linktarget := desc.target.ref.path(dir, "s_"+base)
+		targetBase := "s_" + base
+		if desc.target.kind == testFileLoop {
+			targetBase = base
+		}
+		linktarget := desc.target.ref.path(dir, targetBase)
 		if runtime.GOOS == "wasip1" && filepath.IsAbs(linktarget) {
 			t.Skip("absolute link targets not supported on " + runtime.GOOS)
 		}
-		fi = desc.target.create(t, dir, "s_"+base, token)
+		fi = desc.target.create(t, dir, targetBase, token)
 		if err := os.Symlink(linktarget, path); err != nil {
 			t.Fatal(err)
 		}
+	case testFileJunction:
+		// Directory junction. We create a target named "s_"+base
+		// (or base itself for a junction loop).
+		if runtime.GOOS != "windows" {
+			t.Skip("junctions not supported on " + runtime.GOOS)
+		}
+		targetBase := "s_" + base
+		if desc.target.kind == testFileLoop {
+			targetBase = base
+		}
+		linktarget := desc.target.ref.path(dir, targetBase)
+		fi = desc.target.create(t, dir, targetBase, token)
+		createJunction(t, path, linktarget)
+	case testFileLoop:
+		// Symlink/junction cycle: target is the link itself, nothing to create.
 	default:
 		t.Fatalf("can't create file of kind: %v", desc.kind)
 	}
@@ -2819,7 +2985,7 @@ func dirTreeContents(t *testing.T, dir string) (contents []string) {
 		switch d.Type() {
 		case fs.ModeDir:
 			ent += "/"
-		case fs.ModeSymlink:
+		case fs.ModeSymlink, fs.ModeIrregular:
 			target, err := root.Readlink(path)
 			if err != nil {
 				t.Fatal(err)
@@ -2886,11 +3052,16 @@ func TestRootMultiOpen(t *testing.T) {
 		got := test.describeFile(t, f)
 
 		switch {
+		case test.target.isError():
+			test.wantError(t, gotErr, errAny)
 		case test.root != nil && test.target.escapes():
 			// The operation escapes the root.
 			test.wantError(t, gotErr, os.ErrPathEscapes)
 		case test.target.finalKind() == testFileAbsent:
 			// The file does not exist ("absent").
+			test.wantError(t, gotErr, errAny)
+		case test.target.finalKind() == testFileLoop:
+			// The file links to itself.
 			test.wantError(t, gotErr, errAny)
 		case test.target.anySlashSuffix():
 			// The file name or a symlink target contain a trailing slash.
@@ -2963,7 +3134,7 @@ func TestRootMultiChmod(t *testing.T) {
 		switch {
 		case test.root != nil && escapes:
 			test.wantError(t, gotErr, os.ErrPathEscapes)
-		case targetKind == testFileAbsent:
+		case targetKind == testFileAbsent || targetKind == testFileLoop:
 			test.wantError(t, gotErr, errAny)
 		case test.target.anySlashSuffix():
 			// Don't expect anything, just be consistent with the OS.
@@ -3020,6 +3191,8 @@ func TestRootMultiCreate(t *testing.T) {
 		case test.root != nil && test.target.escapes():
 			// The operation escapes the root.
 			test.wantError(t, gotErr, os.ErrPathEscapes)
+		case test.target.finalKind() == testFileLoop:
+			test.wantError(t, gotErr, errAny)
 		default:
 		}
 
@@ -3053,7 +3226,7 @@ func TestRootMultiLink(t *testing.T) {
 			test.wantError(t, gotErr, os.ErrPathEscapes)
 		case test.source.lfinalKind() == testFileAbsent:
 			test.wantError(t, gotErr, errAny)
-		case test.source.kind == testFileSymlink:
+		case test.source.kind.isLink():
 			// os.Link(old, new) may or may not deference old when it is a symlink.
 			// POSIX says that link(2) should deference the source, but implementations
 			// are inconsistent.
@@ -3097,9 +3270,16 @@ func TestRootMultiLstat(t *testing.T) {
 		case test.target.kind == testFileAbsent:
 			// Target does not exist.
 			test.wantError(t, gotErr, errAny)
+		case finalKind == testFileLoop:
+			test.wantError(t, gotErr, errAny)
 		case finalKind == testFileSymlink:
 			test.wantError(t, gotErr, nil)
 			if got, want := gotStat.Mode().Type(), fs.ModeSymlink; got != want {
+				test.errorf(t, "got mode %v, want %v", got, want)
+			}
+		case finalKind == testFileJunction:
+			test.wantError(t, gotErr, nil)
+			if got, want := gotStat.Mode().Type(), fs.ModeIrregular; got != want {
 				test.errorf(t, "got mode %v, want %v", got, want)
 			}
 		case gotErr != nil:
@@ -3131,7 +3311,7 @@ func TestRootMultiMkdir(t *testing.T) {
 		case test.root != nil && test.target.ref.escapes:
 			// "mkdir ../target", or equivalent escaping path.
 			test.wantError(t, gotErr, os.ErrPathEscapes)
-		case test.target.slashSuffix() && test.target.kind == testFileSymlink:
+		case test.target.slashSuffix() && test.target.kind.isLink():
 			// "mkdir symlink/", inconsistent behavior across platforms
 			// as to whether this follows the symlink or not.
 			//
@@ -3196,7 +3376,7 @@ func testRootMultiMkdirAll(t *testing.T, test *rootMultiTest, targetPath string)
 		// "mkdir ../target", or equivalent escaping path.
 		test.wantError(t, gotErr, errAny)
 		return "", errSkipRootConsistencyCheck
-	case test.root != nil && test.target.kind == testFileSymlink && test.target.target.kind == testFileAbsent && targetPath != test.targetPath:
+	case test.root != nil && test.target.kind.isLink() && test.target.target.kind == testFileAbsent && targetPath != test.targetPath:
 		// A minor inconsistency between Root.MkdirAll and os.MkdirAll:
 		// When an intermediate component of the tree being constructed is a
 		// dangling symlink, Root.MkdirAll will follow the symlink and create
@@ -3230,7 +3410,7 @@ func TestRootMultiRename(t *testing.T) {
 		gotErr := rename(test.sourcePath, test.targetPath)
 
 		if runtime.GOOS == "windows" &&
-			(test.source.finalKind() != test.target.finalKind() || test.source.kind == testFileSymlink || test.target.kind == testFileSymlink) {
+			(test.source.finalKind() != test.target.finalKind() || test.source.kind.isLink() || test.target.kind.isLink()) {
 			// os.Rename on Windows is implemented using MoveFileEx,
 			// while Root.Rename is implemented using NtSetInformationFileEx
 			// with an explicit request for POSIX semantics.
@@ -3295,9 +3475,11 @@ func TestRootMultiReadFile(t *testing.T) {
 		}
 
 		switch {
+		case test.target.isError():
+			test.wantError(t, gotErr, errAny)
 		case test.root != nil && test.target.escapes():
 			test.wantError(t, gotErr, os.ErrPathEscapes)
-		case test.target.finalKind() == testFileAbsent:
+		case test.target.finalKind() == testFileAbsent || test.target.finalKind() == testFileLoop:
 			test.wantError(t, gotErr, errAny)
 		case runtime.GOOS == "plan9":
 			// Plan9 lets you read from directories.
@@ -3339,7 +3521,7 @@ func TestRootMultiStat(t *testing.T) {
 			test.wantError(t, gotErr, errAny)
 		case test.root != nil && test.target.escapes():
 			test.wantError(t, gotErr, os.ErrPathEscapes)
-		case test.target.finalKind() == testFileAbsent:
+		case test.target.finalKind() == testFileAbsent || test.target.finalKind() == testFileLoop:
 			test.wantError(t, gotErr, errAny)
 		case test.target.anySlashSuffix():
 		default:
@@ -3426,7 +3608,7 @@ func TestRootMultiChtimes(t *testing.T) {
 			test.wantError(t, gotErr, errAny)
 		case test.root != nil && test.target.escapes():
 			test.wantError(t, gotErr, os.ErrPathEscapes)
-		case test.target.finalKind() == testFileAbsent:
+		case test.target.finalKind() == testFileAbsent || test.target.finalKind() == testFileLoop:
 			test.wantError(t, gotErr, errAny)
 		case test.target.anySlashSuffix():
 		default:
@@ -3453,7 +3635,7 @@ func TestRootMultiReadlink(t *testing.T) {
 		switch {
 		case test.root != nil && test.target.lescapes():
 			test.wantError(t, gotErr, os.ErrPathEscapes)
-		case test.target.kind != testFileSymlink:
+		case !test.target.kind.isLink():
 			test.wantError(t, gotErr, errAny)
 		case test.target.anySlashSuffix():
 		default:
@@ -3480,7 +3662,7 @@ func TestRootMultiWriteFile(t *testing.T) {
 			test.wantError(t, gotErr, errAny)
 		case test.root != nil && test.target.escapes():
 			test.wantError(t, gotErr, os.ErrPathEscapes)
-		case test.target.finalKind() == testFileDir:
+		case test.target.finalKind() == testFileDir || test.target.finalKind() == testFileLoop:
 			test.wantError(t, gotErr, errAny)
 		case test.target.anySlashSuffix():
 		default:
@@ -3506,15 +3688,92 @@ func TestRootMultiOpenFile(t *testing.T) {
 		got := test.describeFile(t, f)
 
 		switch {
+		case test.target.isError():
+			test.wantError(t, gotErr, errAny)
 		case test.root != nil && test.target.escapes():
 			test.wantError(t, gotErr, os.ErrPathEscapes)
-		case test.target.finalKind() == testFileAbsent:
+		case test.target.finalKind() == testFileAbsent || test.target.finalKind() == testFileLoop:
 			test.wantError(t, gotErr, errAny)
 		case test.target.anySlashSuffix():
 		default:
 			test.wantError(t, gotErr, nil)
 			if want := "target"; got != want {
 				t.Fatalf("opened file %q, want %q", got, want)
+			}
+		}
+
+		return got, gotErr
+	})
+}
+
+var openNoFollowFlag int
+
+func TestRootMultiOpenFileNoFollow(t *testing.T) {
+	if openNoFollowFlag == 0 {
+		t.Skip("no O_NOFOLLOW equivalent on " + runtime.GOOS)
+	}
+	runRootMultiTest(t, func(t *testing.T, test *rootMultiTest) (string, error) {
+		var openFile = os.OpenFile
+		if test.root != nil {
+			openFile = test.root.OpenFile
+		}
+
+		test.setOp("OpenFile(%q, O_RDONLY|O_NOFOLLOW, 0)", test.targetPath)
+		f, gotErr := openFile(test.targetPath, os.O_RDONLY|openNoFollowFlag, 0)
+		if gotErr == nil {
+			defer f.Close()
+		}
+
+		var (
+			got     string
+			gotMode fs.FileMode
+			gotFile string
+		)
+		if f != nil {
+			fi, err := f.Stat()
+			if err != nil {
+				t.Fatal(err)
+			}
+			gotMode = fi.Mode().Type()
+			gotFile = test.describeFile(t, f)
+			got = gotMode.String() + " " + gotFile
+		}
+
+		escapes := test.target.lescapes()
+		finalKind := test.target.lfinalKind()
+		if runtime.GOOS == "windows" && test.target.ref.hasSlashSuffix() && test.target.kind == testFileJunction {
+			// A Windows junction always has FILE_ATTRIBUTE_DIRECTORY,
+			// so opening it with a trailing slash and FILE_FLAG_OPEN_REPARSE_POINT
+			// succeeds and opens the junction itself.
+			finalKind = testFileJunction
+		}
+
+		switch {
+		case test.root != nil && escapes:
+			test.wantError(t, gotErr, os.ErrPathEscapes)
+		case finalKind == testFileSymlink:
+			if runtime.GOOS == "windows" {
+				test.wantError(t, gotErr, nil)
+				if got, want := gotMode, fs.ModeSymlink; got != want {
+					test.errorf(t, "opened file type %v, want %v", got, want)
+				}
+			} else {
+				test.wantError(t, gotErr, errAny)
+			}
+		case finalKind == testFileJunction:
+			test.wantError(t, gotErr, nil)
+			if got, want := gotMode, fs.ModeIrregular; got != want {
+				test.errorf(t, "opened file type %v, want %v", got, want)
+			}
+		case test.target.isError():
+			test.wantError(t, gotErr, errAny)
+		case finalKind == testFileAbsent || finalKind == testFileLoop:
+			test.wantError(t, gotErr, errAny)
+		case test.target.anySlashSuffix():
+		default:
+			test.wantError(t, gotErr, nil)
+			if got, want := gotFile, "target"; got != want {
+				test.errorf(t, "opened file %q, want %q", got, want)
 			}
 		}
 

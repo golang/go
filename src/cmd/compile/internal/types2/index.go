@@ -175,7 +175,7 @@ func (check *Checker) indexExpr(x *operand, e *syntax.IndexExpr) (isFuncInst boo
 				return false
 			}
 			// track the minimal length for arrays, if any
-			if l >= 0 && l < length {
+			if l >= 0 && (length < 0 || l < length) {
 				length = l
 			}
 			return true
@@ -277,6 +277,7 @@ func (check *Checker) sliceExpr(x *operand, e *syntax.SliceExpr) {
 	// However, if x.typ is a pointer to an array type, slicing implicitly dereferences the value, meaning
 	// its base type must also be complete.
 	if p, ok := x.typ().Underlying().(*Pointer); ok && !check.isComplete(p.base) {
+		check.use(e.Index[:]...)
 		x.invalidate()
 		return
 	}
@@ -286,6 +287,7 @@ func (check *Checker) sliceExpr(x *operand, e *syntax.SliceExpr) {
 	switch u := cu.(type) {
 	case nil:
 		// error reported above
+		check.use(e.Index[:]...)
 		x.invalidate()
 		return
 
@@ -297,6 +299,7 @@ func (check *Checker) sliceExpr(x *operand, e *syntax.SliceExpr) {
 					at = e // e.Index[2] should be present but be careful
 				}
 				check.error(at, InvalidSliceExpr, invalidOp+"3-index slice of string")
+				check.use(e.Index[:]...)
 				x.invalidate()
 				return
 			}
@@ -306,7 +309,7 @@ func (check *Checker) sliceExpr(x *operand, e *syntax.SliceExpr) {
 			}
 			// spec: "For untyped string operands the result
 			// is a non-constant value of type string."
-			if isUntyped(x.typ()) {
+			if x.isUntyped() {
 				x.typ_ = Typ[String]
 			}
 		}
@@ -316,6 +319,7 @@ func (check *Checker) sliceExpr(x *operand, e *syntax.SliceExpr) {
 		length = u.len
 		if x.mode() != variable {
 			check.errorf(x, NonSliceableOperand, "cannot slice unaddressable value %s", x)
+			check.use(e.Index[:]...)
 			x.invalidate()
 			return
 		}
@@ -335,6 +339,7 @@ func (check *Checker) sliceExpr(x *operand, e *syntax.SliceExpr) {
 
 	if !valid {
 		check.errorf(x, NonSliceableOperand, "cannot slice %s", x)
+		check.use(e.Index[:]...)
 		x.invalidate()
 		return
 	}
@@ -344,6 +349,7 @@ func (check *Checker) sliceExpr(x *operand, e *syntax.SliceExpr) {
 	// spec: "Only the first index may be omitted; it defaults to 0."
 	if e.Full && (e.Index[1] == nil || e.Index[2] == nil) {
 		check.error(e, InvalidSyntaxTree, "2nd and 3rd index required in 3-index slice")
+		check.use(e.Index[:]...)
 		x.invalidate()
 		return
 	}
@@ -408,6 +414,7 @@ func (check *Checker) singleIndex(e *syntax.IndexExpr) syntax.Expr {
 		}
 		// len(l.ElemList) > 1
 		check.error(l.ElemList[1], InvalidIndex, invalidOp+"more than one index")
+		check.use(l.ElemList[1:]...)
 		index = l.ElemList[0] // continue with first index
 	}
 	return index
@@ -415,8 +422,8 @@ func (check *Checker) singleIndex(e *syntax.IndexExpr) syntax.Expr {
 
 // index checks an index expression for validity.
 // If max >= 0, it is the upper bound for index.
-// If the result typ is != Typ[Invalid], index is valid and typ is its (possibly named) integer type.
-// If the result val >= 0, index is valid and val is its constant int value.
+// If result typ != Typ[Invalid], index is valid and typ is its (possibly named) integer type.
+// If the index is valid and result val >= 0, the index is a constant and val is its value.
 func (check *Checker) index(index syntax.Expr, max int64) (typ Type, val int64) {
 	typ = Typ[Invalid]
 	val = -1

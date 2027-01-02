@@ -4,7 +4,7 @@
 
 //go:build ignore
 
-#ifdef WIN32
+#ifdef _WIN32
 // A Windows DLL is unable to call an arbitrary function in
 // the main executable. Work around that by making the main
 // executable pass the callback function pointer to us.

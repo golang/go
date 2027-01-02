@@ -26,7 +26,11 @@ var versionErrorRx = regexp.MustCompile(`requires go[0-9]+\.[0-9]+ or later`)
 // checkFiles configures and runs the types2 checker on the given
 // parsed source files and then returns the result.
 // The map result value indicates which closures are generated from the bodies of range function loops.
-func checkFiles(m posMap, noders []*noder) (*types2.Package, *types2.Info, map[*syntax.FuncLit]bool) {
+// The slice result value lists the package-level declarations that the
+// midway rewrite kept only for type checking and export data, and the
+// final map identifies FuncDecls rewritten into SIMD dispatchers
+// (see [midway.RewriteWrapper]).
+func checkFiles(m posMap, noders []*noder) (*types2.Package, *types2.Info, map[*syntax.FuncLit]bool, []string, map[*syntax.FuncDecl]bool) {
 	if base.SyntaxErrors() != 0 {
 		base.ErrorExit()
 	}
@@ -48,6 +52,9 @@ func checkFiles(m posMap, noders []*noder) (*types2.Package, *types2.Info, map[*
 	}
 
 	didMidway := false
+	var midwayOriginals []string
+	var midwayDispatchers map[*syntax.FuncDecl]bool
+	var initOrderPlan *midway.InitOrderPlan
 
 recheck:
 	// typechecking
@@ -154,21 +161,24 @@ recheck:
 	{
 		for _, file := range files {
 			syntax.Inspect(file, func(n syntax.Node) bool {
-				if n, ok := n.(*syntax.TypeDecl); ok {
-					switch n := n.Type.(type) {
-					case *syntax.MapType:
-						typ := n.GetTypeInfo().Type.Underlying().(*types2.Map)
-						if isNotInHeap(typ.Key()) {
-							base.ErrorfAt(m.makeXPos(n.Pos()), 0, "incomplete (or unallocatable) map key not allowed")
-						}
-						if isNotInHeap(typ.Elem()) {
-							base.ErrorfAt(m.makeXPos(n.Pos()), 0, "incomplete (or unallocatable) map value not allowed")
-						}
-					case *syntax.ChanType:
-						typ := n.GetTypeInfo().Type.Underlying().(*types2.Chan)
-						if isNotInHeap(typ.Elem()) {
-							base.ErrorfAt(m.makeXPos(n.Pos()), 0, "chan of incomplete (or unallocatable) type not allowed")
-						}
+				switch n := n.(type) {
+				case *syntax.MapType:
+					// Maps store their keys and values on the heap. They even
+					// store large keys and elements as indirect pointers to
+					// heap copies, which would not be traced by the GC and
+					// would be freed prematurely.
+					typ := n.GetTypeInfo().Type.Underlying().(*types2.Map)
+					if isNotInHeap(typ.Key()) {
+						base.ErrorfAt(m.makeXPos(n.Pos()), 0, "incomplete (or unallocatable) map key not allowed")
+					}
+					if isNotInHeap(typ.Elem()) {
+						base.ErrorfAt(m.makeXPos(n.Pos()), 0, "incomplete (or unallocatable) map value not allowed")
+					}
+				case *syntax.ChanType:
+					// Channels store their elements on the heap.
+					typ := n.GetTypeInfo().Type.Underlying().(*types2.Chan)
+					if isNotInHeap(typ.Elem()) {
+						base.ErrorfAt(m.makeXPos(n.Pos()), 0, "chan of incomplete (or unallocatable) type not allowed")
 					}
 				}
 				return true
@@ -181,10 +191,18 @@ recheck:
 		dumpSyntax(pkg, info, files, "checked")
 	}
 
-	if buildcfg.Experiment.SIMD && !didMidway {
+	// The midway rewrite only affects code that depends on package simd,
+	// which is only possible if this is package simd or simd is reachable
+	// from the imports. The importer adds every package in the transitive
+	// import graph to importer.packages (export data lists each package's
+	// imports), so this is a cheap way to skip midway for most packages.
+	simdReachable := pkg.Path() == midway.SimdPkg || importer.packages[midway.SimdPkg] != nil
+	if buildcfg.Experiment.SIMDStable && !didMidway && simdReachable {
 		didMidway = true
 		// Perform midway transformation on AST directly
-		if midway.RewriteWrapper(pkg, info, files) {
+		var plan *midway.InitOrderPlan
+		if midwayOriginals, midwayDispatchers, plan = midway.RewriteWrapper(pkg, info, files); plan != nil {
+			initOrderPlan = plan
 			// midway made changes; type checking must be repeated.
 			if len(base.Debug.AstDump) > 0 {
 				// TODO how should this interact with -W and textual dumps
@@ -198,6 +216,13 @@ recheck:
 			typecheck.Target.Imports = nil
 			goto recheck
 		}
+	}
+	if initOrderPlan != nil {
+		// Midway's rewrite may have split initializers into several new ones.
+		// Those can wind up in the wrong place in the recomputed init order.
+		// Use the pre-midway init order to put the split initializers where
+		// the original initializers were.
+		initOrderPlan.Apply(info)
 	}
 
 	if len(base.Debug.AstDump) > 0 {
@@ -217,7 +242,7 @@ recheck:
 		dumpSyntax(pkg, info, files, "rangefunc")
 	}
 
-	return pkg, info, rangeInfo
+	return pkg, info, rangeInfo, midwayOriginals, midwayDispatchers
 }
 
 func dumpSyntax(pkg *types2.Package, info *types2.Info, files []*syntax.File, phase string) {

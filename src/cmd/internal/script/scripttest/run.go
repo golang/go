@@ -139,6 +139,9 @@ func NewEngine(t *testing.T, repls []ToolReplacement) (*script.Engine, []string)
 	// GOOS and GOARCH are expected to be set by the toolchain script conditions.
 	env = setenv(env, "GOOS", runtime.GOOS)
 	env = setenv(env, "GOARCH", runtime.GOARCH)
+	// Cap per-subprocess GOMAXPROCS so concurrent script subtests do not
+	// oversubscribe high-core-count machines.
+	env = setenv(env, "GOMAXPROCS", fmt.Sprint(min(runtime.GOMAXPROCS(0), 4)))
 	for _, repl := range repls {
 		// consistency check
 		chunks := strings.Split(repl.EnvVar, "=")
@@ -207,7 +210,8 @@ func ScriptTestContext(t *testing.T, ctx context.Context) context.Context {
 	timeout := time.Until(deadline)
 	timeout -= 2 * gracePeriod
 
-	ctx, cancel := context.WithTimeout(ctx, timeout)
+	cause := fmt.Errorf("%s timeout %v: %w", t.Name(), timeout.Round(time.Second), context.DeadlineExceeded)
+	ctx, cancel := context.WithTimeoutCause(ctx, timeout, cause)
 	t.Cleanup(cancel)
 	return ctx
 }

@@ -61,6 +61,10 @@ func (d *decoder) processSOS(n int) error {
 	if d.nComp == 0 {
 		return FormatError("missing SOF marker")
 	}
+	d.nScans++
+	if d.nScans > maxScans {
+		return UnsupportedError("too many scans")
+	}
 	if n < 6 || 4+2*d.nComp < n || n%2 != 0 {
 		return FormatError("SOS has wrong length")
 	}
@@ -146,8 +150,34 @@ func (d *decoder) processSOS(n int) error {
 		if zigStart != 0 && nComp != 1 {
 			return FormatError("progressive AC coefficients for more than one component")
 		}
-		if ah != 0 && ah != al+1 {
+		// Table B.3 limits Ah and Al to 0-13.
+		if ah > 13 || al > 13 || (ah != 0 && ah != al+1) {
 			return FormatError("bad successive approximation values")
+		}
+	}
+
+	// Validate and record which coefficient bit positions are being decoded.
+	// For progressive JPEGs, ITU-T T.81 Annex G requires each coefficient to
+	// be sent first with ah == 0, then refined strictly one bit at a time
+	// (ah == prevAl, al == ah-1).
+	//
+	// For sequential JPEGs (zigStart == 0, zigEnd == 63, ah == 0, al == 0),
+	// each component may be scanned only once.
+	for i := range nComp {
+		compIndex := scan[i].compIndex
+		var want uint8
+		if ah != 0 {
+			want = uint8(ah + 1)
+		}
+		next := uint8(al + 1)
+		for zig := zigStart; zig <= zigEnd; zig++ {
+			if d.coefBits[compIndex][zig] != want {
+				if d.progressive {
+					return FormatError("inconsistent progressive scan")
+				}
+				return FormatError("duplicate component scan")
+			}
+			d.coefBits[compIndex][zig] = next
 		}
 	}
 
@@ -170,6 +200,7 @@ func (d *decoder) processSOS(n int) error {
 	}
 
 	d.bits = bits{}
+	d.eobRun = 0
 	mcu, expectedRST := 0, uint8(rst0Marker)
 	var (
 		// b is the decoded coefficients, in natural (not zig-zag) order.
@@ -226,14 +257,16 @@ func (d *decoder) processSOS(n int) error {
 					}
 
 					// Load the previous partially decoded coefficients, if applicable.
+					var bp *block
 					if d.progressive {
-						b = d.progCoeffs[compIndex][by*mxx*hi+bx]
+						bp = &d.progCoeffs[compIndex][by*mxx*hi+bx]
 					} else {
 						b = block{}
+						bp = &b
 					}
 
 					if ah != 0 {
-						if err := d.refine(&b, &d.huff[acTable][scan[i].ta], zigStart, zigEnd, 1<<al); err != nil {
+						if err := d.refine(bp, &d.huff[acTable][scan[i].ta], zigStart, zigEnd, 1<<al); err != nil {
 							return err
 						}
 					} else {
@@ -253,7 +286,7 @@ func (d *decoder) processSOS(n int) error {
 								return err
 							}
 							dc[compIndex] += dcDelta
-							b[0] = dc[compIndex] << al
+							bp[0] = dc[compIndex] << al
 						}
 
 						if zig <= zigEnd && d.eobRun > 0 {
@@ -277,7 +310,7 @@ func (d *decoder) processSOS(n int) error {
 									if err != nil {
 										return err
 									}
-									b[unzig[zig]] = ac << al
+									bp[unzig[zig]] = ac << al
 								} else {
 									if val0 != 0x0f {
 										d.eobRun = uint16(1 << val0)
@@ -298,8 +331,6 @@ func (d *decoder) processSOS(n int) error {
 					}
 
 					if d.progressive {
-						// Save the coefficients.
-						d.progCoeffs[compIndex][by*mxx*hi+bx] = b
 						// At this point, we could call reconstructBlock to dequantize and perform the
 						// inverse DCT, to save early stages of a progressive image to the *image.YCbCr
 						// buffers (the whole point of progressive encoding), but in Go, the jpeg.Decode
@@ -309,7 +340,7 @@ func (d *decoder) processSOS(n int) error {
 						// SOS markers are processed.
 						continue
 					}
-					if err := d.reconstructBlock(&b, bx, by, int(compIndex)); err != nil {
+					if err := d.reconstructBlock(bp, bx, by, int(compIndex)); err != nil {
 						return err
 					}
 				} // for j
