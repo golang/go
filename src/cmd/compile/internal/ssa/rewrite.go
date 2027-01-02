@@ -149,6 +149,10 @@ func DivisionNeedsFixUp(v *Value) bool {
 // ZeroUpper32Bits checks if value zeroes out upper 32-bit of 64-bit register.
 // depth limits recursion depth. In AMD64.rules 3 is used as limit,
 // because it catches same amount of cases as 4.
+//
+// If you do optimizations depending on this function returning true,
+// make sure that you call WidenType on x to ensure that a spill/restore
+// will not invalidate the results of this call.
 func ZeroUpper32Bits(x *Value) bool { return zeroUpperBits(x, 32, 3) }
 
 // zeroUpperBits reports whether the 64-bit register holding x provably has
@@ -156,15 +160,11 @@ func ZeroUpper32Bits(x *Value) bool { return zeroUpperBits(x, 32, 3) }
 //
 // Which ops guarantee this is declared per op in the _gen op definitions
 // (the zeroUpperBits attribute); only the value-dependent cases live here.
+//
+// If you do optimizations depending on this function returning true,
+// make sure that you call WidenType on x to ensure that a spill/restore
+// will not invalidate the results of this call.
 func zeroUpperBits(x *Value, bits int64, depth int) bool {
-	if x.Type.IsSigned() && 8*x.Type.Size() <= 64-bits {
-		// A spill/restore sign-extends from the type's width (issue 68227).
-		// A signed type no wider than the claimed value width may have its
-		// sign bit set, so a restore can write ones into the upper bits.
-		// Wider signed types are safe: their value is below the type's
-		// sign bit, so a restore zero-extends.
-		return false
-	}
 	if int64(ssaop.OpcodeTable[x.Op].ZeroUpperBits) >= bits {
 		return true
 	}
@@ -177,7 +177,8 @@ func zeroUpperBits(x *Value, bits int64, depth int) bool {
 	case ssaop.OpArg: // note: but not ArgIntReg
 		// amd64 always loads args from the stack unsigned.
 		// most other architectures load them sign/zero extended based on the type.
-		return 8*x.Type.Size() == 64-bits && x.Block.Func.Config.Arch == "amd64"
+		// TODO: reenable? But see CL 833045, it might not be easy.
+		//return 8*x.Type.Size() == 64-bits && x.Block.Func.Config.Arch == "amd64"
 	case ssaop.OpSelect0, ssaop.OpSelect1:
 		// A Select names one register result of a tuple-producing op, so
 		// the question is what that op's write does. The op's attribute
@@ -201,11 +202,120 @@ func zeroUpperBits(x *Value, bits int64, depth int) bool {
 	return false
 }
 
+// ZeroUpperVec reports whether the vector register holding x provably has
+// all of its bits above x's width zero, so viewing it at a wider width
+// zero-extends x.
+//
+// Which ops guarantee this is declared per op in the _gen op definitions (the
+// zeroUpperVec attribute). This holds through spills, restores, and register
+// moves only because those use VEX encodings for SIMD values (see
+// amd64.avxMove).
+func ZeroUpperVec(x *Value) bool { return zeroUpperVec(x, 3) }
+
+func zeroUpperVec(x *Value, depth int) bool {
+	if ssaop.OpcodeTable[x.Op].ZeroUpperVec {
+		return true
+	}
+	switch x.Op {
+	case ssaop.OpPhi:
+		// As in zeroUpperBits, limit the recursion depth rather than
+		// tracking visited values.
+		if depth <= 0 {
+			return false
+		}
+		for _, a := range x.Args {
+			if !zeroUpperVec(a, depth-1) {
+				return false
+			}
+		}
+		return true
+	}
+	return false
+}
+
 // ZeroUpper48Bits is similar to ZeroUpper32Bits, but for upper 48 bits.
+//
+// If you do optimizations depending on this function returning true,
+// make sure that you call WidenType on x to ensure that a spill/restore
+// will not invalidate the results of this call.
 func ZeroUpper48Bits(x *Value) bool { return zeroUpperBits(x, 48, 3) }
 
 // ZeroUpper56Bits is similar to ZeroUpper32Bits, but for upper 56 bits.
+//
+// If you do optimizations depending on this function returning true,
+// make sure that you call WidenType on x to ensure that a spill/restore
+// will not invalidate the results of this call.
 func ZeroUpper56Bits(x *Value) bool { return zeroUpperBits(x, 56, 3) }
+
+// WidenType ensures v has width at least as wide as t.
+// Modifies the type of v if necessary.
+// Returns true if widening was successful.
+// This only typically works for integer and boolean types.
+func WidenType(v *Value, t *types.Type) bool {
+	if v.Type.Size() >= t.Size() {
+		// Quick exit if there is nothing to do.
+		return true
+	}
+	if !canWiden(v, nil) {
+		return false
+	}
+
+	// Promoting the type of v means we track of more low-order
+	// bytes of v. A widened type ensures that we spill+restore
+	// those extra bytes.
+	widen(v, t)
+
+	// Note: lots of issues relate to correctly removing sign/zero extensions.
+	// See 68227, 21963
+	return true
+}
+
+// canWiden reports whether it is possible to widen the type of v.
+func canWiden(v *Value, visited map[ID]bool) bool {
+	if !v.Type.IsInteger() && !v.Type.IsBoolean() {
+		return false
+	}
+	if v.Op == ssaop.OpArg {
+		// OpArg uses v.Type to decide how big the argument is,
+		// so we can't change its type.
+		return false
+	}
+	if v.Op == ssaop.OpPhi {
+		// Explore beyond a given Phi only once, to prevent infinite recursion.
+		if visited[v.ID] {
+			return true
+		}
+		if visited == nil {
+			visited = map[ID]bool{}
+		}
+		visited[v.ID] = true
+		for _, a := range v.Args {
+			if !canWiden(a, visited) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// widen makes v have a wider type.
+// canWiden must have already returned true.
+func widen(v *Value, t *types.Type) {
+	if v.Type.Size() >= t.Size() { // for Phi recursive cases
+		return
+	}
+	v.Type = t
+	switch v.Op {
+	case ssaop.OpPhi:
+		for _, a := range v.Args {
+			widen(a, t)
+		}
+	case ssaop.OpSelect0:
+		v.Args[0].Type = types.NewTuple(t, v.Args[0].Type.FieldType(1))
+	case ssaop.OpSelect1:
+		v.Args[0].Type = types.NewTuple(v.Args[0].Type.FieldType(0), t)
+	}
+}
 
 // IsSamePtr reports whether p1 and p2 point to the same address.
 func IsSamePtr(p1, p2 *Value) bool {
@@ -363,7 +473,7 @@ func isInlinableMemmove(dst, src *Value, sz int64, c *Config) bool {
 		return sz <= 8
 	case "s390x", "ppc64", "ppc64le":
 		return sz <= 8 || Disjoint1(dst, sz, src, sz)
-	case "arm", "mips", "mips64", "mipsle", "mips64le":
+	case "arm", "mips", "mips64", "mipsle", "mips64le", "riscv64":
 		return sz <= 4
 	}
 	return false
@@ -458,20 +568,23 @@ func (fc FlagConstant) Uge() bool {
 	return fc.C()
 }
 
+// The noov conditions compare the result of an operation with 0,
+// ignoring V, as the MI, PL and EQ conditions that implement them do.
+
 func (fc FlagConstant) LtNoov() bool {
-	return fc.Lt() && !fc.V()
+	return fc.N()
 }
 
 func (fc FlagConstant) LeNoov() bool {
-	return fc.Le() && !fc.V()
+	return fc.Z() || fc.LtNoov()
 }
 
 func (fc FlagConstant) GtNoov() bool {
-	return fc.Gt() && !fc.V()
+	return !fc.Z() && fc.GeNoov()
 }
 
 func (fc FlagConstant) GeNoov() bool {
-	return fc.Ge() && !fc.V()
+	return !fc.N()
 }
 
 func (fc FlagConstant) String() string {
@@ -587,6 +700,10 @@ func AuxIntToInt8(i int64) int8 {
 
 func AuxIntToOp(cc int64) ssaop.Op {
 	return ssaop.Op(cc)
+}
+
+func AuxIntToUint32(i int64) uint32 {
+	return uint32(i)
 }
 
 func AuxIntToUint64(i int64) uint64 {
@@ -985,6 +1102,11 @@ func Int8ToAuxInt(i int8) int64 {
 // Is12Bit reports whether n can be represented as a signed 12 bit integer.
 func Is12Bit(n int64) bool {
 	return -(1<<11) <= n && n < (1<<11)
+}
+
+// IsU12Bit reports whether n can be represented as an unsigned 12 bit integer.
+func IsU12Bit(n int64) bool {
+	return 0 <= n && n < (1<<12)
 }
 
 // Is16Bit reports whether n can be represented as a signed 16 bit integer.
@@ -1453,6 +1575,10 @@ func TypeToAux(t *types.Type) Aux {
 	return t
 }
 
+func Uint32ToAuxInt(i uint32) int64 {
+	return int64(int32(i))
+}
+
 func Uint64ToAuxInt(i uint64) int64 {
 	return int64(i)
 }
@@ -1498,4 +1624,87 @@ func IsConstZero(v *Value) bool {
 		return IsConstZero(v.Args[0])
 	}
 	return false
+}
+
+// getContiguousOnesBounds returns the bit positions (msb, lsb) of the contiguous
+// ones in n within its bit width, using standard hardware bit numbering (LSB = 0,
+// MSB = bitWidth - 1). Returns (-1, -1) if the ones are not contiguous.
+func getContiguousOnesBounds[T uint16 | uint32 | uint64](n T) (msb, lsb int) {
+	if n == 0 || n == ^T(0) {
+		return -1, -1
+	}
+
+	v := uint64(n)
+	msb = 63 - bits.LeadingZeros64(v)
+	lsb = bits.TrailingZeros64(v)
+	if (msb - lsb + 1) != bits.OnesCount64(v) {
+		return -1, -1
+	}
+
+	return msb, lsb
+}
+
+// getContiguousZerosBounds returns the bit positions (msb, lsb) of the contiguous
+// zeros in n within its bit width, using standard hardware bit numbering (LSB = 0,
+// MSB = bitWidth - 1). Returns (-1, -1) if the zeros are not contiguous.
+func getContiguousZerosBounds[T uint16 | uint32 | uint64](n T) (msb, lsb int) {
+	return getContiguousOnesBounds(^n)
+}
+
+// IsContiguousZeros reports whether all zero bits in n form a single
+// contiguous block within its bit width:
+//
+//	  valid: 00..11, 11..00, or 11..00..11
+//	rejects: 00..11..00 or multiple 0-blocks
+func IsContiguousZeros[T uint16 | uint32 | uint64](n T) bool {
+	msb, lsb := getContiguousZerosBounds(n)
+	return msb != -1 && lsb != -1
+}
+
+// IsContiguousOnes reports whether all one bits in n form a single
+// contiguous block within its bit width:
+//
+//	  valid: 11..00, 00..11, or 00..11..00
+//	rejects: 11..00..11 or multiple 1-blocks
+func IsContiguousOnes[T uint16 | uint32 | uint64](n T) bool {
+	msb, lsb := getContiguousOnesBounds(n)
+	return msb != -1 && lsb != -1
+}
+
+// GetContiguousOnesLSB returns the least significant bit position of the
+// single contiguous one region in n. It panics if n does not contain a
+// unique contiguous one region.
+func GetContiguousOnesLSB[T uint16 | uint32 | uint64](n T) int64 {
+	msb, lsb := getContiguousOnesBounds(n)
+	if msb == -1 || lsb == -1 {
+		panic(fmt.Sprintf("LOONG64: invalid immediate 0x%016x, no unique contiguous one region", n))
+	}
+
+	return int64(lsb)
+}
+
+// GetLoong64BSTRINSVAuxInt encodes the bit-field boundaries (msbd, lsbd) of the
+// contiguous zero region in a 64-bit mask n into the auxInt format required by
+// the LoongArch64 BSTRINSV instruction (msbd = auxInt>>6, lsbd = auxInt&0x3f).
+// It panics if n does not contain a unique contiguous zero region.
+func GetLoong64BSTRINSVAuxInt(n uint64) int64 {
+	msb, lsb := getContiguousZerosBounds(n)
+	if msb == -1 || lsb == -1 {
+		panic(fmt.Sprintf("LOONG64: invalid immediate 0x%016x, no unique contiguous zero region", n))
+	}
+
+	return int64((msb << 6) | lsb)
+}
+
+// GetLoong64BSTRPICKVAuxInt encodes the bit-field boundaries (msbd, lsbd) of the
+// contiguous one region in a 64-bit mask n into the auxInt format required by
+// the LoongArch64 BSTRPICKV operation (msbd = auxInt>>6, lsbd = auxInt&0x3f).
+// It panics if n does not contain a unique contiguous one region.
+func GetLoong64BSTRPICKVAuxInt(n uint64) int64 {
+	msb, lsb := getContiguousOnesBounds(n)
+	if msb == -1 || lsb == -1 {
+		panic(fmt.Sprintf("LOONG64: invalid immediate 0x%016x, no unique contiguous one region", n))
+	}
+
+	return int64((msb << 6) | lsb)
 }

@@ -26,16 +26,16 @@ declared in the preamble may be used, even if they start with a
 lower-case letter. Exception: static variables in the preamble may
 not be referenced from Go code; static functions are permitted.
 
-See $GOROOT/cmd/cgo/internal/teststdio and $GOROOT/misc/cgo/gmp for examples. See
+See $GOROOT/src/cmd/cgo/internal/teststdio and $GOROOT/misc/cgo/gmp for examples. See
 "C? Go? Cgo!" for an introduction to using cgo:
-https://golang.org/doc/articles/c_go_cgo.html.
+https://go.dev/blog/cgo.
 
 CFLAGS, CPPFLAGS, CXXFLAGS, FFLAGS and LDFLAGS may be defined with pseudo
 #cgo directives within these comments to tweak the behavior of the C, C++
 or Fortran compiler. Values defined in multiple directives are concatenated
 together. The directive can include a list of build constraints limiting its
 effect to systems satisfying one of the constraints
-(see https://golang.org/pkg/go/build/#hdr-Build_Constraints for details about the constraint syntax).
+(see https://go.dev/pkg/go/build#hdr-Build_Constraints for details about the constraint syntax).
 For example:
 
 	// #cgo CFLAGS: -DPNG_DEBUG=1
@@ -98,17 +98,18 @@ Will be expanded to:
 
 When the Go tool sees that one or more Go files use the special import
 "C", it will look for other non-Go files in the directory and compile
-them as part of the Go package. Any .c, .s, .S or .sx files will be
-compiled with the C compiler. Any .cc, .cpp, or .cxx files will be
-compiled with the C++ compiler. Any .f, .F, .for or .f90 files will be
-compiled with the fortran compiler. Any .h, .hh, .hpp, or .hxx files will
-not be compiled separately, but, if these header files are changed,
-the package (including its non-Go source files) will be recompiled.
+them as part of the Go package. Any .c, .s, .S, or .sx files, as well as
+Objective-C .m files, will be compiled with the C compiler. Any .cc, .cpp,
+or .cxx files will be compiled with the C++ compiler. Any .f, .F, .for or
+.f90 files will be compiled with the Fortran compiler. Any .h, .hh, .hpp,
+or .hxx files will not be compiled separately, but, if these header files
+are changed, the package (including its non-Go source files) will be
+recompiled.
 Note that changes to files in other directories do not cause the package
 to be recompiled, so all non-Go source code for the package should be
 stored in the package directory, not in subdirectories.
-The default C and C++ compilers may be changed by the CC and CXX
-environment variables, respectively; those environment variables
+The default C, C++, and Fortran compilers may be changed by the CC, CXX,
+and FC environment variables, respectively; those environment variables
 may include command line options.
 
 The cgo tool will always invoke the C compiler with the source file's
@@ -129,7 +130,7 @@ build constraint "cgo" if cgo is enabled. The special import "C"
 implies the "cgo" build constraint, as though the file also said
 "//go:build cgo". Therefore, if cgo is disabled, files that import
 "C" will not be built by the go tool. (For more about build constraints
-see https://golang.org/pkg/go/build/#hdr-Build_Constraints).
+see https://go.dev/pkg/go/build#hdr-Build_Constraints).
 
 When cross-compiling, you must specify a C cross-compiler for cgo to
 use. You can do this by setting the generic CC_FOR_TARGET or the
@@ -165,7 +166,7 @@ cases section below.
 To access a struct, union, or enum type directly, prefix it with
 struct_, union_, or enum_, as in C.struct_stat. The size of any C type
 T is available as C.sizeof_T, as in C.sizeof_struct_stat. These
-special prefixes means that there is no way to directly reference a C
+special prefixes mean that there is no way to directly reference a C
 identifier that starts with "struct_", "union_", "enum_", or
 "sizeof_", such as a function named "struct_function".
 A workaround is to use a "#define" in the preamble, as in
@@ -320,8 +321,8 @@ Go functions can be exported for use by C code in the following way:
 
 They will be available in the C code as:
 
-	extern GoInt64 MyFunction(int arg1, int arg2, GoString arg3);
-	extern struct MyFunction2_return MyFunction2(int arg1, int arg2, GoString arg3);
+	extern GoInt64 MyFunction(GoInt arg1, GoInt arg2, GoString arg3);
+	extern struct MyFunction2_return MyFunction2(GoInt arg1, GoInt arg2, GoString arg3);
 
 found in the _cgo_export.h generated header, after any preambles
 copied from the cgo input files. Functions with multiple
@@ -494,23 +495,34 @@ pointers but data structures encoded in a pointer type. All operations
 on these types must happen in C. The proper constant to initialize an
 empty such reference is 0, not nil.
 
-These special cases were introduced in Go 1.10. For auto-updating code
-from Go 1.9 and earlier, use the cftype or jni rewrites in the Go fix tool:
+Incomplete C struct types, as well as Windows HANDLE and DECLARE_HANDLE
+types, are instead represented using [runtime/cgo.Incomplete]. Pointers
+to [runtime/cgo.Incomplete] are not treated as Go heap pointers by the
+garbage collector.
 
-	go tool fix -r cftype <pkg>
-	go tool fix -r jni <pkg>
+# Cgo bindings (experimental in Go 1.28)
 
-It will replace nil with 0 in the appropriate places.
+When GOEXPERIMENT=cgobindings is set in the environment, Go packages can
+declare C bindings directly in Go syntax using //cgo: directives. This
+allows the go command to build cgo bindings without invoking a C compiler
+(when CGO_ENABLED=bindings is set, which also enables the "cgobindings"
+build tag). This feature is experimental and subject to change.
 
-The EGLDisplay case was introduced in Go 1.12. Use the egl rewrite
-to auto-update code from Go 1.11 and earlier:
+The supported directives are:
 
-	go tool fix -r egl <pkg>
+	//cgo:func GoName [C.]cName {"lib" | static | libc}
+	//cgo:var GoName [C.]cName {"lib" | static | libc}
+	//cgo:type GoName [C.]cName
+	//cgo:const GoName [C.]cName
+	//cgo:dynload LibT
+	//cgo:func LibT.GoName cName
+	//cgo:var LibT.GoName cName
 
-The EGLConfig case was introduced in Go 1.15. Use the eglconf rewrite
-to auto-update code from Go 1.14 and earlier:
-
-	go tool fix -r eglconf <pkg>
+A //cgo:dynload directive marks a struct type that embeds
+[runtime/cgo.Library] and is loaded at run time with [runtime/cgo.Open],
+with its methods bound by //cgo:func and //cgo:var directives. Use
+"go tool cgo -gen-binding" to generate a Go binding file from C headers
+and //cgo: directives.
 
 # Using cgo directly
 
@@ -528,6 +540,9 @@ The following options are available when running cgo directly:
 
 	-V
 		Print cgo version and exit.
+	-binding
+		Experimental (requires GOEXPERIMENT=cgobindings). Generate
+		code for //cgo: binding directives without a C compiler.
 	-debug-define
 		Debugging option. Print #defines.
 	-debug-gcc
@@ -556,6 +571,10 @@ The following options are available when running cgo directly:
 	-gccgo_define_cgoincomplete
 		Define cgo.Incomplete locally rather than importing it from
 		the "runtime/cgo" package. Used for old gccgo versions.
+	-gen-binding
+		Experimental (requires GOEXPERIMENT=cgobindings). Generate
+		a Go binding file from the //cgo: directives in a package's Go
+		files and their C headers.
 	-godefs
 		Write out input file in Go syntax replacing C package
 		names with real values. Used to generate files in the
@@ -652,7 +671,6 @@ An error on not-type:1 indicates that foo is not a type (if declared at all, it 
 An error on not-int-const:1 indicates that foo is not an integer constant.
 An error on not-num-const:1 indicates that foo is not a number constant.
 An error on not-str-lit:1 indicates that foo is not a string literal.
-An error on not-signed-int-const:1 indicates that foo is not a signed integer constant.
 
 The line number specifies the name involved. In the example, 1 is foo.
 
@@ -798,9 +816,9 @@ linkage to the desired libraries. The main function is provided by
 _cgo_main.c:
 
 	int main(int argc, char **argv) { return 0; }
-	void crosscall2(void(*fn)(void*), void *a, int c, uintptr_t ctxt) { }
-	uintptr_t _cgo_wait_runtime_init_done(void) { return 0; }
-	void _cgo_release_context(uintptr_t ctxt) { }
+	void crosscall2(void(*fn)(void*), void *a, int c, size_t ctxt) { }
+	size_t _cgo_wait_runtime_init_done(void) { return 0; }
+	void _cgo_release_context(size_t ctxt) { }
 	char* _cgo_topofstack(void) { return (char*)0; }
 	void _cgo_allocate(void *a, int c) { }
 	void _cgo_panic(void *a, int c) { }
@@ -842,7 +860,7 @@ needing to process arbitrary .o files. It only needs to process the .o
 files generated from C files that cgo writes, and those are much more
 limited in the ELF or other features that they use.
 
-In essence, the _cgo_import.o file includes the extra linking
+In essence, the _cgo_import.go file includes the extra linking
 directives that cmd/link is not sophisticated enough to derive from _all.o
 on its own. Similarly, the _all.o uses dynamic references to real
 system object code because cmd/link is not sophisticated enough to process
@@ -859,21 +877,15 @@ Runtime
 
 When using cgo, Go must not assume that it owns all details of the
 process. In particular it needs to coordinate with C in the use of
-threads and thread-local storage. The runtime package declares a few
-variables:
+threads and thread-local storage. Any package using cgo imports
+"runtime/cgo", which hooks into the runtime's thread creation and
+initialization.
 
-	var (
-		iscgo             bool
-		_cgo_init         unsafe.Pointer
-		_cgo_thread_start unsafe.Pointer
-	)
-
-Any package using cgo imports "runtime/cgo", which provides
-initializations for these variables. It sets iscgo to true, _cgo_init
-to a gcc-compiled function that can be called early during program
-startup, and _cgo_thread_start to a gcc-compiled function that can be
-used to create a new thread, in place of the runtime's usual direct
-system calls.
+By default (GOEXPERIMENT=runtimecgopurego, enabled by default in Go 1.28),
+runtime/cgo is implemented in pure Go and assembly and initializes Go
+hooks in package runtime without requiring a C compiler. With
+GOEXPERIMENT=noruntimecgopurego, runtime/cgo instead initializes
+gcc-compiled C function pointers declared in package runtime.
 
 Internal and External Linking
 
@@ -897,24 +909,10 @@ present to create such a binary.
 
 Most builds both compile source code and invoke the linker to create a
 binary. When cgo is involved, the compile step already requires gcc, so
-it is not problematic for the link step to require gcc too.
-
-An important exception is builds using a pre-compiled copy of the
-standard library. In particular, package net uses cgo on most systems,
-and we want to preserve the ability to compile pure Go code that
-imports net without requiring gcc to be present at link time. (In this
-case, the dynamic library requirement is less significant, because the
-only library involved is libc.so, which can usually be assumed
-present.)
-
-This conflict between functionality and the gcc requirement means we
-must support both internal and external linking, depending on the
-circumstances: if net is the only cgo-using package, then internal
-linking is probably fine, but if other packages are involved, so that there
-are dependencies on libraries beyond libc, external linking is likely
-to work better. The compilation of a package records the relevant
-information to support both linking modes, leaving the decision
-to be made when linking the final binary.
+it is not problematic for the link step to require gcc too. The
+compilation of a package records the relevant information to support both
+linking modes, leaving the decision to cmd/link when linking the final
+binary.
 
 Linking Directives
 
@@ -952,9 +950,6 @@ The directives are:
 	Example:
 	//go:cgo_import_dynamic _ _ "libc.so.6"
 
-	For compatibility with current versions of SWIG,
-	#pragma dynimport is an alias for //go:cgo_import_dynamic.
-
 //go:cgo_dynamic_linker "<path>"
 
 	In internal linking mode, use "<path>" as the dynamic linker
@@ -972,9 +967,6 @@ The directives are:
 	<remote>, so that C code can refer to it by that name. This
 	mechanism makes it possible for C code to call back into Go or
 	to share Go's data.
-
-	For compatibility with current versions of SWIG,
-	#pragma dynexport is an alias for //go:cgo_export_dynamic.
 
 //go:cgo_import_static <local>
 
@@ -1066,47 +1058,9 @@ is okay, because cmd/link also processes the cgo_import_static directive and
 knows that _cgo_gcc_Cfunc_sin is expected to be supplied by a host
 object file, so cmd/link does not treat the missing symbol as an error when
 creating go.o. Indeed, the definition for _cgo_gcc_Cfunc_sin will be
-provided to the host linker by foo2.cgo.o, which in turn will need the
+provided to the host linker by foo.cgo2.o, which in turn will need the
 symbol 'sin'. cmd/link also processes the cgo_ldflag directives, so that it
 knows that the eventual host link command must include the -lm
 argument, so that the host linker will be able to find 'sin' in the
 math library.
-
-cmd/link Command Line Interface
-
-The go command and any other Go-aware build systems invoke cmd/link
-to link a collection of packages into a single binary. By default, cmd/link will
-present the same interface it does today:
-
-	cmd/link main.a
-
-produces a file named a.out, even if cmd/link does so by invoking the host
-linker in external linking mode.
-
-By default, cmd/link will decide the linking mode as follows: if the only
-packages using cgo are those on a list of known standard library
-packages (net, os/user, runtime/cgo), cmd/link will use internal linking
-mode. Otherwise, there are non-standard cgo packages involved, and cmd/link
-will use external linking mode. The first rule means that a build of
-the godoc binary, which uses net but no other cgo, can run without
-needing gcc available. The second rule means that a build of a
-cgo-wrapped library like sqlite3 can generate a standalone executable
-instead of needing to refer to a dynamic library. The specific choice
-can be overridden using a command line flag: cmd/link -linkmode=internal or
-cmd/link -linkmode=external.
-
-In an external link, cmd/link will create a temporary directory, write any
-host object files found in package archives to that directory (renamed
-to avoid conflicts), write the go.o file to that directory, and invoke
-the host linker. The default value for the host linker is $CC, split
-into fields, or else "gcc". The specific host linker command line can
-be overridden using command line flags: cmd/link -extld=clang
--extldflags='-ggdb -O3'. If any package in a build includes a .cc or
-other file compiled by the C++ compiler, the go tool will use the
--extld option to set the host linker to the C++ compiler.
-
-These defaults mean that Go-aware build systems can ignore the linking
-changes and keep running plain 'cmd/link' and get reasonable results, but
-they can also control the linking details if desired.
-
 */

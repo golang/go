@@ -31,7 +31,7 @@ var (
 // package.
 
 //go:nosplit
-//go:linkname syscall_sysvicall6
+//go:linknamestd syscall_sysvicall6
 //go:cgo_unsafe_args
 func syscall_sysvicall6(fn, nargs, a1, a2, a3, a4, a5, a6 uintptr) (r1, r2, err uintptr) {
 	call := libcall{
@@ -46,7 +46,7 @@ func syscall_sysvicall6(fn, nargs, a1, a2, a3, a4, a5, a6 uintptr) (r1, r2, err 
 }
 
 //go:nosplit
-//go:linkname syscall_rawsysvicall6
+//go:linknamestd syscall_rawsysvicall6
 //go:cgo_unsafe_args
 func syscall_rawsysvicall6(fn, nargs, a1, a2, a3, a4, a5, a6 uintptr) (r1, r2, err uintptr) {
 	call := libcall{
@@ -63,7 +63,7 @@ func syscall_rawsysvicall6(fn, nargs, a1, a2, a3, a4, a5, a6 uintptr) (r1, r2, e
 // with calls to sysvicallN.
 
 //go:nosplit
-//go:linkname syscall_chdir
+//go:linknamestd syscall_chdir
 func syscall_chdir(path uintptr) (err uintptr) {
 	call := libcall{
 		fn:   uintptr(unsafe.Pointer(&libc_chdir)),
@@ -75,7 +75,7 @@ func syscall_chdir(path uintptr) (err uintptr) {
 }
 
 //go:nosplit
-//go:linkname syscall_chroot
+//go:linknamestd syscall_chroot
 func syscall_chroot(path uintptr) (err uintptr) {
 	call := libcall{
 		fn:   uintptr(unsafe.Pointer(&libc_chroot)),
@@ -89,7 +89,7 @@ func syscall_chroot(path uintptr) (err uintptr) {
 // like close, but must not split stack, for forkx.
 //
 //go:nosplit
-//go:linkname syscall_close
+//go:linknamestd syscall_close
 func syscall_close(fd int32) int32 {
 	return int32(sysvicall1(&libc_close, uintptr(fd)))
 }
@@ -97,13 +97,13 @@ func syscall_close(fd int32) int32 {
 const _F_DUP2FD = 0x9
 
 //go:nosplit
-//go:linkname syscall_dup2
+//go:linknamestd syscall_dup2
 func syscall_dup2(oldfd, newfd uintptr) (val, err uintptr) {
 	return syscall_fcntl(oldfd, _F_DUP2FD, newfd)
 }
 
 //go:nosplit
-//go:linkname syscall_execve
+//go:linknamestd syscall_execve
 //go:cgo_unsafe_args
 func syscall_execve(path, argv, envp uintptr) (err uintptr) {
 	call := libcall{
@@ -118,13 +118,13 @@ func syscall_execve(path, argv, envp uintptr) (err uintptr) {
 // like exit, but must not split stack, for forkx.
 //
 //go:nosplit
-//go:linkname syscall_exit
+//go:linknamestd syscall_exit
 func syscall_exit(code uintptr) {
 	sysvicall1(&libc_exit, code)
 }
 
 //go:nosplit
-//go:linkname syscall_fcntl
+//go:linknamestd syscall_fcntl
 //go:cgo_unsafe_args
 func syscall_fcntl(fd, cmd, arg uintptr) (val, err uintptr) {
 	call := libcall{
@@ -137,7 +137,7 @@ func syscall_fcntl(fd, cmd, arg uintptr) (val, err uintptr) {
 }
 
 //go:nosplit
-//go:linkname syscall_forkx
+//go:linknamestd syscall_forkx
 func syscall_forkx(flags uintptr) (pid uintptr, err uintptr) {
 	call := libcall{
 		fn:   uintptr(unsafe.Pointer(&libc_forkx)),
@@ -151,7 +151,7 @@ func syscall_forkx(flags uintptr) (pid uintptr, err uintptr) {
 	return call.r1, call.err
 }
 
-//go:linkname syscall_gethostname
+//go:linknamestd syscall_gethostname
 func syscall_gethostname() (name string, err uintptr) {
 	cname := new([_MAXHOSTNAMELEN]byte)
 	var args = [2]uintptr{uintptr(unsafe.Pointer(&cname[0])), _MAXHOSTNAMELEN}
@@ -171,7 +171,7 @@ func syscall_gethostname() (name string, err uintptr) {
 }
 
 //go:nosplit
-//go:linkname syscall_getpid
+//go:linknamestd syscall_getpid
 func syscall_getpid() (pid, err uintptr) {
 	call := libcall{
 		fn:   uintptr(unsafe.Pointer(&libc_getpid)),
@@ -183,7 +183,7 @@ func syscall_getpid() (pid, err uintptr) {
 }
 
 //go:nosplit
-//go:linkname syscall_ioctl
+//go:linknamestd syscall_ioctl
 //go:cgo_unsafe_args
 func syscall_ioctl(fd, req, arg uintptr) (err uintptr) {
 	call := libcall{
@@ -198,7 +198,7 @@ func syscall_ioctl(fd, req, arg uintptr) (err uintptr) {
 // This is syscall.RawSyscall, it exists to satisfy some build dependency,
 // but it doesn't work.
 //
-//go:linkname syscall_rawsyscall
+//go:linknamestd syscall_rawsyscall
 func syscall_rawsyscall(trap, a1, a2, a3 uintptr) (r1, r2, err uintptr) {
 	panic("RawSyscall not available on Solaris")
 }
@@ -206,13 +206,13 @@ func syscall_rawsyscall(trap, a1, a2, a3 uintptr) (r1, r2, err uintptr) {
 // This is syscall.RawSyscall6, it exists to avoid a linker error because
 // syscall.RawSyscall6 is already declared. See golang.org/issue/24357
 //
-//go:linkname syscall_rawsyscall6
+//go:linknamestd syscall_rawsyscall6
 func syscall_rawsyscall6(trap, a1, a2, a3, a4, a5, a6 uintptr) (r1, r2, err uintptr) {
 	panic("RawSyscall6 not available on Solaris")
 }
 
 //go:nosplit
-//go:linkname syscall_setgid
+//go:linknamestd syscall_setgid
 func syscall_setgid(gid uintptr) (err uintptr) {
 	call := libcall{
 		fn:   uintptr(unsafe.Pointer(&libc_setgid)),
@@ -224,7 +224,7 @@ func syscall_setgid(gid uintptr) (err uintptr) {
 }
 
 //go:nosplit
-//go:linkname syscall_setgroups
+//go:linknamestd syscall_setgroups
 //go:cgo_unsafe_args
 func syscall_setgroups(ngid, gid uintptr) (err uintptr) {
 	call := libcall{
@@ -237,7 +237,7 @@ func syscall_setgroups(ngid, gid uintptr) (err uintptr) {
 }
 
 //go:nosplit
-//go:linkname syscall_setrlimit
+//go:linknamestd syscall_setrlimit
 //go:cgo_unsafe_args
 func syscall_setrlimit(which uintptr, lim unsafe.Pointer) (err uintptr) {
 	call := libcall{
@@ -250,7 +250,7 @@ func syscall_setrlimit(which uintptr, lim unsafe.Pointer) (err uintptr) {
 }
 
 //go:nosplit
-//go:linkname syscall_setsid
+//go:linknamestd syscall_setsid
 func syscall_setsid() (pid, err uintptr) {
 	call := libcall{
 		fn:   uintptr(unsafe.Pointer(&libc_setsid)),
@@ -262,7 +262,7 @@ func syscall_setsid() (pid, err uintptr) {
 }
 
 //go:nosplit
-//go:linkname syscall_setuid
+//go:linknamestd syscall_setuid
 func syscall_setuid(uid uintptr) (err uintptr) {
 	call := libcall{
 		fn:   uintptr(unsafe.Pointer(&libc_setuid)),
@@ -274,7 +274,7 @@ func syscall_setuid(uid uintptr) (err uintptr) {
 }
 
 //go:nosplit
-//go:linkname syscall_setpgid
+//go:linknamestd syscall_setpgid
 //go:cgo_unsafe_args
 func syscall_setpgid(pid, pgid uintptr) (err uintptr) {
 	call := libcall{
@@ -286,7 +286,7 @@ func syscall_setpgid(pid, pgid uintptr) (err uintptr) {
 	return call.err
 }
 
-//go:linkname syscall_syscall
+//go:linknamestd syscall_syscall
 //go:cgo_unsafe_args
 func syscall_syscall(trap, a1, a2, a3 uintptr) (r1, r2, err uintptr) {
 	call := libcall{
@@ -300,7 +300,7 @@ func syscall_syscall(trap, a1, a2, a3 uintptr) (r1, r2, err uintptr) {
 	return call.r1, call.r2, call.err
 }
 
-//go:linkname syscall_wait4
+//go:linknamestd syscall_wait4
 //go:cgo_unsafe_args
 func syscall_wait4(pid uintptr, wstatus *uint32, options uintptr, rusage unsafe.Pointer) (wpid int, err uintptr) {
 	call := libcall{
@@ -317,7 +317,7 @@ func syscall_wait4(pid uintptr, wstatus *uint32, options uintptr, rusage unsafe.
 }
 
 //go:nosplit
-//go:linkname syscall_write
+//go:linknamestd syscall_write
 //go:cgo_unsafe_args
 func syscall_write(fd, buf, nbyte uintptr) (n, err uintptr) {
 	call := libcall{

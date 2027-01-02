@@ -20,5 +20,5 @@ func HighPrecisionNow() int64 {
 	return monoTime()
 }
 
-//go:linkname monoTime
+//go:linknamestd monoTime
 func monoTime() int64

@@ -152,6 +152,10 @@ func (enc *Encoding) Encode(dst, src []byte) {
 	// outside of the loop to speed up the encoder.
 	_ = enc.encode
 
+	// The following optimization avoids the need to recompute the capacities
+	// when generating code for src[3:] and dst[4:].
+	src, dst = src[:len(src):len(src)], dst[:len(dst):len(dst)]
+
 	for len(src) >= 3 {
 		// Convert 3x 8bit source bytes into 4 bytes
 		val := uint(src[0])<<16 | uint(src[1])<<8 | uint(src[2])
@@ -200,9 +204,20 @@ func (enc *Encoding) AppendEncode(dst, src []byte) []byte {
 
 // EncodeToString returns the base64 encoding of src.
 func (enc *Encoding) EncodeToString(src []byte) string {
-	buf := make([]byte, enc.EncodedLen(len(src)))
-	enc.Encode(buf, src)
-	return string(buf)
+	// Kept small so that it is inlined and a short
+	// result can stay on the caller's stack.
+	var buf [64]byte
+	return string(enc.encodeBuf(buf[:], src))
+}
+
+// encodeBuf returns the encoding of src, using buf if it fits.
+func (enc *Encoding) encodeBuf(buf, src []byte) []byte {
+	n := enc.EncodedLen(len(src))
+	if n > len(buf) {
+		buf = make([]byte, n)
+	}
+	enc.Encode(buf[:n], src)
+	return buf[:n]
 }
 
 type encoder struct {
@@ -656,15 +671,7 @@ type newlineFilteringReader struct {
 func (r *newlineFilteringReader) Read(p []byte) (int, error) {
 	n, err := r.wrapped.Read(p)
 	for n > 0 {
-		offset := 0
-		for i, b := range p[:n] {
-			if b != '\r' && b != '\n' {
-				if i != offset {
-					p[offset] = b
-				}
-				offset++
-			}
-		}
+		offset := stripNewlines(p[:n])
 		if offset > 0 {
 			return offset, err
 		}
@@ -672,6 +679,48 @@ func (r *newlineFilteringReader) Read(p []byte) (int, error) {
 		n, err = r.wrapped.Read(p)
 	}
 	return n, err
+}
+
+// stripNewlines removes newline characters from p in place
+// and returns the number of bytes that remain.
+func stripNewlines(p []byte) int {
+	n := 0 // bytes kept
+	i := 0
+	for ; len(p)-i >= 8; i += 8 {
+		x := byteorder.LEUint64(p[i:])
+		if mayHaveNewline(x) {
+			n += dropNewlines(p[n:], p[i:i+8])
+			continue
+		}
+		byteorder.LEPutUint64(p[n:], x)
+		n += 8
+	}
+	return n + dropNewlines(p[n:], p[i:])
+}
+
+// dropNewlines copies src to dst, skipping newline characters,
+// and returns the number of bytes copied.
+// The copy is safe when dst starts at or before src.
+func dropNewlines(dst, src []byte) int {
+	n := 0
+	for _, b := range src {
+		if b != '\r' && b != '\n' {
+			dst[n] = b
+			n++
+		}
+	}
+	return n
+}
+
+// mayHaveNewline reports whether any byte of x is '\r' or less,
+// as both newline characters are. It is the classic zero-byte test
+// (see Hacker's Delight, section 6-1) with '\r'+1 in place of 1.
+func mayHaveNewline(x uint64) bool {
+	const (
+		lo = 0x0101010101010101 // low bit of each byte
+		hi = 0x8080808080808080 // high bit of each byte
+	)
+	return (x-lo*('\r'+1))&^x&hi != 0
 }
 
 // NewDecoder constructs a new base64 stream decoder.

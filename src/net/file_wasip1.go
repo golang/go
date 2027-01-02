@@ -98,5 +98,5 @@ func newFileConn(fd *netFD) Conn {
 // to redefine the fd_fdstat_get host import or the fdstat struct it
 // populates.
 //
-//go:linkname fd_fdstat_get_type syscall.fd_fdstat_get_type
+//go:linknamestd fd_fdstat_get_type syscall.fd_fdstat_get_type
 func fd_fdstat_get_type(fd int) (uint8, error)

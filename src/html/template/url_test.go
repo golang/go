@@ -5,6 +5,7 @@
 package template
 
 import (
+	"strings"
 	"testing"
 )
 
@@ -128,6 +129,113 @@ func TestSrcsetFilter(t *testing.T) {
 	for _, test := range tests {
 		if got := srcsetFilterAndEscaper(test.input); got != test.want {
 			t.Errorf("%s: srcsetFilterAndEscaper(%q) want %q != %q", test.name, test.input, test.want, got)
+		}
+	}
+}
+
+func TestParseMetaRefresh(t *testing.T) {
+	// Test cases derived from WPT attr-meta-http-equiv-refresh/parsing.html.
+	// normalize strips leading/trailing C0 controls/space and internal
+	// TAB/LF/CR as performed by the WHATWG URL parser.
+	normalize := func(u string) string {
+		u = strings.TrimFunc(u, func(r rune) bool { return r <= 0x20 })
+		var b strings.Builder
+		for i := range len(u) {
+			if u[i] == '\t' || u[i] == '\n' || u[i] == '\r' {
+				continue
+			}
+			b.WriteByte(u[i])
+		}
+		return b.String()
+	}
+
+	tests := []struct {
+		input string
+		valid bool
+		url   string
+	}{
+		{"", false, ""},
+		{"1", true, ""},
+		{"1 ", true, ""},
+		{"1\t", true, ""},
+		{"1\r", true, ""},
+		{"1\n", true, ""},
+		{"1\f", true, ""},
+		{"1;", true, ""},
+		{"1,", true, ""},
+		{"1; url=foo", true, "foo"},
+		{"1, url=foo", true, "foo"},
+		{"1 url=foo", true, "foo"},
+		{"1;\turl=foo", true, "foo"},
+		{"1,\turl=foo", true, "foo"},
+		{"1\turl=foo", true, "foo"},
+		{"1;\rurl=foo", true, "foo"},
+		{"1,\rurl=foo", true, "foo"},
+		{"1\rurl=foo", true, "foo"},
+		{"1;\nurl=foo", true, "foo"},
+		{"1,\nurl=foo", true, "foo"},
+		{"1\nurl=foo", true, "foo"},
+		{"1;\furl=foo", true, "foo"},
+		{"1,\furl=foo", true, "foo"},
+		{"1\furl=foo", true, "foo"},
+		{"1url=foo", false, ""},
+		{"1x;url=foo", false, ""},
+		{"1 x;url=foo", true, "x;url=foo"},
+		{"1;;url=foo", true, ";url=foo"},
+		{"  1  ;  url  =  foo", true, "foo"},
+		{"  1  ,  url  =  foo", true, "foo"},
+		{"  1  ;  foo", true, "foo"},
+		{"  1  ,  foo", true, "foo"},
+		{"  1  url  =  foo", true, "foo"},
+		{"1; url=foo ", true, "foo"},
+		{"1; url=f\to\no", true, "foo"},
+		{"1; url=\"foo\"bar", true, "foo"},
+		{"1; url='foo'bar", true, "foo"},
+		{"1; url=\"foo'bar", true, "foo'bar"},
+		{"1; url foo", true, "url foo"},
+		{"1; urlfoo", true, "urlfoo"},
+		{"1; urfoo", true, "urfoo"},
+		{"1; ufoo", true, "ufoo"},
+		{"1; \"foo\"bar", true, "foo"},
+		{"; foo", false, ""},
+		{";foo", false, ""},
+		{", foo", false, ""},
+		{",foo", false, ""},
+		{"foo", false, ""},
+		{"+1; url=foo", false, ""},
+		{"-1; url=foo", false, ""},
+		{"+0; url=foo", false, ""},
+		{"-0; url=foo", false, ""},
+		{"0; url=foo", true, "foo"},
+		{"+1; foo", false, ""},
+		{"-1; foo", false, ""},
+		{"+0; foo", false, ""},
+		{"-0; foo", false, ""},
+		{"0; foo", true, "foo"},
+		{"+1", false, ""},
+		{"-1", false, ""},
+		{"+0", false, ""},
+		{"-0", false, ""},
+		{"0", true, ""},
+		{"1.9; url=foo", true, "foo"},
+		{"1.9..5.; url=foo", true, "foo"},
+		{".9; url=foo", true, "foo"},
+		{"0.9; url=foo", true, "foo"},
+		{"0...9; url=foo", true, "foo"},
+		{"0...; url=foo", true, "foo"},
+		{"1e0; url=foo", false, ""},
+		{"1e1; url=foo", false, ""},
+		{"10e-1; url=foo", false, ""},
+		{"-0.1; url=foo", false, ""},
+	}
+	for _, tc := range tests {
+		valid, u := parseMetaRefresh(tc.input)
+		if valid != tc.valid {
+			t.Errorf("parseMetaRefresh(%q) valid = %v, want %v", tc.input, valid, tc.valid)
+			continue
+		}
+		if valid && normalize(u) != tc.url {
+			t.Errorf("parseMetaRefresh(%q) url = %q (normalized %q), want %q", tc.input, u, normalize(u), tc.url)
 		}
 	}
 }

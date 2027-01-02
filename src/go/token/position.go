@@ -312,7 +312,10 @@ func (f *File) Pos(offset int) Pos {
 // in general, holds for the result offset:
 // f.Offset(f.Pos(offset)) == offset
 func (f *File) Offset(p Pos) int {
-	return f.fixOffset(int(p) - f.base)
+	// Clamp p to just before the file (f.base-1) so that int(p) - f.base
+	// cannot overflow. The resulting offset -1 is still out of bounds,
+	// so fixOffset maps it to 0, or reports it if debug is set.
+	return f.fixOffset(max(int(p), f.base-1) - f.base)
 }
 
 // Line returns the line number for the given file position p;
@@ -372,7 +375,7 @@ func (f *File) unpack(offset int, adjusted bool) (filename string, line, column 
 }
 
 func (f *File) position(p Pos, adjusted bool) (pos Position) {
-	offset := f.fixOffset(int(p) - f.base)
+	offset := f.Offset(p)
 	pos.Offset = offset
 	pos.Filename, pos.Line, pos.Column = f.unpack(offset, adjusted)
 	return

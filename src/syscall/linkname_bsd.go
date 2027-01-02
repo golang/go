@@ -9,7 +9,7 @@ package syscall
 import _ "unsafe"
 
 // used by internal/syscall/unix
-//go:linkname ioctlPtr
+//go:linknamestd ioctlPtr
 
 // golang.org/x/net linknames sysctl.
 // Do not remove or change the type signature.

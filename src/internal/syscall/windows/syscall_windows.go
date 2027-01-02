@@ -13,7 +13,7 @@ import (
 // CanUseLongPaths is true when the OS supports opting into
 // proper long path handling without the need for fixups.
 //
-//go:linkname CanUseLongPaths
+//go:linknamestd CanUseLongPaths
 var CanUseLongPaths bool
 
 // UTF16PtrToString is like UTF16ToString, but takes *uint16
@@ -309,7 +309,7 @@ func WSASendMsg(fd syscall.Handle, msg *WSAMsg, flags uint32, bytesSent *uint32,
 	if err != nil {
 		return err
 	}
-	r1, _, e1 := syscall.Syscall6(sendRecvMsgFunc.sendAddr, 6, uintptr(fd), uintptr(unsafe.Pointer(msg)), uintptr(flags), uintptr(unsafe.Pointer(bytesSent)), uintptr(unsafe.Pointer(overlapped)), uintptr(unsafe.Pointer(croutine)))
+	r1, _, e1 := syscall.SyscallN(sendRecvMsgFunc.sendAddr, uintptr(fd), uintptr(unsafe.Pointer(msg)), uintptr(flags), uintptr(unsafe.Pointer(bytesSent)), uintptr(unsafe.Pointer(overlapped)), uintptr(unsafe.Pointer(croutine)))
 	if r1 == socket_error {
 		if e1 != 0 {
 			err = errnoErr(e1)
@@ -325,7 +325,7 @@ func WSARecvMsg(fd syscall.Handle, msg *WSAMsg, bytesReceived *uint32, overlappe
 	if err != nil {
 		return err
 	}
-	r1, _, e1 := syscall.Syscall6(sendRecvMsgFunc.recvAddr, 5, uintptr(fd), uintptr(unsafe.Pointer(msg)), uintptr(unsafe.Pointer(bytesReceived)), uintptr(unsafe.Pointer(overlapped)), uintptr(unsafe.Pointer(croutine)), 0)
+	r1, _, e1 := syscall.SyscallN(sendRecvMsgFunc.recvAddr, uintptr(fd), uintptr(unsafe.Pointer(msg)), uintptr(unsafe.Pointer(bytesReceived)), uintptr(unsafe.Pointer(overlapped)), uintptr(unsafe.Pointer(croutine)))
 	if r1 == socket_error {
 		if e1 != 0 {
 			err = errnoErr(e1)
@@ -506,13 +506,13 @@ func FinalPath(h syscall.Handle, flags uint32) (string, error) {
 
 // QueryPerformanceCounter retrieves the current value of performance counter.
 //
-//go:linkname QueryPerformanceCounter
+//go:linknamestd QueryPerformanceCounter
 func QueryPerformanceCounter() int64 // Implemented in runtime package.
 
 // QueryPerformanceFrequency retrieves the frequency of the performance counter.
 // The returned value is represented as counts per second.
 //
-//go:linkname QueryPerformanceFrequency
+//go:linknamestd QueryPerformanceFrequency
 func QueryPerformanceFrequency() int64 // Implemented in runtime package.
 
 //sys   GetModuleHandle(modulename *uint16) (handle syscall.Handle, err error) = kernel32.GetModuleHandleW

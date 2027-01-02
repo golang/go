@@ -53,6 +53,8 @@ type Reloc struct {
 }
 
 type RelocStringer interface {
+	// String returns a textual description of the relocation.
+	//
 	// insnOffset is the offset of the instruction containing the relocation
 	// from the start of the symbol containing the relocation.
 	String(insnOffset uint64) string
@@ -76,6 +78,7 @@ func Open(name string) (*File, error) {
 	if f, err := openGoFile(r); err == nil {
 		return f, nil
 	} else if _, ok := err.(archive.ErrGoObjOtherVersion); ok {
+		r.Close()
 		return nil, fmt.Errorf("open %s: %v", name, err)
 	}
 	for _, try := range openers {

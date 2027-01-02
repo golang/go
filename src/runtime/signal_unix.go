@@ -24,7 +24,7 @@ type sigTabT struct {
 	name  string
 }
 
-//go:linkname os_sigpipe os.sigpipe
+//go:linknamestd os_sigpipe os.sigpipe
 func os_sigpipe() {
 	systemstack(sigpipe)
 }
@@ -631,12 +631,12 @@ var testSigusr1 func(gp *g) bool
 // sigsysIgnored is non-zero if we are currently ignoring SIGSYS. See issue #69065.
 var sigsysIgnored uint32
 
-//go:linkname ignoreSIGSYS os.ignoreSIGSYS
+//go:linknamestd ignoreSIGSYS os.ignoreSIGSYS
 func ignoreSIGSYS() {
 	atomic.Store(&sigsysIgnored, 1)
 }
 
-//go:linkname restoreSIGSYS os.restoreSIGSYS
+//go:linknamestd restoreSIGSYS os.restoreSIGSYS
 func restoreSIGSYS() {
 	atomic.Store(&sigsysIgnored, 0)
 }
@@ -917,7 +917,7 @@ func fatalsignal(sig uint32, c *sigctxt, gp *g, mp *m) *g {
 //
 // This is exported via linkname to assembly in runtime/cgo.
 //
-//go:linkname sigpanic
+//go:linknamestd sigpanic
 func sigpanic() {
 	gp := getg()
 	if !canpanic() {
@@ -1473,7 +1473,7 @@ func signalstack(s *stack) {
 // This is exported via linkname to assembly in runtime/cgo.
 //
 //go:nosplit
-//go:linkname setsigsegv
+//go:linknamestd setsigsegv
 func setsigsegv(pc uintptr) {
 	gp := getg()
 	gp.sig = _SIGSEGV

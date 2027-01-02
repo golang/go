@@ -281,7 +281,7 @@
 
 // Strip off any fractional word zeroing.
 (Zero [s] destptr mem) && s%4 != 0 && s > 4 =>
-	(Zero [s-s%4] (ADDLconst destptr [int32(s%4)])
+	(Zero [s-s%4] (ADDLconst <destptr.Type> destptr [int32(s%4)])
 		(MOVLstoreconst [0] destptr mem))
 
 // Zero small numbers of words directly.
@@ -574,7 +574,8 @@
 // replace load from same location as preceding store with zero/sign extension (or copy in case of full width)
 (MOVBload [off] {sym} ptr (MOVBstore [off2] {sym2} ptr2 x _)) && sym == sym2 && off == off2 && ssa.IsSamePtr(ptr, ptr2) => (MOVBLZX x)
 (MOVWload [off] {sym} ptr (MOVWstore [off2] {sym2} ptr2 x _)) && sym == sym2 && off == off2 && ssa.IsSamePtr(ptr, ptr2) => (MOVWLZX x)
-(MOVLload [off] {sym} ptr (MOVLstore [off2] {sym2} ptr2 x _)) && sym == sym2 && off == off2 && ssa.IsSamePtr(ptr, ptr2) => x
+(MOVLload [off] {sym} ptr (MOVLstore [off2] {sym2} ptr2 x _)) && sym == sym2 && off == off2 && ssa.IsSamePtr(ptr, ptr2) && v.Type.HasPointers() == x.Type.HasPointers() => x
+(MOVLload [off] {sym} ptr (MOVLstore [off2] {sym2} ptr2 x mem)) && sym == sym2 && off == off2 && ssa.IsSamePtr(ptr, ptr2) && v.Type.HasPointers() != x.Type.HasPointers() => @v.Args[1].Block (Convert <v.Type> x mem)
 (MOVBLSXload [off] {sym} ptr (MOVBstore [off2] {sym2} ptr2 x _)) && sym == sym2 && off == off2 && ssa.IsSamePtr(ptr, ptr2) => (MOVBLSX x)
 (MOVWLSXload [off] {sym} ptr (MOVWstore [off2] {sym2} ptr2 x _)) && sym == sym2 && off == off2 && ssa.IsSamePtr(ptr, ptr2) => (MOVWLSX x)
 
@@ -895,8 +896,8 @@
 (ADDLconst [c] (MOVLconst [d])) => (MOVLconst [c+d])
 (ADDLconst [c] (ADDLconst [d] x)) => (ADDLconst [c+d] x)
 (SARLconst [c] (MOVLconst [d])) => (MOVLconst [d>>uint64(c)])
-(SARWconst [c] (MOVLconst [d])) => (MOVLconst [d>>uint64(c)])
-(SARBconst [c] (MOVLconst [d])) => (MOVLconst [d>>uint64(c)])
+(SARWconst [c] (MOVLconst [d])) => (MOVLconst [int32(int16(d))>>uint64(c)])
+(SARBconst [c] (MOVLconst [d])) => (MOVLconst [int32(int8(d))>>uint64(c)])
 (NEGL (MOVLconst [c])) => (MOVLconst [-c])
 (MULLconst [c] (MOVLconst [d])) => (MOVLconst [c*d])
 (ANDLconst [c] (MOVLconst [d])) => (MOVLconst [c&d])

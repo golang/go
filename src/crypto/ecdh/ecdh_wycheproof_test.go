@@ -217,9 +217,22 @@ func runECDHWycheproofTest(
 	}
 
 	privBytes := wycheproof.MustDecodeHex(tv.private)
+	if curve != ecdh.X25519() && len(privBytes) != expectedKeySize {
+		// Wycheproof encodes NIST curve private keys as big-endian integers,
+		// which can have a leading zero byte or be shorter than the scalar
+		// size. NewPrivateKey only accepts the fixed-size encoding, so check
+		// that it rejects the raw value, then retry with the fixed-size one.
+		if _, err := curve.NewPrivateKey(privBytes); err == nil {
+			t.Errorf("NewPrivateKey accepted a %d-byte key, want %d bytes", len(privBytes), expectedKeySize)
+		}
+		privBytes = bytes.TrimLeft(privBytes, "\x00")
+		if len(privBytes) < expectedKeySize {
+			privBytes = append(make([]byte, expectedKeySize-len(privBytes)), privBytes...)
+		}
+	}
 	priv, err := curve.NewPrivateKey(privBytes)
 	if err != nil {
-		if shouldPass && len(privBytes) == expectedKeySize {
+		if shouldPass {
 			t.Errorf("NewPrivateKey: %v", err)
 		}
 		return

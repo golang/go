@@ -8,8 +8,8 @@ package bits
 
 import _ "unsafe"
 
-//go:linkname overflowError runtime.overflowError
+//go:linknamestd overflowError runtime.overflowError
 var overflowError error
 
-//go:linkname divideError runtime.divideError
+//go:linknamestd divideError runtime.divideError
 var divideError error

@@ -54,6 +54,8 @@ func tightenTupleSelectors(f *ssa.Func) {
 			}{tuple.ID, idx}
 			if t := selectors[key]; t != nil {
 				if selector != t {
+					// t replaces selector, so a spill of t must keep selector's width.
+					ssa.WidenType(t, selector.Type)
 					selector.CopyOf(t)
 				}
 				continue

@@ -4,4 +4,6 @@
 
 //go:build ignore
 
+#include "cgoso_c.h"
+
 const char *exported_var = "Hello world";

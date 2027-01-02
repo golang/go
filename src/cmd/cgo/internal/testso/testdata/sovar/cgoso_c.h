@@ -4,7 +4,7 @@
 
 //go:build ignore
 
-#ifdef WIN32
+#ifdef _WIN32
 #if defined(EXPORT_DLL)
 #    define VAR __declspec(dllexport)
 #elif defined(IMPORT_DLL)

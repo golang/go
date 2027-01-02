@@ -50,10 +50,10 @@ stdout '"Action":"output","Package":"m/cycle/p","Output":"FAIL\\tm/cycle/p \[set
 stdout '"Action":"fail","Package":"m/cycle/p","Elapsed":.*,"FailedBuild":"m/cycle/q"'
 ! stderr '.'
 
-# Test a vet error
+# Test a vet error. The header depends on GOEXPERIMENT=vetfiles
+# (go.dev/issue/82464), so only its prefix is checked.
 ! go test -json -o=$devnull ./veterror
-stdout '"ImportPath":"m/veterror \[m/veterror.test\]","Action":"build-output","Output":"# m/veterror\\n"'
-stdout '"ImportPath":"m/veterror \[m/veterror.test\]","Action":"build-output","Output":"# \[m/veterror\]\\n"'
+stdout '"ImportPath":"m/veterror \[m/veterror.test\]","Action":"build-output","Output":"# m/veterror'
 stdout '"ImportPath":"m/veterror \[m/veterror.test\]","Action":"build-output","Output":"veterror(/|\\\\)main_test.go:9:21: fmt.Printf format %s reads arg #1, but call has 0 args\\n"'
 stdout '"ImportPath":"m/veterror \[m/veterror.test\]","Action":"build-fail"'
 stdout '"Action":"start","Package":"m/veterror"'
